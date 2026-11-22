@@ -27,7 +27,7 @@ const CollisionType = @import("Collisions.zig").CollisionType;
 const MathTypes = @import("../Math/MathTypes.zig");
 const Vec3 = MathTypes.Vec3;
 const Material = @import("Material.zig");
-const CollisionLayers = @import("CollisionLayers.zig");
+const CollisionLayers = @import("CollisionLayers.zig").CollisionLayers;
 const CollisionMask = @import("CollisionMask.zig");
 
 const ColliderQuery = GroupQuery{ .Component = ColliderComponent };
@@ -147,9 +147,7 @@ pub const CollisionFilter = struct {
         .RespondMask = .empty,
     };
     pub fn UIRender(self: *CollisionFilter, ui: *Inspector.Builder) !void {
-        const layers = &ui.mEngineContext.mCollisionLayers;
-        var names: [CollisionLayers.COUNT][]const u8 = undefined;
-        for (&names, 0..) |*name, layer| name.* = layers.GetName(layer);
+        const names = ui.mEngineContext.mCollisionLayers.AllNames();
         try ui.Bool(&self.IsTrigger, "Trigger", .{});
         try ui.Flags(&self.CategoryMask.mBits, "On Layers", .{ .Names = &names });
         try ui.Flags(&self.RespondMask.mBits, "Collides With", .{ .Names = &names });

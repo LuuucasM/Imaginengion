@@ -1830,9 +1830,19 @@ fn DirectionalLight(direction: Vec3(f32)) LightData {
     return .{ .Color = .{ 1, 1, 1, 1 }, .Position = .{ 0, 0, 0, 0 }, .Direction = .{ direction.x, direction.y, direction.z, 0 }, .Kind = .Directional, .Channels = 1 };
 }
 
-/// A white light at `position` reaching out to `range`, on channel 0
-fn PointLight(position: Vec3(f32), range: f32) LightData {
-    return .{ .Color = .{ 1, 1, 1, 1 }, .Position = .{ position.x, position.y, position.z, range }, .Direction = .{ 0, 0, -1, 0 }, .Kind = .Point, .Channels = 1 };
+/// A white light at `position` of `intensity`, on channel 0, the way the renderer sends one
+fn PointLight(position: Vec3(f32), intensity: f32) LightData {
+    return Renderer.LightFor(.{ .mKind = .Point, .mIntensity = intensity }, position, IDENTITY, null);
+}
+
+/// What a white point light of `intensity` gives a surface facing it squarely `distance` world units away, worked out
+/// apart from the marcher: intensity / d^2, the bulb keeping it finite at the light, faded out by the cutoff
+fn PointLit(intensity: f32, distance: f32) f32 {
+    const cutoff = @sqrt(intensity * 256.0);
+    if (distance >= cutoff) return 0;
+    const near = distance / cutoff;
+    const window = (1.0 - std.math.pow(f32, near, 4)) * (1.0 - std.math.pow(f32, near, 4));
+    return intensity * window / (distance * distance + 0.01);
 }
 
 fn Gray(value: f32) Vec4(f32) {
@@ -1909,18 +1919,45 @@ test "a plate seen from behind is lit on the face that is seen" {
     try ExpectColor(BLACK, try Trace(.{ .Shapes = &shapes, .Shadings = &shadings, .Lights = &onto_front }, behind));
 }
 
-test "a point light fades to nothing at its range" {
+test "a point light dims with the square of the distance" {
     const shadings = [_]SurfShadingData{LitShading(WHITE, 1, 1)};
     const shapes = [_]TestShape{MakeQuad(ORIGIN, IDENTITY, .{ .x = 5, .y = 5 }, 0, LIT, NO_MASK)};
-    //one unit in front of the quad, reaching two
-    const lights = [_]LightData{PointLight(.{ .x = 0, .y = 0, .z = 1 }, 2)};
-    const scene = TestScene{ .Shapes = &shapes, .Shadings = &shadings, .Lights = &lights };
-    //straight under it, on the quad's face (a plate's thickness in front of its center): about half way out, facing it
-    //squarely, (1 - (d / 2)^2)^2
-    const near = (1.0 - SDFFunc.THICKNESS_2D) / 2.0;
-    try ExpectColor(Gray((1.0 - near * near) * (1.0 - near * near)), try Trace(scene, RayAt(0, 0)));
-    //out past its range
-    try ExpectColor(BLACK, try Trace(scene, RayAt(3, 0)));
+    //the quad's face is a plate's thickness in front of its center, so measured from there
+    const face = SDFFunc.THICKNESS_2D;
+    for ([_]f32{ 1, 2 }) |height| {
+        const lights = [_]LightData{PointLight(.{ .x = 0, .y = 0, .z = face + height }, 0.5)};
+        try ExpectColor(Gray(PointLit(0.5, height)), try Trace(.{ .Shapes = &shapes, .Shadings = &shadings, .Lights = &lights }, RayAt(0, 0)));
+    }
+    //twice as far is about a quarter as bright
+    try std.testing.expectApproxEqAbs(@as(f32, 0.25), PointLit(0.5, 2) / PointLit(0.5, 1), 0.01);
+}
+
+test "a brighter point light reaches further" {
+    const shadings = [_]SurfShadingData{LitShading(WHITE, 1, 1)};
+    const shapes = [_]TestShape{MakeQuad(ORIGIN, IDENTITY, .{ .x = 30, .y = 30 }, 0, LIT, NO_MASK)};
+    //an intensity of 1 reaches 16 units (1 / 16^2 is the dimmest counted), 4 reaches 32. 4 above the face, so a spot 20
+    //along is about 20.4 away and the light isn't only grazing it
+    const above = Vec3(f32){ .x = 0, .y = 0, .z = SDFFunc.THICKNESS_2D + 4 };
+    const dim = [_]LightData{PointLight(above, 1)};
+    const bright = [_]LightData{PointLight(above, 4)};
+    try ExpectColor(BLACK, try Trace(.{ .Shapes = &shapes, .Shadings = &shadings, .Lights = &dim }, RayAt(20, 0)));
+    const reached = try Trace(.{ .Shapes = &shapes, .Shadings = &shadings, .Lights = &bright }, RayAt(20, 0));
+    try std.testing.expect(reached.x > 0);
+}
+
+test "an overlay point light dims by world units, not canvas units" {
+    const shadings = [_]SurfShadingData{LitShading(WHITE, 1, 1)};
+    const shapes = [_]TestShape{MakeQuad(ORIGIN, IDENTITY, .{ .x = 50, .y = 50 }, 0, LIT, NO_MASK)};
+    //canvas units a tenth of a world unit, the light 10 canvas units (1 world unit) above the face
+    const face = SDFFunc.THICKNESS_2D;
+    const lights = [_]LightData{PointLight(.{ .x = 0, .y = 0, .z = face + 10 }, 0.5)};
+    var built = BuiltScene{ .Scene = .{ .Shapes = &shapes, .Shadings = &shadings, .Lights = &lights }, .DirectCount = shapes.len };
+    try built.Build();
+    defer built.Deinit();
+    var marcher = built.Marcher(.BVH, .full);
+    marcher.mMediumScale = 0.1;
+    const ray = Ray{ .Origin = .{ .x = 0, .y = 0, .z = 100 }, .Dir = .{ .x = 0, .y = 0, .z = -1 } };
+    try ExpectColor(Gray(PointLit(0.5, 1)), marcher.Trace(ray, FakeSample, &TEXTURES));
 }
 
 test "a lit scene split into kernels comes out the same as traced in one go" {
@@ -1929,7 +1966,42 @@ test "a lit scene split into kernels comes out the same as traced in one go" {
         MakeQuad(.{ .x = 0, .y = 0, .z = 1 }, IDENTITY, HALF_UNIT, 0, LIT | TRANSPARENT, NO_MASK),
         MakeQuad(ORIGIN, IDENTITY, .{ .x = 3, .y = 3 }, 1, LIT, NO_MASK),
     };
-    const lights = [_]LightData{ AmbientLight(0.2, 1), PointLight(.{ .x = 0.5, .y = 0, .z = 2 }, 4) };
+    const lights = [_]LightData{ AmbientLight(0.2, 1), PointLight(.{ .x = 0.5, .y = 0, .z = 2 }, 2) };
     const rays = [_]Ray{ RayAt(0, 0), RayAt(0.5, 0.5), RayAt(2, -2), RayAt(5, 5) };
     try ExpectKernelsMatchTrace(.{ .Shapes = &shapes, .Shadings = &shadings, .Lights = &lights }, &rays);
+}
+
+test "a game point light in the overlay lights a surface by distance, whichever way it faces" {
+    const shadings = [_]SurfShadingData{LitShading(WHITE, 1, 1)};
+    const shapes = [_]TestShape{MakeQuad(ORIGIN, IDENTITY, .{ .x = 5, .y = 5 }, 0, LIT, NO_MASK)};
+    //behind the quad, the way a game light is behind the HUD. The back face is a plate's thickness behind its center
+    const behind = PointLight(.{ .x = 0, .y = 0, .z = -SDFFunc.THICKNESS_2D - 1 }, 0.5);
+    const own = [_]LightData{behind};
+    const from_game = [_]LightData{behind.OverlayCopy(null).?};
+    try ExpectColor(BLACK, try Trace(.{ .Shapes = &shapes, .Shadings = &shadings, .Lights = &own }, RayAt(0, 0)));
+    //from the front face it's 1 + 2 plate thicknesses away
+    try ExpectColor(Gray(PointLit(0.5, 1 + 2 * SDFFunc.THICKNESS_2D)), try Trace(.{ .Shapes = &shapes, .Shadings = &shadings, .Lights = &from_game }, RayAt(0, 0)));
+}
+
+test "only a game point light reaches the overlay, moved into the canvas's space" {
+    const OverlayCanvas = @import("../../Math/OverlayCanvas.zig");
+    const canvas = OverlayCanvas.CanvasTransform{
+        .Position = .{ .x = 3, .y = -1, .z = 5 },
+        .Rotation = Quat(f32).FromAxisAngle(.{ .x = 0, .y = 1, .z = 0 }, 0.4),
+        .Scale = 0.5,
+    };
+    const place = Vec3(f32){ .x = 2, .y = 4, .z = -6 };
+    const point = Renderer.LightFor(.{ .mKind = .Point, .mIntensity = 2 }, place, IDENTITY, null);
+    const copy = point.OverlayCopy(canvas).?;
+    const expected = canvas.ToCanvasPoint(place);
+    try std.testing.expectApproxEqAbs(expected.x, copy.Position[0], eps);
+    try std.testing.expectApproxEqAbs(expected.y, copy.Position[1], eps);
+    try std.testing.expectApproxEqAbs(expected.z, copy.Position[2], eps);
+    //its reach is in world units already
+    try std.testing.expectEqual(point.Position[3], copy.Position[3]);
+    try std.testing.expect(copy.Flags & LightData.FLAG_IGNORES_FACING != 0);
+
+    for ([_]@import("../../ECSComponents/Entity/LightComponent.zig").Kind{ .Ambient, .Directional }) |kind| {
+        try std.testing.expect(Renderer.LightFor(.{ .mKind = kind }, place, IDENTITY, null).OverlayCopy(canvas) == null);
+    }
 }

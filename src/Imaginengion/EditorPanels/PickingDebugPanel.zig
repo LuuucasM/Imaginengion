@@ -62,22 +62,22 @@ mLastEvent: [128]u8 = undefined,
 mLastEventLen: usize = 0,
 
 /// Builds the window, closed, at the top of `scene`
-pub fn Build(engine_context: *EngineContext, scene: Scene, options: Widgets.Options) !PickingDebugPanel {
+pub fn Build(engine_context: *EngineContext, scene: Scene) !PickingDebugPanel {
     const zone = Tracy.ZoneInit("PickingDebugPanel::Build", @src());
     defer zone.Deinit();
-    const window = try Widgets.FloatingWindow(engine_context, scene, "Picking Debug", SIZE, AT, options);
+    const window = try Widgets.FloatingWindow(engine_context, scene, "Picking Debug", SIZE, AT);
     var self = PickingDebugPanel{ .mWindow = window.Window };
-    self.mWindowSection = try NewSection(engine_context, window.Content, "Window", options);
-    self.mPointer = try NewSection(engine_context, window.Content, "Pointer events", options);
-    self.mView = try NewSection(engine_context, window.Content, "Under the mouse", options);
-    self.mCasts = try NewSection(engine_context, window.Content, "Ray casts (editor selection)", options);
-    self.mOverlays = try NewSection(engine_context, window.Content, "Overlays", options);
+    self.mWindowSection = try NewSection(engine_context, window.Content, "Window");
+    self.mPointer = try NewSection(engine_context, window.Content, "Pointer events");
+    self.mView = try NewSection(engine_context, window.Content, "Under the mouse");
+    self.mCasts = try NewSection(engine_context, window.Content, "Ray casts (editor selection)");
+    self.mOverlays = try NewSection(engine_context, window.Content, "Overlays");
     try WidgetActions.CloseWindow(engine_context, self.mWindow);
     return self;
 }
 
-fn NewSection(engine_context: *EngineContext, content: Entity, title: []const u8, options: Widgets.Options) !Section {
-    const section = try Widgets.CollapsingHeader(engine_context, .{ .Entity = content }, title, false, options);
+fn NewSection(engine_context: *EngineContext, content: Entity, title: []const u8) !Section {
+    const section = try Widgets.CollapsingHeader(engine_context, .{ .Entity = content }, title, false);
     return .{ .Content = section.Content.?, .Lines = try Widgets.Column(engine_context, .{ .Entity = section.Content.? }) };
 }
 

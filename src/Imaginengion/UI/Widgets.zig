@@ -48,12 +48,6 @@ pub const Parent = union(enum) {
     Scene: Scene,
 };
 
-/// For the widgets that come with a stock script
-pub const Options = struct {
-    /// whether to put the stock script on it. Off for building one without compiling its script, e.g. in a test
-    StockScripts: bool = true,
-};
-
 /// The stock widget scripts (EngineAssets/scripts/UI/), each a hook calling one of WidgetActions
 pub const StockScript = enum {
     Toggle,
@@ -154,7 +148,6 @@ pub const TreeNodeOptions = struct {
     Leaf: bool = false,
     /// whether its content starts out shown
     Open: bool = false,
-    StockScripts: bool = true,
     /// a thin bar of this color at the start of the header, before the arrow, that no style touches: a mark of what
     /// the row belongs to
     Stripe: ?Vec4(f32) = null,
@@ -165,7 +158,6 @@ pub const MenuItemOptions = struct {
     Shortcut: ?[]const u8 = null,
     /// a check box at the right, checked with WidgetActions.SetChecked
     Checkable: bool = false,
-    StockScripts: bool = true,
 };
 
 /// The room around a row's content: PADDING at its sides, half that above and below. Fields, buttons in a row, menu rows
@@ -355,10 +347,10 @@ pub fn ImageButton(engine_context: *EngineContext, parent: Parent, texture: Asse
 /// A box and a label in a row. Clicking the box checks or unchecks it (the stock Toggle script): checked is SelectedTag
 /// on the box, the row's first child, which the theme's "Checkbox" Selected color shows. Each click sends the box and
 /// everything it is inside a ValueChanged
-pub fn Checkbox(engine_context: *EngineContext, parent: Parent, text: []const u8, options: Options) !Entity {
+pub fn Checkbox(engine_context: *EngineContext, parent: Parent, text: []const u8) !Entity {
     const row = try Row(engine_context, parent);
     const box = try Box(engine_context, .{ .Entity = row }, .{ .Quad = .{}, .Item = FixedSize(CHECKBOX_SIZE, CHECKBOX_SIZE), .Style = "Checkbox" });
-    if (options.StockScripts) try AddStockScript(engine_context, box, .Toggle);
+    try AddStockScript(engine_context, box, .Toggle);
     _ = try Label(engine_context, .{ .Entity = row }, text);
     return row;
 }
@@ -372,8 +364,14 @@ pub fn CheckboxBox(checkbox: Entity) Entity {
 /// A row of a list, as wide as the list, holding a label. Clicking it selects it and unselects its siblings (the stock
 /// Select script), so only one row of a list is selected. Selected is SelectedTag, which the theme's "Header" Selected
 /// color shows. Selecting it sends the row and everything it is inside a ValueChanged
-pub fn SelectableRow(engine_context: *EngineContext, parent: Parent, text: []const u8, options: Options) !Entity {
-    return SelectableRowWith(engine_context, parent, text, if (options.StockScripts) .Select else null);
+pub fn SelectableRow(engine_context: *EngineContext, parent: Parent, text: []const u8) !Entity {
+    return SelectableRowWith(engine_context, parent, text, .Select);
+}
+
+/// A row looking like SelectableRow's, with no stock script: clicking it does nothing. For a list whose rows only have a
+/// menu
+pub fn PlainRow(engine_context: *EngineContext, parent: Parent, text: []const u8) !Entity {
+    return SelectableRowWith(engine_context, parent, text, null);
 }
 
 /// SelectableRow, with `script` as what clicking it does
@@ -454,13 +452,13 @@ pub fn NumberRow(engine_context: *EngineContext, parent: Parent, values: []const
 /// choice with WidgetActions.ChosenIndex or Chosen. The list is a popup at the top of the button's scene (a popup is
 /// never inside what opens it), a little in front of the rest; its rows are SelectableRows, the choice being the
 /// selected one. The button has style "Field" and the stock OpenPopup script, the list style "Popup"
-pub fn Dropdown(engine_context: *EngineContext, parent: Parent, choices: []const []const u8, chosen: ?usize, options: Options) !Entity {
+pub fn Dropdown(engine_context: *EngineContext, parent: Parent, choices: []const []const u8, chosen: ?usize) !Entity {
     const scene = SceneOf(parent);
 
     //the list: closed until the button opens it
     const list = try PopupList(engine_context, scene, PopupComponent{});
     for (choices, 0..) |choice, i| {
-        const row = try SelectableRowWith(engine_context, .{ .Entity = list }, choice, if (options.StockScripts) .Choose else null);
+        const row = try SelectableRowWith(engine_context, .{ .Entity = list }, choice, .Choose);
         if (chosen == i) _ = try row.AddComponent(engine_context, EntityComponents.SelectedTag{});
     }
 
@@ -484,7 +482,7 @@ pub fn Dropdown(engine_context: *EngineContext, parent: Parent, choices: []const
     _ = try Label(engine_context, .{ .Entity = arrow }, "v");
 
     _ = try UIManager.ElementOf(button).?.AddComponent(engine_context, PopupRefComponent{ .mPopup = list });
-    if (options.StockScripts) try AddStockScript(engine_context, button, .OpenPopup);
+    try AddStockScript(engine_context, button, .OpenPopup);
     return button;
 }
 
@@ -492,7 +490,7 @@ pub fn Dropdown(engine_context: *EngineContext, parent: Parent, choices: []const
 /// a channel recolors the swatch (the stock ColorField script) and sends the field and everything it is inside a
 /// ValueChanged. Read the color with WidgetActions.ColorOf, set it with WidgetActions.SetColor. The swatch has style
 /// "Swatch", which leaves its color alone
-pub fn ColorField(engine_context: *EngineContext, parent: Parent, color: Vec4(f32), options: Options) !Entity {
+pub fn ColorField(engine_context: *EngineContext, parent: Parent, color: Vec4(f32)) !Entity {
     const row = try Box(engine_context, parent, .{ .Layout = .{ .mDirection = .Row, .mGap = PADDING / 2, .mCrossAlign = .Center }, .Item = FILL_WIDTH });
 
     const channel_settings = NumberFieldComponent{ .mSpeed = 0.005, .mMin = 0, .mMax = 1, .mDecimals = 3 };
@@ -503,7 +501,7 @@ pub fn ColorField(engine_context: *EngineContext, parent: Parent, color: Vec4(f3
     _ = try Box(engine_context, .{ .Entity = row }, .{ .Quad = .{}, .Item = FixedSize(SWATCH_SIZE, SWATCH_SIZE), .Style = "Swatch" });
     WidgetActions.UpdateSwatch(row);
 
-    if (options.StockScripts) try AddStockScript(engine_context, row, .ColorField);
+    try AddStockScript(engine_context, row, .ColorField);
     return row;
 }
 
@@ -526,21 +524,21 @@ pub fn TreeNode(engine_context: *EngineContext, parent: Parent, text: []const u8
 
     const parts = try FoldHeader(engine_context, .{ .Entity = node }, text, if (options.Leaf) null else options.Open, options.Stripe);
     const header = parts.Header;
-    if (options.StockScripts) try AddStockScript(engine_context, header, .Select);
+    try AddStockScript(engine_context, header, .Select);
     if (options.Leaf) return .{ .Node = node, .Header = header, .Content = null, .Stripe = parts.Stripe };
 
     const content = try FoldContent(engine_context, .{ .Entity = node }, options.Open, INDENT);
-    if (options.StockScripts) try AddStockScriptWith(engine_context, parts.Arrow, .FoldArrow, .{ .mContent = content });
+    try AddStockScriptWith(engine_context, parts.Arrow, .FoldArrow, .{ .mContent = content });
     return .{ .Node = node, .Header = header, .Content = content, .Stripe = parts.Stripe };
 }
 
 /// A header row (an arrow and a label) that clicking anywhere folds the content under it away and out again (the stock
 /// Fold script): a section of a panel, like a component in the components panel. The header and its content both go in
 /// `parent`, the content right after the header, so Node is the header. Style "Header"
-pub fn CollapsingHeader(engine_context: *EngineContext, parent: Parent, text: []const u8, open: bool, options: Options) !Fold {
+pub fn CollapsingHeader(engine_context: *EngineContext, parent: Parent, text: []const u8, open: bool) !Fold {
     const parts = try FoldHeader(engine_context, parent, text, open, null);
     const content = try FoldContent(engine_context, parent, open, 0);
-    if (options.StockScripts) try AddStockScriptWith(engine_context, parts.Header, .Fold, .{ .mContent = content, .mArrow = parts.Arrow });
+    try AddStockScriptWith(engine_context, parts.Header, .Fold, .{ .mContent = content, .mArrow = parts.Arrow });
     return .{ .Node = parts.Header, .Header = parts.Header, .Content = content };
 }
 
@@ -557,7 +555,7 @@ pub fn MenuBar(engine_context: *EngineContext, parent: Parent) !Entity {
 /// A menu of a menu bar: a button on the bar (style "Header") that opens the menu below it, and moving onto it while
 /// another of the bar's menus is open switches to it (the stock MenuBarMenu script). Returns the menu, to put its items
 /// in (MenuItem, Submenu, Separator)
-pub fn Menu(engine_context: *EngineContext, bar: Entity, text: []const u8, options: Options) !Entity {
+pub fn Menu(engine_context: *EngineContext, bar: Entity, text: []const u8) !Entity {
     const button = try Box(engine_context, .{ .Entity = bar }, .{
         .Quad = .{},
         .Layout = .{ .mDirection = .Row, .mPadding = ROW_PADDING, .mCrossAlign = .Center },
@@ -567,7 +565,7 @@ pub fn Menu(engine_context: *EngineContext, bar: Entity, text: []const u8, optio
 
     const menu = try PopupList(engine_context, SceneOf(.{ .Entity = bar }), PopupComponent{});
     _ = try UIManager.ElementOf(button).?.AddComponent(engine_context, PopupRefComponent{ .mPopup = menu });
-    if (options.StockScripts) try AddStockScript(engine_context, button, .MenuBarMenu);
+    try AddStockScript(engine_context, button, .MenuBarMenu);
     return menu;
 }
 
@@ -583,13 +581,13 @@ pub fn MenuItem(engine_context: *EngineContext, menu: Entity, text: []const u8, 
     if (options.Checkable) {
         _ = try Box(engine_context, .{ .Entity = item }, .{ .Quad = .{}, .Item = FixedSize(MENU_CHECK_SIZE, MENU_CHECK_SIZE), .Style = "MenuCheck" });
     }
-    if (options.StockScripts) try AddStockScript(engine_context, item, .MenuItem);
+    try AddStockScript(engine_context, item, .MenuItem);
     return item;
 }
 
 /// A row of a menu that opens another menu beside it, ending in an arrow: moving onto it or clicking it opens it (the
 /// stock Submenu script). Returns the submenu, to put its items in. Style "Header"
-pub fn Submenu(engine_context: *EngineContext, menu: Entity, text: []const u8, options: Options) !Entity {
+pub fn Submenu(engine_context: *EngineContext, menu: Entity, text: []const u8) !Entity {
     const row = try MenuRow(engine_context, menu, text);
     _ = try Label(engine_context, .{ .Entity = row }, WidgetActions.ARROW_FOLDED);
     //to the right of the row, top edges lined up
@@ -598,15 +596,15 @@ pub fn Submenu(engine_context: *EngineContext, menu: Entity, text: []const u8, o
         .Pivot = .{ .x = -1, .y = 1 },
     } });
     _ = try UIManager.ElementOf(row).?.AddComponent(engine_context, PopupRefComponent{ .mPopup = submenu });
-    if (options.StockScripts) try AddStockScript(engine_context, row, .Submenu);
+    try AddStockScript(engine_context, row, .Submenu);
     return submenu;
 }
 
 /// A menu that right clicking `target` opens where the pointer is (the stock OpenContextMenu script, which keeps the
 /// click, so a row's own menu wins over the panel's it is in). Returns the menu, to put its items in
-pub fn ContextMenu(engine_context: *EngineContext, target: Entity, options: Options) !Entity {
+pub fn ContextMenu(engine_context: *EngineContext, target: Entity) !Entity {
     const menu = try NewContextMenu(engine_context, target);
-    try ShareContextMenu(engine_context, target, menu, options);
+    try ShareContextMenu(engine_context, target, menu);
     return menu;
 }
 
@@ -659,7 +657,7 @@ pub fn NewContextMenu(engine_context: *EngineContext, near: Entity) !Entity {
 
 /// Right clicking `target` opens `menu`, a menu ContextMenu made for something else: one menu for many rows, whose
 /// items act on whichever row was right clicked
-pub fn ShareContextMenu(engine_context: *EngineContext, target: Entity, menu: Entity, options: Options) !void {
+pub fn ShareContextMenu(engine_context: *EngineContext, target: Entity, menu: Entity) !void {
     if (!target.HasComponent(UIElementComponent)) _ = try target.AddComponent(engine_context, UIElementComponent{});
     const element = UIManager.ElementOf(target).?;
     if (element.GetComponentMut(PopupRefComponent)) |popup_ref| {
@@ -667,14 +665,14 @@ pub fn ShareContextMenu(engine_context: *EngineContext, target: Entity, menu: En
     } else {
         _ = try element.AddComponent(engine_context, PopupRefComponent{ .mPopup = menu });
     }
-    if (options.StockScripts) try AddStockScript(engine_context, target, .OpenContextMenu);
+    try AddStockScript(engine_context, target, .OpenContextMenu);
 }
 
 /// Two panes side by side (a Row) or one above the other (a Column), with a divider between them that dragging moves (the
 /// stock Divider script). `fixed` keeps `size` along the split and the other pane takes the rest, so a side panel keeps
 /// its width as the window grows. Neither pane has a background of its own. The divider has style "Divider". The split
 /// fills what it is in
-pub fn Split(engine_context: *EngineContext, parent: Parent, direction: Layout.Direction, fixed: FixedPane, size: f32, options: Options) !SplitParts {
+pub fn Split(engine_context: *EngineContext, parent: Parent, direction: Layout.Direction, fixed: FixedPane, size: f32) !SplitParts {
     std.debug.assert(direction != .Grid);
     const root = try Box(engine_context, parent, .{ .Layout = .{ .mDirection = direction }, .Item = FILL });
 
@@ -688,7 +686,7 @@ pub fn Split(engine_context: *EngineContext, parent: Parent, direction: Layout.D
         .Item = if (direction == .Row) .{ .mWidth = thin, .mHeight = fill } else .{ .mWidth = fill, .mHeight = thin },
         .Style = "Divider",
     });
-    if (options.StockScripts) try AddStockScript(engine_context, divider, .Divider);
+    try AddStockScript(engine_context, divider, .Divider);
 
     const second = try Pane(engine_context, root, direction, if (fixed == .Second) fixed_size else fill);
     return .{ .Root = root, .First = first, .Divider = divider, .Second = second };
@@ -712,7 +710,7 @@ pub fn Tabs(engine_context: *EngineContext, parent: Parent) !Entity {
 /// A tab at the end of a tab bar (made by Tabs), and the page it shows, which is returned to put what it shows in.
 /// Clicking the tab shows its page and hides the others (the stock Tab script); the first tab added starts out shown.
 /// The tab has style "Tab". Its page fills the space under the bar
-pub fn AddTab(engine_context: *EngineContext, tabs: Entity, title: []const u8, options: Options) !Entity {
+pub fn AddTab(engine_context: *EngineContext, tabs: Entity, title: []const u8) !Entity {
     var parts = tabs.GetIterator(.Child);
     const bar = parts.next().?;
     const pages = parts.next().?;
@@ -730,7 +728,7 @@ pub fn AddTab(engine_context: *EngineContext, tabs: Entity, title: []const u8, o
     var page_item = FILL;
     page_item.mCollapsed = !first;
     const page = try Box(engine_context, .{ .Entity = pages }, .{ .Layout = .{ .mDirection = .Column }, .Item = page_item });
-    if (options.StockScripts) try AddStockScriptWith(engine_context, tab, .Tab, .{ .mPage = page });
+    try AddStockScriptWith(engine_context, tab, .Tab, .{ .mPage = page });
     return page;
 }
 
@@ -739,12 +737,12 @@ pub fn AddTab(engine_context: *EngineContext, tabs: Entity, title: []const u8, o
 /// window's content, which scrolls when it runs past the bottom. Pressing anywhere on it brings it in front of the scene's other floating windows (the stock Window
 /// script), and it starts in front of them. `size` is the whole window's, `at` where its center is from the scene's
 /// center. Style "Window"
-pub fn FloatingWindow(engine_context: *EngineContext, scene: Scene, title: []const u8, size: Vec2(f32), at: Vec2(f32), options: Options) !WindowParts {
+pub fn FloatingWindow(engine_context: *EngineContext, scene: Scene, title: []const u8, size: Vec2(f32), at: Vec2(f32)) !WindowParts {
     var window_item = FixedSize(size.x, size.y);
     window_item.mPlacement = .{ .Anchored = .{ .Offset = at } };
     const window = try Box(engine_context, .{ .Scene = scene }, .{ .Quad = .{}, .Layout = .{ .mDirection = .Column }, .Item = window_item, .Style = "Window" });
     _ = try UIManager.ElementOf(window).?.AddComponent(engine_context, FloatingWindowComponent{});
-    if (options.StockScripts) try AddStockScript(engine_context, window, .Window);
+    try AddStockScript(engine_context, window, .Window);
 
     const title_bar = try Box(engine_context, .{ .Entity = window }, .{
         .Quad = .{},
@@ -752,13 +750,13 @@ pub fn FloatingWindow(engine_context: *EngineContext, scene: Scene, title: []con
         .Item = .{ .mWidth = .{ .Fill = 1 }, .mHeight = .{ .Fixed = TITLE_SIZE } },
         .Style = "Title",
     });
-    if (options.StockScripts) try AddStockScriptWith(engine_context, title_bar, .WindowTitle, .{ .mWindow = window });
+    try AddStockScriptWith(engine_context, title_bar, .WindowTitle, .{ .mWindow = window });
     const shown_title = try Label(engine_context, .{ .Entity = title_bar }, title);
     shown_title.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fill = 1 };
     const close = try ButtonFrame(engine_context, .{ .Entity = title_bar });
     close.GetComponentMut(LayoutComponent).?.mPadding = .{ .Left = PADDING / 2, .Right = PADDING / 2, .Top = 0, .Bottom = 0 };
     _ = try Label(engine_context, .{ .Entity = close }, "x");
-    if (options.StockScripts) try AddStockScriptWith(engine_context, close, .CloseWindow, .{ .mWindow = window });
+    try AddStockScriptWith(engine_context, close, .CloseWindow, .{ .mWindow = window });
 
     const content = try ScrollArea(engine_context, .{ .Entity = window });
 

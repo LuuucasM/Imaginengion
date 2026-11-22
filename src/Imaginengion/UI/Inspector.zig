@@ -182,7 +182,6 @@ pub const Builder = struct {
     /// the Keep of the component's array (KeepOfFor), for what an edit gives a field to own
     mKeepOf: *const fn (ObjectRef) std.mem.Allocator,
     mAfterEdit: *const fn (*EngineContext, ObjectRef) anyerror!bool,
-    mOptions: Widgets.Options,
 
     pub fn Float(self: *Builder, field: *f32, label: []const u8, options: NumberOptions) !void {
         try self.Number(f32, field, label, options);
@@ -204,7 +203,7 @@ pub const Builder = struct {
     /// greyed out while there isn't. Ticking it starts the number at 0. Ticking or unticking builds the inspector again
     pub fn OptionalFloat(self: *Builder, field: *?f32, label: []const u8, options: NumberOptions) !void {
         const row = try self.Row(label);
-        const checkbox = try Widgets.Checkbox(self.mEngineContext, .{ .Entity = row }, "", self.mOptions);
+        const checkbox = try Widgets.Checkbox(self.mEngineContext, .{ .Entity = row }, "");
         try self.Bind(Widgets.CheckboxBox(checkbox), field, &OPTIONAL_SET, .{ .OnChange = options.OnChange, .Rebuilds = true });
 
         const number_field = try Widgets.NumberField(self.mEngineContext, .{ .Entity = row }, .{ .float32 = field.* orelse 0 }, options.Settings());
@@ -221,7 +220,7 @@ pub const Builder = struct {
             .Choice => |index| if (index < choices.len) index else null,
             else => null,
         };
-        const dropdown = try Widgets.Dropdown(self.mEngineContext, .{ .Entity = row }, choices, chosen, self.mOptions);
+        const dropdown = try Widgets.Dropdown(self.mEngineContext, .{ .Entity = row }, choices, chosen);
         try self.Bind(dropdown, field, access, .{ .OnChange = options.OnChange, .Rebuilds = options.Rebuilds });
     }
 
@@ -248,7 +247,7 @@ pub const Builder = struct {
         const row = try self.Row(label);
         var choices: [names.len][]const u8 = undefined;
         inline for (names, 0..) |name, i| choices[i] = name;
-        const dropdown = try Widgets.Dropdown(self.mEngineContext, .{ .Entity = row }, &choices, chosen, self.mOptions);
+        const dropdown = try Widgets.Dropdown(self.mEngineContext, .{ .Entity = row }, &choices, chosen);
         try self.Bind(dropdown, field, UnionCaseAccess(U), .{ .OnChange = options.OnChange, .Rebuilds = true });
 
         switch (field.*) {
@@ -287,8 +286,8 @@ pub const Builder = struct {
         const access = ReadoutAccess(T, show);
         try self.Bind(shown, field, access, .{});
 
-        const menu = try Widgets.ContextMenu(self.mEngineContext, shown, self.mOptions);
-        const item = try Widgets.MenuItem(self.mEngineContext, menu, "Copy", .{ .StockScripts = self.mOptions.StockScripts });
+        const menu = try Widgets.ContextMenu(self.mEngineContext, shown);
+        const item = try Widgets.MenuItem(self.mEngineContext, menu, "Copy", .{});
         try self.Bind(item, field, access, .{ .Copies = true });
     }
 
@@ -309,7 +308,7 @@ pub const Builder = struct {
         for (0..count) |bit| {
             var number: [4]u8 = undefined;
             const name = if (options.Names) |names| names[bit] else try std.fmt.bufPrint(&number, "{d}", .{bit});
-            const checkbox = try Widgets.Checkbox(self.mEngineContext, .{ .Entity = grid }, name, self.mOptions);
+            const checkbox = try Widgets.Checkbox(self.mEngineContext, .{ .Entity = grid }, name);
             try self.Bind(Widgets.CheckboxBox(checkbox), field, BIT_ACCESSES[bit], .{ .OnChange = options.OnChange, .Rebuilds = options.Rebuilds });
         }
     }
@@ -353,8 +352,8 @@ pub const Builder = struct {
 
     /// A right-click menu on `widget` with Clear, which writes `cleared` into the field
     fn ClearMenu(self: *Builder, widget: Entity, field: anytype, access: *const Access, cleared: Value, on_change: ?OnChange) !void {
-        const menu = try Widgets.ContextMenu(self.mEngineContext, widget, self.mOptions);
-        const item = try Widgets.MenuItem(self.mEngineContext, menu, "Clear", .{ .StockScripts = self.mOptions.StockScripts });
+        const menu = try Widgets.ContextMenu(self.mEngineContext, widget);
+        const item = try Widgets.MenuItem(self.mEngineContext, menu, "Clear", .{});
         try self.Bind(item, field, access, .{ .OnChange = on_change, .Clear = cleared });
     }
 
@@ -377,7 +376,7 @@ pub const Builder = struct {
 
     pub fn Bool(self: *Builder, field: *bool, label: []const u8, options: FieldOptions) !void {
         const row = try self.Row(label);
-        const checkbox = try Widgets.Checkbox(self.mEngineContext, .{ .Entity = row }, "", self.mOptions);
+        const checkbox = try Widgets.Checkbox(self.mEngineContext, .{ .Entity = row }, "");
         try self.Bind(Widgets.CheckboxBox(checkbox), field, AccessFor(bool), .{ .OnChange = options.OnChange, .Rebuilds = options.Rebuilds });
     }
 
@@ -387,7 +386,7 @@ pub const Builder = struct {
         const names = comptime std.meta.fieldNames(T);
         var choices: [names.len][]const u8 = undefined;
         inline for (names, 0..) |name, i| choices[i] = name;
-        const dropdown = try Widgets.Dropdown(self.mEngineContext, .{ .Entity = row }, &choices, ChoiceOf(T, field.*), self.mOptions);
+        const dropdown = try Widgets.Dropdown(self.mEngineContext, .{ .Entity = row }, &choices, ChoiceOf(T, field.*));
         try self.Bind(dropdown, field, AccessFor(T), .{ .OnChange = options.OnChange, .Rebuilds = options.Rebuilds });
     }
 
@@ -406,7 +405,7 @@ pub const Builder = struct {
     /// Red, green, blue and alpha, each 0 to 1, and a swatch of the color
     pub fn Color(self: *Builder, field: *Vec4(f32), label: []const u8, options: FieldOptions) !void {
         const row = try self.Row(label);
-        const color_field = try Widgets.ColorField(self.mEngineContext, .{ .Entity = row }, field.*, self.mOptions);
+        const color_field = try Widgets.ColorField(self.mEngineContext, .{ .Entity = row }, field.*);
         try self.Bind(color_field, field, AccessFor(Vec4(f32)), .{ .OnChange = options.OnChange, .Rebuilds = options.Rebuilds });
     }
 
@@ -423,7 +422,7 @@ pub const Builder = struct {
     pub fn Struct(self: *Builder, field: anytype, label: []const u8) !void {
         const T = @typeInfo(@TypeOf(field)).pointer.child;
         if (!@hasDecl(T, "UIRender")) return;
-        const section = try Widgets.CollapsingHeader(self.mEngineContext, .{ .Entity = self.mParent }, label, true, self.mOptions);
+        const section = try Widgets.CollapsingHeader(self.mEngineContext, .{ .Entity = self.mParent }, label, true);
         var inner = self.*;
         inner.mParent = section.Content.?;
         try field.UIRender(&inner);
@@ -505,14 +504,14 @@ pub const Builder = struct {
 /// name that folds away the rows its UIRender asks for. `root` is what is built again when a field that rebuilds is
 /// edited (see BindingSystem.TakeRebuild). Returns the header's content, null for a component without a UIRender, which
 /// shows nothing
-pub fn BuildComponent(engine_context: *EngineContext, parent: Entity, root: Entity, object: anytype, comptime component_type: type, options: Widgets.Options) !?Entity {
+pub fn BuildComponent(engine_context: *EngineContext, parent: Entity, root: Entity, object: anytype, comptime component_type: type) !?Entity {
     const zone = Tracy.ZoneInit("Inspector::BuildComponent", @src());
     defer zone.Deinit();
     if (!@hasDecl(component_type, "UIRender")) return null;
     if (!object.HasComponent(component_type)) return null;
 
-    const section = try Widgets.CollapsingHeader(engine_context, .{ .Entity = parent }, component_type.Name, true, options);
-    try RenderComponent(engine_context, section.Content.?, root, object, component_type, options, null);
+    const section = try Widgets.CollapsingHeader(engine_context, .{ .Entity = parent }, component_type.Name, true);
+    try RenderComponent(engine_context, section.Content.?, root, object, component_type, null);
     return section.Content.?;
 }
 
@@ -522,13 +521,13 @@ pub fn BuildComponent(engine_context: *EngineContext, parent: Entity, root: Enti
 /// UIRender (and After) is handed a copy of the component, which its field offsets are measured from: making widgets
 /// adds components to ECSs, and when that is the ECS the component is in (a UI element's own components are in the
 /// UIManager's, like the widgets' styles) it can move in memory part way through. The bindings find the real one
-pub fn RenderComponent(engine_context: *EngineContext, parent: Entity, root: Entity, object: anytype, comptime component_type: type, options: Widgets.Options, extras: anytype) !void {
+pub fn RenderComponent(engine_context: *EngineContext, parent: Entity, root: Entity, object: anytype, comptime component_type: type, extras: anytype) !void {
     const zone = Tracy.ZoneInit("Inspector::RenderComponent", @src());
     defer zone.Deinit();
     const component = object.GetComponent(component_type) orelse return;
     const copy = try engine_context.Scratch().create(component_type);
     copy.* = component.*;
-    var builder = ForComponent(engine_context, parent, root, object, component_type, options);
+    var builder = ForComponent(engine_context, parent, root, object, component_type);
     builder.mBase = @intFromPtr(copy);
     if (comptime @hasDecl(component_type, "UIRender")) try copy.UIRender(&builder);
     if (comptime @TypeOf(extras) != @TypeOf(null)) try extras.After(component_type, &builder, copy, object);
@@ -537,7 +536,7 @@ pub fn RenderComponent(engine_context: *EngineContext, parent: Entity, root: Ent
 /// A Builder for `object`'s component of type `component_type`, putting its rows under `parent`, its field offsets
 /// measured from the component where it is now. For calling the Builder's fields directly, when building can't move
 /// the component (see RenderComponent)
-pub fn ForComponent(engine_context: *EngineContext, parent: Entity, root: Entity, object: anytype, comptime component_type: type, options: Widgets.Options) Builder {
+pub fn ForComponent(engine_context: *EngineContext, parent: Entity, root: Entity, object: anytype, comptime component_type: type) Builder {
     const component = object.GetComponent(component_type).?;
     return .{
         .mEngineContext = engine_context,
@@ -548,7 +547,6 @@ pub fn ForComponent(engine_context: *EngineContext, parent: Entity, root: Entity
         .mResolve = ResolveFor(@TypeOf(object), component_type),
         .mKeepOf = KeepOfFor(@TypeOf(object), component_type),
         .mAfterEdit = AfterEditFor(@TypeOf(object), component_type),
-        .mOptions = options,
     };
 }
 

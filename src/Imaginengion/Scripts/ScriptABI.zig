@@ -327,3 +327,11 @@ pub fn HandlerFn(comptime owner_type: type) type {
 /// The symbol a script's DLL exports its ScriptInfo through
 pub const INFO_SYMBOL = "IM_GetScriptInfo";
 pub const GetInfoFn = *const fn () callconv(.c) *const ScriptInfo;
+
+/// A script compiled into the exe rather than built into a DLL, one row of the table its build makes
+/// (build_script.AddScriptTable, AManager.mCompiledScripts): the ScriptInfo it would export from a DLL, and its
+/// path the way ScriptAsset is asked for it, from the engine's or the project's folder with `/` separators
+pub const CompiledScript = struct {
+    mPath: []const u8,
+    mInfo: *const ScriptInfo,
+};

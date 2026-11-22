@@ -149,11 +149,10 @@ pub fn HierarchyPanel(comptime T: type) type {
         /// The panel's own menu's items
         mAreaItems: std.ArrayList(MenuItem) = .empty,
         mMode: Mode = .World,
-        mOptions: Widgets.Options = .{},
 
         /// Builds the panel into `page`, one of the shell's hierarchy tabs: a whole world's objects
-        pub fn Build(engine_context: *EngineContext, page: Entity, options: Widgets.Options) !Self {
-            var self = try Make(engine_context, page, options, .World);
+        pub fn Build(engine_context: *EngineContext, page: Entity) !Self {
+            var self = try Make(engine_context, page, .World);
             try self.AddAreaMenu(engine_context);
             //it takes files of its type
             _ = try self.mArea.AddComponent(engine_context, DropTargetComponent.Files(&.{std.mem.span(Serializer.FileExtension(T))}));
@@ -161,14 +160,14 @@ pub fn HierarchyPanel(comptime T: type) type {
         }
 
         /// Builds a tree of only the objects UpdateRoots hands it, into `page`
-        pub fn BuildForRoots(engine_context: *EngineContext, page: Entity, options: Widgets.Options) !Self {
-            return try Make(engine_context, page, options, .Roots);
+        pub fn BuildForRoots(engine_context: *EngineContext, page: Entity) !Self {
+            return try Make(engine_context, page, .Roots);
         }
 
-        fn Make(engine_context: *EngineContext, page: Entity, options: Widgets.Options, mode: Mode) !Self {
+        fn Make(engine_context: *EngineContext, page: Entity, mode: Mode) !Self {
             const zone = Tracy.ZoneInit("HierarchyPanel::Build", @src());
             defer zone.Deinit();
-            var self = Self{ .mOptions = options, .mMode = mode };
+            var self = Self{ .mMode = mode };
             self.mArea = try Widgets.ScrollArea(engine_context, .{ .Entity = page });
             //a background, so a right click on the empty part of the panel opens its menu
             _ = try self.mArea.AddComponent(engine_context, SurfaceComponent{});
@@ -180,7 +179,7 @@ pub fn HierarchyPanel(comptime T: type) type {
             try self.AddRowItem(engine_context, try std.fmt.allocPrint(engine_context.ProgramScratch(), "New Child {s}", .{type_name}), .NewChild);
             if (T == Scene) try self.AddRowItem(engine_context, "New Entity", .NewEntity);
             if (T == Entity or T == Scene) {
-                const ui_menu = try Widgets.Submenu(engine_context, self.mRowMenu, if (T == Entity) "New UI Child" else "New UI Entity", self.mOptions);
+                const ui_menu = try Widgets.Submenu(engine_context, self.mRowMenu, if (T == Entity) "New UI Child" else "New UI Entity");
                 for (std.enums.values(UIKind)) |kind| {
                     try self.AddItem(engine_context, ui_menu, &self.mRowItems, kind.Name(), .{ .NewUIChild = kind });
                 }
@@ -194,12 +193,12 @@ pub fn HierarchyPanel(comptime T: type) type {
         /// The panel's own menu, New of its type, on its empty space
         fn AddAreaMenu(self: *Self, engine_context: *EngineContext) !void {
             const keep_allocator = engine_context.ProgramKeep();
-            const item_options = Widgets.MenuItemOptions{ .StockScripts = self.mOptions.StockScripts };
-            const area_menu = try Widgets.ContextMenu(engine_context, self.mArea, self.mOptions);
+            const item_options: Widgets.MenuItemOptions = .{};
+            const area_menu = try Widgets.ContextMenu(engine_context, self.mArea);
             switch (T) {
                 Entity => {
                     try self.mAreaItems.append(keep_allocator, .{ .Item = try Widgets.MenuItem(engine_context, area_menu, "New Entity", item_options), .Action = .New });
-                    const ui_menu = try Widgets.Submenu(engine_context, area_menu, "New UI Entity", self.mOptions);
+                    const ui_menu = try Widgets.Submenu(engine_context, area_menu, "New UI Entity");
                     for (std.enums.values(UIKind)) |kind| {
                         try self.AddItem(engine_context, ui_menu, &self.mAreaItems, kind.Name(), .{ .NewUI = kind });
                     }
@@ -368,8 +367,8 @@ pub fn HierarchyPanel(comptime T: type) type {
         }
 
         /// An item of `menu` doing `action`, kept in `items`
-        fn AddItem(self: *Self, engine_context: *EngineContext, menu: Entity, items: *std.ArrayList(MenuItem), text: []const u8, action: Action) !void {
-            const item = try Widgets.MenuItem(engine_context, menu, text, .{ .StockScripts = self.mOptions.StockScripts });
+        fn AddItem(_: *Self, engine_context: *EngineContext, menu: Entity, items: *std.ArrayList(MenuItem), text: []const u8, action: Action) !void {
+            const item = try Widgets.MenuItem(engine_context, menu, text, .{});
             try items.append(engine_context.ProgramKeep(), .{ .Item = item, .Action = action });
         }
 
@@ -378,12 +377,12 @@ pub fn HierarchyPanel(comptime T: type) type {
         /// (not inside a container) gets a width of its own if it fills what it is in. Widgets are built in the
         /// theme's units, so its sizes are turned into the scene's the same way the theme's are: world units in a
         /// game scene, and menu sized in a game's overlay (StyleSystem.ThemeUnit)
-        fn NewUIEntity(self: *const Self, engine_context: *EngineContext, kind: UIKind, parent: Widgets.Parent) !Entity {
+        fn NewUIEntity(_: *const Self, engine_context: *EngineContext, kind: UIKind, parent: Widgets.Parent) !Entity {
             const entity = switch (kind) {
                 .Panel => try Widgets.Panel(engine_context, parent, UI_PANEL_SIZE),
                 .Text => try Widgets.Label(engine_context, parent, "Text"),
                 .Button => try Widgets.Button(engine_context, parent, "Button"),
-                .Checkbox => try Widgets.Checkbox(engine_context, parent, "Checkbox", self.mOptions),
+                .Checkbox => try Widgets.Checkbox(engine_context, parent, "Checkbox"),
                 .TextField => try Widgets.TextField(engine_context, parent, "Text"),
             };
             try entity.SetName(engine_context, kind.Name());
@@ -467,13 +466,12 @@ pub fn HierarchyPanel(comptime T: type) type {
                 const node = try Widgets.TreeNode(engine_context, .{ .Entity = parents.items[depth] }, NameOf(object), .{
                     .Leaf = !has_children,
                     .Open = self.mOpen.contains(object.mID),
-                    .StockScripts = self.mOptions.StockScripts,
                     .Stripe = if (stripe_scene) |scene| SceneColor(scene) else null,
                 });
                 //what dragging the row carries, and the row menu, opened for it
                 _ = try node.Header.AddComponent(engine_context, DragSourceComponent{});
                 _ = try node.Header.AddComponent(engine_context, ObjectRefComponent{ .mObject = .Of(object) });
-                try Widgets.ShareContextMenu(engine_context, node.Header, self.mRowMenu, self.mOptions);
+                try Widgets.ShareContextMenu(engine_context, node.Header, self.mRowMenu);
                 const stripe: ?Stripe = if (stripe_scene) |scene| .{ .Bar = node.Stripe.?, .Scene = scene } else null;
                 try self.mRows.append(keep_allocator, .{ .Header = node.Header, .Label = UIManager.LabelOf(node.Header).?, .Content = node.Content, .Object = object, .Depth = @intCast(depth), .Stripe = stripe });
                 if (node.Content) |content| try parents.append(engine_context.ProgramScratch(), content);

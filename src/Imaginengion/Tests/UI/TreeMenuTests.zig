@@ -19,7 +19,6 @@ const UIComponents = @import("../../ECSComponents/UIComponents.zig");
 const StyleComponent = UIComponents.StyleComponent;
 const PopupComponent = UIComponents.PopupComponent;
 
-const NO_SCRIPTS = Widgets.Options{ .StockScripts = false };
 
 const TestWorld = struct {
     mEngineContext: *EngineContext,
@@ -61,7 +60,7 @@ const TestWorld = struct {
     }
 
     fn Node(self: *TestWorld, parent: Entity, text: []const u8, leaf: bool) !Widgets.Fold {
-        return Widgets.TreeNode(self.mEngineContext, .{ .Entity = parent }, text, .{ .Leaf = leaf, .StockScripts = false });
+        return Widgets.TreeNode(self.mEngineContext, .{ .Entity = parent }, text, .{ .Leaf = leaf });
     }
 
     fn IsOpen(self: *TestWorld, popup: Entity) bool {
@@ -101,7 +100,7 @@ test "selecting a tree row unselects the row selected in another branch, and lea
     const player = try world.Node(tree, "Player", false);
     const sword = try world.Node(player.Content.?, "Sword", true);
     const camera = try world.Node(tree, "Camera", true);
-    const checkbox = try Widgets.Checkbox(engine_context, .{ .Entity = world.mPanel }, "Grid", NO_SCRIPTS);
+    const checkbox = try Widgets.Checkbox(engine_context, .{ .Entity = world.mPanel }, "Grid");
     try WidgetActions.Toggle(engine_context, Child(checkbox, 0), .uninit);
 
     try WidgetActions.Select(engine_context, sword.Header);
@@ -111,7 +110,7 @@ test "selecting a tree row unselects the row selected in another branch, and lea
     try std.testing.expect(Child(checkbox, 0).HasComponent(SelectedTag));
 
     //without a group, selecting stays among siblings
-    const row_a = try Widgets.SelectableRow(engine_context, .{ .Entity = world.mPanel }, "A", NO_SCRIPTS);
+    const row_a = try Widgets.SelectableRow(engine_context, .{ .Entity = world.mPanel }, "A");
     try WidgetActions.Select(engine_context, row_a);
     try std.testing.expect(Child(checkbox, 0).HasComponent(SelectedTag));
     try std.testing.expect(camera.Header.HasComponent(SelectedTag));
@@ -155,7 +154,7 @@ test "a tree node's stripe comes before its arrow in its own color, with no styl
 
     const color = MathTypes.Vec4(f32){ .x = 0.2, .y = 0.8, .z = 0.4, .w = 1 };
     const tree = try Widgets.Tree(engine_context, .{ .Entity = world.mPanel });
-    const node = try Widgets.TreeNode(engine_context, .{ .Entity = tree }, "Player", .{ .StockScripts = false, .Stripe = color });
+    const node = try Widgets.TreeNode(engine_context, .{ .Entity = tree }, "Player", .{ .Stripe = color });
     const stripe = Child(node.Header, 0);
     try std.testing.expectEqual(Widgets.STRIPE_WIDTH, stripe.GetComponent(LayoutItemComponent).?.mWidth.Fixed);
     const surface = stripe.GetComponent(EntityComponents.SurfaceComponent).?;
@@ -177,7 +176,7 @@ test "a collapsing header's content folds and its arrow turns, and folding with 
     defer world.Deinit();
     const engine_context = world.mEngineContext;
 
-    const section = try Widgets.CollapsingHeader(engine_context, .{ .Entity = world.mPanel }, "Transform", true, NO_SCRIPTS);
+    const section = try Widgets.CollapsingHeader(engine_context, .{ .Entity = world.mPanel }, "Transform", true);
     try std.testing.expectEqualStrings(WidgetActions.ARROW_OPEN, ArrowOf(section.Header));
     try WidgetActions.Fold(engine_context, section.Content.?, Child(section.Header, 0));
     try std.testing.expect(section.Content.?.GetComponent(LayoutItemComponent).?.mCollapsed);
@@ -203,15 +202,15 @@ const Menus = struct {
     fn Make(world: *TestWorld) !Menus {
         const engine_context = world.mEngineContext;
         const bar = try Widgets.MenuBar(engine_context, .{ .Entity = world.mPanel });
-        const file = try Widgets.Menu(engine_context, bar, "File", NO_SCRIPTS);
-        const edit = try Widgets.Menu(engine_context, bar, "Edit", NO_SCRIPTS);
-        const new = try Widgets.MenuItem(engine_context, file, "New", .{ .StockScripts = false });
-        const recent = try Widgets.Submenu(engine_context, file, "Recent", NO_SCRIPTS);
-        _ = try Widgets.MenuItem(engine_context, recent, "level1", .{ .StockScripts = false });
+        const file = try Widgets.Menu(engine_context, bar, "File");
+        const edit = try Widgets.Menu(engine_context, bar, "Edit");
+        const new = try Widgets.MenuItem(engine_context, file, "New", .{});
+        const recent = try Widgets.Submenu(engine_context, file, "Recent");
+        _ = try Widgets.MenuItem(engine_context, recent, "level1", .{});
         _ = try Widgets.Separator(engine_context, .{ .Entity = file });
-        const save = try Widgets.MenuItem(engine_context, file, "Save", .{ .Shortcut = "Ctrl+S", .StockScripts = false });
-        const grid = try Widgets.MenuItem(engine_context, file, "Grid", .{ .Checkable = true, .StockScripts = false });
-        const undo = try Widgets.MenuItem(engine_context, edit, "Undo", .{ .StockScripts = false });
+        const save = try Widgets.MenuItem(engine_context, file, "Save", .{ .Shortcut = "Ctrl+S" });
+        const grid = try Widgets.MenuItem(engine_context, file, "Grid", .{ .Checkable = true });
+        const undo = try Widgets.MenuItem(engine_context, edit, "Undo", .{});
         return .{ .Bar = bar, .File = file, .Edit = edit, .New = new, .Recent = recent, .RecentRow = Child(file, 1), .Save = save, .Grid = grid, .Undo = undo };
     }
 };
@@ -297,9 +296,9 @@ test "a context menu is the target's popup, opened where it is right clicked" {
     defer world.Deinit();
     const engine_context = world.mEngineContext;
 
-    const row = try Widgets.SelectableRow(engine_context, .{ .Entity = world.mPanel }, "Goblin", NO_SCRIPTS);
-    const menu = try Widgets.ContextMenu(engine_context, row, NO_SCRIPTS);
-    _ = try Widgets.MenuItem(engine_context, menu, "Delete", .{ .StockScripts = false });
+    const row = try Widgets.SelectableRow(engine_context, .{ .Entity = world.mPanel }, "Goblin");
+    const menu = try Widgets.ContextMenu(engine_context, row);
+    _ = try Widgets.MenuItem(engine_context, menu, "Delete", .{});
     //the row keeps its style, and its element now names the menu
     try std.testing.expectEqualStrings("Header", StyleOf(row));
     try std.testing.expectEqual(menu.mID, WidgetActions.PopupOf(row).?.mID);

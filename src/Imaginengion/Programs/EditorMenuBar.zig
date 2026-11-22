@@ -1,5 +1,5 @@
 //! The editor's menu bar, built out of the editor UI's menu widgets (Widgets.MenuBar, Menu, MenuItem, Submenu): File,
-//! Project (the Project Settings panel, with the scene, player and game context the game starts from, and the collision layers' names), Window and Editor (theme, play options, vsync, shader heatmap). Opening, closing and switching menus is the stock menu scripts'.
+//! Project (the Project Settings panel, with the scene, player and game context the game starts from, the collision layers' names, and Export Game), Window and Editor (theme, play options, vsync, shader heatmap). Opening, closing and switching menus is the stock menu scripts'.
 //! What an item does is the editor's: this keeps which item is which action (ActionOf), and the editor runs the action when the item is clicked. Every frame
 //! Update puts the editor's state on the items: which panels are shown (check marks), what can't be done right now
 //! (greyed out, DisabledTag, e.g. saving with nothing selected), and the players the play preview can follow, a list rebuilt when they change.
@@ -61,6 +61,10 @@ pub const Action = union(enum) {
     ToggleProjectSettings,
     /// show the Collision Layer Names panel if it is hidden, hide it if it is shown
     ToggleCollisionLayers,
+    /// show the Light Channel Names panel if it is hidden, hide it if it is shown
+    ToggleLightChannels,
+    /// build the game from the project's saved files into <project>/zig-out/<name>/, see GameExport.zig
+    ExportGame,
     Exit,
     /// show the panel if it is hidden, hide it if it is shown
     TogglePanel: Panel,
@@ -97,8 +101,12 @@ pub const State = struct {
     ProjectOpen: bool,
     /// whether the Collision Layer Names panel is shown
     CollisionLayersShown: bool = false,
+    /// whether the Light Channel Names panel is shown
+    LightChannelsShown: bool = false,
     /// whether the Project Settings panel is shown
     ProjectSettingsShown: bool = false,
+    /// whether a game export is running: Export Game starts one only when none is
+    Exporting: bool = false,
     /// the kind of the selected object: Save and Save As... need one, Export Entity... an entity
     Selected: ?ObjectKind,
     /// whether Play/Stop can be used: stopping always, starting with a run player that can be drawn
@@ -128,6 +136,8 @@ mSaveAs: Entity = .uninit,
 mExportEntity: Entity = .uninit,
 mProjectSettings: Entity = .uninit,
 mCollisionLayers: Entity = .uninit,
+mLightChannels: Entity = .uninit,
+mExportGame: Entity = .uninit,
 mPlayStop: Entity = .uninit,
 mPlayPreview: Entity = .uninit,
 mVSync: Entity = .uninit,
@@ -138,25 +148,22 @@ mShowColliders: Entity = .uninit,
 /// The Player Camera submenu, and its items, one per player, in the order of the players
 mPlayersMenu: Entity = .uninit,
 mPlayerItems: std.ArrayList(ItemAction) = .empty,
-/// Whether its items get the stock menu scripts, for the ones Update makes
-mStockScripts: bool = true,
-
 /// Builds the menus into `bar` (a Widgets.MenuBar)
-pub fn Build(engine_context: *EngineContext, bar: Entity, options: Widgets.Options) !EditorMenuBar {
+pub fn Build(engine_context: *EngineContext, bar: Entity) !EditorMenuBar {
     const zone = Tracy.ZoneInit("EditorMenuBar::Build", @src());
     defer zone.Deinit();
-    var self: EditorMenuBar = .{ .mStockScripts = options.StockScripts };
+    var self: EditorMenuBar = .{};
     errdefer self.Deinit(engine_context.ProgramKeep());
-    const item_options = Widgets.MenuItemOptions{ .StockScripts = options.StockScripts };
-    const check_options = Widgets.MenuItemOptions{ .Checkable = true, .StockScripts = options.StockScripts };
+    const item_options: Widgets.MenuItemOptions = .{};
+    const check_options = Widgets.MenuItemOptions{ .Checkable = true };
 
-    const file = try Widgets.Menu(engine_context, bar, "File", options);
-    const new_scene = try Widgets.Submenu(engine_context, file, "New Scene", options);
+    const file = try Widgets.Menu(engine_context, bar, "File");
+    const new_scene = try Widgets.Submenu(engine_context, file, "New Scene");
     _ = try self.Add(engine_context, new_scene, "New Game Scene", item_options, .NewGameScene);
     _ = try self.Add(engine_context, new_scene, "New Overlay Scene", item_options, .NewOverlayScene);
     _ = try self.Add(engine_context, file, "Open Scene", item_options, .OpenScene);
-    self.mSave = try self.Add(engine_context, file, "Save", .{ .Shortcut = "Ctrl+S", .StockScripts = options.StockScripts }, .Save);
-    self.mSaveAs = try self.Add(engine_context, file, "Save As...", .{ .Shortcut = "Ctrl+Shift+S", .StockScripts = options.StockScripts }, .SaveAs);
+    self.mSave = try self.Add(engine_context, file, "Save", .{ .Shortcut = "Ctrl+S" }, .Save);
+    self.mSaveAs = try self.Add(engine_context, file, "Save As...", .{ .Shortcut = "Ctrl+Shift+S" }, .SaveAs);
     self.mExportEntity = try self.Add(engine_context, file, "Export Entity...", item_options, .ExportEntity);
     _ = try Widgets.Separator(engine_context, .{ .Entity = file });
     _ = try self.Add(engine_context, file, "New Project", item_options, .NewProject);
@@ -165,26 +172,29 @@ pub fn Build(engine_context: *EngineContext, bar: Entity, options: Widgets.Optio
     _ = try Widgets.Separator(engine_context, .{ .Entity = file });
     _ = try self.Add(engine_context, file, "Exit", item_options, .Exit);
 
-    const project = try Widgets.Menu(engine_context, bar, "Project", options);
+    const project = try Widgets.Menu(engine_context, bar, "Project");
     self.mProjectSettings = try self.Add(engine_context, project, "Project Settings", check_options, .ToggleProjectSettings);
     self.mCollisionLayers = try self.Add(engine_context, project, "Collision Layer Names", check_options, .ToggleCollisionLayers);
+    self.mLightChannels = try self.Add(engine_context, project, "Light Channel Names", check_options, .ToggleLightChannels);
+    _ = try Widgets.Separator(engine_context, .{ .Entity = project });
+    self.mExportGame = try self.Add(engine_context, project, "Export Game", item_options, .ExportGame);
 
-    const window = try Widgets.Menu(engine_context, bar, "Window", options);
+    const window = try Widgets.Menu(engine_context, bar, "Window");
     for (std.enums.values(Panel)) |panel| {
         self.mPanelItems.set(panel, try self.Add(engine_context, window, panel.Title(), check_options, .{ .TogglePanel = panel }));
     }
 
-    const editor = try Widgets.Menu(engine_context, bar, "Editor", options);
+    const editor = try Widgets.Menu(engine_context, bar, "Editor");
     _ = try self.Add(engine_context, editor, "UI Theme...", item_options, .PickTheme);
-    const play_menu = try Widgets.Submenu(engine_context, editor, "Play Menu", options);
-    self.mPlayStop = try self.Add(engine_context, play_menu, "Play/Stop", .{ .Shortcut = "F5", .StockScripts = options.StockScripts }, .PlayStop);
+    const play_menu = try Widgets.Submenu(engine_context, editor, "Play Menu");
+    self.mPlayStop = try self.Add(engine_context, play_menu, "Play/Stop", .{ .Shortcut = "F5" }, .PlayStop);
     self.mPlayPreview = try self.Add(engine_context, editor, "Use Preview Panel", check_options, .TogglePlayPreview);
-    self.mPlayersMenu = try Widgets.Submenu(engine_context, editor, "Player Camera", options);
+    self.mPlayersMenu = try Widgets.Submenu(engine_context, editor, "Player Camera");
     _ = try Widgets.Separator(engine_context, .{ .Entity = editor });
     self.mVSync = try self.Add(engine_context, editor, "VSync", check_options, .ToggleVSync);
     //a debug view: each pixel colored by how much work its ray did, from none up to red, over the picture dimmed. F6
     //steps through it from the keyboard (EditorProgram.OnKeyboardPressedEvent)
-    const heatmap = try Widgets.Submenu(engine_context, editor, "Shader Heatmap (F6)", options);
+    const heatmap = try Widgets.Submenu(engine_context, editor, "Shader Heatmap (F6)");
     self.mHeatmapOff = try self.Add(engine_context, heatmap, "Off", check_options, .{ .SetHeatmap = null });
     inline for (comptime std.enums.values(HeatMetric)) |metric| {
         self.mHeatmapItems.set(metric, try self.Add(engine_context, heatmap, HeatmapTitle(metric), check_options, .{ .SetHeatmap = metric }));
@@ -224,10 +234,13 @@ pub fn Update(self: *EditorMenuBar, engine_context: *EngineContext, state: State
     }
     try WidgetActions.SetChecked(engine_context, self.mShowColliders, state.ShowColliders);
     try WidgetActions.SetChecked(engine_context, self.mCollisionLayers, state.CollisionLayersShown);
+    try WidgetActions.SetChecked(engine_context, self.mLightChannels, state.LightChannelsShown);
     try WidgetActions.SetChecked(engine_context, self.mProjectSettings, state.ProjectSettingsShown);
     //the names and entries are the project's, so with none open there is nowhere to keep them
     try WidgetActions.SetDisabled(engine_context, self.mCollisionLayers, !state.ProjectOpen);
+    try WidgetActions.SetDisabled(engine_context, self.mLightChannels, !state.ProjectOpen);
     try WidgetActions.SetDisabled(engine_context, self.mProjectSettings, !state.ProjectOpen);
+    try WidgetActions.SetDisabled(engine_context, self.mExportGame, !state.ProjectOpen or state.Exporting);
     try WidgetActions.SetDisabled(engine_context, self.mSave, state.Selected == null);
     try WidgetActions.SetDisabled(engine_context, self.mSaveAs, state.Selected == null);
     try WidgetActions.SetDisabled(engine_context, self.mExportEntity, state.Selected != .Entity);
@@ -247,7 +260,7 @@ fn UpdatePlayers(self: *EditorMenuBar, engine_context: *EngineContext, players: 
     for (self.mPlayerItems.items) |entry| try entry.Item.Delete(engine_context);
     self.mPlayerItems.clearRetainingCapacity();
     for (players) |player| {
-        const item = try Widgets.MenuItem(engine_context, self.mPlayersMenu, player.GetName(), .{ .Checkable = true, .StockScripts = self.mStockScripts });
+        const item = try Widgets.MenuItem(engine_context, self.mPlayersMenu, player.GetName(), .{ .Checkable = true });
         try self.mPlayerItems.append(engine_context.ProgramKeep(), .{ .Item = item, .Action = .{ .FollowPlayer = player } });
     }
 }

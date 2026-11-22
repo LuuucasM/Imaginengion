@@ -13,6 +13,15 @@ pub const Name: []const u8 = "LightComponent";
 /// the lights on a channel it listens to
 pub const CHANNEL_COUNT = 8;
 pub const Channels = std.StaticBitSet(CHANNEL_COUNT);
+/// The channels' names, kept per project in ProjectSettings/LightChannels.json (EngineContext.mLightChannels) and
+/// renamed in the Light Channel Names panel
+pub const ChannelNames = @import("../../Core/LayerNames.zig").LayerNames(CHANNEL_COUNT, "LightChannels");
+
+/// A set of light channels as checkboxes, each named by its channel's name
+pub fn ChannelFlags(ui: *Inspector.Builder, channels: *Channels, label: []const u8) !void {
+    const names = ui.mEngineContext.mLightChannels.AllNames();
+    try ui.Flags(channels, label, .{ .Names = &names });
+}
 
 /// What a light is, which says how it reaches a surface
 pub const Kind = enum(u32) {
@@ -21,7 +30,8 @@ pub const Kind = enum(u32) {
     Ambient,
     /// from far away, all one way, like the sun: the way the entity faces (its -z), wherever it is
     Directional,
-    /// from the entity's place out to Range, fading to nothing there
+    /// from the entity's place, out in every way, dimming with the square of the distance (in world units, in either
+    /// layer), so a brighter one reaches further
     Point,
 };
 
@@ -31,10 +41,8 @@ pub const Kind = enum(u32) {
 mKind: Kind = .Point,
 //alpha unused
 mColor: Vec4(f32) = .{ .x = 1, .y = 1, .z = 1, .w = 1 },
-//how strong: the color is multiplied by it
+//how strong: the color is multiplied by it. A point light's is its brightness one world unit away
 mIntensity: f32 = 1,
-//a point light's reach, in its layer's units: full at the light, nothing from here out
-mRange: f32 = 10,
 mChannels: Channels = DEFAULT_CHANNELS,
 
 /// Channel 0 only: what every new light shines on and every new surface listens to, so one light lights a game scene
@@ -48,19 +56,16 @@ pub const DEFAULT_CHANNELS: Channels = blk: {
 pub fn Deinit(_: *LightComponent, _: *EngineContext, _: std.mem.Allocator) void {}
 
 pub fn UIRender(self: *LightComponent, ui: *Inspector.Builder) !void {
-    //only a point light has a range
-    try ui.Enum(Kind, &self.mKind, "Kind", .{ .Rebuilds = true });
+    try ui.Enum(Kind, &self.mKind, "Kind", .{});
     try ui.Color(&self.mColor, "Color", .{});
     try ui.Float(&self.mIntensity, "Intensity", .{ .Speed = 0.01, .Min = 0 });
-    if (self.mKind == .Point) try ui.Float(&self.mRange, "Range", .{ .Speed = 0.05, .Min = 0 });
-    try ui.Flags(&self.mChannels, "Channels", .{});
+    try ChannelFlags(ui, &self.mChannels, "Channels");
 }
 
 const Json = JsonUtils.JsonFields(LightComponent, .{
     .Kind = "mKind",
     .Color = "mColor",
     .Intensity = "mIntensity",
-    .Range = "mRange",
     .Channels = "mChannels",
 });
 pub const jsonStringify = Json.jsonStringify;

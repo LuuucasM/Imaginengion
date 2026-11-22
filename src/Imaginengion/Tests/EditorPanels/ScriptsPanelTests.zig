@@ -3,6 +3,7 @@
 //! row's menu, and hiding it from the Window menu. Script children are made directly, since adding a real script
 //! compiles it. No window needed. Run with `zig build test-engine`.
 const std = @import("std");
+const TestAssetManager = @import("../TestAssetManager.zig");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
@@ -26,12 +27,13 @@ const TestPanel = struct {
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
         try engine_context.mUIManager.Init(engine_context);
+        try TestAssetManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         self.mScene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
         //the shell's tab page
         const page = try self.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
         _ = try page.AddComponent(engine_context, LayoutComponent{ .mDirection = .Column });
-        self.mPanel = try ScriptsPanel.Build(engine_context, page, .{ .StockScripts = false });
+        self.mPanel = try ScriptsPanel.Build(engine_context, page);
         return self;
     }
 
@@ -40,6 +42,7 @@ const TestPanel = struct {
         self.mPanel.Deinit(engine_context.ProgramKeep());
         engine_context.mEditorWorld.Deinit(engine_context);
         engine_context.mUIManager.Deinit(engine_context);
+        TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
         std.heap.page_allocator.destroy(self);

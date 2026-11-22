@@ -3,7 +3,8 @@ const Window = @import("../Windows/Window.zig");
 const AssetManager = @import("../ECSManagers/AManager.zig");
 const Project = @import("Project.zig");
 const AudioManager = @import("../AudioManager/AudioManager.zig");
-const CollisionLayers = @import("../Physics/CollisionLayers.zig");
+const CollisionLayers = @import("../Physics/CollisionLayers.zig").CollisionLayers;
+const LightComponent = @import("../ECSComponents/Entity/LightComponent.zig");
 const TargetPlatforms = @import("TargetPlatforms.zig");
 const InputManager = @import("../Inputs/Input.zig");
 const Renderer = @import("../Renderer/Renderer.zig");
@@ -111,6 +112,8 @@ mAssetManager: AssetManager = .empty,
 mAudioManager: AudioManager = .{},
 /// The names of the collision layers, kept per project
 mCollisionLayers: CollisionLayers = .{},
+/// The names of the light channels, kept per project
+mLightChannels: LightComponent.ChannelNames = .{},
 /// The platforms the game is made for and their memory budgets, kept per project
 mTargetPlatforms: TargetPlatforms = .{},
 mInputManager: InputManager = .empty,

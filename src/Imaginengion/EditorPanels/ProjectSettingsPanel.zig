@@ -90,10 +90,10 @@ mAddPlatform: Entity = .uninit,
 mShownPlatforms: ?u32 = null,
 
 /// Builds the window, closed, at the top of `scene`
-pub fn Build(engine_context: *EngineContext, scene: Scene, options: Widgets.Options) !ProjectSettingsPanel {
+pub fn Build(engine_context: *EngineContext, scene: Scene) !ProjectSettingsPanel {
     const zone = Tracy.ZoneInit("ProjectSettingsPanel::Build", @src());
     defer zone.Deinit();
-    const window = try Widgets.FloatingWindow(engine_context, scene, "Project Settings", SIZE, AT, options);
+    const window = try Widgets.FloatingWindow(engine_context, scene, "Project Settings", SIZE, AT);
     var self = ProjectSettingsPanel{ .mWindow = window.Window };
     const content = window.Content;
 

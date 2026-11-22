@@ -1,6 +1,7 @@
 //! The editor's menu bar (Programs/EditorMenuBar.zig): which item does what, and the editor's state on its items: check
 //! marks, greyed out items, and the list of players to follow. No window needed. Run with `zig build test-engine`.
 const std = @import("std");
+const TestAssetManager = @import("../TestAssetManager.zig");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
@@ -24,6 +25,7 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
         try engine_context.mUIManager.Init(engine_context);
+        try TestAssetManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         const scene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
         const root = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
@@ -35,6 +37,7 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         engine_context.mEditorWorld.Deinit(engine_context);
         engine_context.mUIManager.Deinit(engine_context);
+        TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
         std.heap.page_allocator.destroy(self);
@@ -51,7 +54,7 @@ test "each item has its action, and the editor's state shows as check marks and 
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    var menu_bar = try EditorMenuBar.Build(engine_context, world.mBar, .{ .StockScripts = false });
+    var menu_bar = try EditorMenuBar.Build(engine_context, world.mBar);
     defer menu_bar.Deinit(engine_context.ProgramKeep());
 
     try std.testing.expectEqual(EditorMenuBar.Action.SaveProject, menu_bar.ActionOf(menu_bar.mSaveProject).?);
@@ -74,7 +77,7 @@ test "Save and Save As... need something selected, Export Entity... an entity" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    var menu_bar = try EditorMenuBar.Build(engine_context, world.mBar, .{ .StockScripts = false });
+    var menu_bar = try EditorMenuBar.Build(engine_context, world.mBar);
     defer menu_bar.Deinit(engine_context.ProgramKeep());
 
     try std.testing.expectEqual(EditorMenuBar.Action.Save, menu_bar.ActionOf(menu_bar.mSave).?);
@@ -96,11 +99,33 @@ test "Save and Save As... need something selected, Export Entity... an entity" {
     }
 }
 
+test "Export Game needs an open project, and is greyed out while an export runs" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    var menu_bar = try EditorMenuBar.Build(engine_context, world.mBar);
+    defer menu_bar.Deinit(engine_context.ProgramKeep());
+
+    try std.testing.expectEqual(EditorMenuBar.Action.ExportGame, menu_bar.ActionOf(menu_bar.mExportGame).?);
+
+    var state = State(&.{}, null);
+    try menu_bar.Update(engine_context, state);
+    try std.testing.expect(menu_bar.mExportGame.HasComponent(DisabledTag));
+
+    state.ProjectOpen = true;
+    try menu_bar.Update(engine_context, state);
+    try std.testing.expect(!menu_bar.mExportGame.HasComponent(DisabledTag));
+
+    state.Exporting = true;
+    try menu_bar.Update(engine_context, state);
+    try std.testing.expect(menu_bar.mExportGame.HasComponent(DisabledTag));
+}
+
 test "the VSync item toggles vsync, and is checked while it is on" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    var menu_bar = try EditorMenuBar.Build(engine_context, world.mBar, .{ .StockScripts = false });
+    var menu_bar = try EditorMenuBar.Build(engine_context, world.mBar);
     defer menu_bar.Deinit(engine_context.ProgramKeep());
 
     try std.testing.expectEqual(EditorMenuBar.Action.ToggleVSync, menu_bar.ActionOf(menu_bar.mVSync).?);
@@ -117,7 +142,7 @@ test "the Shader Heatmap items pick what it counts, Off draws the picture again,
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    var menu_bar = try EditorMenuBar.Build(engine_context, world.mBar, .{ .StockScripts = false });
+    var menu_bar = try EditorMenuBar.Build(engine_context, world.mBar);
     defer menu_bar.Deinit(engine_context.ProgramKeep());
 
     try std.testing.expectEqual(@as(?HeatMetric, null), menu_bar.ActionOf(menu_bar.mHeatmapOff).?.SetHeatmap);
@@ -139,7 +164,7 @@ test "the players to follow are listed, checked when followed, and listed again 
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    var menu_bar = try EditorMenuBar.Build(engine_context, world.mBar, .{ .StockScripts = false });
+    var menu_bar = try EditorMenuBar.Build(engine_context, world.mBar);
     defer menu_bar.Deinit(engine_context.ProgramKeep());
 
     const alice = try engine_context.mEditorWorld.CreatePlayer(engine_context, Player.DefaultConfig);

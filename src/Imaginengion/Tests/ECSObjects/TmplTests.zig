@@ -51,7 +51,6 @@ const UIManager = @import("../../UI/UIManager.zig");
 
 const TEXTURE_PATH ="src/Imaginengion/EngineAssets/textures/DefaultTexture.png";
 
-const NO_SCRIPTS = @import("../../UI/Widgets.zig").Options{ .StockScripts = false };
 
 const TestWorld = struct {
     mEngineContext: *EngineContext,
@@ -954,7 +953,7 @@ fn OpenAndClose(world: *TestWorld, tmpl: AssetHandle, comptime obj_t: type, came
     const refs_before_open = world.Refs(tmpl);
     //the window takes over a reference of its own, like the one OpenTmplEvent carries
     tmpl.RetainAsset();
-    var panel = try TmplEditPanel.Open(engine_context, tmpl, camera_scene, try world.UIScene(), NO_SCRIPTS);
+    var panel = try TmplEditPanel.Open(engine_context, tmpl, camera_scene, try world.UIScene());
 
     const root: obj_t = switch (panel.mRoot) {
         inline else => |object| if (@TypeOf(object) == obj_t) object else return error.WrongRootType,
@@ -1038,7 +1037,7 @@ test "a template window's tree selects inside the window, Delete is off on its r
     _ = try goblin.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
     const tmpl = try world.SaveTmpl(goblin, "goblin.imen");
     tmpl.RetainAsset();
-    var panel = try TmplEditPanel.Open(engine_context, tmpl, camera_scene, try world.UIScene(), NO_SCRIPTS);
+    var panel = try TmplEditPanel.Open(engine_context, tmpl, camera_scene, try world.UIScene());
     try panel.Update(engine_context);
 
     //the root and its child, the child's row clicked: the window's selection, which the components pane shows
@@ -1079,8 +1078,8 @@ test "two open entity templates are in scenes of their own, so each preview only
     const tree_tmpl = try world.SaveTmpl(tree, "tree.imen");
     goblin_tmpl.RetainAsset();
     tree_tmpl.RetainAsset();
-    var goblin_panel = try TmplEditPanel.Open(engine_context, goblin_tmpl, camera_scene, try world.UIScene(), NO_SCRIPTS);
-    var tree_panel = try TmplEditPanel.Open(engine_context, tree_tmpl, camera_scene, try world.UIScene(), NO_SCRIPTS);
+    var goblin_panel = try TmplEditPanel.Open(engine_context, goblin_tmpl, camera_scene, try world.UIScene());
+    var tree_panel = try TmplEditPanel.Open(engine_context, tree_tmpl, camera_scene, try world.UIScene());
 
     //the same query RenderScene draws
     const shapes_query = ShapeGeometry.VISUALS_QUERY;
@@ -1104,7 +1103,7 @@ test "moving something in an open template updates where the transform pass puts
     _ = try goblin.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
     const tmpl = try world.SaveTmpl(goblin, "goblin.imen");
     tmpl.RetainAsset();
-    var panel = try TmplEditPanel.Open(engine_context, tmpl, camera_scene, try world.UIScene(), NO_SCRIPTS);
+    var panel = try TmplEditPanel.Open(engine_context, tmpl, camera_scene, try world.UIScene());
 
     const sword = FirstChild(panel.mRoot.entity);
     try sword.SetTranslation(engine_context, .{ .x = 3.0, .y = 0.0, .z = 0.0 });
@@ -1131,7 +1130,7 @@ test "saving a template window writes the edits to its file, and the next spawn 
     try ExpectName(FirstChild(before), "Sword");
 
     tmpl.RetainAsset();
-    var panel = try TmplEditPanel.Open(engine_context, tmpl, camera_scene, try world.UIScene(), NO_SCRIPTS);
+    var panel = try TmplEditPanel.Open(engine_context, tmpl, camera_scene, try world.UIScene());
     try SetName(engine_context, FirstChild(panel.mRoot.entity), "Axe");
     try panel.Save(engine_context);
 
@@ -1156,5 +1155,5 @@ test "a file that is not a template can not be opened in a template window" {
 
     var texture = try engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = TEXTURE_PATH, .path_type = .Eng } });
     defer texture.ReleaseAsset();
-    try std.testing.expectError(error.NotATmplFile, TmplEditPanel.Open(engine_context, texture, camera_scene, try world.UIScene(), NO_SCRIPTS));
+    try std.testing.expectError(error.NotATmplFile, TmplEditPanel.Open(engine_context, texture, camera_scene, try world.UIScene()));
 }

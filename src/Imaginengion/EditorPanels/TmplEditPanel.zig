@@ -66,7 +66,7 @@ mPreview: ?TmplPreview = null,
 /// Loads the template's file into the template editing world with its root selected, and builds its window at the top
 /// of `ui_scene`. Entity and scene templates get a preview, its camera in `camera_scene` (a game layer scene in the
 /// editor world). Takes over the caller's reference on tmpl
-pub fn Open(engine_context: *EngineContext, tmpl: AssetHandle, camera_scene: Scene, ui_scene: Scene, options: Widgets.Options) !TmplEditPanel {
+pub fn Open(engine_context: *EngineContext, tmpl: AssetHandle, camera_scene: Scene, ui_scene: Scene) !TmplEditPanel {
     const zone = Tracy.ZoneInit("TmplEditPanel::Open", @src());
     defer zone.Deinit();
     const rel_path = tmpl.GetFileMetaData().mRelPath.items;
@@ -86,39 +86,39 @@ pub fn Open(engine_context: *EngineContext, tmpl: AssetHandle, camera_scene: Sce
     }
     errdefer self.DeleteObjects(engine_context);
     self.mSelected = self.mRoot;
-    try self.BuildWindow(engine_context, camera_scene, ui_scene, options);
+    try self.BuildWindow(engine_context, camera_scene, ui_scene);
     return self;
 }
 
 /// The window: the Save row, then tree | preview | components, or tree | components with no preview
-fn BuildWindow(self: *TmplEditPanel, engine_context: *EngineContext, camera_scene: Scene, ui_scene: Scene, options: Widgets.Options) !void {
+fn BuildWindow(self: *TmplEditPanel, engine_context: *EngineContext, camera_scene: Scene, ui_scene: Scene) !void {
     const title = try std.fmt.allocPrint(engine_context.ProgramScratch(), "Template - {s}", .{std.fs.path.basename(self.mTmpl.GetFileMetaData().mRelPath.items)});
-    const window = try Widgets.FloatingWindow(engine_context, ui_scene, title, SIZE, AT, options);
+    const window = try Widgets.FloatingWindow(engine_context, ui_scene, title, SIZE, AT);
     self.mWindow = window.Window;
     const toolbar = try Widgets.Row(engine_context, .{ .Entity = window.Content });
     self.mSave = try Widgets.Button(engine_context, .{ .Entity = toolbar }, "Save");
 
     //the window's content scrolls, so the panes get a height of their own rather than filling it
-    const split = try Widgets.Split(engine_context, .{ .Entity = window.Content }, .Row, .First, TREE_WIDTH, options);
+    const split = try Widgets.Split(engine_context, .{ .Entity = window.Content }, .Row, .First, TREE_WIDTH);
     split.Root.GetComponentMut(LayoutItemComponent).?.mHeight = .{ .Fixed = SIZE.y - ABOVE_PANES };
     const tree_pane = split.First;
 
     const components_pane = if (self.PreviewScene() != null) blk: {
-        const right = try Widgets.Split(engine_context, .{ .Entity = split.Second }, .Row, .First, PREVIEW_WIDTH, options);
+        const right = try Widgets.Split(engine_context, .{ .Entity = split.Second }, .Row, .First, PREVIEW_WIDTH);
         self.mPreview = try TmplPreview.Build(engine_context, camera_scene, right.First);
         break :blk right.Second;
     } else split.Second;
-    self.mComponents = try ComponentsPanel.Build(engine_context, components_pane, options);
+    self.mComponents = try ComponentsPanel.Build(engine_context, components_pane);
 
     self.mTrees = switch (self.mRoot) {
-        .entity => .{ .entity = try HierarchyPanel(Entity).BuildForRoots(engine_context, tree_pane, options) },
+        .entity => .{ .entity = try HierarchyPanel(Entity).BuildForRoots(engine_context, tree_pane) },
         .scene_layer => blk: {
-            const scene_tree = try HierarchyPanel(Scene).BuildForRoots(engine_context, tree_pane, options);
+            const scene_tree = try HierarchyPanel(Scene).BuildForRoots(engine_context, tree_pane);
             _ = try Widgets.Label(engine_context, .{ .Entity = tree_pane }, "Entities");
-            break :blk .{ .scene_layer = .{ .Scene = scene_tree, .Entities = try HierarchyPanel(Entity).BuildForRoots(engine_context, tree_pane, options) } };
+            break :blk .{ .scene_layer = .{ .Scene = scene_tree, .Entities = try HierarchyPanel(Entity).BuildForRoots(engine_context, tree_pane) } };
         },
-        .player => .{ .player = try HierarchyPanel(Player).BuildForRoots(engine_context, tree_pane, options) },
-        .gamecontext => .{ .gamecontext = try HierarchyPanel(GameContext).BuildForRoots(engine_context, tree_pane, options) },
+        .player => .{ .player = try HierarchyPanel(Player).BuildForRoots(engine_context, tree_pane) },
+        .gamecontext => .{ .gamecontext = try HierarchyPanel(GameContext).BuildForRoots(engine_context, tree_pane) },
     };
 }
 

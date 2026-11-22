@@ -3,6 +3,7 @@
 //! last event kept to show. The view sections need a running editor (EditorProgram.ViewUnder), so they are left folded
 //! here. No window or renderer needed. Run with `zig build test-engine`.
 const std = @import("std");
+const TestAssetManager = @import("../TestAssetManager.zig");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
@@ -31,10 +32,12 @@ test "sections start folded and are only filled in while open, and the pointer s
     defer std.heap.page_allocator.destroy(engine_context);
     engine_context.* = .{};
     try engine_context.mUIManager.Init(engine_context);
+    try TestAssetManager.Init(engine_context);
     try engine_context.mEditorWorld.Init(engine_context);
     defer {
         engine_context.mEditorWorld.Deinit(engine_context);
         engine_context.mUIManager.Deinit(engine_context);
+        TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
     }
     const scene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
@@ -42,7 +45,7 @@ test "sections start folded and are only filled in while open, and the pointer s
     defer std.heap.page_allocator.destroy(editor_program);
     editor_program.* = .{};
 
-    var panel = try PickingDebugPanel.Build(engine_context, scene, .{ .StockScripts = false });
+    var panel = try PickingDebugPanel.Build(engine_context, scene);
     try std.testing.expect(!panel.IsOpen());
     var lines: [16][]const u8 = undefined;
 

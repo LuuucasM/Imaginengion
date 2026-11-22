@@ -2,6 +2,7 @@
 //! divider moves them, tab bars that show one page at a time, and floating windows that move, close and come to the
 //! front. The stock scripts are only hooks; they are checked by compiling them, not here. Run with `zig build test-engine`.
 const std = @import("std");
+const TestAssetManager = @import("../TestAssetManager.zig");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
@@ -18,7 +19,6 @@ const TransformComponent = EntityComponents.TransformComponent;
 const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const StyleComponent = @import("../../ECSComponents/UIComponents.zig").StyleComponent;
 
-const NO_SCRIPTS = Widgets.Options{ .StockScripts = false };
 
 const TestWorld = struct {
     mEngineContext: *EngineContext,
@@ -31,6 +31,7 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
         try engine_context.mUIManager.Init(engine_context);
+        try TestAssetManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         self.mScene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
         self.mPanel = try self.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
@@ -41,6 +42,7 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         engine_context.mEditorWorld.Deinit(engine_context);
         engine_context.mUIManager.Deinit(engine_context);
+        TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
         std.heap.page_allocator.destroy(self);
@@ -72,7 +74,7 @@ test "a split's divider moves it: the fixed pane grows and shrinks, and neither 
     const engine_context = world.mEngineContext;
 
     //a side panel 300 wide on the right, the rest of 1000 to the left
-    const split = try Widgets.Split(engine_context, .{ .Entity = world.mPanel }, .Row, .Second, 300, NO_SCRIPTS);
+    const split = try Widgets.Split(engine_context, .{ .Entity = world.mPanel }, .Row, .Second, 300);
     try std.testing.expectEqual(@as(f32, 1), Item(split.First).mWidth.Fill);
     try std.testing.expectEqualStrings("Divider", StyleOf(split.Divider));
     try std.testing.expectEqual(Widgets.DIVIDER_SIZE, Item(split.Divider).mWidth.Fixed);
@@ -90,7 +92,7 @@ test "a split's divider moves it: the fixed pane grows and shrinks, and neither 
     try std.testing.expectEqual(996 - WidgetActions.MIN_PANE_SIZE, Item(split.Second).mWidth.Fixed);
 
     //a column runs down, which is -y: dragging down grows a fixed top pane
-    const column = try Widgets.Split(engine_context, .{ .Entity = world.mPanel }, .Column, .First, 200, NO_SCRIPTS);
+    const column = try Widgets.Split(engine_context, .{ .Entity = world.mPanel }, .Column, .First, 200);
     try WidgetActions.DragDivider(engine_context, column.Divider, .{ .x = 0, .y = -30, .z = 0 });
     try std.testing.expectEqual(@as(f32, 230), Item(column.First).mHeight.Fixed);
 }
@@ -101,9 +103,9 @@ test "a tab bar shows its first tab's page to start with, and selecting a tab sh
     const engine_context = world.mEngineContext;
 
     const tabs = try Widgets.Tabs(engine_context, .{ .Entity = world.mPanel });
-    const scenes = try Widgets.AddTab(engine_context, tabs, "Scenes", NO_SCRIPTS);
-    const entities = try Widgets.AddTab(engine_context, tabs, "Entities", NO_SCRIPTS);
-    const players = try Widgets.AddTab(engine_context, tabs, "Players", NO_SCRIPTS);
+    const scenes = try Widgets.AddTab(engine_context, tabs, "Scenes");
+    const entities = try Widgets.AddTab(engine_context, tabs, "Entities");
+    const players = try Widgets.AddTab(engine_context, tabs, "Players");
     const bar = Child(tabs, 0);
     try std.testing.expectEqualStrings("TabBar", StyleOf(bar));
     try std.testing.expectEqualStrings("Tab", StyleOf(Child(bar, 1)));
@@ -126,8 +128,8 @@ test "a floating window moves by its title bar, closes and opens, and comes in f
     defer world.Deinit();
     const engine_context = world.mEngineContext;
 
-    const stats = try Widgets.FloatingWindow(engine_context, world.mScene, "Stats", .{ .x = 300, .y = 200 }, .{ .x = 0, .y = 0 }, NO_SCRIPTS);
-    const buses = try Widgets.FloatingWindow(engine_context, world.mScene, "Audio Buses", .{ .x = 300, .y = 200 }, .{ .x = 50, .y = 50 }, NO_SCRIPTS);
+    const stats = try Widgets.FloatingWindow(engine_context, world.mScene, "Stats", .{ .x = 300, .y = 200 }, .{ .x = 0, .y = 0 });
+    const buses = try Widgets.FloatingWindow(engine_context, world.mScene, "Audio Buses", .{ .x = 300, .y = 200 }, .{ .x = 50, .y = 50 });
     try std.testing.expectEqualStrings("Title", StyleOf(stats.TitleBar));
     try std.testing.expectEqualStrings("Stats", Child(stats.TitleBar, 0).GetComponent(TextComponent).?.mText.items);
     //each new one starts in front, and every popup goes in front of them all

@@ -51,7 +51,7 @@ const TestPanel = struct {
         //the shell's tab page
         const page = try self.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
         _ = try page.AddComponent(engine_context, LayoutComponent{ .mDirection = .Column });
-        self.mPanel = try ComponentsPanel.Build(engine_context, page, .{ .StockScripts = false });
+        self.mPanel = try ComponentsPanel.Build(engine_context, page);
         return self;
     }
 

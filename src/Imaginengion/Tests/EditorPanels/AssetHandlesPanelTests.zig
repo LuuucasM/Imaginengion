@@ -3,6 +3,7 @@
 //! deleted only as the list grows and shrinks, and their text only set when it changes. No window or GPU needed. Run
 //! with `zig build test-engine`.
 const std = @import("std");
+const TestAssetManager = @import("../TestAssetManager.zig");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
@@ -30,6 +31,7 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
         try engine_context.mUIManager.Init(engine_context);
+        try TestAssetManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         self.mScene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
         return self;
@@ -39,6 +41,7 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         engine_context.mEditorWorld.Deinit(engine_context);
         engine_context.mUIManager.Deinit(engine_context);
+        TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
         std.heap.page_allocator.destroy(self);
@@ -102,7 +105,7 @@ test "the asset handles window starts closed, and opens and closes" {
     defer world.Deinit();
     const engine_context = world.mEngineContext;
 
-    var panel = try AssetHandlesPanel.Build(engine_context, world.mScene, .{ .StockScripts = false });
+    var panel = try AssetHandlesPanel.Build(engine_context, world.mScene);
     defer panel.Deinit(engine_context.ProgramKeep());
     try std.testing.expect(!panel.IsOpen());
     //closed, it doesn't look at the asset manager at all
@@ -122,15 +125,6 @@ test "each asset is under its type's section with what it takes, and one on its 
     defer world.Deinit();
     const engine_context = world.mEngineContext;
     const asset_manager = &engine_context.mAssetManager;
-    engine_context._Internal.ThreadPool = std.Io.Threaded.init(engine_context._Internal.KeepHeap.allocator(), .{ .concurrent_limit = .nothing, .async_limit = .nothing });
-    try asset_manager.Init(engine_context);
-    defer {
-        const keep_allocator = engine_context.Keep();
-        asset_manager.mECSManager.Deinit(engine_context);
-        asset_manager.mUUIDToWorldID.deinit(keep_allocator);
-        asset_manager.mEventManager.Deinit(keep_allocator);
-        asset_manager.mCWDPath.deinit(keep_allocator);
-    }
 
     //a sound read in (the one asset that needs no GPU), and a script named but not read in yet
     var sound = try asset_manager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = EngineFiles.DEFAULT_SOUND, .path_type = .Eng } });
@@ -138,13 +132,15 @@ test "each asset is under its type's section with what it takes, and one on its 
     var script = try asset_manager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = "src/Imaginengion/EngineAssets/scripts/UI/Toggle.zig", .path_type = .Eng } });
     defer script.ReleaseAsset();
 
-    var panel = try AssetHandlesPanel.Build(engine_context, world.mScene, .{ .StockScripts = false });
+    var panel = try AssetHandlesPanel.Build(engine_context, world.mScene);
     defer panel.Deinit(engine_context.ProgramKeep());
     try panel.Toggle(engine_context);
     engine_context.mDT = AssetHandlesPanel.REFRESH_SECONDS;
     try panel.Update(engine_context);
 
-    try std.testing.expectEqual(@as(usize, 2), panel.mRows.items.len);
+    //and the stock scripts of the panel's own window (Window, WindowTitle, CloseWindow), read in when it was built
+    try std.testing.expectEqual(@as(usize, 5), panel.mRows.items.len);
+    try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mSections[@intFromEnum(AssetHandlesPanel.Category.Scripts)].?), "Scripts   3"));
     const sounds = panel.mSections[@intFromEnum(AssetHandlesPanel.Category.Sounds)].?;
     try std.testing.expect(std.mem.startsWith(u8, TextOf(sounds), "Sounds   1   "));
     try std.testing.expect(std.mem.endsWith(u8, TextOf(sounds), " decoded"));

@@ -52,14 +52,13 @@ mBuilt: std.ArrayList(Bus.Type) = .empty,
 mTitles: std.ArrayList(Entity) = .empty,
 /// What each of the tree's buttons does
 mButtons: std.ArrayList(ButtonAction) = .empty,
-mOptions: Widgets.Options = .{},
 
 /// Builds the window, closed and empty, at the top of `scene`. The tree is built the first time it is open
-pub fn Build(engine_context: *EngineContext, scene: Scene, options: Widgets.Options) !AudioBusesPanel {
+pub fn Build(engine_context: *EngineContext, scene: Scene) !AudioBusesPanel {
     const zone = Tracy.ZoneInit("AudioBusesPanel::Build", @src());
     defer zone.Deinit();
-    const window = try Widgets.FloatingWindow(engine_context, scene, "Audio Buses", SIZE, AT, options);
-    const self = AudioBusesPanel{ .mWindow = window.Window, .mContent = window.Content, .mOptions = options };
+    const window = try Widgets.FloatingWindow(engine_context, scene, "Audio Buses", SIZE, AT);
+    const self = AudioBusesPanel{ .mWindow = window.Window, .mContent = window.Content };
     try WidgetActions.CloseWindow(engine_context, self.mWindow);
     return self;
 }
@@ -146,7 +145,7 @@ fn Rebuild(self: *AudioBusesPanel, engine_context: *EngineContext) !void {
 
 fn BuildBus(self: *AudioBusesPanel, engine_context: *EngineContext, bus: Bus, parent: Entity, master: Bus) !void {
     const keep_allocator = engine_context.ProgramKeep();
-    const node = try Widgets.TreeNode(engine_context, .{ .Entity = parent }, NameOf(bus), .{ .Open = true, .StockScripts = self.mOptions.StockScripts });
+    const node = try Widgets.TreeNode(engine_context, .{ .Entity = parent }, NameOf(bus), .{ .Open = true });
     try self.mBuilt.append(keep_allocator, bus.mID);
     try self.mTitles.append(keep_allocator, UIManager.LabelOf(node.Header).?);
 
@@ -167,8 +166,8 @@ fn BuildBus(self: *AudioBusesPanel, engine_context: *EngineContext, bus: Bus, pa
 }
 
 /// The rows of one of the bus's components. A bus read from a hand edited file may be missing any of them
-fn Rows(self: AudioBusesPanel, engine_context: *EngineContext, bus: Bus, content: Entity, comptime component_type: type) !void {
-    try Inspector.RenderComponent(engine_context, content, content, bus, component_type, self.mOptions, null);
+fn Rows(_: AudioBusesPanel, engine_context: *EngineContext, bus: Bus, content: Entity, comptime component_type: type) !void {
+    try Inspector.RenderComponent(engine_context, content, content, bus, component_type, null);
 }
 
 fn NameOf(bus: Bus) []const u8 {

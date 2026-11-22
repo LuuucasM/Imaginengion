@@ -253,11 +253,16 @@ pub const LightList = extern struct {
     }
 };
 
+/// How far from a point light, in world units squared, its light stops growing as d gets smaller: as if it were a bulb
+/// this size (0.1 units across the radius), so right at the light it doesn't blow up
+const POINT_BULB_SQUARED: f32 = 0.01;
+
 /// How much of `light` reaches `point` on a surface facing `normal` (toward the ray): its color, times how squarely the
-/// surface faces it for a directional or point light, and for a point light times how far inside its range the point is,
-/// (1 - (d / range)^2)^2, full at the light and nothing at the range. In the pass's units either way, so the same fade
-/// in the overlay's canvas units as in the world
-fn LightReaching(light: LightData, point: Vec3(f32), normal: Vec3(f32)) Vec3(f32) {
+/// surface faces it for a directional or point light. A point light also dims with the square of the distance d, color
+/// / (d^2 + POINT_BULB_SQUARED), smoothly faded out by its cutoff (Renderer.PointCutoff) so lights can be left out past
+/// it without an edge. d is in world units, `world_scale` per unit of the pass (RayMarcher mMediumScale), so an overlay
+/// light, in canvas units, dims the same as one in the world
+fn LightReaching(light: LightData, point: Vec3(f32), normal: Vec3(f32), world_scale: f32) Vec3(f32) {
     const color4 = Vec4(f32).FromVector(light.Color);
     const color = Vec3(f32){ .x = color4.x, .y = color4.y, .z = color4.z };
     switch (light.Kind) {
@@ -269,14 +274,18 @@ fn LightReaching(light: LightData, point: Vec3(f32), normal: Vec3(f32)) Vec3(f32
         },
         .Point => {
             const place = Vec4(f32).FromVector(light.Position);
-            const range = place.w;
+            const cutoff = place.w;
             const offset = Vec3(f32){ .x = place.x - point.x, .y = place.y - point.y, .z = place.z - point.z };
-            const distance = offset.Len();
-            if (range <= 0 or distance >= range) return .{ .x = 0, .y = 0, .z = 0 };
-            const facing = if (distance > 0) @max(0.0, normal.Dot(offset.MulScalar(1.0 / distance))) else 1.0;
-            const near = distance / range;
-            const fade = (1.0 - near * near) * (1.0 - near * near);
-            return color.MulScalar(facing * fade);
+            const length = offset.Len();
+            const distance = length * world_scale;
+            if (distance >= cutoff) return .{ .x = 0, .y = 0, .z = 0 };
+            //a game light lighting the HUD counts whichever way the HUD faces (LightData.FLAG_IGNORES_FACING)
+            const facing = if (light.Flags & LightData.FLAG_IGNORES_FACING != 0 or length <= 0) 1.0 else @max(0.0, normal.Dot(offset.MulScalar(1.0 / length)));
+            //1 near the light, falling to 0 at the cutoff: (1 - (d / cutoff)^4)^2
+            const near = distance / cutoff;
+            const near_squared = near * near;
+            const window = (1.0 - near_squared * near_squared) * (1.0 - near_squared * near_squared);
+            return color.MulScalar(facing * window / (distance * distance + POINT_BULB_SQUARED));
         },
     }
 }
@@ -1199,7 +1208,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
                 const source: LightData = self.mLights.Get(i);
                 self.Loaded(LightData);
                 if (source.Channels & shading.LightChannels == 0) continue;
-                light = light.AddVec(LightReaching(source, point, normal));
+                light = light.AddVec(LightReaching(source, point, normal, self.mMediumScale));
             }
 
             const base = Vec3(f32){ .x = color.x, .y = color.y, .z = color.z };

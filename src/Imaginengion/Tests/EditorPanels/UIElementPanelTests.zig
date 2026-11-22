@@ -4,6 +4,7 @@
 //! the UI components' own rows (optional limits, the popup presets, an entity's name, a scroll edit laying the entity
 //! out again). Edits are made the way the widgets make them. No window needed. Run with `zig build test-engine`.
 const std = @import("std");
+const TestAssetManager = @import("../TestAssetManager.zig");
 const BindingSystem = @import("../../UI/BindingSystem.zig");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
@@ -40,9 +41,10 @@ const TestPanel = struct {
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
         try engine_context.mUIManager.Init(engine_context);
+        try TestAssetManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         self.mScene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
-        self.mPanel = try UIElementPanel.Build(engine_context, self.mScene, .{ .StockScripts = false });
+        self.mPanel = try UIElementPanel.Build(engine_context, self.mScene);
         try self.mPanel.Toggle(engine_context);
         return self;
     }
@@ -52,6 +54,7 @@ const TestPanel = struct {
         self.mPanel.Deinit(engine_context.ProgramKeep());
         engine_context.mEditorWorld.Deinit(engine_context);
         engine_context.mUIManager.Deinit(engine_context);
+        TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
         std.heap.page_allocator.destroy(self);

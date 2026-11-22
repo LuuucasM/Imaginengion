@@ -166,30 +166,28 @@ mBuiltPath: std.ArrayList(u8) = .empty,
 /// Since the folder was last listed. Starts due, and is put back to due whenever it has to be listed straight away
 mSinceListed: f32 = REFRESH_SECONDS,
 mIcons: Icons = .{},
-mOptions: Widgets.Options = .{},
 
 /// Builds the panel into `page`, the shell's Content Browser pane, with no project to show yet
-pub fn Build(engine_context: *EngineContext, page: Entity, icons: Icons, options: Widgets.Options) !ContentBrowserPanel {
+pub fn Build(engine_context: *EngineContext, page: Entity, icons: Icons) !ContentBrowserPanel {
     const zone = Tracy.ZoneInit("ContentBrowserPanel::Build", @src());
     defer zone.Deinit();
     const area = try Widgets.ScrollArea(engine_context, .{ .Entity = page });
     //a background, so a right click on the empty part of the pane lands on the panel
     _ = try area.AddComponent(engine_context, SurfaceComponent{});
     try UIManager.Style(engine_context, area, "Window");
-    const menu = try Widgets.ContextMenu(engine_context, area, options);
+    const menu = try Widgets.ContextMenu(engine_context, area);
     var self: ContentBrowserPanel = .{
         .mArea = area,
         .mMessage = try Widgets.Label(engine_context, .{ .Entity = area }, ""),
-        .mNewScene = try Widgets.MenuItem(engine_context, menu, "New Scene Layer", .{ .StockScripts = options.StockScripts }),
+        .mNewScene = try Widgets.MenuItem(engine_context, menu, "New Scene Layer", .{}),
         .mIcons = icons,
-        .mOptions = options,
     };
     //New Script, an item per template
-    const new_script = try Widgets.Submenu(engine_context, menu, "New Script", options);
+    const new_script = try Widgets.Submenu(engine_context, menu, "New Script");
     for (SCRIPT_TEMPLATES, 0..) |template, i| {
-        self.mNewScripts[i] = try Widgets.MenuItem(engine_context, new_script, template.Name, .{ .StockScripts = options.StockScripts });
+        self.mNewScripts[i] = try Widgets.MenuItem(engine_context, new_script, template.Name, .{});
     }
-    self.mNewEnum = try Widgets.MenuItem(engine_context, menu, "New Enum", .{ .StockScripts = options.StockScripts });
+    self.mNewEnum = try Widgets.MenuItem(engine_context, menu, "New Enum", .{});
     return self;
 }
 

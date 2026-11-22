@@ -4,6 +4,7 @@
 //! target platforms have a row each with their budgets. No window, file dialog or renderer needed. Run with
 //! `zig build test-engine`.
 const std = @import("std");
+const TestAssetManager = @import("../TestAssetManager.zig");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
@@ -30,17 +31,13 @@ const TestEngine = struct {
         };
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
-        //the project's files go through the context's Io, which forwards to this
-        engine_context._Internal.ThreadPool = std.Io.Threaded.init(engine_context._Internal.KeepHeap.allocator(), .{
-            .concurrent_limit = .nothing,
-            .async_limit = .nothing,
-        });
         //the audio settings are one of the project's settings owners
         try engine_context.mAudioManager.InitMixer(engine_context);
         try engine_context.mUIManager.Init(engine_context);
+        try TestAssetManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         self.mScene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
-        self.mPanel = try ProjectSettingsPanel.Build(engine_context, self.mScene, .{ .StockScripts = false });
+        self.mPanel = try ProjectSettingsPanel.Build(engine_context, self.mScene);
 
         const project_folder = try self.mTmpDir.dir.realPathFileAlloc(engine_context.Io(), ".", engine_context.Scratch());
         try engine_context.mProject.New(engine_context, project_folder);
@@ -54,6 +51,7 @@ const TestEngine = struct {
         engine_context.mAudioManager.DeinitMixer(engine_context);
         engine_context.mProject.Deinit(engine_context);
         engine_context.mSerializer.Deinit(engine_context.Keep());
+        TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         self.mTmpDir.cleanup();
         std.heap.page_allocator.destroy(engine_context);

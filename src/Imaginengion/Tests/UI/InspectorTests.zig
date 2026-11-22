@@ -4,6 +4,7 @@
 //! field after the component has moved in memory. Edits are made the way the widgets make them: a value on the widget and
 //! its event. No window needed. Run with `zig build test-engine`.
 const std = @import("std");
+const TestAssetManager = @import("../TestAssetManager.zig");
 const BindingSystem = @import("../../UI/BindingSystem.zig");
 const KeyboardPressedEvent = @import("../../Events/WindowEventData.zig").KeyboardPressedEvent;
 const FocusSystem = @import("../../UI/FocusSystem.zig");
@@ -29,7 +30,6 @@ const TransformDirtyTag = EntityComponents.TransformDirtyTag;
 const AttribComponent = EntityComponents.AttribComponent;
 const SelectedTag = EntityComponents.SelectedTag;
 
-const NO_SCRIPTS = @import("../../UI/Widgets.zig").Options{ .StockScripts = false };
 
 const TestWorld = struct {
     mEngineContext: *EngineContext,
@@ -44,6 +44,7 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
         try engine_context.mUIManager.Init(engine_context);
+        try TestAssetManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         self.mScene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
         self.mPanel = try self.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
@@ -55,13 +56,14 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         engine_context.mEditorWorld.Deinit(engine_context);
         engine_context.mUIManager.Deinit(engine_context);
+        TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
         std.heap.page_allocator.destroy(self);
     }
 
     fn Builder(self: *TestWorld, comptime component_type: type) Inspector.Builder {
-        return Inspector.ForComponent(self.mEngineContext, self.mPanel, self.mPanel, self.mObject, component_type, NO_SCRIPTS);
+        return Inspector.ForComponent(self.mEngineContext, self.mPanel, self.mPanel, self.mObject, component_type);
     }
 
     /// The bindings put their fields on their widgets, as they do once a frame

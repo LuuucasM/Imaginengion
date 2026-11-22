@@ -131,18 +131,39 @@ pub const SurfaceLighting = struct {
 /// One light (LightComponent) as a pass's marcher reads it, in that pass's units: world space for the game pass, the
 /// world's screen space (canvas units) for the overlay's, like the pass's shapes
 pub const LightData = extern struct {
+    /// A game point light copied into the overlay pass (OverlayCopy): it lights an overlay surface by distance alone,
+    /// whichever way the surface faces, since the HUD faces the camera and nearly every game light is behind it
+    pub const FLAG_IGNORES_FACING: u32 = 1 << 0;
+
     //rgb the light's color times its intensity, alpha unused
     Color: if (is_spirv) Vec4(f32).VectorT else Vec4(f32).ArrayT,
-    //xyz where a point light is, w its range
+    //xyz where a point light is, w how far it reaches in world units (PointCutoff)
     Position: if (is_spirv) Vec4(f32).VectorT else Vec4(f32).ArrayT,
     //xyz the way a directional light shines, unit length, w unused
     Direction: if (is_spirv) Vec4(f32).VectorT else Vec4(f32).ArrayT,
     Kind: LightComponent.Kind,
     //the channels it shines on, as bits
     Channels: u32,
-    //two scalars, not an array: in a uniform buffer an array's every element would take 16 bytes
-    _Pad0: u32 = 0,
-    _Pad1: u32 = 0,
+    //the FLAG_ bits
+    Flags: u32 = 0,
+    //a scalar, not an array: in a uniform buffer an array's every element would take 16 bytes
+    _Pad: u32 = 0,
+
+    /// This game light as the overlay pass gets it, or null for a kind that doesn't reach the overlay: only point lights
+    /// do, so a torch or a muzzle flash near the camera tints the HUD by how close it is, while ambient and directional
+    /// light, which would only tint all of it the same, leave the UI alone. `canvas` is the screen space the overlay's
+    /// shapes are in (Renderer.mOverlayCanvas), null when they are in world space (FillView). Its cutoff is in world
+    /// units, so it needs no change
+    pub fn OverlayCopy(self: LightData, canvas: ?OverlayCanvas.CanvasTransform) ?LightData {
+        if (self.Kind != .Point) return null;
+        var copy = self;
+        copy.Flags |= FLAG_IGNORES_FACING;
+        if (canvas) |c| {
+            const place = c.ToCanvasPoint(.{ .x = self.Position[0], .y = self.Position[1], .z = self.Position[2] });
+            copy.Position = .{ place.x, place.y, place.z, self.Position[3] };
+        }
+        return copy;
+    }
 };
 
 /// The most lights one pass has. The rest of a pass's lights are left out, with a warning
@@ -579,18 +600,30 @@ fn GatherLights(self: *Renderer, engine_context: *EngineContext, world: *WorldMa
         .None => return,
     };
     for (game_ids.items) |entity_id| try self.AddLight(keep_allocator, &self.mR2D.mGameData.mLights, world.GetEntity(entity_id), null);
+
+    //the game's point lights reach the overlay too, after its own lights, its surfaces' channels choosing which light them
+    if (view_scenes.Overlays.len == 0) return;
+    for (self.mR2D.mGameData.mLights.items) |light| {
+        const copy = light.OverlayCopy(self.mOverlayCanvas) orelse continue;
+        try self.AppendLight(keep_allocator, &self.mR2D.mOverlayData.mLights, copy);
+    }
 }
 
 /// Adds one light, unless its pass already has MAX_LIGHTS: then it is left out, warned about once
 fn AddLight(self: *Renderer, keep_allocator: std.mem.Allocator, lights: *std.ArrayList(LightData), entity: Entity, canvas: ?OverlayCanvas.CanvasTransform) !void {
     const light = entity.GetComponent(LightComponent) orelse return;
     const transform = entity.GetComponent(TransformComponent) orelse return;
+    try self.AppendLight(keep_allocator, lights, LightFor(light.*, transform.GetWorldPosition(), transform.GetWorldRotation(), canvas));
+}
+
+/// Adds `light` to a pass's lights unless it already has MAX_LIGHTS: then it is left out, warned about once
+fn AppendLight(self: *Renderer, keep_allocator: std.mem.Allocator, lights: *std.ArrayList(LightData), light: LightData) !void {
     if (lights.items.len >= MAX_LIGHTS) {
         if (!self.mWarnedLights) std.log.warn("a pass has more than {d} lights: the rest aren't drawn", .{MAX_LIGHTS});
         self.mWarnedLights = true;
         return;
     }
-    try lights.append(keep_allocator, LightFor(light.*, transform.GetWorldPosition(), transform.GetWorldRotation(), canvas));
+    try lights.append(keep_allocator, light);
 }
 
 /// A light placed at `position`, turned by `rotation`, as a pass's marcher reads it. With `canvas`, the place and turn
@@ -598,22 +631,30 @@ fn AddLight(self: *Renderer, keep_allocator: std.mem.Allocator, lights: *std.Arr
 pub fn LightFor(light: LightComponent, position: Vec3(f32), rotation: Quat(f32), canvas: ?OverlayCanvas.CanvasTransform) LightData {
     var place = position;
     var turn = rotation;
-    var range = light.mRange;
     if (canvas) |c| {
         place = c.ToWorldPoint(place);
         turn = c.ToWorldRotation(turn);
-        range *= c.Scale;
     }
     var direction = turn.GetForwardDir();
     direction.Normalize();
     const color = light.mColor.MulScalar(light.mIntensity);
     return .{
         .Color = .{ color.x, color.y, color.z, 1 },
-        .Position = .{ place.x, place.y, place.z, range },
+        .Position = .{ place.x, place.y, place.z, PointCutoff(@max(color.x, @max(color.y, color.z))) },
         .Direction = .{ direction.x, direction.y, direction.z, 0 },
         .Kind = light.mKind,
         .Channels = light.mChannels.mask,
     };
+}
+
+/// How bright a point light still has to be to count: past where it's dimmer than this it is left out
+/// (SDFRayMarcher.LightReaching), the fade to it smoothed so there's no edge
+pub const MIN_POINT_LIGHT: f32 = 1.0 / 256.0;
+
+/// How far, in world units, a point light of `brightness` (its brightest color channel times its intensity) reaches
+/// before it is dimmer than MIN_POINT_LIGHT: brightness / d^2 = MIN_POINT_LIGHT. A brighter light reaches further
+pub fn PointCutoff(brightness: f32) f32 {
+    return @sqrt(@max(brightness, 0) / MIN_POINT_LIGHT);
 }
 
 /// One layer's shapes for this render, one for each of `tree`'s items. An item with nothing to draw (hidden or gone since

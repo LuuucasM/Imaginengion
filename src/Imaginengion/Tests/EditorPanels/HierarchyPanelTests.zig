@@ -82,7 +82,7 @@ const TestWorld = struct {
     }
 
     fn Panel(self: *TestWorld, comptime T: type) !HierarchyPanel(T) {
-        return try HierarchyPanel(T).Build(self.mEngineContext, self.mPage, .{ .StockScripts = false });
+        return try HierarchyPanel(T).Build(self.mEngineContext, self.mPage);
     }
 };
 
@@ -335,7 +335,7 @@ test "a template's own root can't be duplicated" {
     const level = try engine_context.mGameWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
     const root = try level.CreateEntity(engine_context, Entity.DefaultConfig);
     _ = try root.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
-    var roots = try HierarchyPanel(Entity).BuildForRoots(engine_context, world.mPage, .{ .StockScripts = false });
+    var roots = try HierarchyPanel(Entity).BuildForRoots(engine_context, world.mPage);
     defer roots.Deinit(engine_context.ProgramKeep());
     try roots.UpdateRoots(engine_context, &.{root}, null);
 
@@ -512,7 +512,7 @@ test "a file dropped on the panel: another type's file not taken, an entity file
     defer entities.Deinit(engine_context.ProgramKeep());
     try std.testing.expect(scenes.mArea.HasComponent(DropTargetComponent));
     //a template's tree takes no drops
-    var roots = try HierarchyPanel(Entity).BuildForRoots(engine_context, world.mPage, .{ .StockScripts = false });
+    var roots = try HierarchyPanel(Entity).BuildForRoots(engine_context, world.mPage);
     defer roots.Deinit(engine_context.ProgramKeep());
     try std.testing.expect(!roots.mArea.HasComponent(DropTargetComponent));
 

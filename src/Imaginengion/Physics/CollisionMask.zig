@@ -3,7 +3,7 @@
 //! a plain std.StaticBitSet so the editor can tell a set of layers from any other set of bits and show the layers'
 //! names, on a script variable too
 const std = @import("std");
-const CollisionLayers = @import("CollisionLayers.zig");
+const CollisionLayers = @import("CollisionLayers.zig").CollisionLayers;
 
 const CollisionMask = @This();
 

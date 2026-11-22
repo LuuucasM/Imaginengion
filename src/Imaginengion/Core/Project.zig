@@ -30,6 +30,7 @@ pub const SETTINGS_FOLDER = ProjectWalk.SETTINGS_FOLDER;
 const SETTINGS_OWNERS = [_][]const u8{
     "mAudioManager",
     "mCollisionLayers",
+    "mLightChannels",
     "mTargetPlatforms",
 };
 

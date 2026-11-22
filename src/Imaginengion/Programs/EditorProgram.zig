@@ -98,10 +98,12 @@ const OverlayComponent = PlayerComponents.OverlayComponent;
 
 const EditorShell = @import("EditorShell.zig");
 const EditorMenuBar = @import("EditorMenuBar.zig");
+const GameExport = @import("GameExport.zig");
 const AssetHandlesPanel = @import("../EditorPanels/AssetHandlesPanel.zig");
 const GameMemory = @import("../Core/GameMemory.zig");
 const AudioBusesPanel = @import("../EditorPanels/AudioBusesPanel.zig");
-const CollisionLayersPanel = @import("../EditorPanels/CollisionLayersPanel.zig");
+const CollisionLayersPanel = @import("../EditorPanels/LayerNamesPanel.zig").CollisionLayersPanel;
+const LightChannelsPanel = @import("../EditorPanels/LayerNamesPanel.zig").LightChannelsPanel;
 const ProjectSettingsPanel = @import("../EditorPanels/ProjectSettingsPanel.zig");
 const ComponentsPanel = @import("../EditorPanels/ComponentsPanel.zig");
 const ContentBrowserPanel = @import("../EditorPanels/ContentBrowserPanel.zig");
@@ -186,6 +188,7 @@ mAssetHandlesPanel: AssetHandlesPanel = .{},
 mAudioBusesPanel: AudioBusesPanel = .{},
 /// The Collision Layer Names window, in the editor UI, opened from the Project menu
 mCollisionLayersPanel: CollisionLayersPanel = .{},
+mLightChannelsPanel: LightChannelsPanel = .{},
 /// The Project Settings window, in the editor UI, opened from the Project menu: the game's name, window icon and entries
 mProjectSettingsPanel: ProjectSettingsPanel = .{},
 /// The Components tab, in the editor UI
@@ -198,8 +201,10 @@ mTmplEditPanels: std.ArrayList(TmplEditPanel) = .empty,
 mScriptsPanel: ScriptsPanel = .{},
 /// The Profiler window, in the editor UI: how long each zone takes, as a tree of where it was called from
 mProfilerPanel: ProfilerPanel = .{},
-/// The box in the editor UI's bottom right corner saying what was just saved
+/// The box in the editor UI's bottom right corner saying what was just saved, or how a game export went
 mSaveNotice: SaveNotice = .{},
+/// Project > Export Game's build while it runs
+mGameExport: GameExport = .{},
 /// The Picking Debug window, in the editor UI
 mPickingDebugPanel: PickingDebugPanel = .{},
 /// The UI Element window, in the editor UI
@@ -300,23 +305,24 @@ pub fn Init(self: *EditorProgram, engine_context: *EngineContext, _: std.process
     });
     try UIManager.Style(engine_context, self.mEditorUIRoot, "Window");
     //the shell: the menu bar's space, the viewport, the panels' panes
-    self.mShell = try EditorShell.Build(engine_context, self.mEditorUIRoot, .{});
-    self.mMenuBar = try EditorMenuBar.Build(engine_context, self.mShell.mMenuBar, .{});
-    self.mProfilerPanel = try ProfilerPanel.Build(engine_context, self.mEditorUIScene, .Editor, .{});
+    self.mShell = try EditorShell.Build(engine_context, self.mEditorUIRoot);
+    self.mMenuBar = try EditorMenuBar.Build(engine_context, self.mShell.mMenuBar);
+    self.mProfilerPanel = try ProfilerPanel.Build(engine_context, self.mEditorUIScene, .Editor);
     self.mSaveNotice = try SaveNotice.Build(engine_context, self.mEditorUIScene);
-    self.mAssetHandlesPanel = try AssetHandlesPanel.Build(engine_context, self.mEditorUIScene, .{});
-    self.mAudioBusesPanel = try AudioBusesPanel.Build(engine_context, self.mEditorUIScene, .{});
-    self.mCollisionLayersPanel = try CollisionLayersPanel.Build(engine_context, self.mEditorUIScene, .{});
-    self.mProjectSettingsPanel = try ProjectSettingsPanel.Build(engine_context, self.mEditorUIScene, .{});
-    self.mUIElementPanel = try UIElementPanel.Build(engine_context, self.mEditorUIScene, .{});
-    self.mPickingDebugPanel = try PickingDebugPanel.Build(engine_context, self.mEditorUIScene, .{});
-    self.mScriptsPanel = try ScriptsPanel.Build(engine_context, self.mShell.mScriptsPage, .{});
-    self.mComponentsPanel = try ComponentsPanel.Build(engine_context, self.mShell.mComponentsPage, .{});
-    self.mScenePanel = try HierarchyPanel(Scene).Build(engine_context, self.mShell.mScenesPage, .{});
-    self.mEntityPanel = try HierarchyPanel(Entity).Build(engine_context, self.mShell.mEntitiesPage, .{});
-    self.mPlayerPanel = try HierarchyPanel(Player).Build(engine_context, self.mShell.mPlayersPage, .{});
-    self.mGameContextPanel = try HierarchyPanel(GameContext).Build(engine_context, self.mShell.mGameContextsPage, .{});
-    self.mContentBrowserPanel = try ContentBrowserPanel.Build(engine_context, self.mShell.mContentBrowserPane, try ContentBrowserPanel.Icons.Load(engine_context), .{});
+    self.mAssetHandlesPanel = try AssetHandlesPanel.Build(engine_context, self.mEditorUIScene);
+    self.mAudioBusesPanel = try AudioBusesPanel.Build(engine_context, self.mEditorUIScene);
+    self.mCollisionLayersPanel = try CollisionLayersPanel.Build(engine_context, self.mEditorUIScene);
+    self.mLightChannelsPanel = try LightChannelsPanel.Build(engine_context, self.mEditorUIScene);
+    self.mProjectSettingsPanel = try ProjectSettingsPanel.Build(engine_context, self.mEditorUIScene);
+    self.mUIElementPanel = try UIElementPanel.Build(engine_context, self.mEditorUIScene);
+    self.mPickingDebugPanel = try PickingDebugPanel.Build(engine_context, self.mEditorUIScene);
+    self.mScriptsPanel = try ScriptsPanel.Build(engine_context, self.mShell.mScriptsPage);
+    self.mComponentsPanel = try ComponentsPanel.Build(engine_context, self.mShell.mComponentsPage);
+    self.mScenePanel = try HierarchyPanel(Scene).Build(engine_context, self.mShell.mScenesPage);
+    self.mEntityPanel = try HierarchyPanel(Entity).Build(engine_context, self.mShell.mEntitiesPage);
+    self.mPlayerPanel = try HierarchyPanel(Player).Build(engine_context, self.mShell.mPlayersPage);
+    self.mGameContextPanel = try HierarchyPanel(GameContext).Build(engine_context, self.mShell.mGameContextsPage);
+    self.mContentBrowserPanel = try ContentBrowserPanel.Build(engine_context, self.mShell.mContentBrowserPane, try ContentBrowserPanel.Icons.Load(engine_context));
     //=================================================================
 
     //EDITOR VIEWPORT STUFF==================================================
@@ -361,6 +367,7 @@ pub fn Deinit(self: *EditorProgram, engine_context: *EngineContext) void {
     self.mPlayQuads.deinit(engine_context.ProgramKeep());
     self.mViewportQuads.deinit(engine_context.ProgramKeep());
     self.mMenuBar.Deinit(engine_context.ProgramKeep());
+    self.mGameExport.Deinit(engine_context.ProgramKeep());
     self.mAudioBusesPanel.Deinit(engine_context.ProgramKeep());
     self.mUIElementPanel.Deinit(engine_context.ProgramKeep());
     self.mScriptsPanel.Deinit(engine_context.ProgramKeep());
@@ -518,6 +525,8 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         try self.UpdateShell(engine_context);
         //how styled UI looks, which can change the size of its text
         try engine_context.mUIManager.UpdateBeforeLayout(engine_context);
+        //a game export that has finished says how it went, in the notice
+        try self.PollGameExport(engine_context);
         //after the style pass, which would put its fading colors back to the theme's
         try self.mSaveNotice.Update(engine_context);
         try engine_context.mSystems.RunSystem(LayoutSystem, engine_context, .{&engine_context.mGameWorld});
@@ -813,6 +822,7 @@ pub fn OnUIEvent(editor_program: *anyopaque, engine_context: *EngineContext, eve
     try self.mComponentsPanel.OnUIEvent(engine_context, entity_event);
     //a collision layer renamed
     try self.mCollisionLayersPanel.OnUIEvent(engine_context, entity_event);
+    try self.mLightChannelsPanel.OnUIEvent(engine_context, entity_event);
     try self.mProjectSettingsPanel.OnUIEvent(engine_context, entity_event);
     for (self.mTmplEditPanels.items) |panel| try panel.OnUIEvent(engine_context, entity_event);
     try self.mEventScripts.OnUIEvent(engine_context, entity_event);
@@ -997,7 +1007,7 @@ fn OpenTmpl(self: *EditorProgram, engine_context: *EngineContext, tmpl: AssetHan
         }
     }
 
-    const panel = TmplEditPanel.Open(engine_context, handle, self.mEditorViewportScene, self.mEditorUIScene, .{}) catch |err| {
+    const panel = TmplEditPanel.Open(engine_context, handle, self.mEditorViewportScene, self.mEditorUIScene) catch |err| {
         handle.ReleaseAsset();
         return err;
     };
@@ -1235,7 +1245,9 @@ fn UpdateMenuBar(self: *EditorProgram, engine_context: *EngineContext) !void {
         .Shown = shown,
         .ProjectOpen = engine_context.mProject.IsOpen(),
         .CollisionLayersShown = self.mCollisionLayersPanel.IsOpen(),
+        .LightChannelsShown = self.mLightChannelsPanel.IsOpen(),
         .ProjectSettingsShown = self.mProjectSettingsPanel.IsOpen(),
+        .Exporting = self.mGameExport.IsRunning(),
         .Selected = if (self.mSelectedObj) |selected_object| selected_object.Kind() else null,
         //stopping is always allowed, starting needs a run player that can be drawn
         .CanPlayStop = self.mEditorState == .Play or (if (self.mRunPlayer) |run_player| run_player.GetRenderView() != null else false),
@@ -1274,6 +1286,37 @@ fn NoticeSave(self: *EditorProgram, engine_context: *EngineContext, name: []cons
         },
     };
     try self.mSaveNotice.Show(engine_context, "Saved {s}", .{name});
+}
+
+/// Project > Export Game: starts building the game from the project's saved files, and says so. With no project open, or
+/// one export already running, does nothing (the item is greyed out then)
+fn StartGameExport(self: *EditorProgram, engine_context: *EngineContext) !void {
+    const project = &engine_context.mProject;
+    if (!project.IsOpen() or self.mGameExport.IsRunning()) return;
+    self.mGameExport.Start(engine_context, project) catch |err| {
+        std.log.err("couldn't start zig build game to export the game: {s}", .{@errorName(err)});
+        return try self.mSaveNotice.Show(engine_context, "Couldn't start the game export, see the log", .{});
+    };
+    try self.mSaveNotice.Show(engine_context, "Exporting the game from its saved files...", .{});
+}
+
+/// Once a loop: says in the notice how a game export went once it has finished
+fn PollGameExport(self: *EditorProgram, engine_context: *EngineContext) !void {
+    const outcome = self.mGameExport.Poll(engine_context) orelse return;
+    switch (outcome) {
+        .Exported => {
+            std.log.info("exported the game to {s}", .{self.mGameExport.mOutPath.items});
+            try self.mSaveNotice.Show(engine_context, "Exported the game to {s}", .{self.mGameExport.mOutPath.items});
+        },
+        .Failed => |code| {
+            if (code) |exit_code| {
+                std.log.err("exporting the game failed: zig build game exited with code {d}", .{exit_code});
+            } else {
+                std.log.err("exporting the game failed", .{});
+            }
+            try self.mSaveNotice.Show(engine_context, "Exporting the game failed, see the log", .{});
+        },
+    }
 }
 
 /// Does what a menu bar item was picked for
@@ -1325,8 +1368,10 @@ fn RunMenuAction(self: *EditorProgram, engine_context: *EngineContext, action: E
             }
         },
         .ToggleCollisionLayers => try self.mCollisionLayersPanel.Toggle(engine_context),
+        .ToggleLightChannels => try self.mLightChannelsPanel.Toggle(engine_context),
         .SaveProject => if (engine_context.mProject.IsOpen()) try self.NoticeSave(engine_context, "project", engine_context.mProject.Save(engine_context)),
         .ToggleProjectSettings => try self.mProjectSettingsPanel.Toggle(engine_context),
+        .ExportGame => try self.StartGameExport(engine_context),
         .Exit => try engine_context.mSystemEventManager.Insert(keep_allocator, .WindowEvent, .{
             .WindowClose = .{ ._Window = &engine_context.mAppWindow },
         }),
@@ -1389,6 +1434,7 @@ fn UpdateShell(self: *EditorProgram, engine_context: *EngineContext) !void {
     try self.mAssetHandlesPanel.Update(engine_context);
     try self.mAudioBusesPanel.Update(engine_context);
     try self.mCollisionLayersPanel.Update(engine_context);
+    try self.mLightChannelsPanel.Update(engine_context);
     try self.mProjectSettingsPanel.Update(engine_context);
     try self.mUIElementPanel.Update(engine_context, self.mSelectedObj);
     try self.mScriptsPanel.Update(engine_context, self.mSelectedObj);

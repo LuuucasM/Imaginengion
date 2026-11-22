@@ -45,7 +45,7 @@ mScriptsPage: Entity = .uninit,
 mContentBrowserPane: Entity = .uninit,
 
 /// Builds the shell under `root`, a column filling the window
-pub fn Build(engine_context: *EngineContext, root: Entity, options: Widgets.Options) !EditorShell {
+pub fn Build(engine_context: *EngineContext, root: Entity) !EditorShell {
     const zone = Tracy.ZoneInit("EditorShell::Build", @src());
     defer zone.Deinit();
     var self: EditorShell = .{};
@@ -53,29 +53,29 @@ pub fn Build(engine_context: *EngineContext, root: Entity, options: Widgets.Opti
     self.mMenuBar = try Widgets.MenuBar(engine_context, .{ .Entity = root });
     try self.mMenuBar.SetName(engine_context, "Menu Bar");
 
-    const main = try Widgets.Split(engine_context, .{ .Entity = root }, .Row, .Second, RIGHT_COLUMN_WIDTH, options);
+    const main = try Widgets.Split(engine_context, .{ .Entity = root }, .Row, .Second, RIGHT_COLUMN_WIDTH);
     try main.Root.SetName(engine_context, "Shell");
 
     //the middle: the viewport, and the play preview under it
-    self.mCenter = try Widgets.Split(engine_context, .{ .Entity = main.First }, .Column, .Second, PLAY_PREVIEW_HEIGHT, options);
-    const viewport_page = try SingleTab(engine_context, self.mCenter.First, "Viewport", options);
+    self.mCenter = try Widgets.Split(engine_context, .{ .Entity = main.First }, .Column, .Second, PLAY_PREVIEW_HEIGHT);
+    const viewport_page = try SingleTab(engine_context, self.mCenter.First, "Viewport");
     self.mViewportArea = try ViewArea(engine_context, viewport_page, "Viewport Area");
-    self.mPlayPane = try SingleTab(engine_context, self.mCenter.Second, "Play", options);
+    self.mPlayPane = try SingleTab(engine_context, self.mCenter.Second, "Play");
     self.mPlayArea = try ViewArea(engine_context, self.mPlayPane, "Play Area");
 
     //down the right: the hierarchies, the components and scripts, the content browser
-    const right = try Widgets.Split(engine_context, .{ .Entity = main.Second }, .Column, .First, HIERARCHY_HEIGHT, options);
+    const right = try Widgets.Split(engine_context, .{ .Entity = main.Second }, .Column, .First, HIERARCHY_HEIGHT);
     const hierarchy = try Widgets.Tabs(engine_context, .{ .Entity = right.First });
-    self.mScenesPage = try Widgets.AddTab(engine_context, hierarchy, "Scenes", options);
-    self.mEntitiesPage = try Widgets.AddTab(engine_context, hierarchy, "Entities", options);
-    self.mPlayersPage = try Widgets.AddTab(engine_context, hierarchy, "Players", options);
-    self.mGameContextsPage = try Widgets.AddTab(engine_context, hierarchy, "Game Contexts", options);
+    self.mScenesPage = try Widgets.AddTab(engine_context, hierarchy, "Scenes");
+    self.mEntitiesPage = try Widgets.AddTab(engine_context, hierarchy, "Entities");
+    self.mPlayersPage = try Widgets.AddTab(engine_context, hierarchy, "Players");
+    self.mGameContextsPage = try Widgets.AddTab(engine_context, hierarchy, "Game Contexts");
 
-    const lower = try Widgets.Split(engine_context, .{ .Entity = right.Second }, .Column, .Second, CONTENT_BROWSER_HEIGHT, options);
+    const lower = try Widgets.Split(engine_context, .{ .Entity = right.Second }, .Column, .Second, CONTENT_BROWSER_HEIGHT);
     const inspector = try Widgets.Tabs(engine_context, .{ .Entity = lower.First });
-    self.mComponentsPage = try Widgets.AddTab(engine_context, inspector, "Components", options);
-    self.mScriptsPage = try Widgets.AddTab(engine_context, inspector, "Scripts", options);
-    self.mContentBrowserPane = try SingleTab(engine_context, lower.Second, "Content Browser", options);
+    self.mComponentsPage = try Widgets.AddTab(engine_context, inspector, "Components");
+    self.mScriptsPage = try Widgets.AddTab(engine_context, inspector, "Scripts");
+    self.mContentBrowserPane = try SingleTab(engine_context, lower.Second, "Content Browser");
     return self;
 }
 
@@ -91,9 +91,9 @@ fn ViewArea(engine_context: *EngineContext, page: Entity, name: []const u8) !Ent
     return area;
 }
 
-fn SingleTab(engine_context: *EngineContext, pane: Entity, title: []const u8, options: Widgets.Options) !Entity {
+fn SingleTab(engine_context: *EngineContext, pane: Entity, title: []const u8) !Entity {
     const tabs = try Widgets.Tabs(engine_context, .{ .Entity = pane });
-    return try Widgets.AddTab(engine_context, tabs, title, options);
+    return try Widgets.AddTab(engine_context, tabs, title);
 }
 
 /// Shows or hides the play preview under the viewport, and the divider above it

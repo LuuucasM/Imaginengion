@@ -42,7 +42,6 @@ const SceneRef = ObjectFileRef(Scene);
 const PlayerRef = ObjectFileRef(Player);
 const GameContextRef = ObjectFileRef(GameContext);
 
-const NO_SCRIPTS = @import("../../UI/Widgets.zig").Options{ .StockScripts = false };
 
 /// A script with a file ref of each type
 const Menu = struct {
@@ -515,7 +514,7 @@ test "a file ref's rows take a dropped file of its kind and a hierarchy row, and
     defer wrong_file.ReleaseAsset();
 
     const panel = try world.mUIScene.CreateEntity(engine_context, Entity.DefaultConfig);
-    try ScriptValues.BuildFields(engine_context, panel, panel, script, NO_SCRIPTS);
+    try ScriptValues.BuildFields(engine_context, panel, panel, script);
     //the first of each is mEntity's, which takes .imen files
     const file_box = FindBox(panel, TakesFiles).?;
     const object_box = FindBox(panel, TakesObjects).?;

@@ -168,17 +168,16 @@ mConflictTotal: Entity = .uninit,
 mConflictLines: [CONFLICT_LINES]Entity = undefined,
 /// Since the rows were last refreshed. Starts due, so they show as soon as it opens
 mSinceRefresh: f32 = REFRESH_SECONDS,
-mOptions: Widgets.Options = .{},
 
 /// Builds the window, closed and empty, at the top of `scene`
-pub fn Build(engine_context: *EngineContext, scene: Scene, shows: Shows, options: Widgets.Options) !ProfilerPanel {
+pub fn Build(engine_context: *EngineContext, scene: Scene, shows: Shows) !ProfilerPanel {
     const zone = Tracy.ZoneInit("ProfilerPanel::Build", @src());
     defer zone.Deinit();
-    const window = try Widgets.FloatingWindow(engine_context, scene, "Profiler", SIZE, AT, options);
+    const window = try Widgets.FloatingWindow(engine_context, scene, "Profiler", SIZE, AT);
     const rates = try Widgets.Label(engine_context, .{ .Entity = window.Content }, "");
-    const time = try Widgets.CollapsingHeader(engine_context, .{ .Entity = window.Content }, "Time", true, options);
-    const memory = try Widgets.CollapsingHeader(engine_context, .{ .Entity = window.Content }, "Memory", true, options);
-    const video = try Widgets.CollapsingHeader(engine_context, .{ .Entity = window.Content }, "Video memory", true, options);
+    const time = try Widgets.CollapsingHeader(engine_context, .{ .Entity = window.Content }, "Time", true);
+    const memory = try Widgets.CollapsingHeader(engine_context, .{ .Entity = window.Content }, "Memory", true);
+    const video = try Widgets.CollapsingHeader(engine_context, .{ .Entity = window.Content }, "Video memory", true);
     var self = ProfilerPanel{
         .mWindow = window.Window,
         .mRates = rates,
@@ -191,16 +190,15 @@ pub fn Build(engine_context: *EngineContext, scene: Scene, shows: Shows, options
         .mVideoContent = video.Content.?,
         .mVideoBudget = try Widgets.Label(engine_context, .{ .Entity = video.Content.? }, ""),
         .mShows = shows,
-        .mOptions = options,
     };
 
-    const rendering = try Widgets.CollapsingHeader(engine_context, .{ .Entity = window.Content }, "Rendering (the last rendered frame)", false, options);
-    self.mGame = try WorldSection(engine_context, rendering.Content.?, "Game World", options);
+    const rendering = try Widgets.CollapsingHeader(engine_context, .{ .Entity = window.Content }, "Rendering (the last rendered frame)", false);
+    self.mGame = try WorldSection(engine_context, rendering.Content.?, "Game World");
     if (shows == .Editor) {
-        self.mEditor = try WorldSection(engine_context, rendering.Content.?, "Editor World", options);
-        self.mSimulate = try WorldSection(engine_context, rendering.Content.?, "Simulate World", options);
+        self.mEditor = try WorldSection(engine_context, rendering.Content.?, "Editor World");
+        self.mSimulate = try WorldSection(engine_context, rendering.Content.?, "Simulate World");
     }
-    try self.BuildConflicts(engine_context, window.Content, options);
+    try self.BuildConflicts(engine_context, window.Content);
 
     try WidgetActions.CloseWindow(engine_context, self.mWindow);
     return self;
@@ -295,7 +293,6 @@ fn UpdateMemory(self: *ProfilerPanel, engine_context: *EngineContext) !void {
 fn AddMemoryRows(self: *ProfilerPanel, engine_context: *EngineContext, node: *MemoryNode, parent: Entity, parent_row: ?usize, depth: usize) !void {
     const fold = try Widgets.TreeNode(engine_context, .{ .Entity = parent }, node.mName, .{
         .Open = depth < 2,
-        .StockScripts = self.mOptions.StockScripts,
     });
     const row = self.mMemoryRows.items.len;
     try self.mMemoryRows.append(engine_context.ProgramKeep(), .{ .Node = node, .Fold = fold, .Title = UIManager.LabelOf(fold.Header).?, .Parent = parent_row });
@@ -443,7 +440,6 @@ fn AddVideoRow(self: *ProfilerPanel, engine_context: *EngineContext, parent: Ent
     const fold = try Widgets.TreeNode(engine_context, .{ .Entity = parent }, "", .{
         .Open = true,
         .Leaf = leaf,
-        .StockScripts = self.mOptions.StockScripts,
     });
     try self.mVideoRows.append(engine_context.ProgramKeep(), .{ .Of = of, .Title = UIManager.LabelOf(fold.Header).? });
     return fold.Content orelse fold.Node;
@@ -497,7 +493,6 @@ fn AddRows(self: *ProfilerPanel, engine_context: *EngineContext, profiler: *cons
         const parent = profiler.GetNode(node).mParent;
         const fold = try Widgets.TreeNode(engine_context, .{ .Entity = self.mRows.items[parent].Node.Content.? }, try Title(engine_context, profiler, node), .{
             .Open = parent == Profiler.ROOT,
-            .StockScripts = self.mOptions.StockScripts,
         });
         try self.mRows.append(keep_allocator, .{ .Node = fold, .Title = UIManager.LabelOf(fold.Header).? });
     }
@@ -538,8 +533,8 @@ fn IsFolded(row: Row) bool {
 
 
 /// A world's folded section in the Rendering section, and its lines
-fn WorldSection(engine_context: *EngineContext, content: Entity, title: []const u8, options: Widgets.Options) !WorldLines {
-    const section = try Widgets.CollapsingHeader(engine_context, .{ .Entity = content }, title, false, options);
+fn WorldSection(engine_context: *EngineContext, content: Entity, title: []const u8) !WorldLines {
+    const section = try Widgets.CollapsingHeader(engine_context, .{ .Entity = content }, title, false);
     const lines: Widgets.Parent = .{ .Entity = section.Content.? };
     return .{
         .Objects = try Widgets.Label(engine_context, lines, ""),
@@ -589,10 +584,10 @@ fn SetWorld(engine_context: *EngineContext, lines: WorldLines, stats: EngineStat
 }
 
 /// The Conflicts section, folded to start with
-fn BuildConflicts(self: *ProfilerPanel, engine_context: *EngineContext, content: Entity, options: Widgets.Options) !void {
-    const section = try Widgets.CollapsingHeader(engine_context, .{ .Entity = content }, "Conflicts (if hooks ran in parallel)", false, options);
+fn BuildConflicts(self: *ProfilerPanel, engine_context: *EngineContext, content: Entity) !void {
+    const section = try Widgets.CollapsingHeader(engine_context, .{ .Entity = content }, "Conflicts (if hooks ran in parallel)", false);
     const lines: Widgets.Parent = .{ .Entity = section.Content.? };
-    const measure_row = try Widgets.Checkbox(engine_context, lines, "Measure (ticking it starts fresh counts)", options);
+    const measure_row = try Widgets.Checkbox(engine_context, lines, "Measure (ticking it starts fresh counts)");
     var row_children = measure_row.GetIterator(.Child);
     self.mMeasureBox = row_children.next().?;
     self.mConflictTotal = try Widgets.Label(engine_context, lines, "");

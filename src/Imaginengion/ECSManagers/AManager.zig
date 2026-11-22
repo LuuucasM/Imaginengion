@@ -25,6 +25,7 @@ const AudioAsset = AssetComponents.AudioAsset;
 const EnumAsset = AssetComponents.EnumAsset;
 const EngineContext = @import("../Core/EngineContext.zig");
 const Project = @import("../Core/Project.zig");
+const ScriptABI = @import("../Scripts/ScriptABI.zig");
 
 const Entity = @import("../ECSObjects/Entity.zig");
 const GameContext = @import("../ECSObjects/GameContext.zig");
@@ -155,10 +156,15 @@ mEventManager: EventManagerT,
 
 mCWD: std.Io.Dir,
 mCWDPath: std.ArrayList(u8),
+/// The scripts compiled into the exe (the editor's stock scripts, or every script of a packaged game), which ScriptAsset
+/// looks in before building one into a DLL. Init points it at the exe's table: a script DLL's copy of ScriptAsset finds
+/// it here rather than importing it, so a DLL never compiles its own copy of every stock script
+mCompiledScripts: []const ScriptABI.CompiledScript = &.{},
 _internal: InternalData,
 
 pub fn Init(self: *AManager, engine_context: *EngineContext) !void {
     try self.mECSManager.Init(engine_context.Keep());
+    self.mCompiledScripts = &@import("compiled_scripts").scripts;
 
     self.mCWD = std.Io.Dir.cwd();
     const cwd_path = try self.mCWD.realPathFileAlloc(engine_context.Io(), ".", engine_context.Scratch());
@@ -223,7 +229,7 @@ fn PackagedPath(allocator: std.mem.Allocator, rel_path: []const u8) ![]const u8 
 }
 
 /// Whether `rel_path` is a file that isn't there to open because this is a packaged game, which has no code: its scripts
-/// are compiled in (StaticScriptAsset) and it only knows an enum by name (EnumAsset). The asset still has its path
+/// are compiled in (AManager.mCompiledScripts) and it only knows an enum by name (EnumAsset). The asset still has its path
 fn HasNoFile(rel_path: []const u8) bool {
     return game_build_options.packaged_game and ProjectWalk.IsCodeFile(rel_path);
 }
@@ -332,7 +338,7 @@ pub fn GetAsset(self: *AManager, engine_context: *EngineContext, comptime asset_
 
             const abs_path = try self.GetAbsPath(engine_context.Scratch(), file_data.mRelPath.items, file_data.mPathType);
 
-            //a script compiled in has no file, and StaticScriptAsset doesn't read one
+            //a packaged game's script is compiled in and has no file, and ScriptAsset doesn't read one
             const compiled_in = game_build_options.packaged_game and asset_type == AssetComponents.ScriptAsset;
             const asset_file: std.Io.File = if (compiled_in) undefined else try self.OpenFile(engine_context, file_data.mRelPath.items, file_data.mPathType);
             defer if (!compiled_in) self.CloseFile(engine_context.Io(), asset_file);

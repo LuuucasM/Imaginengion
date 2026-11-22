@@ -5,6 +5,7 @@
 //! file that isn't a script ignored (adding a real script compiles it, so that part isn't run here). No window or
 //! renderer needed. Run with `zig build test-engine`.
 const std = @import("std");
+const TestAssetManager = @import("../TestAssetManager.zig");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
@@ -31,27 +32,23 @@ const TestBrowser = struct {
         self.* = .{ .mEngineContext = try std.heap.page_allocator.create(EngineContext), .mTmpDir = std.testing.tmpDir(.{}) };
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
-        //folders are listed through the context's Io, which forwards to this
-        engine_context._Internal.ThreadPool = std.Io.Threaded.init(engine_context._Internal.KeepHeap.allocator(), .{
-            .concurrent_limit = .nothing,
-            .async_limit = .nothing,
-        });
         try engine_context.mUIManager.Init(engine_context);
+        try TestAssetManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         self.mScene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
         //the shell's pane
         const page = try self.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
         _ = try page.AddComponent(engine_context, LayoutComponent{ .mDirection = .Column });
-        self.mPanel = try ContentBrowserPanel.Build(engine_context, page, .{}, .{ .StockScripts = false });
+        self.mPanel = try ContentBrowserPanel.Build(engine_context, page, .{});
         return self;
     }
 
     fn Deinit(self: *TestBrowser) void {
         const engine_context = self.mEngineContext;
         self.mPanel.Deinit(engine_context.ProgramKeep());
-        engine_context.mAssetManager.mCWDPath.deinit(engine_context.Keep());
         engine_context.mEditorWorld.Deinit(engine_context);
         engine_context.mUIManager.Deinit(engine_context);
+        TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         self.mTmpDir.cleanup();
         std.heap.page_allocator.destroy(engine_context);
@@ -213,6 +210,7 @@ test "EngineAssets goes into the engine's assets, whose files are engine files, 
     const engine_context = browser.mEngineContext;
     //the temporary folder is the engine's folder as well as the project's
     const cwd = try browser.mTmpDir.dir.realPathFileAlloc(browser.Io(), ".", engine_context.Scratch());
+    engine_context.mAssetManager.mCWDPath.clearRetainingCapacity();
     try engine_context.mAssetManager.mCWDPath.appendSlice(engine_context.Keep(), cwd);
     try browser.mTmpDir.dir.createDirPath(browser.Io(), "src/Imaginengion/EngineAssets/textures");
     try browser.WriteFile("src/Imaginengion/EngineAssets/textures/White.png");
@@ -266,7 +264,7 @@ test "the Scripts panel takes each kind of script onto its kind of object, and n
     const engine_context = browser.mEngineContext;
     const page = try browser.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
     _ = try page.AddComponent(engine_context, LayoutComponent{ .mDirection = .Column });
-    var scripts = try ScriptsPanel.Build(engine_context, page, .{ .StockScripts = false });
+    var scripts = try ScriptsPanel.Build(engine_context, page);
     defer scripts.Deinit(engine_context.ProgramKeep());
     const texture = try browser.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
     _ = try texture.AddComponent(engine_context, try FileRefComponent.Init(texture.KeepFor(FileRefComponent), "hero.png", .Prj));

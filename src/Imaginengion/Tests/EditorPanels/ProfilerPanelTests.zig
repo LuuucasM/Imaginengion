@@ -3,6 +3,7 @@
 //! as they come. Measures into a profiler of its own, not the engine's. No window or renderer needed. Run with
 //! `zig build test-engine`.
 const std = @import("std");
+const TestAssetManager = @import("../TestAssetManager.zig");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
@@ -23,6 +24,7 @@ test "the profiler window shows a row per node under its parent's, with numbers 
     defer std.heap.page_allocator.destroy(engine_context);
     engine_context.* = .{};
     try engine_context.mUIManager.Init(engine_context);
+    try TestAssetManager.Init(engine_context);
     try engine_context.mEditorWorld.Init(engine_context);
     var panel: ProfilerPanel = .{};
     defer {
@@ -30,12 +32,13 @@ test "the profiler window shows a row per node under its parent's, with numbers 
         engine_context.mGPUAllocator.Deinit(engine_context.Keep());
         engine_context.mEditorWorld.Deinit(engine_context);
         engine_context.mUIManager.Deinit(engine_context);
+        TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
     }
     const scene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
 
     var profiler: Profiler = .{};
-    panel = try ProfilerPanel.Build(engine_context, scene, .Editor, .{ .StockScripts = false });
+    panel = try ProfilerPanel.Build(engine_context, scene, .Editor);
     try std.testing.expect(!panel.IsOpen());
     try panel.Toggle(engine_context);
 
@@ -137,6 +140,7 @@ test "above the sections, frames and passes of the loop a second; then each worl
     defer std.heap.page_allocator.destroy(engine_context);
     engine_context.* = .{};
     try engine_context.mUIManager.Init(engine_context);
+    try TestAssetManager.Init(engine_context);
     try engine_context.mEditorWorld.Init(engine_context);
     var panel: ProfilerPanel = .{};
     var game_panel: ProfilerPanel = .{};
@@ -145,10 +149,11 @@ test "above the sections, frames and passes of the loop a second; then each worl
         game_panel.Deinit(engine_context.ProgramKeep());
         engine_context.mEditorWorld.Deinit(engine_context);
         engine_context.mUIManager.Deinit(engine_context);
+        TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
     }
     const scene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
-    panel = try ProfilerPanel.Build(engine_context, scene, .Editor, .{ .StockScripts = false });
+    panel = try ProfilerPanel.Build(engine_context, scene, .Editor);
     try panel.Toggle(engine_context);
 
     //a second of 64 passes of the loop (a power of two, which adds up to exactly a second), half of them drawn, the
@@ -179,7 +184,7 @@ test "above the sections, frames and passes of the loop a second; then each worl
     try std.testing.expect(EditorShell.IsShown(panel.mRates));
 
     //a game's has only the Game world's
-    game_panel = try ProfilerPanel.Build(engine_context, scene, .Game, .{ .StockScripts = false });
+    game_panel = try ProfilerPanel.Build(engine_context, scene, .Game);
     try std.testing.expect(game_panel.mEditor == null);
     try std.testing.expect(game_panel.mSimulate == null);
 }
@@ -189,19 +194,21 @@ test "ticking Measure turns conflict measuring on from fresh counts, and the sec
     defer std.heap.page_allocator.destroy(engine_context);
     engine_context.* = .{};
     try engine_context.mUIManager.Init(engine_context);
+    try TestAssetManager.Init(engine_context);
     try engine_context.mEditorWorld.Init(engine_context);
     var panel: ProfilerPanel = .{};
     defer {
         panel.Deinit(engine_context.ProgramKeep());
         engine_context.mEditorWorld.Deinit(engine_context);
         engine_context.mUIManager.Deinit(engine_context);
+        TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
     }
     const scene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
     const conflicts = &engine_context.mTransactions.mConflicts;
     var profiler: Profiler = .{};
 
-    panel = try ProfilerPanel.Build(engine_context, scene, .Editor, .{ .StockScripts = false });
+    panel = try ProfilerPanel.Build(engine_context, scene, .Editor);
     try panel.Toggle(engine_context);
     try panel.Update(engine_context, &profiler);
     try std.testing.expect(!conflicts.mOn);

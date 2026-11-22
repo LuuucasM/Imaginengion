@@ -29,7 +29,6 @@ const PlayerComponents = @import("../../ECSComponents/PComponents.zig");
 const OverlayComponent = PlayerComponents.OverlayComponent;
 const PossessComponent = PlayerComponents.PossessComponent;
 
-const NO_SCRIPTS = @import("../../UI/Widgets.zig").Options{ .StockScripts = false };
 
 const TestWorld = struct {
     mEngineContext: *EngineContext,
@@ -73,7 +72,7 @@ const TestWorld = struct {
     /// The rows of `object`'s component, under a fresh panel
     fn Render(self: *TestWorld, object: anytype, comptime component_type: type) !Entity {
         const panel = try self.mUIScene.CreateEntity(self.mEngineContext, Entity.DefaultConfig);
-        try Inspector.RenderComponent(self.mEngineContext, panel, panel, object, component_type, NO_SCRIPTS, null);
+        try Inspector.RenderComponent(self.mEngineContext, panel, panel, object, component_type, null);
         return panel;
     }
 
@@ -194,7 +193,7 @@ test "the Components panel's Possess box possesses a dropped entity, linking bot
     const engine_context = world.mEngineContext;
     const page = try world.mUIScene.CreateEntity(engine_context, Entity.DefaultConfig);
     _ = try page.AddComponent(engine_context, LayoutComponent{ .mDirection = .Column });
-    var panel = try ComponentsPanel.Build(engine_context, page, NO_SCRIPTS);
+    var panel = try ComponentsPanel.Build(engine_context, page);
     defer panel.Deinit(engine_context.ProgramKeep());
 
     var player_config = Player.DefaultConfig;

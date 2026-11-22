@@ -443,7 +443,7 @@ pub fn ReleaseDropped(old_info: *const ScriptInfo, old_data: *anyopaque, new_inf
 /// The rows that edit `script`'s variables (a script child, any of the four object types), under `parent`. `root` is
 /// what is built again when a field that rebuilds is edited (see Inspector.Builder). Nothing for a script with no
 /// variables, or that never loaded
-pub fn BuildFields(engine_context: *EngineContext, parent: Entity, root: Entity, script: anytype, options: Widgets.Options) !void {
+pub fn BuildFields(engine_context: *EngineContext, parent: Entity, root: Entity, script: anytype) !void {
     const component = script.GetComponent(ScriptComponent) orelse return;
     const instance = InstanceOf(component) orelse return;
     const info = instance.mInfo;
@@ -464,7 +464,6 @@ pub fn BuildFields(engine_context: *EngineContext, parent: Entity, root: Entity,
         .mResolve = ResolveFor(@TypeOf(script)),
         .mKeepOf = Inspector.KeepOfFor(@TypeOf(script), ScriptComponent),
         .mAfterEdit = AfterEditFor(@TypeOf(script)),
-        .mOptions = options,
     };
     for (info.Fields()) |field| {
         const label = Label(field.Name());

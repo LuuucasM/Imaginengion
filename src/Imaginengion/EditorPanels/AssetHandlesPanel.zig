@@ -80,14 +80,13 @@ mSections: [CATEGORY_COUNT]?Entity = @splat(null),
 mRows: std.ArrayList(Row) = .empty,
 /// Since the text was last refreshed. Starts due, so it shows as soon as the window opens
 mSinceRefresh: f32 = REFRESH_SECONDS,
-mOptions: Widgets.Options = .{},
 
 /// Builds the window, closed, at the top of `scene`
-pub fn Build(engine_context: *EngineContext, scene: Scene, options: Widgets.Options) !AssetHandlesPanel {
+pub fn Build(engine_context: *EngineContext, scene: Scene) !AssetHandlesPanel {
     const zone = Tracy.ZoneInit("AssetHandlesPanel::Build", @src());
     defer zone.Deinit();
-    const window = try Widgets.FloatingWindow(engine_context, scene, "Asset Handles", SIZE, AT, options);
-    const self = AssetHandlesPanel{ .mWindow = window.Window, .mContent = window.Content, .mOptions = options };
+    const window = try Widgets.FloatingWindow(engine_context, scene, "Asset Handles", SIZE, AT);
+    const self = AssetHandlesPanel{ .mWindow = window.Window, .mContent = window.Content };
     try WidgetActions.CloseWindow(engine_context, self.mWindow);
     return self;
 }
@@ -169,12 +168,12 @@ fn BuildRows(self: *AssetHandlesPanel, engine_context: *EngineContext, wanted: [
     var section_category: ?Category = null;
     for (wanted) |row| {
         if (section_category != row.Category) {
-            const section = try Widgets.TreeNode(engine_context, .{ .Entity = tree }, row.Category.Title(), .{ .Open = true, .StockScripts = self.mOptions.StockScripts });
+            const section = try Widgets.TreeNode(engine_context, .{ .Entity = tree }, row.Category.Title(), .{ .Open = true });
             self.mSections[@intFromEnum(row.Category)] = UIManager.LabelOf(section.Header).?;
             section_content = section.Content.?;
             section_category = row.Category;
         }
-        const node = try Widgets.TreeNode(engine_context, .{ .Entity = section_content }, "", .{ .Leaf = true, .StockScripts = self.mOptions.StockScripts });
+        const node = try Widgets.TreeNode(engine_context, .{ .Entity = section_content }, "", .{ .Leaf = true });
         try self.mRows.append(engine_context.ProgramKeep(), .{ .Asset = row.Asset, .Category = row.Category, .Title = UIManager.LabelOf(node.Header).? });
     }
 }

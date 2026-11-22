@@ -32,7 +32,6 @@ mPanel: ProfilerPanel = .{},
 /// The child player showing it (Player.AddOverlay), null while hidden. Deleting it hides it again
 mShowing: ?Player = null,
 /// Off to build it without compiling the stock scripts, in a test
-mOptions: Widgets.Options = .{},
 /// Since the game's memory was last set against the target platform's budgets
 mSinceBudgetCheck: f32 = 0,
 /// The most the engine took beyond the game's parts over the run, written into the project at the end (Deinit)
@@ -65,7 +64,7 @@ pub fn Toggle(self: *GameStats, engine_context: *EngineContext, player: Player) 
         const scene = try engine_context.mGameWorld.NewScene(engine_context, .OverlayLayer, .{ .bAddSceneName = true, .bAddSceneUUID = false });
         try scene.SetName(engine_context, "Stats");
         self.mScene = scene;
-        self.mPanel = try ProfilerPanel.Build(engine_context, scene, .Game, self.mOptions);
+        self.mPanel = try ProfilerPanel.Build(engine_context, scene, .Game);
     }
     self.mShowing = try player.AddOverlay(engine_context, self.mScene.?);
     if (!self.mPanel.IsOpen()) try self.mPanel.Toggle(engine_context);

@@ -2,6 +2,7 @@
 //! on screen, its trees filled in, kept over every other overlay, and hidden again by its key or its close button.
 //! Measures into a profiler of its own, not the engine's. No window or renderer needed. Run with `zig build test-engine`.
 const std = @import("std");
+const TestAssetManager = @import("../TestAssetManager.zig");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Profiler = @import("../../Core/Profiler.zig");
@@ -26,12 +27,14 @@ test "Ctrl+Shift+F12 shows the profiler window over the game, kept over the game
     defer std.heap.page_allocator.destroy(engine_context);
     engine_context.* = .{};
     try engine_context.mUIManager.Init(engine_context);
+    try TestAssetManager.Init(engine_context);
     try engine_context.mGameWorld.Init(engine_context);
-    var stats: GameStats = .{ .mOptions = .{ .StockScripts = false } };
+    var stats: GameStats = .{};
     defer {
         stats.mPanel.Deinit(engine_context.ProgramKeep());
         engine_context.mGameWorld.Deinit(engine_context);
         engine_context.mUIManager.Deinit(engine_context);
+        TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
     }
     const world = &engine_context.mGameWorld;

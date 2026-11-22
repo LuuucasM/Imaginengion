@@ -26,7 +26,6 @@ const UUIDComponent = EntityComponents.UUIDComponent;
 const SelectedTag = EntityComponents.SelectedTag;
 const FileRefComponent = EntityComponents.FileRefComponent;
 
-const NO_SCRIPTS = @import("../../UI/Widgets.zig").Options{ .StockScripts = false };
 
 const TestWorld = struct {
     mEngineContext: *EngineContext,
@@ -70,7 +69,7 @@ const TestWorld = struct {
     }
 
     fn Builder(self: *TestWorld, comptime component_type: type) Inspector.Builder {
-        return Inspector.ForComponent(self.mEngineContext, self.mPanel, self.mPanel, self.mObject, component_type, NO_SCRIPTS);
+        return Inspector.ForComponent(self.mEngineContext, self.mPanel, self.mPanel, self.mObject, component_type);
     }
 
     fn ShowFields(self: *TestWorld) !void {
@@ -271,7 +270,7 @@ test "extras add rows after a component's own, and for a component with no UIRen
     defer world.Deinit();
     const engine_context = world.mEngineContext;
     var extras = Extras{};
-    try Inspector.RenderComponent(engine_context, world.mPanel, world.mPanel, world.mObject, UUIDComponent, NO_SCRIPTS, &extras);
+    try Inspector.RenderComponent(engine_context, world.mPanel, world.mPanel, world.mObject, UUIDComponent, &extras);
     try std.testing.expectEqual(@as(usize, 1), extras.mCalls);
     try std.testing.expectEqualStrings("UUIDComponent", extras.mLastType);
     try std.testing.expectEqualStrings("extra", world.Row(world.RowCount() - 1).GetComponent(TextComponent).?.mText.items);

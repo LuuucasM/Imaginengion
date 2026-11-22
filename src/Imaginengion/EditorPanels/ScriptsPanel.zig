@@ -48,10 +48,9 @@ mBuiltScripts: std.ArrayList(SelectedObject) = .empty,
 mBuiltVersions: std.ArrayList(u32) = .empty,
 /// The collision layer names the rows were built with (CollisionLayers.mVersion): a CollisionMask variable shows them
 mBuiltLayerNames: u32 = 0,
-mOptions: Widgets.Options = .{},
 
 /// Builds the panel into `page`, the shell's Scripts tab
-pub fn Build(engine_context: *EngineContext, page: Entity, options: Widgets.Options) !ScriptsPanel {
+pub fn Build(engine_context: *EngineContext, page: Entity) !ScriptsPanel {
     const zone = Tracy.ZoneInit("ScriptsPanel::Build", @src());
     defer zone.Deinit();
     const area = try Widgets.ScrollArea(engine_context, .{ .Entity = page });
@@ -63,7 +62,6 @@ pub fn Build(engine_context: *EngineContext, page: Entity, options: Widgets.Opti
         .mArea = area,
         .mTitle = try Widgets.Label(engine_context, .{ .Entity = area }, ""),
         .mMessage = try Widgets.Label(engine_context, .{ .Entity = area }, ""),
-        .mOptions = options,
     };
 }
 
@@ -211,10 +209,10 @@ fn Rebuild(self: *ScriptsPanel, engine_context: *EngineContext, listed: ?Selecte
     self.mRows = rows;
     for (scripts) |script| {
         //a plain row: it only has its menu, clicking it does nothing
-        const row = try Widgets.SelectableRow(engine_context, .{ .Entity = rows }, script.Name(), .{ .StockScripts = false });
-        const menu = try Widgets.ContextMenu(engine_context, row, self.mOptions);
+        const row = try Widgets.PlainRow(engine_context, .{ .Entity = rows }, script.Name());
+        const menu = try Widgets.ContextMenu(engine_context, row);
         try self.mMenus.append(keep_allocator, menu);
-        const item = try Widgets.MenuItem(engine_context, menu, "Delete Script", .{ .StockScripts = self.mOptions.StockScripts });
+        const item = try Widgets.MenuItem(engine_context, menu, "Delete Script", .{});
         try self.mItems.append(keep_allocator, .{ .Item = item, .Script = script });
 
         //its variables under it, for one that has some
@@ -223,7 +221,7 @@ fn Rebuild(self: *ScriptsPanel, engine_context: *EngineContext, listed: ?Selecte
             inline else => |typed| {
                 if (ScriptValues.InstanceOf(typed.GetComponent(ScriptComponent).?).?.mInfo.mFieldCount == 0) continue;
                 const fields = try Widgets.Column(engine_context, .{ .Entity = rows });
-                try ScriptValues.BuildFields(engine_context, fields, fields, typed, self.mOptions);
+                try ScriptValues.BuildFields(engine_context, fields, fields, typed);
             },
         }
     }

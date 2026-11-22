@@ -7,8 +7,9 @@
 //! handles to so the asset manager watches them). If that build fails the script stops (mStopped) rather than keep
 //! running: its old build was made with the old file, and a game event is only understood the same way by every script
 //! when they are all built with the same version of it (see Scripts/GameEvents.zig)
-//! A packaged game has none of that: its scripts are compiled into its exe, where the ScriptInfo comes from instead, and
-//! nothing reloads them (see StaticScriptAsset)
+//! A script compiled into the exe has none of that: its ScriptInfo comes from the exe's table instead
+//! (AManager.mCompiledScripts), and nothing reloads it. The editor's stock scripts are, and every script of a
+//! packaged game
 const std = @import("std");
 const builtin = @import("builtin");
 const game_build_options = @import("game_build_options");
@@ -24,9 +25,8 @@ const Hook = ScriptABI.Hook;
 
 pub const ScriptResult = ScriptABI.ScriptResult;
 
-const Lib = if (game_build_options.packaged_game)
-    @import("ScriptAssets/StaticScriptAsset.zig")
-else switch (builtin.os.tag) {
+/// How a script that isn't compiled in is built and loaded. A packaged game has every script compiled in, so none
+const Lib = if (game_build_options.packaged_game) struct {} else switch (builtin.os.tag) {
     .windows => @import("ScriptAssets/WindowsScriptAsset.zig"),
     else => @import("ScriptAssets/OtherScriptAsset.zig"),
 };
@@ -36,12 +36,21 @@ pub const Name: []const u8 = "ScriptAsset";
 /// Whether a script could run `hook` on an object of type ObjectType: a packaged game knows at compile time, since all its
 /// scripts are compiled in. Anywhere else a script can turn up at any time
 pub fn HookIsUsed(comptime ObjectType: type, comptime hook: Hook) bool {
-    if (!game_build_options.packaged_game) return true;
-    return Lib.HookIsUsed(ScriptABI.OwnerKind.Of(ObjectType), hook);
+    if (game_build_options.packaged_game) {
+        const owner = ScriptABI.OwnerKind.Of(ObjectType);
+        for (@import("compiled_scripts").scripts) |script| {
+            if (script.mInfo.mOwner == owner and script.mInfo.HasHook(hook)) return true;
+        }
+        return false;
+    } else {
+        return true;
+    }
 }
 
 _Lib: Lib = .{},
 _Info: ?*const ScriptInfo = null,
+/// it's compiled into the exe (AManager.mCompiledScripts): _Lib is unused, and a change to its file isn't built
+_CompiledIn: bool = false,
 /// which instance ids are in use, so a new one gets a free id and a reload knows which to carry over
 _Live: std.DynamicBitSetUnmanaged = .{},
 /// the Keep each instance id was made in (NewInstance), its script child's: what it is freed with, and what its copy is
@@ -60,15 +69,37 @@ pub fn Init(self: *ScriptAsset, engine_context: *EngineContext, abs_path: []cons
     defer zone.Deinit();
     zone.Text(rel_path);
 
-    try Lib.Build(engine_context, abs_path, rel_path);
-    self._Info = try self._Lib.Open(engine_context, abs_path, rel_path, 0);
-    try self.WatchDependencies(engine_context);
+    if (CompiledIn(engine_context, rel_path)) |info| {
+        self._Info = info;
+        self._CompiledIn = true;
+        return;
+    }
+    if (game_build_options.packaged_game) {
+        std.log.err("{s} isn't compiled into the game: nothing the build could find uses it", .{rel_path});
+        return error.AssetInitFailed;
+    } else {
+        try Lib.Build(engine_context, abs_path, rel_path);
+        self._Info = try self._Lib.Open(engine_context, abs_path, rel_path, 0);
+        try self.WatchDependencies(engine_context);
+    }
+}
+
+/// The ScriptInfo of the script at rel_path if it's compiled into the exe, null if it's built into a DLL. Either slash
+/// counts as a separator: the table's paths have `/`
+fn CompiledIn(engine_context: *EngineContext, rel_path: []const u8) ?*const ScriptInfo {
+    for (engine_context.mAssetManager.mCompiledScripts) |script| {
+        if (script.mPath.len != rel_path.len) continue;
+        for (script.mPath, rel_path) |a, b| {
+            if (a != b and !(IsSeparator(a) and IsSeparator(b))) break;
+        } else return script.mInfo;
+    }
+    return null;
 }
 
 pub fn Deinit(self: *ScriptAsset, engine_context: *EngineContext, keep_allocator: std.mem.Allocator) void {
     //every script child gives its instance back first (ScriptComponent.Deinit holds a reference to this asset)
     if (self._Info) |info| info.mDeinit(engine_context);
-    self._Lib.Close(engine_context);
+    if (!game_build_options.packaged_game and !self._CompiledIn) self._Lib.Close(engine_context);
     self._Live.deinit(keep_allocator);
     self._Keeps.deinit(keep_allocator);
     self.ReleaseDependencies(engine_context);
@@ -82,6 +113,12 @@ pub fn Reload(self: *ScriptAsset, engine_context: *EngineContext, abs_path: []co
     const zone = Tracy.ZoneInit("ScriptAsset::Reload", @src());
     defer zone.Deinit();
     zone.Text(rel_path);
+
+    if (self._CompiledIn) {
+        std.log.warn("{s} is compiled into the editor: the change is used once the editor is built again", .{rel_path});
+        return false;
+    }
+    if (game_build_options.packaged_game) return false;
 
     Lib.Build(engine_context, abs_path, rel_path) catch |err| switch (err) {
         error.AssetInitFailed => return self.Failed(rel_path, "build", for_import),

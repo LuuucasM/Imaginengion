@@ -77,16 +77,15 @@ mGameContextList: GameContextList = .{},
 mBuiltFor: ?SelectedObject = null,
 mBuiltPresent: u64 = 0,
 /// The collision layer names it was built with (CollisionLayers.mVersion): a collider's checkboxes show them
-mBuiltLayerNames: u32 = 0,
+mBuiltLayerNames: u64 = 0,
 /// The buttons it added under components, and the rigid body type dropdown, if there is one
 mButtons: std.ArrayList(ButtonAction) = .empty,
 mBodyType: ?Entity = null,
 /// The selected player's possessed entity's box, which an entity's row can be dropped on
 mPossessBox: ?Entity = null,
-mOptions: Widgets.Options = .{},
 
 /// Builds the panel into `page`, the shell's Components tab
-pub fn Build(engine_context: *EngineContext, page: Entity, options: Widgets.Options) !ComponentsPanel {
+pub fn Build(engine_context: *EngineContext, page: Entity) !ComponentsPanel {
     const zone = Tracy.ZoneInit("ComponentsPanel::Build", @src());
     defer zone.Deinit();
     const area = try Widgets.ScrollArea(engine_context, .{ .Entity = page });
@@ -97,7 +96,6 @@ pub fn Build(engine_context: *EngineContext, page: Entity, options: Widgets.Opti
         .mArea = area,
         .mTitle = try Widgets.Label(engine_context, .{ .Entity = area }, ""),
         .mMessage = try Widgets.Label(engine_context, .{ .Entity = area }, ""),
-        .mOptions = options,
     };
 }
 
@@ -138,7 +136,7 @@ pub fn Update(self: *ComponentsPanel, engine_context: *EngineContext, selected: 
     }
 
     const present = PresentOf(object);
-    const layer_names = engine_context.mCollisionLayers.mVersion;
+    const layer_names = NamesVersion(engine_context);
     const stale = if (self.mBuiltFor) |built| !built.Eq(object) or present != self.mBuiltPresent or layer_names != self.mBuiltLayerNames or EnumFileChanged(engine_context, object) or self.TakeRebuild(engine_context) else true;
     if (stale) try self.Rebuild(engine_context, object, present);
     try WidgetActions.ShowLine(engine_context, self.mTitle, object.Name());
@@ -246,15 +244,15 @@ pub fn After(self: *ComponentsPanel, comptime component_type: type, ui: *Inspect
         const row = try Widgets.Row(ui.mEngineContext, .{ .Entity = ui.mParent });
         const label = try Widgets.Label(ui.mEngineContext, .{ .Entity = row }, "Body Type");
         label.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = Inspector.LABEL_WIDTH };
-        self.mBodyType = try Widgets.Dropdown(ui.mEngineContext, .{ .Entity = row }, &names, chosen, self.mOptions);
+        self.mBodyType = try Widgets.Dropdown(ui.mEngineContext, .{ .Entity = row }, &names, chosen);
     }
     if (comptime component_type == PossessComponent and Object == Player) {
         //possessing links both sides, so the box takes the drop itself (OnDrop) rather than writing the field
         //the copy the rows are built from, which field offsets are measured from
         const box = try ui.Ref(&component.mPossessedEntity, "Possessed", .{ .Writes = false });
         self.mPossessBox = box;
-        const menu = try Widgets.ContextMenu(ui.mEngineContext, box, self.mOptions);
-        const clear = try Widgets.MenuItem(ui.mEngineContext, menu, "Clear", .{ .StockScripts = self.mOptions.StockScripts });
+        const menu = try Widgets.ContextMenu(ui.mEngineContext, box);
+        const clear = try Widgets.MenuItem(ui.mEngineContext, menu, "Clear", .{});
         try self.mButtons.append(keep_allocator, .{ .Button = clear, .Action = .Unpossess });
     }
     if (comptime component_type == SceneComponent and Object == Scene) {
@@ -302,12 +300,12 @@ fn Rebuild(self: *ComponentsPanel, engine_context: *EngineContext, object: Selec
     self.mPossessBox = null;
     self.mBuiltFor = object;
     self.mBuiltPresent = present;
-    self.mBuiltLayerNames = engine_context.mCollisionLayers.mVersion;
+    self.mBuiltLayerNames = NamesVersion(engine_context);
     switch (object) {
-        .entity => |entity| try self.mEntityList.Build(engine_context, self.mArea, self.mArea, entity, self.mOptions, self),
-        .scene_layer => |scene| try self.mSceneList.Build(engine_context, self.mArea, self.mArea, scene, self.mOptions, self),
-        .player => |player| try self.mPlayerList.Build(engine_context, self.mArea, self.mArea, player, self.mOptions, self),
-        .gamecontext => |game_context| try self.mGameContextList.Build(engine_context, self.mArea, self.mArea, game_context, self.mOptions, self),
+        .entity => |entity| try self.mEntityList.Build(engine_context, self.mArea, self.mArea, entity, self),
+        .scene_layer => |scene| try self.mSceneList.Build(engine_context, self.mArea, self.mArea, scene, self),
+        .player => |player| try self.mPlayerList.Build(engine_context, self.mArea, self.mArea, player, self),
+        .gamecontext => |game_context| try self.mGameContextList.Build(engine_context, self.mArea, self.mArea, game_context, self),
     }
     try self.mArea.MarkLayoutDirty(engine_context);
 }
@@ -369,4 +367,10 @@ fn ToListAction(comptime List: type, action: Action) List.Action {
         .Delete => |index| .{ .Delete = index },
         else => unreachable,
     };
+}
+
+/// Both name sets the inspector shows on checkboxes, the collision layers' and the light channels', as one number that
+/// changes when either is renamed, so the components are built again with the new names
+fn NamesVersion(engine_context: *const EngineContext) u64 {
+    return @as(u64, engine_context.mCollisionLayers.mVersion) << 32 | engine_context.mLightChannels.mVersion;
 }

@@ -42,9 +42,13 @@ pub fn build(b: *std.Build) void {
     engine_module_script.addOptions("debug_build_options", debug_build_options);
 
     //a game packaged to send to someone, who has no zig or engine source: its scripts are compiled into its exe (the
-    //project's build gives the engine what StaticScriptAsset needs for that), and its fonts' atlases are made ahead of time
-    //and shipped instead of the fonts. Only the exe is packaged: the script module is never in one, and only checks scripts
+    //project's build gives the engine the table of them, build_script.AddScripts), and its fonts' atlases are made ahead
+    //of time and shipped instead of the fonts. Only the exe is packaged: the script module is never in one, and only
+    //checks scripts
     const packaged_game = b.option(bool, "packaged-game", "build the engine for a game's exe: scripts compiled in, font atlases instead of fonts") orelse false;
+    //the editor (and the engine's tests) have the stock scripts compiled in instead. Not the script module: a script DLL
+    //finds them through engine_context, so it doesn't carry its own copy of each
+    if (!packaged_game) build_script.AddStockScripts(b, engine_module_eng, target, optimize);
     var game_build_options = b.addOptions();
     game_build_options.addOption(bool, "packaged_game", packaged_game);
     //a game's stats window (Programs/GameStats.zig), shown with Ctrl+Shift+F12: `zig build game -Dstats` in the project

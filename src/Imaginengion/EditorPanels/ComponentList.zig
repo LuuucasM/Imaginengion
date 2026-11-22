@@ -77,7 +77,7 @@ pub fn ComponentList(comptime ObjectType: type, comptime components: []const typ
         /// Builds the list for `object` in `parent`, in place of the one there was. Right clicking `menu_target`
         /// opens the menu to add a component. `extras` adds rows of its own under each component's, for what needs the
         /// object and not only the component (see Inspector.RenderComponent), or is null
-        pub fn Build(self: *Self, engine_context: *EngineContext, parent: Entity, menu_target: Entity, object: ObjectType, options: Widgets.Options, extras: anytype) !void {
+        pub fn Build(self: *Self, engine_context: *EngineContext, parent: Entity, menu_target: Entity, object: ObjectType, extras: anytype) !void {
             const zone = Tracy.ZoneInit("ComponentList::Build", @src());
             defer zone.Deinit();
             const same_object = self.mRoot != null and self.mObject.mID == object.mID and self.mObject.mManager == object.mManager;
@@ -90,15 +90,15 @@ pub fn ComponentList(comptime ObjectType: type, comptime components: []const typ
             self.mRoot = root;
             inline for (components, 0..) |component_type, i| {
                 if (object.HasComponent(component_type)) {
-                    const section = try Widgets.CollapsingHeader(engine_context, .{ .Entity = root }, component_type.Name, self.mOpen.isSet(i), options);
+                    const section = try Widgets.CollapsingHeader(engine_context, .{ .Entity = root }, component_type.Name, self.mOpen.isSet(i));
                     self.mSections[i] = section.Content;
                     if (comptime @hasDecl(component_type, "UIRender") or @TypeOf(extras) != @TypeOf(null)) {
-                        try Inspector.RenderComponent(engine_context, section.Content.?, root, object, component_type, options, extras);
+                        try Inspector.RenderComponent(engine_context, section.Content.?, root, object, component_type, extras);
                     }
                     if (comptime IsRemovable(component_type)) {
-                        const menu = try Widgets.ContextMenu(engine_context, section.Header, options);
+                        const menu = try Widgets.ContextMenu(engine_context, section.Header);
                         try self.mMenus.append(keep_allocator, menu);
-                        try self.AddItem(engine_context, menu, "Delete Component", .{ .Delete = i }, options);
+                        try self.AddItem(engine_context, menu, "Delete Component", .{ .Delete = i });
                     }
                 }
             }
@@ -111,11 +111,11 @@ pub fn ComponentList(comptime ObjectType: type, comptime components: []const typ
                 }
             }
             if (addable == 0) return;
-            const add_menu = try Widgets.ContextMenu(engine_context, menu_target, options);
+            const add_menu = try Widgets.ContextMenu(engine_context, menu_target);
             self.mAddMenu = add_menu;
             inline for (components, 0..) |component_type, i| {
                 if (comptime IsAddable(component_type)) {
-                    if (!object.HasComponent(component_type)) try self.AddItem(engine_context, add_menu, component_type.Name, .{ .Add = i }, options);
+                    if (!object.HasComponent(component_type)) try self.AddItem(engine_context, add_menu, component_type.Name, .{ .Add = i });
                 }
             }
             //a long list scrolls rather than running off the screen
@@ -164,8 +164,8 @@ pub fn ComponentList(comptime ObjectType: type, comptime components: []const typ
             }
         }
 
-        fn AddItem(self: *Self, engine_context: *EngineContext, menu: Entity, text: []const u8, action: Action, options: Widgets.Options) !void {
-            const item = try Widgets.MenuItem(engine_context, menu, text, .{ .StockScripts = options.StockScripts });
+        fn AddItem(self: *Self, engine_context: *EngineContext, menu: Entity, text: []const u8, action: Action) !void {
+            const item = try Widgets.MenuItem(engine_context, menu, text, .{});
             try self.mItems.append(engine_context.ProgramKeep(), .{ .Item = item, .Action = action });
         }
     };

@@ -3,6 +3,7 @@
 //! (TmplPreview) isn't tested here: its camera player's render target makes a GPU texture as soon as it exists. Run with
 //! `zig build test-engine`.
 const std = @import("std");
+const TestAssetManager = @import("../TestAssetManager.zig");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
@@ -25,6 +26,7 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
         try engine_context.mUIManager.Init(engine_context);
+        try TestAssetManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         try engine_context.mTmplEditWorld.Init(engine_context);
         self.mUIScene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
@@ -38,6 +40,7 @@ const TestWorld = struct {
         engine_context.mTmplEditWorld.Deinit(engine_context);
         engine_context.mEditorWorld.Deinit(engine_context);
         engine_context.mUIManager.Deinit(engine_context);
+        TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
         std.heap.page_allocator.destroy(self);
@@ -54,7 +57,7 @@ test "a tree of only the roots it is handed, with no menu of its own and no Dele
     //another top level entity in the same world, which this tree isn't showing
     _ = try tmpl_scene.CreateEntity(engine_context, Entity.DefaultConfig);
 
-    var tree = try HierarchyPanel(Entity).BuildForRoots(engine_context, world.mPage, .{ .StockScripts = false });
+    var tree = try HierarchyPanel(Entity).BuildForRoots(engine_context, world.mPage);
     defer tree.Deinit(engine_context.ProgramKeep());
     var selected: ?SelectedObject = null;
     try tree.UpdateRoots(engine_context, &.{root}, selected);

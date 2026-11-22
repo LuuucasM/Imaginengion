@@ -94,6 +94,88 @@ pub fn BuildScript(b: *std.Build, module: *std.Build.Module, target: std.Build.R
     script_step.dependOn(&b.addInstallArtifact(script_dll, .{}).step);
 }
 
+/// A script to compile into an exe (AddScriptTable): its path the way ScriptAsset is asked for it, from the engine's or
+/// the project's folder, and the module its file is
+pub const CompiledScript = struct {
+    mPath: []const u8,
+    mModule: *std.Build.Module,
+};
+
+/// Gives `engine_module` "compiled_scripts", a table of `scripts` compiled into the exe instead of each built into a DLL
+/// when it's loaded. Each is listed with the ScriptInfo `zig build script` exports from a DLL (ScriptExport.Exports), so
+/// everything after finding it works the same. AManager.Init points mCompiledScripts at the table, which is how
+/// ScriptAsset finds it, a script DLL's copy of it too. Modules can import each other in a circle, so the engine
+/// importing the table that imports the engine is fine
+pub fn AddScriptTable(b: *std.Build, engine_module: *std.Build.Module, roots: *std.Build.Step.WriteFile, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, scripts: []const CompiledScript) void {
+    var source: std.ArrayList(u8) = .empty;
+    var imports: std.ArrayList(std.Build.Module.Import) = .empty;
+    imports.append(b.allocator, .{ .name = "IM", .module = engine_module }) catch @panic("OOM");
+    source.appendSlice(b.allocator,
+        \\const IM = @import("IM");
+        \\pub const scripts = [_]IM.ScriptABI.CompiledScript{
+        \\
+    ) catch @panic("OOM");
+    for (scripts) |script| {
+        //by number: a project's script can have the same name as a stock one
+        const import_name = b.fmt("script_{d}", .{imports.items.len});
+        imports.append(b.allocator, .{ .name = import_name, .module = script.mModule }) catch @panic("OOM");
+        source.print(b.allocator, "    .{{ .mPath = \"{f}\", .mInfo = &IM.ScriptExport.Exports(@import(\"{s}\"), \"{f}\", &.{{}}).info }},\n", .{
+            std.zig.fmtString(script.mPath),
+            import_name,
+            std.zig.fmtString(std.fs.path.stem(script.mPath)),
+        }) catch @panic("OOM");
+    }
+    source.appendSlice(b.allocator, "};\n") catch @panic("OOM");
+
+    engine_module.addImport("compiled_scripts", b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+        .root_source_file = roots.add("compiled_scripts.zig", source.items),
+        .imports = imports.items,
+    }));
+}
+
+/// Compiles the stock scripts, every .zig in EngineAssets/scripts (the widgets' and the editor camera's), into the
+/// editor and the engine's tests (AddScriptTable), rather than each built into a DLL when it's loaded: they're part of
+/// the engine, and change with it. Adding or removing one runs the build's setup again
+pub fn AddStockScripts(b: *std.Build, engine_module: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
+    const folder = EngineFiles.ASSETS_PATH ++ "/scripts";
+    const scripts = FindStockScripts(b, folder) catch |err| std.debug.panic("couldn't list the stock scripts in {s}: {s}", .{ folder, @errorName(err) });
+    var compiled: std.ArrayList(CompiledScript) = .empty;
+    for (scripts) |path| {
+        compiled.append(b.allocator, .{ .mPath = path, .mModule = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .root_source_file = b.path(path),
+            .imports = &.{.{ .name = "IM", .module = engine_module }},
+        }) }) catch @panic("OOM");
+    }
+    AddScriptTable(b, engine_module, b.addWriteFiles(), target, optimize, compiled.items);
+}
+
+/// Every .zig under `folder`, from the engine's folder with `/` separators: the paths the engine loads them by
+fn FindStockScripts(b: *std.Build, folder: []const u8) ![]const []const u8 {
+    var dir = try b.root.root_dir.handle.openDir(b.graph.io, folder, .{ .iterate = true });
+    defer dir.close(b.graph.io);
+    b.dependOnDirectoryContents(b.path(folder));
+
+    var paths: std.ArrayList([]const u8) = .empty;
+    var walker = try dir.walkSelectively(b.allocator);
+    defer walker.deinit();
+    while (try walker.next(b.graph.io)) |entry| {
+        const path = try ProjectWalk.Normalize(b.allocator, b.pathJoin(&.{ folder, entry.path }));
+        switch (entry.kind) {
+            .directory => {
+                b.dependOnDirectoryContents(b.path(path));
+                try walker.enter(b.graph.io, entry);
+            },
+            .file => if (std.mem.endsWith(u8, entry.basename, ".zig")) try paths.append(b.allocator, path),
+            else => {},
+        }
+    }
+    return paths.items;
+}
+
 /// What a game project's build.zig calls (Project.WriteBuildFiles writes it), run from the project's folder:
 /// - `zig build check`: every .zig file in the project compiles. It's what ZLS knows the files' imports from, which it
 ///   only reads from a compile step in the build.zig above a file
@@ -272,9 +354,8 @@ const GameBuild = struct {
     /// built with -Dstats: the stats window's files are needed too
     mStats: bool,
 
-    /// Compiles the scripts the game loads into its exe: the engine gets a table of them ("game_scripts", which
-    /// StaticScriptAsset reads) and they use the same engine module as the exe, so the game has one copy of the engine.
-    /// Modules can import each other in a circle, so the engine importing the table that imports the engine is fine
+    /// Compiles the scripts the game loads into its exe (AddScriptTable): every one, the stock scripts it uses too, so a
+    /// game builds no DLLs. They use the same engine module as the exe, so the game has one copy of the engine
     fn AddScripts(self: GameBuild, engine: *std.Build.Dependency, project: []const u8, files: *const ScriptImports.ProjectFiles) void {
         const b = self.mBuild;
         const engine_module = engine.module("ImaginEngionEngine");
@@ -297,41 +378,18 @@ const GameBuild = struct {
             for (modules.items) |other| other.addImport(file.key_ptr.*, modules.items[index]);
         }
 
-        //where each script is with its ScriptInfo, the same one `zig build script` exports from a DLL, so everything after
-        //finding it works the same as in the editor. One the walk found no file for is left out: it's reported as missing
-        var source: std.ArrayList(u8) = .empty;
-        var imports: std.ArrayList(std.Build.Module.Import) = .empty;
-        imports.append(b.allocator, .{ .name = "IM", .module = engine_module }) catch @panic("OOM");
-        source.appendSlice(b.allocator,
-            \\const IM = @import("IM");
-            \\const Script = struct { mPath: []const u8, mInfo: *const IM.ScriptABI.ScriptInfo };
-            \\pub const scripts = [_]Script{
-            \\
-        ) catch @panic("OOM");
+        //one the walk found no file for is left out: it's reported as missing
+        var scripts: std.ArrayList(CompiledScript) = .empty;
         for (std.enums.values(ProjectWalk.FileRoot)) |root| {
             for (self.mWalk.mLoadedScripts.getPtrConst(root).keys()) |path| {
                 const module = switch (root) {
                     .Prj => by_path.get(path) orelse continue,
                     .Eng => if (self.mWalk.mCode.getPtrConst(.Eng).contains(path)) self.ScriptModule(engine_module, engine.path(path)) else continue,
                 };
-                //by number: a project's script can have the same name as a stock one
-                const import_name = b.fmt("script_{d}", .{imports.items.len});
-                imports.append(b.allocator, .{ .name = import_name, .module = module }) catch @panic("OOM");
-                source.print(b.allocator, "    .{{ .mPath = \"{f}\", .mInfo = &IM.ScriptExport.Exports(@import(\"{s}\"), \"{f}\", &.{{}}).info }},\n", .{
-                    std.zig.fmtString(path),
-                    import_name,
-                    std.zig.fmtString(std.fs.path.stem(path)),
-                }) catch @panic("OOM");
+                scripts.append(b.allocator, .{ .mPath = path, .mModule = module }) catch @panic("OOM");
             }
         }
-        source.appendSlice(b.allocator, "};\n") catch @panic("OOM");
-
-        engine_module.addImport("game_scripts", b.createModule(.{
-            .target = self.mTarget,
-            .optimize = self.mOptimize,
-            .root_source_file = self.mRoots.add("game_scripts.zig", source.items),
-            .imports = imports.items,
-        }));
+        AddScriptTable(b, engine_module, self.mRoots, self.mTarget, self.mOptimize, scripts.items);
     }
 
     fn ScriptModule(self: GameBuild, engine_module: *std.Build.Module, root: std.Build.LazyPath) *std.Build.Module {

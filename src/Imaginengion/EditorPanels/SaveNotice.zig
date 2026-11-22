@@ -1,5 +1,5 @@
 //! The save notice, in the editor's own UI: a small box in the bottom right corner saying what was just saved, or that
-//! saving it failed, so a save is never silent. It stays for a moment, fades away and is collapsed until the next one,
+//! saving it failed, so a save is never silent. Project > Export Game says in it too when it starts and how it went. It stays for a moment, fades away and is collapsed until the next one,
 //! so it costs the renderer nothing while it is hidden. A save over one still showing replaces its text and starts it
 //! again.
 const std = @import("std");

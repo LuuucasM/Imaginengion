@@ -2,6 +2,7 @@
 //! (UI/Widgets.zig), on real entities. The stock scripts themselves are only hooks; they are checked by compiling them,
 //! not here. Run with `zig build test-engine`.
 const std = @import("std");
+const TestAssetManager = @import("../TestAssetManager.zig");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
@@ -40,6 +41,7 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
         try engine_context.mUIManager.Init(engine_context);
+        try TestAssetManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         try engine_context.mSimulateWorld.Init(engine_context);
         self.mScene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
@@ -53,6 +55,7 @@ const TestWorld = struct {
         engine_context.mSimulateWorld.Deinit(engine_context);
         engine_context.mEditorWorld.Deinit(engine_context);
         engine_context.mUIManager.Deinit(engine_context);
+        TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
         std.heap.page_allocator.destroy(self);
@@ -187,7 +190,6 @@ test "the builders make each widget out of quads, text, layout and styles" {
     defer world.Deinit();
     const engine_context = world.mEngineContext;
     const list: Widgets.Parent = .{ .Entity = world.mList };
-    const no_scripts = Widgets.Options{ .StockScripts = false };
 
     const button = try Widgets.Button(engine_context, list, "Play");
     try std.testing.expect(button.HasComponent(ShapeComponent));
@@ -201,12 +203,12 @@ test "the builders make each widget out of quads, text, layout and styles" {
     try std.testing.expectEqual(Widgets.DEPTH_STEP, label.GetComponent(TransformComponent).?.GetTranslation().z);
     try std.testing.expectEqual(Widgets.DEPTH_STEP, button.GetComponent(TransformComponent).?.GetTranslation().z);
 
-    const checkbox = try Widgets.Checkbox(engine_context, list, "Fullscreen", no_scripts);
+    const checkbox = try Widgets.Checkbox(engine_context, list, "Fullscreen");
     const box = FirstChild(checkbox);
     try std.testing.expectEqualStrings("Checkbox", StyleOf(box));
     try std.testing.expectEqual(Widgets.CHECKBOX_SIZE, box.GetComponent(LayoutItemComponent).?.mWidth.Fixed);
 
-    const row = try Widgets.SelectableRow(engine_context, list, "Goblin", no_scripts);
+    const row = try Widgets.SelectableRow(engine_context, list, "Goblin");
     try std.testing.expectEqualStrings("Header", StyleOf(row));
     try std.testing.expectEqual(@as(f32, 1), row.GetComponent(LayoutItemComponent).?.mWidth.Fill);
 
@@ -260,7 +262,7 @@ test "a number field is a styled quad holding its value, with text typed into on
 /// A dropdown, open: its list and rows
 fn OpenDropdown(world: *TestWorld, choices: []const []const u8, chosen: ?usize) !struct { Button: Entity, List: Entity } {
     const engine_context = world.mEngineContext;
-    const button = try Widgets.Dropdown(engine_context, .{ .Entity = world.mList }, choices, chosen, .{ .StockScripts = false });
+    const button = try Widgets.Dropdown(engine_context, .{ .Entity = world.mList }, choices, chosen);
     const list = WidgetActions.PopupOf(button).?;
     try WidgetActions.TogglePopup(engine_context, button);
     try std.testing.expect(engine_context.mUIManager.mPopupSystem.IsOpen(list));
@@ -312,7 +314,7 @@ test "a color field's four channels make its color, which its swatch shows" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const color_field = try Widgets.ColorField(engine_context, .{ .Entity = world.mList }, .{ .x = 1, .y = 0.5, .z = 0.25, .w = 2 }, .{ .StockScripts = false });
+    const color_field = try Widgets.ColorField(engine_context, .{ .Entity = world.mList }, .{ .x = 1, .y = 0.5, .z = 0.25, .w = 2 });
 
     const fields = try FieldsOf(color_field);
     defer std.testing.allocator.free(fields);

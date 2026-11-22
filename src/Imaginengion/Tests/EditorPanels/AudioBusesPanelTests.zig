@@ -3,6 +3,7 @@
 //! into the buses through the bindings, and node titles following renames. Voices and buses only, through
 //! AudioManager.InitMixer: no sound card, window or renderer needed. Run with `zig build test-engine`.
 const std = @import("std");
+const TestAssetManager = @import("../TestAssetManager.zig");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
@@ -26,16 +27,12 @@ const TestEngine = struct {
         self.* = .{ .mEngineContext = try std.heap.page_allocator.create(EngineContext) };
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
-        //bus UUIDs go through the context's Io, which forwards to this
-        engine_context._Internal.ThreadPool = std.Io.Threaded.init(engine_context._Internal.KeepHeap.allocator(), .{
-            .concurrent_limit = .nothing,
-            .async_limit = .nothing,
-        });
         try engine_context.mUIManager.Init(engine_context);
+        try TestAssetManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         try engine_context.mAudioManager.InitMixer(engine_context);
         const scene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
-        self.mPanel = try AudioBusesPanel.Build(engine_context, scene, .{ .StockScripts = false });
+        self.mPanel = try AudioBusesPanel.Build(engine_context, scene);
         return self;
     }
 
@@ -45,6 +42,7 @@ const TestEngine = struct {
         engine_context.mEditorWorld.Deinit(engine_context);
         engine_context.mAudioManager.DeinitMixer(engine_context);
         engine_context.mUIManager.Deinit(engine_context);
+        TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
         std.heap.page_allocator.destroy(self);
