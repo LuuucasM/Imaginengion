@@ -34,17 +34,21 @@ test "a game-only render ignores the overlay's shapes" {
 }
 
 test "a pass with only direct shapes and no merges runs the lean shader" {
-    try std.testing.expectEqual(PassPlan.ShaderVariant.Lean, PassPlan.VariantFor(0, 40, 40));
+    try std.testing.expectEqual(PassPlan.ShaderVariant.Lean, PassPlan.VariantFor(0, 40, 40, 0));
 }
 
 test "an empty pass would run the lean shader" {
-    try std.testing.expectEqual(PassPlan.ShaderVariant.Lean, PassPlan.VariantFor(0, 0, 0));
+    try std.testing.expectEqual(PassPlan.ShaderVariant.Lean, PassPlan.VariantFor(0, 0, 0, 0));
 }
 
 test "a merge needs the full shader" {
-    try std.testing.expectEqual(PassPlan.ShaderVariant.Full, PassPlan.VariantFor(1, 40, 40));
+    try std.testing.expectEqual(PassPlan.ShaderVariant.Full, PassPlan.VariantFor(1, 40, 40, 0));
 }
 
 test "a marched shape needs the full shader" {
-    try std.testing.expectEqual(PassPlan.ShaderVariant.Full, PassPlan.VariantFor(0, 40, 39));
+    try std.testing.expectEqual(PassPlan.ShaderVariant.Full, PassPlan.VariantFor(0, 40, 39, 0));
+}
+
+test "a lit shape needs the full shader, even with no light in the pass" {
+    try std.testing.expectEqual(PassPlan.ShaderVariant.Full, PassPlan.VariantFor(0, 40, 40, 1));
 }

@@ -138,6 +138,7 @@ fn PassMarcher(comptime search: SDFRayMarcher.DirectSearch) type {
         [*]const SDFProgram.Part,
         [*]const Renderer.SurfShadingData,
         [*]const Renderer.MedShadingData,
+        SDFRayMarcher.LightList,
         *const FakeTextures,
         search,
         .full,
@@ -162,6 +163,8 @@ fn TracePass(renderer: *const Renderer, buffers: *const Renderer2D.RenderBuffers
         .mParts = buffers.mPrograms.mParts.items.ptr,
         .mSurfShading = shading.mSurfShadingBuffBase.items.ptr,
         .mMedShading = shading.mMedShadingBuffBase.items.ptr,
+        .mLights = .{ .Items = buffers.mLights.items.ptr },
+        .mLightCount = @intCast(buffers.mLights.items.len),
         .mPerspectiveFar = push_constants.mPerspectiveFar,
         .mMediumScale = push_constants.mMediumScale,
     };

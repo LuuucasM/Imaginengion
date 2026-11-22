@@ -3,11 +3,19 @@ const MakeEngineLib = @import("MakeEngineLib.zig").MakeEngineLib;
 
 /// Every shader is compiled once per variant (SDFRayMarcher.Features), each embedded under its own name: the plain one
 /// does everything, the Lean one only direct shapes and their masks, for passes with no merges and no marched shapes,
-/// and the Heatmap one everything, counted, for the editor's shader heatmap. Name, lean, heatmap
+/// and the Heatmap one everything, counted, for the editor's shader heatmap. The plain and Lean ones are also compiled as
+/// each kernel of a split pass (RayQueue): A, the plain name, then FindNext (B) and ColorNext (C). The heatmap's pass
+/// isn't split, so it's only an A. Name, lean, heatmap, kernel
 const variants = .{
-    .{ "", false, false },
-    .{ "Lean", true, false },
-    .{ "Heatmap", false, true },
+    .{ "", false, false, 'A' },
+    .{ "Lean", true, false, 'A' },
+    .{ "Heatmap", false, true, 'A' },
+    .{ "FindNext", false, false, 'B' },
+    .{ "LeanFindNext", true, false, 'B' },
+    .{ "ColorNext", false, false, 'C' },
+    .{ "LeanColorNext", true, false, 'C' },
+    .{ "Overflow", false, false, 'O' },
+    .{ "LeanOverflow", true, false, 'O' },
 };
 
 const shaders = .{
@@ -37,6 +45,7 @@ pub fn BuildShader(b: *std.Build, module: *std.Build.Module, target: std.Build.R
             const variant_options = b.addOptions();
             variant_options.addOption(bool, "lean", v[1]);
             variant_options.addOption(bool, "heatmap", v[2]);
+            variant_options.addOption(u8, "kernel", v[3]);
 
             const obj = b.addExecutable(.{
                 .name = name,

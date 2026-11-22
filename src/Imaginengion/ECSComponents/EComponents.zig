@@ -33,6 +33,7 @@ pub const FileRefComponent = @import("Entity/FileRefComponent.zig");
 pub const ObjectRefComponent = @import("Entity/ObjectRefComponent.zig");
 pub const FocusedTag = @import("Entity/TagComponents.zig").FocusedTag;
 pub const MaskComponent = @import("Entity/MaskComponent.zig");
+pub const LightComponent = @import("Entity/LightComponent.zig");
 pub const ViewportComponent = @import("Entity/ViewportComponent.zig");
 pub const UIElementComponent = @import("Entity/UIElementComponent.zig");
 pub const LayoutComponent = @import("Entity/LayoutComponent.zig");
@@ -116,6 +117,7 @@ pub const ComponentsList = [_]type{
     UIElementComponent,
     //never saved yet: the editor makes its viewports in code
     ViewportComponent,
+    LightComponent,
 
     //scripts
     ScriptComponent,
@@ -166,6 +168,7 @@ pub const SerializeList = [_]type{
     MaskComponent,
     UIElementComponent,
     DisabledTag,
+    LightComponent,
 };
 
 /// What a linked copy keeps of its own when it is stripped down (see ECSObject.Core.Strip), everything
@@ -207,6 +210,7 @@ pub const ComponentPanelList = [_]type{
     MaskComponent,
     UIElementComponent,
     DisabledTag,
+    LightComponent,
 };
 
 ///A list of all the scripts
@@ -278,6 +282,7 @@ pub const EComponents = enum(u16) {
     MaskComponent = ListInd(&ComponentsList, MaskComponent),
     ViewportComponent = ListInd(&ComponentsList, ViewportComponent),
     UIElementComponent = ListInd(&ComponentsList, UIElementComponent),
+    LightComponent = ListInd(&ComponentsList, LightComponent),
 };
 
 comptime {

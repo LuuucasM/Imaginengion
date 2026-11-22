@@ -14,7 +14,7 @@ pub const Pose = struct {
     Rotation: Quat(f32),
 };
 
-pub const Ray = struct {
+pub const Ray = extern struct {
     Origin: Vec3(f32),
     Dir: Vec3(f32), // normalized
 };

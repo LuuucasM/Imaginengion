@@ -39,16 +39,17 @@ pub fn Init(draws_overlay: bool, draws_game: bool, overlay_count: u32, game_coun
 pub const ShaderVariant = enum {
     /// everything the marcher can do
     Full,
-    /// only direct shapes and their masks, with merges and marching compiled out: fewer registers, so more pixels in
-    /// flight at once
+    /// only direct shapes and their masks, with merges, marching and lighting compiled out: fewer registers, so more
+    /// pixels in flight at once
     Lean,
     /// everything, with the work each pixel's ray does counted and drawn as a heatmap instead of the picture: the
     /// editor's debug view, never picked by VariantFor
     Heatmap,
 };
 
-/// The leanest compile that can draw a pass: Lean unless it has a merge, or a shape found by marching (every shape past
-/// the first `direct_count`)
-pub fn VariantFor(merge_count: usize, shape_count: usize, direct_count: usize) ShaderVariant {
-    return if (merge_count == 0 and direct_count == shape_count) .Lean else .Full;
+/// The leanest compile that can draw a pass: Lean unless it has a merge, a shape found by marching (every shape past
+/// the first `direct_count`), or a lit shape (`lit_count`). A lit shape needs the full one even when the pass has no
+/// light, since with none reaching it it is black, not its own color
+pub fn VariantFor(merge_count: usize, shape_count: usize, direct_count: usize, lit_count: usize) ShaderVariant {
+    return if (merge_count == 0 and direct_count == shape_count and lit_count == 0) .Lean else .Full;
 }

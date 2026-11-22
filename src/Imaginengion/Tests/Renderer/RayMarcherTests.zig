@@ -250,6 +250,8 @@ const TestScene = struct {
     Mediums: []const MedShadingData = &.{CLEAR_MEDIUM},
     //what a ray ends on behind everything: solid here, see-through for the overlay pass
     Background: Vec4(f32) = DEFAULT_COLOR,
+    //the pass's lights, which light only shapes flagged lit
+    Lights: []const Renderer.LightData = &.{},
 };
 
 fn TestMarcher(comptime search: SDFRayMarcher.DirectSearch, comptime features: SDFRayMarcher.Features) type {
@@ -262,6 +264,7 @@ fn TestMarcher(comptime search: SDFRayMarcher.DirectSearch, comptime features: S
         [*]const SDFProgram.Part,
         [*]const SurfShadingData,
         [*]const MedShadingData,
+        SDFRayMarcher.LightList,
         *const FakeTextures,
         search,
         features,
@@ -303,7 +306,7 @@ fn TraceWith(scene: TestScene, ray: Ray, direct_count: usize) !Vec4(f32) {
         std.debug.print("the full and heatmap marchers disagree: full {any}, heatmap {any}\n", .{ bvh, counted });
         return err;
     };
-    if (PassPlan.VariantFor(MergeCount(scene), scene.Shapes.len, direct_count) == .Lean) {
+    if (PassPlan.VariantFor(MergeCount(scene), scene.Shapes.len, direct_count, LitCount(scene)) == .Lean) {
         const lean = try TraceSearch(scene, ray, direct_count, .BVH, .lean);
         ExpectColor(bvh, lean) catch |err| {
             std.debug.print("the full and lean marchers disagree: full {any}, lean {any}\n", .{ bvh, lean });
@@ -311,6 +314,13 @@ fn TraceWith(scene: TestScene, ray: Ray, direct_count: usize) !Vec4(f32) {
         };
     }
     return bvh;
+}
+
+/// How many of a scene's shapes are lit, which only the full marcher lights
+fn LitCount(scene: TestScene) usize {
+    var count: usize = 0;
+    for (scene.Shapes) |shape| count += @intFromBool(shape.Shape.Flags & ShapeData.FLAG_LIT != 0);
+    return count;
 }
 
 /// How many of a scene's shapes are merges, which only the full marcher draws
@@ -404,6 +414,8 @@ const BuiltScene = struct {
             .mParts = &self.Scene.Programs.Parts,
             .mSurfShading = self.Scene.Shadings.ptr,
             .mMedShading = self.Scene.Mediums.ptr,
+            .mLights = .{ .Items = self.Scene.Lights.ptr },
+            .mLightCount = @intCast(self.Scene.Lights.len),
             .mPerspectiveFar = FAR,
         };
     }
@@ -411,86 +423,105 @@ const BuiltScene = struct {
 
 const MAX_TEST_RAYS = 16;
 
-/// The colors `rays` come out with when traced the way a pass split into kernels traces them, every shape direct.
-/// A: each ray's first surface found and colored, the ray then done or queued. Then round by round, B: every queued
-/// ray's next surface found, all of them before any is colored, a ray that finds none done there. C: each found
-/// surface colored, the ray then done or queued for the next round. Every kernel's every ray gets a marcher of its
-/// own, so nothing crosses from one kernel to the next but the RayState
-fn TraceInKernels(scene: TestScene, rays: []const Ray, colors: []Vec4(f32)) !void {
+/// The colors `rays` come out with when traced the way a pass split into kernels traces them (SDFKernels.zig), every
+/// shape direct. A: each ray's first segment traced, the ray then done, or queued at the next place in the entries
+/// while fewer than `capacity` are, its pixel put on the overflow list past that. Overflow: each listed pixel's ray
+/// traced again from the start in one go. Then for as many rounds as the scene's see-through surfaces need (RayQueue.RoundsFor), B: every queued ray's next surface
+/// found and kept with it as a StoredHit, all of them before any is colored, a ray that finds none done there. C: each
+/// hit colored, the ray then done, or queued for the next round unless this is the last. Every kernel's every ray gets
+/// a marcher of its own, so nothing crosses from one kernel to the next but the queue's entries and lists
+fn TraceInKernels(scene: TestScene, rays: []const Ray, capacity: u32, colors: []Vec4(f32)) !void {
     std.debug.assert(rays.len <= MAX_TEST_RAYS and colors.len == rays.len);
     var built = BuiltScene{ .Scene = scene, .DirectCount = scene.Shapes.len };
     try built.Build();
     defer built.Deinit();
 
-    const Queued = struct { Pixel: usize, State: SDFRayMarcher.RayState };
-    const Found = struct { Queued: usize, Surface: SDFRayMarcher.SurfaceHit };
-    var queue: [MAX_TEST_RAYS]Queued = undefined;
-    var queued: usize = 0;
+    const RayQueue = SDFRayMarcher.RayQueue;
+    //what Renderer2D counts as the shapes are added
+    var see_through: u32 = 0;
+    for (built.Shapes[0..scene.Shapes.len]) |shape| {
+        if (shape.Flags & ShapeData.FLAG_TRANSPARENT != 0) see_through += if (shape.Type == .Box or shape.Type == .Sphere) 2 else 1;
+    }
+    const rounds = RayQueue.RoundsFor(see_through);
 
-    //A
+    var entries: [MAX_TEST_RAYS]RayQueue.Entry = undefined;
+    var queued: [MAX_TEST_RAYS]u32 = undefined;
+    var queued_count: usize = 0;
+    var hits: [MAX_TEST_RAYS]u32 = undefined;
+    var overflow: [MAX_TEST_RAYS]u32 = undefined;
+    var overflow_count: usize = 0;
+
+    //A, one segment each
     for (rays, 0..) |ray, pixel| {
         var marcher = built.Marcher(.BVH, .full);
         var state = SDFRayMarcher.RayState.Begin(ray);
-        const surface = marcher.FindSurface(state, FakeSample, &TEXTURES);
-        if (!surface.Found) {
-            marcher.AddMiss(&state);
+        if (!marcher.Step(&state, FakeSample, &TEXTURES) or rounds == 0) {
             colors[pixel] = marcher.Finish(state);
-        } else if (marcher.ColorSurface(&state, surface, FakeSample, &TEXTURES)) {
-            queue[queued] = .{ .Pixel = pixel, .State = state };
-            queued += 1;
+        } else if (queued_count < capacity) {
+            const place: u32 = @intCast(queued_count);
+            entries[place].State = state;
+            entries[place].Pixel = @intCast(pixel);
+            queued[queued_count] = place;
+            queued_count += 1;
         } else {
-            colors[pixel] = marcher.Finish(state);
+            overflow[overflow_count] = @intCast(pixel);
+            overflow_count += 1;
         }
     }
 
-    var rounds: u32 = 0;
-    while (queued > 0) {
-        //each round takes a ray one segment further, so none can go round more than MAX_SEGMENTS - 1 times
-        rounds += 1;
-        try std.testing.expect(rounds < SDFRayMarcher.MAX_SEGMENTS);
+    //Overflow
+    for (overflow[0..overflow_count]) |pixel| {
+        var marcher = built.Marcher(.BVH, .full);
+        colors[pixel] = marcher.Trace(rays[pixel], FakeSample, &TEXTURES);
+    }
 
+    for (1..rounds + 1) |round| {
         //B
-        var found: [MAX_TEST_RAYS]Found = undefined;
-        var found_count: usize = 0;
-        for (queue[0..queued], 0..) |*entry, i| {
+        var hit_count: usize = 0;
+        for (queued[0..queued_count]) |place| {
             var marcher = built.Marcher(.BVH, .full);
-            const surface = marcher.FindSurface(entry.State, FakeSample, &TEXTURES);
-            if (surface.Found) {
-                found[found_count] = .{ .Queued = i, .Surface = surface };
-                found_count += 1;
-            } else {
-                marcher.AddMiss(&entry.State);
-                colors[entry.Pixel] = marcher.Finish(entry.State);
+            var state = entries[place].State;
+            const surface = marcher.FindSurface(state, FakeSample, &TEXTURES);
+            if (!surface.Found) {
+                marcher.AddMiss(&state);
+                colors[entries[place].Pixel] = marcher.Finish(state);
+                continue;
             }
+            entries[place].Hit = SDFRayMarcher.StoredHit.From(surface);
+            hits[hit_count] = place;
+            hit_count += 1;
         }
 
-        //C, into the next round's queue
-        var next: [MAX_TEST_RAYS]Queued = undefined;
-        var next_count: usize = 0;
-        for (found[0..found_count]) |hit| {
+        //C, into the next round's list
+        queued_count = 0;
+        for (hits[0..hit_count]) |place| {
             var marcher = built.Marcher(.BVH, .full);
-            var entry = queue[hit.Queued];
-            if (marcher.ColorSurface(&entry.State, hit.Surface, FakeSample, &TEXTURES)) {
-                next[next_count] = entry;
-                next_count += 1;
+            var state = entries[place].State;
+            if (marcher.ColorSurface(&state, entries[place].Hit.Hit(), FakeSample, &TEXTURES) and round != rounds) {
+                entries[place].State = state;
+                queued[queued_count] = place;
+                queued_count += 1;
             } else {
-                colors[entry.Pixel] = marcher.Finish(entry.State);
+                colors[entries[place].Pixel] = marcher.Finish(state);
             }
         }
-        queue = next;
-        queued = next_count;
     }
+    //the last round's C queues nothing, so every ray is done
+    try std.testing.expectEqual(@as(usize, 0), queued_count);
 }
 
-/// TraceInKernels has to give every ray the color Trace gives it
+/// TraceInKernels has to give every ray the color Trace gives it, both with room in the queue for every ray and with
+/// room for only one, so the rest go through the overflow kernel
 fn ExpectKernelsMatchTrace(scene: TestScene, rays: []const Ray) !void {
-    var colors: [MAX_TEST_RAYS]Vec4(f32) = undefined;
-    try TraceInKernels(scene, rays, colors[0..rays.len]);
-    for (rays, colors[0..rays.len]) |ray, color| {
-        ExpectColor(try Trace(scene, ray), color) catch |err| {
-            std.debug.print("split into kernels and traced in one go disagree for the ray {any}\n", .{ray});
-            return err;
-        };
+    for ([_]u32{ MAX_TEST_RAYS, 1 }) |capacity| {
+        var colors: [MAX_TEST_RAYS]Vec4(f32) = undefined;
+        try TraceInKernels(scene, rays, capacity, colors[0..rays.len]);
+        for (rays, colors[0..rays.len]) |ray, color| {
+            ExpectColor(try Trace(scene, ray), color) catch |err| {
+                std.debug.print("split into kernels (queue room {d}) and traced in one go disagree for the ray {any}\n", .{ capacity, ray });
+                return err;
+            };
+        }
     }
 }
 
@@ -1745,4 +1776,160 @@ test "the heatmap's shortcut goes from off through every count and back to off" 
         seen += 1;
     }
     try std.testing.expectEqual(std.enums.values(SDFRayMarcher.HeatMetric).len, seen);
+}
+
+test "every list of the kernels' queue has a counter of its own" {
+    const RayQueue = SDFRayMarcher.RayQueue;
+    var used: [RayQueue.COUNTER_COUNT]bool = @splat(false);
+    for (std.enums.values(RayQueue.Layer)) |layer| {
+        for (1..RayQueue.ROUNDS + 2) |round| {
+            const counter = RayQueue.QueueCounter(layer, @intCast(round));
+            try std.testing.expect(!used[counter]);
+            used[counter] = true;
+        }
+        for (1..RayQueue.ROUNDS + 1) |round| {
+            const counter = RayQueue.HitCounter(layer, @intCast(round));
+            try std.testing.expect(!used[counter]);
+            used[counter] = true;
+        }
+        const overflow = RayQueue.OverflowCounter(layer);
+        try std.testing.expect(!used[overflow]);
+        used[overflow] = true;
+    }
+    for (used) |u| try std.testing.expect(u);
+}
+
+test "a queued ray's pixel packs and unpacks" {
+    const RayQueue = SDFRayMarcher.RayQueue;
+    const pixel = RayQueue.PackPixel(8191, 4321);
+    try std.testing.expectEqual(@as(u32, 8191), RayQueue.PixelX(pixel));
+    try std.testing.expectEqual(@as(u32, 4321), RayQueue.PixelY(pixel));
+}
+
+//==================================lighting==================================
+
+const LightData = Renderer.LightData;
+const LIT = ShapeData.FLAG_LIT;
+const BLACK = Vec4(f32){ .x = 0, .y = 0, .z = 0, .w = 1 };
+
+/// A plain colored surface lit `lit_amount` of the way, listening to the `channels` bits
+fn LitShading(color: Vec4(f32), lit_amount: f32, channels: u32) SurfShadingData {
+    var shading = ColorShading(color);
+    shading.LitAmount = lit_amount;
+    shading.LightChannels = channels;
+    return shading;
+}
+
+/// A white light of `strength` on the `channels` bits, everywhere the same
+fn AmbientLight(strength: f32, channels: u32) LightData {
+    return .{ .Color = .{ strength, strength, strength, 1 }, .Position = .{ 0, 0, 0, 0 }, .Direction = .{ 0, 0, -1, 0 }, .Kind = .Ambient, .Channels = channels };
+}
+
+/// A white light shining all one way, `direction` (unit length), on channel 0
+fn DirectionalLight(direction: Vec3(f32)) LightData {
+    return .{ .Color = .{ 1, 1, 1, 1 }, .Position = .{ 0, 0, 0, 0 }, .Direction = .{ direction.x, direction.y, direction.z, 0 }, .Kind = .Directional, .Channels = 1 };
+}
+
+/// A white light at `position` reaching out to `range`, on channel 0
+fn PointLight(position: Vec3(f32), range: f32) LightData {
+    return .{ .Color = .{ 1, 1, 1, 1 }, .Position = .{ position.x, position.y, position.z, range }, .Direction = .{ 0, 0, -1, 0 }, .Kind = .Point, .Channels = 1 };
+}
+
+fn Gray(value: f32) Vec4(f32) {
+    return .{ .x = value, .y = value, .z = value, .w = 1 };
+}
+
+const ORIGIN = Vec3(f32){ .x = 0, .y = 0, .z = 0 };
+const HALF_UNIT = Vec2(f32){ .x = 1, .y = 1 };
+
+test "a shape not flagged lit keeps its own color, whatever lights the pass has" {
+    const shadings = [_]SurfShadingData{LitShading(RED, 1, 1)};
+    const shapes = [_]TestShape{MakeQuad(ORIGIN, IDENTITY, HALF_UNIT, 0, 0, NO_MASK)};
+    const lights = [_]LightData{AmbientLight(0.25, 1)};
+    try ExpectColor(RED, try Trace(.{ .Shapes = &shapes, .Shadings = &shadings, .Lights = &lights }, RayAt(0, 0)));
+}
+
+test "a fully lit shape with no light reaching it is black" {
+    const shadings = [_]SurfShadingData{LitShading(RED, 1, 1)};
+    const shapes = [_]TestShape{MakeQuad(ORIGIN, IDENTITY, HALF_UNIT, 0, LIT, NO_MASK)};
+    try ExpectColor(BLACK, try Trace(.{ .Shapes = &shapes, .Shadings = &shadings }, RayAt(0, 0)));
+}
+
+test "ambient light multiplies a lit shape's color" {
+    const shadings = [_]SurfShadingData{LitShading(WHITE, 1, 1)};
+    const shapes = [_]TestShape{MakeQuad(ORIGIN, IDENTITY, HALF_UNIT, 0, LIT, NO_MASK)};
+    const lights = [_]LightData{ AmbientLight(0.25, 1), AmbientLight(0.25, 1) };
+    try ExpectColor(Gray(0.5), try Trace(.{ .Shapes = &shapes, .Shadings = &shadings, .Lights = &lights }, RayAt(0, 0)));
+}
+
+test "a half lit shape is half way between its own color and its lit color" {
+    const shadings = [_]SurfShadingData{LitShading(RED, 0.5, 1)};
+    const shapes = [_]TestShape{MakeQuad(ORIGIN, IDENTITY, HALF_UNIT, 0, LIT, NO_MASK)};
+    const lights = [_]LightData{AmbientLight(0.5, 1)};
+    try ExpectColor(.{ .x = 0.75, .y = 0, .z = 0, .w = 1 }, try Trace(.{ .Shapes = &shapes, .Shadings = &shadings, .Lights = &lights }, RayAt(0, 0)));
+}
+
+test "a light only lights shapes listening to one of its channels" {
+    const shadings = [_]SurfShadingData{ LitShading(WHITE, 1, 0b01), LitShading(WHITE, 1, 0b10) };
+    const shapes = [_]TestShape{
+        MakeQuad(.{ .x = -2, .y = 0, .z = 0 }, IDENTITY, HALF_UNIT, 0, LIT, NO_MASK),
+        MakeQuad(.{ .x = 2, .y = 0, .z = 0 }, IDENTITY, HALF_UNIT, 1, LIT, NO_MASK),
+    };
+    const lights = [_]LightData{AmbientLight(1, 0b10)};
+    const scene = TestScene{ .Shapes = &shapes, .Shadings = &shadings, .Lights = &lights };
+    try ExpectColor(BLACK, try Trace(scene, RayAt(-2, 0)));
+    try ExpectColor(WHITE, try Trace(scene, RayAt(2, 0)));
+}
+
+test "a directional light lights a face by how squarely it faces the light" {
+    const shadings = [_]SurfShadingData{LitShading(WHITE, 1, 1)};
+    const shapes = [_]TestShape{MakeQuad(ORIGIN, IDENTITY, HALF_UNIT, 0, LIT, NO_MASK)};
+    const angle: f32 = std.math.pi / 3.0;
+    const cases = [_]struct { Direction: Vec3(f32), Expected: f32 }{
+        //straight onto the face
+        .{ .Direction = .{ .x = 0, .y = 0, .z = -1 }, .Expected = 1 },
+        //60 degrees off it
+        .{ .Direction = .{ .x = @sin(angle), .y = 0, .z = -@cos(angle) }, .Expected = 0.5 },
+        //onto the other face
+        .{ .Direction = .{ .x = 0, .y = 0, .z = 1 }, .Expected = 0 },
+    };
+    for (cases) |case| {
+        const lights = [_]LightData{DirectionalLight(case.Direction)};
+        try ExpectColor(Gray(case.Expected), try Trace(.{ .Shapes = &shapes, .Shadings = &shadings, .Lights = &lights }, RayAt(0, 0)));
+    }
+}
+
+test "a plate seen from behind is lit on the face that is seen" {
+    const shadings = [_]SurfShadingData{LitShading(WHITE, 1, 1)};
+    const shapes = [_]TestShape{MakeQuad(ORIGIN, IDENTITY, HALF_UNIT, 0, LIT, NO_MASK)};
+    const behind = Ray{ .Origin = .{ .x = 0, .y = 0, .z = -10 }, .Dir = .{ .x = 0, .y = 0, .z = 1 } };
+    const onto_back = [_]LightData{DirectionalLight(.{ .x = 0, .y = 0, .z = 1 })};
+    const onto_front = [_]LightData{DirectionalLight(.{ .x = 0, .y = 0, .z = -1 })};
+    try ExpectColor(WHITE, try Trace(.{ .Shapes = &shapes, .Shadings = &shadings, .Lights = &onto_back }, behind));
+    try ExpectColor(BLACK, try Trace(.{ .Shapes = &shapes, .Shadings = &shadings, .Lights = &onto_front }, behind));
+}
+
+test "a point light fades to nothing at its range" {
+    const shadings = [_]SurfShadingData{LitShading(WHITE, 1, 1)};
+    const shapes = [_]TestShape{MakeQuad(ORIGIN, IDENTITY, .{ .x = 5, .y = 5 }, 0, LIT, NO_MASK)};
+    //one unit in front of the quad, reaching two
+    const lights = [_]LightData{PointLight(.{ .x = 0, .y = 0, .z = 1 }, 2)};
+    const scene = TestScene{ .Shapes = &shapes, .Shadings = &shadings, .Lights = &lights };
+    //straight under it, on the quad's face (a plate's thickness in front of its center): about half way out, facing it
+    //squarely, (1 - (d / 2)^2)^2
+    const near = (1.0 - SDFFunc.THICKNESS_2D) / 2.0;
+    try ExpectColor(Gray((1.0 - near * near) * (1.0 - near * near)), try Trace(scene, RayAt(0, 0)));
+    //out past its range
+    try ExpectColor(BLACK, try Trace(scene, RayAt(3, 0)));
+}
+
+test "a lit scene split into kernels comes out the same as traced in one go" {
+    const shadings = [_]SurfShadingData{ LitShading(.{ .x = 1, .y = 1, .z = 1, .w = 0.5 }, 1, 1), LitShading(RED, 0.5, 1) };
+    const shapes = [_]TestShape{
+        MakeQuad(.{ .x = 0, .y = 0, .z = 1 }, IDENTITY, HALF_UNIT, 0, LIT | TRANSPARENT, NO_MASK),
+        MakeQuad(ORIGIN, IDENTITY, .{ .x = 3, .y = 3 }, 1, LIT, NO_MASK),
+    };
+    const lights = [_]LightData{ AmbientLight(0.2, 1), PointLight(.{ .x = 0.5, .y = 0, .z = 2 }, 4) };
+    const rays = [_]Ray{ RayAt(0, 0), RayAt(0.5, 0.5), RayAt(2, -2), RayAt(5, 5) };
+    try ExpectKernelsMatchTrace(.{ .Shapes = &shapes, .Shadings = &shadings, .Lights = &lights }, &rays);
 }

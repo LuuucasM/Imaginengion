@@ -23,6 +23,7 @@ const MaskComponent = EntityComponents.MaskComponent;
 const ShapeComponent = EntityComponents.ShapeComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const AttribComponent = EntityComponents.AttribComponent;
+const GameLayerTag = EntityComponents.GameLayerTag;
 const UIComponents = @import("../ECSComponents/UIComponents.zig");
 
 /// How many components the Add menu shows at once: past that it scrolls
@@ -199,9 +200,13 @@ pub fn AddFromPanel(comptime component_type: type, engine_context: *EngineContex
             return;
         }
     }
+    if (comptime @TypeOf(object) == Entity and component_type == SurfaceComponent) {
+        _ = try object.AddComponent(engine_context, PanelSurface(object));
+        return;
+    }
     _ = try object.AddComponent(engine_context, component_type{});
     if (comptime @TypeOf(object) == Entity and (component_type == EntityComponents.ShapeComponent or component_type == EntityComponents.TextComponent)) {
-        if (!object.HasComponent(SurfaceComponent)) _ = try object.AddComponent(engine_context, SurfaceComponent{});
+        if (!object.HasComponent(SurfaceComponent)) _ = try object.AddComponent(engine_context, PanelSurface(object));
     }
     //what a UI component needs of its entity, given the way picking it from the entity's menu would give it: a popup
     //opens and closes through the entity's layout item, a scroll cuts off what runs past with the entity's mask (and a
@@ -222,4 +227,10 @@ pub fn AddFromPanel(comptime component_type: type, engine_context: *EngineContex
             }
         }
     }
+}
+
+/// The surface picking one from a panel gives `entity`: lit all the way in a game scene, so a light put in it lights
+/// what is there with nothing set up, and unlit in an overlay, where UI keeps its own colors
+fn PanelSurface(entity: Entity) SurfaceComponent {
+    return .{ .mLitAmount = if (entity.HasComponent(GameLayerTag)) 1 else 0 };
 }

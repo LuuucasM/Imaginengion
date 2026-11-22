@@ -55,8 +55,9 @@ pub fn SDLComputeStorageTexture(comptime format: TextureFormat) type {
 
         /// Begins a compute pass with this texture bound read-write at slot 0.
         /// cycle: true for a pass that writes every pixel fresh, false for a game pass under an overlay (it must see the
-        /// overlay's writes).
-        pub fn BeginComputePass(self: *Self, engine_context: *EngineContext, cycle: bool) *sdl.SDL_GPUComputePass {
+        /// overlay's writes, or a later kernel of a split pass).
+        /// `buffers` (SDL_GPUBuffers) are bound read-write after it, in order, never cycled: each is read by a later pass
+        pub fn BeginComputePass(self: *Self, engine_context: *EngineContext, cycle: bool, buffers: []const *anyopaque) *sdl.SDL_GPUComputePass {
             const cmd: *sdl.SDL_GPUCommandBuffer = @ptrCast(@alignCast(engine_context.mRenderer.mPlatform.GetFrameCmdBuff()));
 
             const storage_tex_binding = sdl.SDL_GPUStorageTextureReadWriteBinding{
@@ -66,12 +67,20 @@ pub fn SDLComputeStorageTexture(comptime format: TextureFormat) type {
                 .cycle = cycle,
             };
 
+            //SDL takes at most 8
+            var buffer_bindings: [8]sdl.SDL_GPUStorageBufferReadWriteBinding = undefined;
+            std.debug.assert(buffers.len <= buffer_bindings.len);
+            for (buffers, buffer_bindings[0..buffers.len]) |buffer, *binding| {
+                binding.* = std.mem.zeroes(sdl.SDL_GPUStorageBufferReadWriteBinding);
+                binding.buffer = @ptrCast(@alignCast(buffer));
+            }
+
             const pass = sdl.SDL_BeginGPUComputePass(
                 cmd,
                 &storage_tex_binding,
                 1, //NOTE: maigc number 1 here is that the binding for output texture is set to 1 on the shader
-                null,
-                0,
+                &buffer_bindings,
+                @intCast(buffers.len),
             );
             std.debug.assert(pass != null);
             return pass.?;

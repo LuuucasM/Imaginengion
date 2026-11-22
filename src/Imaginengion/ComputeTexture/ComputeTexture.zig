@@ -35,8 +35,9 @@ pub fn ComputeStorageTexture(comptime format: TextureFormat) type {
             try self._Impl.Invalidate(engine_context);
         }
 
-        pub fn BeginComputePass(self: *Self, engine_context: *EngineContext, cycle: bool) *anyopaque {
-            return self._Impl.BeginComputePass(engine_context, cycle);
+        /// `buffers` are bound read-write after the texture, in order, and never cycled (SDFRayQueue.Buffers)
+        pub fn BeginComputePass(self: *Self, engine_context: *EngineContext, cycle: bool, buffers: []const *anyopaque) *anyopaque {
+            return self._Impl.BeginComputePass(engine_context, cycle, buffers);
         }
 
         pub fn EndComputePass(self: Self, pass: *anyopaque) void {

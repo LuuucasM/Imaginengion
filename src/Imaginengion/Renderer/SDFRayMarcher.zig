@@ -20,6 +20,7 @@ const ShapeType = @import("Renderer.zig").ShapeType;
 /// what the shading buffers hold, for the heatmap's byte counts
 const SurfShading = @import("Renderer.zig").SurfShadingData;
 const MedShading = @import("Renderer.zig").MedShadingData;
+const LightData = @import("Renderer.zig").LightData;
 
 const THICKNESS_2D = SDFFunc.THICKNESS_2D;
 
@@ -63,7 +64,7 @@ pub const SKY_COLOR: Vec3(f32) = .{ .x = 0.53, .y = 0.81, .z = 0.92 }; //FOR SIM
 /// really hit either again. Inside: the solid it starts in, having just gone in through its surface, only hit where the
 /// ray comes out the far side. Kept rather than trusting the ray test to see the ray starts inside, since within
 /// epsilon of the surface it can just as well find it outside and hit the same spot again
-const SegmentStart = struct {
+pub const SegmentStart = extern struct {
     Skip: u32 = NO_SHAPE,
     Inside: u32 = NO_SHAPE,
 };
@@ -74,7 +75,7 @@ const NO_SHAPE: u32 = std.math.maxInt(u32);
 /// A ray on its way: the segment it traces next, and everything in front of it so far. All one step of a ray needs,
 /// so Trace's loop carries nothing else from one segment to the next, and a pass split into kernels (find the surface,
 /// then color it and carry on) can hand one from kernel to kernel
-pub const RayState = struct {
+pub const RayState = extern struct {
     /// where the next segment starts, and the way it goes
     Ray: Ray,
     Start: SegmentStart = .{},
@@ -115,6 +116,170 @@ pub const SurfaceHit = struct {
         .ShadingHandle = 0,
     };
 };
+
+/// A found SurfaceHit as a GPU buffer can hold it, with no bools: what kernel B leaves for kernel C (RayQueue.Entry)
+pub const StoredHit = extern struct {
+    Shape: u32,
+    Type: ShapeType,
+    T: f32,
+    Normal: Vec3(f32),
+    TextureUV: Vec3(f32),
+    ShadingHandle: u32,
+    Color: Vec4(f32),
+    Exit: u32,
+
+    pub fn From(hit: SurfaceHit) StoredHit {
+        return .{
+            .Shape = hit.Shape,
+            .Type = hit.Type,
+            .T = hit.T,
+            .Normal = hit.Normal,
+            .TextureUV = hit.TextureUV,
+            .ShadingHandle = hit.ShadingHandle,
+            .Color = hit.Color,
+            .Exit = @intFromBool(hit.Exit),
+        };
+    }
+
+    pub fn Hit(self: StoredHit) SurfaceHit {
+        return .{
+            .Found = true,
+            .Shape = self.Shape,
+            .Type = self.Type,
+            .T = self.T,
+            .Normal = self.Normal,
+            .TextureUV = self.TextureUV,
+            .ShadingHandle = self.ShadingHandle,
+            .Color = self.Color,
+            .Exit = self.Exit != 0,
+        };
+    }
+};
+
+/// A pass split into kernels: A makes each pixel's ray and traces its first segment, and a ray that goes on through a
+/// see-through surface is queued. Then rounds of B (find the next surface of every queued ray, finishing a ray that
+/// finds none) and C (color every hit B found, queuing again a ray that goes on through it). Each round traces one more
+/// segment of the rays still going, so a pass runs at most ROUNDS of them, and fewer when its layer has fewer
+/// see-through surfaces than that for a ray to go through
+pub const RayQueue = struct {
+    /// threads in one group of kernels B and C, which run one per queued ray or hit
+    pub const GROUP_SIZE: u32 = 64;
+    /// the most rounds a pass runs: one per segment after the first, which A traces
+    pub const ROUNDS: u32 = MAX_SEGMENTS - 1;
+
+    /// A queued ray, at the place A gave it in the entry buffer, which it keeps through every round: everything its next
+    /// step needs, the pixel it is for, and the hit B found for it, which C colors
+    pub const Entry = extern struct {
+        State: RayState,
+        Hit: StoredHit,
+        /// x in the low 16 bits, y in the high (PackPixel)
+        Pixel: u32,
+    };
+
+    /// How long one list of a round is, laid out as an indirect dispatch's group counts first, so the round's next
+    /// kernel is dispatched straight from it with one thread per item. Every kernel adding to a list counts the groups
+    /// up as it goes. Starts every render as `empty`
+    pub const Counter = extern struct {
+        GroupsX: u32,
+        GroupsY: u32,
+        GroupsZ: u32,
+        Count: u32,
+
+        pub const empty: Counter = .{ .GroupsX = 0, .GroupsY = 1, .GroupsZ = 1, .Count = 0 };
+    };
+
+    /// What one kernel dispatch is told about the queue: which counters it reads its list's length from (A has none)
+    /// and counts what it adds to the next list on, by their place in the counter buffer, whether no round runs after
+    /// it, so it finishes every ray rather than queue one, how many entries the queue has room for, and (A's) the
+    /// counter of the pixels it had no room for
+    pub const Lists = extern struct {
+        In: u32 = 0,
+        Out: u32 = 0,
+        Last: u32 = 0,
+        Capacity: u32 = 0,
+        Overflow: u32 = 0,
+    };
+
+    pub const Layer = enum(u32) { Overlay, Game };
+
+    /// each layer's counters: its rays queued for each round, and one more for after the last round, which stays empty,
+    /// then the hits of each round, then the pixels A had no room to queue
+    pub const COUNTERS_PER_LAYER: u32 = (ROUNDS + 1) + ROUNDS + 1;
+    pub const COUNTER_COUNT: u32 = COUNTERS_PER_LAYER * std.enums.values(Layer).len;
+
+    /// The counter of the rays queued for `round` (1 to ROUNDS + 1) of `layer`
+    pub fn QueueCounter(layer: Layer, round: u32) u32 {
+        return @intFromEnum(layer) * COUNTERS_PER_LAYER + (round - 1);
+    }
+    /// The counter of the hits `round` (1 to ROUNDS) of `layer` found
+    pub fn HitCounter(layer: Layer, round: u32) u32 {
+        return @intFromEnum(layer) * COUNTERS_PER_LAYER + (ROUNDS + 1) + (round - 1);
+    }
+    /// The counter of the pixels of `layer` whose rays A had no room to queue, which the overflow kernel traces again
+    /// from the start
+    pub fn OverflowCounter(layer: Layer) u32 {
+        return @intFromEnum(layer) * COUNTERS_PER_LAYER + 2 * ROUNDS + 1;
+    }
+
+    /// How many rays a pass over `pixels` pixels can queue: a quarter of them. The pixel of a ray A can't queue past
+    /// that goes on the overflow list instead, which has room for every pixel
+    pub fn Capacity(pixels: u32) u32 {
+        return @max(GROUP_SIZE, (pixels + 3) / 4);
+    }
+
+    /// The rounds a layer with `see_through_surfaces` (Renderer2D.RenderBuffers.mSeeThroughSurfaces) needs: a ray only
+    /// gets another segment by going through one, and a straight ray goes through each at most once
+    pub fn RoundsFor(see_through_surfaces: u32) u32 {
+        return @min(ROUNDS, see_through_surfaces);
+    }
+
+    pub fn PackPixel(x: u32, y: u32) u32 {
+        return x | (y << 16);
+    }
+    pub fn PixelX(pixel: u32) u32 {
+        return pixel & 0xFFFF;
+    }
+    pub fn PixelY(pixel: u32) u32 {
+        return pixel >> 16;
+    }
+};
+
+/// A marcher's lights (RayMarcher mLights) in memory the CPU reads: the tests' scenes and passes
+pub const LightList = extern struct {
+    Items: [*]const LightData,
+
+    pub fn Get(self: LightList, index: u32) LightData {
+        return self.Items[index];
+    }
+};
+
+/// How much of `light` reaches `point` on a surface facing `normal` (toward the ray): its color, times how squarely the
+/// surface faces it for a directional or point light, and for a point light times how far inside its range the point is,
+/// (1 - (d / range)^2)^2, full at the light and nothing at the range. In the pass's units either way, so the same fade
+/// in the overlay's canvas units as in the world
+fn LightReaching(light: LightData, point: Vec3(f32), normal: Vec3(f32)) Vec3(f32) {
+    const color4 = Vec4(f32).FromVector(light.Color);
+    const color = Vec3(f32){ .x = color4.x, .y = color4.y, .z = color4.z };
+    switch (light.Kind) {
+        .Ambient => return color,
+        .Directional => {
+            const direction = Vec4(f32).FromVector(light.Direction);
+            const to_light = Vec3(f32){ .x = -direction.x, .y = -direction.y, .z = -direction.z };
+            return color.MulScalar(@max(0.0, normal.Dot(to_light)));
+        },
+        .Point => {
+            const place = Vec4(f32).FromVector(light.Position);
+            const range = place.w;
+            const offset = Vec3(f32){ .x = place.x - point.x, .y = place.y - point.y, .z = place.z - point.z };
+            const distance = offset.Len();
+            if (range <= 0 or distance >= range) return .{ .x = 0, .y = 0, .z = 0 };
+            const facing = if (distance > 0) @max(0.0, normal.Dot(offset.MulScalar(1.0 / distance))) else 1.0;
+            const near = distance / range;
+            const fade = (1.0 - near * near) * (1.0 - near * near);
+            return color.MulScalar(facing * fade);
+        },
+    }
+}
 
 /// A plate is drawn on both faces, the back as a mirror image of the front: its UV is the same spot from either side.
 /// Its thin sides, or a ray starting inside it, are nothing there.
@@ -270,11 +435,13 @@ pub const Features = struct {
     Marched: bool = true,
     /// counts the work each pixel's ray does (Counters), for the shader heatmap, a debug view of where it costs most
     Heatmap: bool = false,
+    /// lit shapes (ShapeData.FLAG_LIT) lit by the pass's lights (Lit)
+    Lighting: bool = true,
 
-    /// everything: what a pass needs when it has merges or marched shapes
+    /// everything: what a pass needs when it has merges, marched shapes or lit shapes
     pub const full: Features = .{};
-    /// only direct shapes and their masks: the editor's own UI
-    pub const lean: Features = .{ .Merges = false, .Marched = false };
+    /// only direct shapes and their masks, unlit: the editor's own UI
+    pub const lean: Features = .{ .Merges = false, .Marched = false, .Lighting = false };
     /// everything, counted: draws any pass, as a heatmap of one of its Counters
     pub const heatmap: Features = .{ .Heatmap = true };
 };
@@ -332,7 +499,7 @@ pub fn Over(top: Vec4(f32), bottom: Vec4(f32)) Vec4(f32) {
 /// so any run of them is one change of the same shape, P -> Scale P + FromAlpha A + Add, A -> Keep A + AddAlpha, kept
 /// here and grown at its back one surface or stretch of air at a time. Air's scattered light counts only as much as what
 /// is behind it is there (A), as blending back to front gives it
-pub const Blend = struct {
+pub const Blend = extern struct {
     Scale: Vec3(f32),
     FromAlpha: Vec3(f32),
     Add: Vec3(f32),
@@ -447,7 +614,7 @@ pub const Counters = extern struct {
 /// overlay canvas 100 units out, and any more than this hid that gap, so nothing behind a menu was ever pruned
 const BVH_BOX_SLACK: f32 = 4.0 * std.math.floatEps(f32);
 
-pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type, comptime bvh_nodes_type: type, comptime masks_type: type, comptime instrs_type: type, comptime parts_type: type, comptime surf_shading_type: type, comptime med_shading_type: type, comptime textures_array_type: type, comptime direct_search: DirectSearch, comptime features: Features) type {
+pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type, comptime bvh_nodes_type: type, comptime masks_type: type, comptime instrs_type: type, comptime parts_type: type, comptime surf_shading_type: type, comptime med_shading_type: type, comptime lights_type: type, comptime textures_array_type: type, comptime direct_search: DirectSearch, comptime features: Features) type {
     return extern struct {
         const Self = @This();
 
@@ -469,6 +636,12 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
         mParts: parts_type,
         mSurfShading: surf_shading_type,
         mMedShading: med_shading_type,
+        /// where the pass's lights (LightData, in its units) are read from: anything with Get(index), a LightList on
+        /// the CPU. The shaders read their uniform straight from the global each time, since a pointer to a uniform
+        /// can't be kept in the marcher the way the storage buffers' are. And how many there are: none for a marcher
+        /// that is never handed any
+        mLights: lights_type = undefined,
+        mLightCount: u32 = 0,
         mPerspectiveFar: f32,
         /// world units per unit of distance along the rays (SDFPushConstants.mMediumScale): what a segment's length is
         /// turned into before the medium it goes through thins its color, so the overlay pass, in canvas units, is
@@ -516,15 +689,19 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
         pub fn Trace(self: *Self, ray: Ray, sample_sampler: anytype, textures_array: textures_array_type) Vec4(f32) {
             if (features.Heatmap) self.mCounters = .{};
             var state = RayState.Begin(ray);
-            while (true) {
-                const surface = self.FindSurface(state, sample_sampler, textures_array);
-                if (!surface.Found) {
-                    self.AddMiss(&state);
-                    break;
-                }
-                if (!self.ColorSurface(&state, surface, sample_sampler, textures_array)) break;
-            }
+            while (self.Step(&state, sample_sampler, textures_array)) {}
             return self.Finish(state);
+        }
+
+        /// Traces `state`'s next segment and adds it: the surface it ends on, or for none the air out to the far
+        /// distance. True when the ray goes on, with `state` moved on to its next segment. Kernel A's, and Trace's
+        pub fn Step(self: *Self, state: *RayState, sample_sampler: anytype, textures_array: textures_array_type) bool {
+            const surface = self.FindSurface(state.*, sample_sampler, textures_array);
+            if (!surface.Found) {
+                self.AddMiss(state);
+                return false;
+            }
+            return self.ColorSurface(state, surface, sample_sampler, textures_array);
         }
 
         /// The surface `state`'s next segment ends on, if any: the direct shapes first, then the marched ones only as
@@ -546,16 +723,17 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
         /// flagged see-through that really is, while a segment is left. Through a solid's near side the ray is inside
         /// it and still has its far side to hit; past a plate or out of a solid's far side, it's done with that shape
         pub fn ColorSurface(self: *Self, state: *RayState, surface: SurfaceHit, sample_sampler: anytype, textures_array: textures_array_type) bool {
+            const shading_flags = self.mShapes[surface.Shape].Flags;
+            self.Loaded(u32);
+
             //grown in a copy of its own: a shader can only pass a whole variable's pointer to a function (AddMedium's
             //self), not one to a field of another
             var front = state.Front;
             front.AddMedium(self.Medium(surface.T));
-            const color = self.SurfaceColor(surface, sample_sampler, textures_array);
+            const color = self.Lit(state.Ray, surface, shading_flags, self.SurfaceColor(surface, sample_sampler, textures_array));
             front.AddSurface(color);
             state.Front = front;
 
-            const shading_flags = self.mShapes[surface.Shape].Flags;
-            self.Loaded(u32);
             if (shading_flags & ShapeData.FLAG_TRANSPARENT == 0 or color.w >= 1.0 or state.Segment >= MAX_SEGMENTS) return false;
             const went_in = IsSolid(surface.Type) and !surface.Exit;
             state.Start = .{ .Skip = if (went_in) NO_SHAPE else surface.Shape, .Inside = if (went_in) surface.Shape else NO_SHAPE };
@@ -997,6 +1175,36 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
             const material = self.mSurfShading[surface.ShadingHandle];
             const texture_color = SampleTexture(surface.TextureUV, sample_sampler, textures_array);
             return Vec4(f32).FromVector(material.Color).MulVec(texture_color); // tint
+        }
+
+        /// `color`, the color of the surface `ray` hit, lit by the pass's lights: for a shape flagged lit, every light on
+        /// a channel its surface listens to adds what reaches the hit (LightReaching), and the color is multiplied by the
+        /// sum, then mixed back with the unlit color by how lit the surface is (its LitAmount). With nothing reaching it, a
+        /// fully lit surface is black. Alpha stays as it is. A shape not flagged lit, or a variant without lighting, keeps
+        /// its color
+        fn Lit(self: *Self, ray: Ray, surface: SurfaceHit, shape_flags: u32, color: Vec4(f32)) Vec4(f32) {
+            if (!features.Lighting or shape_flags & ShapeData.FLAG_LIT == 0) return color;
+
+            //a merge's color was worked out at the hit, from its parts. How it's lit is its root's surface's
+            const shading_handle = if (surface.ShadingHandle == OWN_COLOR) self.mShapeSurfaces[self.mShapes[surface.Shape].SurfaceIndex].ShadingHandle else surface.ShadingHandle;
+            const shading = self.mSurfShading[shading_handle];
+            self.Loaded(SurfShading);
+
+            const point = ray.Origin.AddVec(ray.Dir.MulScalar(surface.T));
+            //the side the ray sees, since a plate's hit can be on either face
+            const normal = if (surface.Normal.Dot(ray.Dir) > 0) surface.Normal.Neg() else surface.Normal;
+            var light = Vec3(f32){ .x = 0, .y = 0, .z = 0 };
+            var i: u32 = 0;
+            while (i < self.mLightCount) : (i += 1) {
+                const source: LightData = self.mLights.Get(i);
+                self.Loaded(LightData);
+                if (source.Channels & shading.LightChannels == 0) continue;
+                light = light.AddVec(LightReaching(source, point, normal));
+            }
+
+            const base = Vec3(f32){ .x = color.x, .y = color.y, .z = color.z };
+            const mixed = base.AddVec(base.MulVec(light).SubVec(base).MulScalar(shading.LitAmount));
+            return .{ .x = mixed.x, .y = mixed.y, .z = mixed.z, .w = color.w };
         }
 
         /// The air along `length` of a segment (medium shading 0, the only medium so far), in world units

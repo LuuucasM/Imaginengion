@@ -8,6 +8,7 @@ const AssetHandle = @import("../../ECSObjects/AssetHandle.zig");
 const JsonUtils = @import("../../Serializer/JsonUtils.zig");
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Material = @import("../../Physics/Material.zig");
+const LightComponent = @import("LightComponent.zig");
 const SurfaceComponent = @This();
 
 pub const Editable: bool = true;
@@ -23,6 +24,12 @@ mMaterial: Material.SurfaceRenderMat = .default,
 //same units as the shape's size. 0 for none. Text has no edge for it and ignores it
 mBorderWidth: f32 = 0,
 mBorderColor: Vec4(f32) = .{ .x = 0, .y = 0, .z = 0, .w = 1 },
+//how much the lights (LightComponent) change its color: 0 not at all, it is its own color whatever lights there are
+//(UI, the default), 1 all the way, black where no light it listens to reaches. Between, a mix of the two. Its border
+//is lit the same
+mLitAmount: f32 = 0,
+//the light channels it listens to: only a light on one of them lights it
+mLightChannels: LightComponent.Channels = LightComponent.DEFAULT_CHANNELS,
 
 pub fn Deinit(self: *SurfaceComponent, _: *EngineContext, _: std.mem.Allocator) void {
     self.mTexture.ReleaseAsset();
@@ -41,6 +48,8 @@ pub fn UIRender(self: *SurfaceComponent, ui: *Inspector.Builder) !void {
     try ui.Bool(&self.mShouldRender, "Should Render", .{});
     try ui.Float(&self.mBorderWidth, "Border Width", .{ .Speed = 0.01, .Min = 0 });
     try ui.Color(&self.mBorderColor, "Border Color", .{});
+    try ui.Float(&self.mLitAmount, "Lit Amount", .{ .Speed = 0.01, .Min = 0, .Max = 1 });
+    try ui.Flags(&self.mLightChannels, "Light Channels", .{});
     try ui.Struct(&self.mMaterial, "Material");
     try ui.Asset(&self.mTexture, "Texture", &.{ ".png", ".jpg", ".jpeg" }, .{ .Thumbnail = true });
     try ui.Fields(&self.mTexOptions);
@@ -53,6 +62,8 @@ const Json = JsonUtils.JsonFields(SurfaceComponent, .{
     .Material = "mMaterial",
     .BorderWidth = "mBorderWidth",
     .BorderColor = "mBorderColor",
+    .LitAmount = "mLitAmount",
+    .LightChannels = "mLightChannels",
 });
 pub const jsonStringify = Json.jsonStringify;
 pub const jsonParse = Json.jsonParse;

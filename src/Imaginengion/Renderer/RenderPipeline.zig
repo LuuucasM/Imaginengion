@@ -56,6 +56,8 @@ pub const SDFPushConstants = extern struct {
     //units (Renderer.OverlayPushConstants), where it is the canvas's scale. What the air a ray goes through thins its
     //color by, so it is thinned the same whichever units the pass works in
     mMediumScale: f32,
+    //how many lights the pass has (RenderBuffers.mLights), which only the full compile reads
+    mLightCount: u32 = 0,
 };
 
 comptime {

@@ -31,6 +31,9 @@ const TextComponent = EntityComponents.TextComponent;
 const ColliderComponent = EntityComponents.ColliderComponent;
 const LayoutHiddenTag = EntityComponents.LayoutHiddenTag;
 const MaskComponent = EntityComponents.MaskComponent;
+const LightComponent = EntityComponents.LightComponent;
+const GameLayerTag = EntityComponents.GameLayerTag;
+const OverlayLayerTag = EntityComponents.OverlayLayerTag;
 const WorldBVH = @import("../Core/WorldBVH.zig");
 const SDFProgram = @import("SDFProgram.zig");
 const EntityChildComponent = @import("../ECS/Components.zig").ChildComponent(Entity.Type);
@@ -63,6 +66,9 @@ const TextLayout = @import("TextLayout.zig");
 const LayoutSystem = @import("../UI/LayoutSystem.zig");
 
 const SDFPipeline = @import("backends/SDFPipeline.zig").SDFPipeline;
+const SDFPipelineKernel = @import("backends/SDFPipeline.zig").Kernel;
+const SDFRayQueue = @import("backends/SDFRayQueue.zig");
+const RayQueue = @import("SDFRayMarcher.zig").RayQueue;
 
 const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 
@@ -99,6 +105,61 @@ pub const SurfShadingData = extern struct {
     Texturehandle: u32,
     TextureWidth: u32,
     TextureHeight: u32,
+    //how much the lights change the color, and the channels it listens to as bits (SurfaceLighting). 0 for unlit
+    LitAmount: f32 = 0,
+    LightChannels: u32 = 0,
+    _Pad: [2]u32 = .{ 0, 0 },
+};
+
+/// How a surface is lit (SurfaceComponent mLitAmount, mLightChannels), as its shadings carry it to the marcher
+pub const SurfaceLighting = struct {
+    LitAmount: f32 = 0,
+    Channels: u32 = 0,
+
+    /// lights change nothing: UI, the editor's debug drawing, an atlas entry
+    pub const unlit: SurfaceLighting = .{};
+
+    pub fn Of(surface: *const SurfaceComponent) SurfaceLighting {
+        return .{ .LitAmount = std.math.clamp(surface.mLitAmount, 0, 1), .Channels = surface.mLightChannels.mask };
+    }
+
+    pub fn IsLit(self: SurfaceLighting) bool {
+        return self.LitAmount > 0;
+    }
+};
+
+/// One light (LightComponent) as a pass's marcher reads it, in that pass's units: world space for the game pass, the
+/// world's screen space (canvas units) for the overlay's, like the pass's shapes
+pub const LightData = extern struct {
+    //rgb the light's color times its intensity, alpha unused
+    Color: if (is_spirv) Vec4(f32).VectorT else Vec4(f32).ArrayT,
+    //xyz where a point light is, w its range
+    Position: if (is_spirv) Vec4(f32).VectorT else Vec4(f32).ArrayT,
+    //xyz the way a directional light shines, unit length, w unused
+    Direction: if (is_spirv) Vec4(f32).VectorT else Vec4(f32).ArrayT,
+    Kind: LightComponent.Kind,
+    //the channels it shines on, as bits
+    Channels: u32,
+    //two scalars, not an array: in a uniform buffer an array's every element would take 16 bytes
+    _Pad0: u32 = 0,
+    _Pad1: u32 = 0,
+};
+
+/// The most lights one pass has. The rest of a pass's lights are left out, with a warning
+pub const MAX_LIGHTS = 32;
+
+/// A pass's lights as its shaders read them, in a uniform buffer (SDL allows a compute pipeline only 8 read only
+/// storage buffers, and the passes use all 8). The first push constants' mLightCount are the pass's
+pub const LightsUniform = extern struct {
+    Lights: [MAX_LIGHTS]LightData,
+
+    /// `lights` (at most MAX_LIGHTS) at the front, the rest zero
+    pub fn Of(lights: []const LightData) LightsUniform {
+        std.debug.assert(lights.len <= MAX_LIGHTS);
+        var uniform = std.mem.zeroes(LightsUniform);
+        @memcpy(uniform.Lights[0..lights.len], lights);
+        return uniform;
+    }
 };
 
 pub const MedShadingData = extern struct {
@@ -110,6 +171,7 @@ pub const MedShadingData = extern struct {
 comptime {
     GPUAsserts.AssertGPULayout(SurfShadingData);
     GPUAsserts.AssertGPULayout(MedShadingData);
+    GPUAsserts.AssertGPULayout(LightData);
 }
 
 /// The camera this render looks through, which overlay scenes' canvases are placed in front of. Picking
@@ -197,6 +259,7 @@ pub const ShadingBuffers = struct {
         keep_allocator: std.mem.Allocator,
         tex_options: *const Texture2D.TexOptions,
         texture_asset: *Texture2D,
+        lighting: SurfaceLighting,
     ) !usize {
         try self.mSurfShadingBuffBase.append(keep_allocator, .{
             .Color = tex_options.mColor.ToArray(),
@@ -206,6 +269,8 @@ pub const ShadingBuffers = struct {
             .Texturehandle = @intCast(texture_asset.GetTextureHandle()),
             .TextureWidth = @intCast(texture_asset.GetWidth()),
             .TextureHeight = @intCast(texture_asset.GetHeight()),
+            .LitAmount = lighting.LitAmount,
+            .LightChannels = lighting.Channels,
         });
 
         return self.mSurfShadingBuffBase.items.len - 1;
@@ -220,6 +285,7 @@ pub const ShadingBuffers = struct {
         texture_handle: u32,
         width: usize,
         height: usize,
+        lighting: SurfaceLighting,
     ) !usize {
         try self.mSurfShadingBuffBase.append(keep_allocator, .{
             .Color = tex_options.mColor.ToArray(),
@@ -229,6 +295,8 @@ pub const ShadingBuffers = struct {
             .Texturehandle = @intCast(texture_handle),
             .TextureWidth = @intCast(width),
             .TextureHeight = @intCast(height),
+            .LitAmount = lighting.LitAmount,
+            .LightChannels = lighting.Channels,
         });
         return self.mSurfShadingBuffBase.items.len - 1;
     }
@@ -319,10 +387,14 @@ mShowColliders: bool = false,
 /// Writes the next overlay pass's camera, shapes and BVH to a file (BVHDump), then goes back off. The editor's debug
 /// dump (F7), set just before the render it wants
 mDumpOverlayBVH: bool = false,
+/// A pass has had more than MAX_LIGHTS lights, already warned about
+mWarnedLights: bool = false,
 mFrameLimiter: FrameLimiter = .Init(FRAME_LIMIT),
 mTextureManager: TextureManager = .{},
 mOverlayPipeline: SDFPipeline(.Overlay) = .empty,
 mGamePipeline: SDFPipeline(.Game) = .empty,
+/// what the passes' kernels hand rays on through, shared by both layers and every render (RayQueue)
+mRayQueue: SDFRayQueue = .{},
 mSDFPushConstants: PushConstants = undefined,
 mR2D: Renderer2D = .{},
 mR3D: Renderer3D = .{},
@@ -347,6 +419,7 @@ pub fn Init(self: *Renderer, engine_context: *EngineContext) !void {
 
     try self.mGamePipeline.Init(engine_context);
     try self.mOverlayPipeline.Init(engine_context);
+    try self.mRayQueue.Init(engine_context);
 
     try self.mR2D.Init(engine_context);
     self.mR3D.Init();
@@ -388,6 +461,7 @@ pub fn Deinit(self: *Renderer, engine_context: *EngineContext) void {
     self.mTextureManager.Deinit(engine_context);
     self.mGamePipeline.Deinit(engine_context);
     self.mOverlayPipeline.Deinit(engine_context);
+    self.mRayQueue.Deinit(engine_context);
     self.mR2D.Deinit(engine_context);
     self.mR3D.Deinit(engine_context.Keep());
     self.mPlatform.Deinit(&engine_context.mAppWindow);
@@ -476,8 +550,71 @@ pub const Fill = struct {
         };
         try self.FillLayer(engine_context, world, bvh.Tree(.OverlayLayer), &self.mR2D.mOverlayData, bvh.SceneBits(view_scenes.Overlays), CanvasCameraView(camera_view, canvas), colliders, stats);
         try self.FillLayer(engine_context, world, bvh.Tree(.GameLayer), &self.mR2D.mGameData, game_scenes, camera_view, colliders, stats);
+        //the overlay's lights are in canvas units already, like its shapes
+        try self.GatherLights(engine_context, world, view_scenes, null);
     }
 };
+
+/// The lights (LightComponent) of the scenes `view_scenes` shows, each layer's into its pass's buffers
+/// (RenderBuffers.mLights), in that pass's units: a game light in world space, an overlay light in canvas units the
+/// way its transform is, or placed in world space by `overlay_canvas` when the overlay's shapes are (FillView)
+fn GatherLights(self: *Renderer, engine_context: *EngineContext, world: *WorldManager, view_scenes: ViewScenes, overlay_canvas: ?OverlayCanvas.CanvasTransform) !void {
+    const zone = Tracy.ZoneInit("Renderer::GatherLights", @src());
+    defer zone.Deinit();
+    const scratch_allocator = engine_context.Scratch();
+    const keep_allocator = engine_context.Keep();
+    const overlay_query = GroupQuery{ .And = &[_]GroupQuery{ .{ .Component = LightComponent }, .{ .Component = OverlayLayerTag } } };
+    const game_query = GroupQuery{ .And = &[_]GroupQuery{ .{ .Component = LightComponent }, .{ .Component = GameLayerTag } } };
+
+    for (view_scenes.Overlays) |scene_id| {
+        const scene = world.GetScene(scene_id);
+        if (!scene.IsActive() or scene.GetLayer() != .OverlayLayer) continue;
+        const entity_ids = try scene.GetEntityGroup(scratch_allocator, overlay_query);
+        for (entity_ids.items) |entity_id| try self.AddLight(keep_allocator, &self.mR2D.mOverlayData.mLights, world.GetEntity(entity_id), overlay_canvas);
+    }
+
+    const game_ids = switch (view_scenes.Game) {
+        .All => try world.GetEntityGroup(scratch_allocator, game_query),
+        .One => |scene_id| try world.GetScene(scene_id).GetEntityGroup(scratch_allocator, game_query),
+        .None => return,
+    };
+    for (game_ids.items) |entity_id| try self.AddLight(keep_allocator, &self.mR2D.mGameData.mLights, world.GetEntity(entity_id), null);
+}
+
+/// Adds one light, unless its pass already has MAX_LIGHTS: then it is left out, warned about once
+fn AddLight(self: *Renderer, keep_allocator: std.mem.Allocator, lights: *std.ArrayList(LightData), entity: Entity, canvas: ?OverlayCanvas.CanvasTransform) !void {
+    const light = entity.GetComponent(LightComponent) orelse return;
+    const transform = entity.GetComponent(TransformComponent) orelse return;
+    if (lights.items.len >= MAX_LIGHTS) {
+        if (!self.mWarnedLights) std.log.warn("a pass has more than {d} lights: the rest aren't drawn", .{MAX_LIGHTS});
+        self.mWarnedLights = true;
+        return;
+    }
+    try lights.append(keep_allocator, LightFor(light.*, transform.GetWorldPosition(), transform.GetWorldRotation(), canvas));
+}
+
+/// A light placed at `position`, turned by `rotation`, as a pass's marcher reads it. With `canvas`, the place and turn
+/// are in canvas units and are moved into world space by it, its range with them
+pub fn LightFor(light: LightComponent, position: Vec3(f32), rotation: Quat(f32), canvas: ?OverlayCanvas.CanvasTransform) LightData {
+    var place = position;
+    var turn = rotation;
+    var range = light.mRange;
+    if (canvas) |c| {
+        place = c.ToWorldPoint(place);
+        turn = c.ToWorldRotation(turn);
+        range *= c.Scale;
+    }
+    var direction = turn.GetForwardDir();
+    direction.Normalize();
+    const color = light.mColor.MulScalar(light.mIntensity);
+    return .{
+        .Color = .{ color.x, color.y, color.z, 1 },
+        .Position = .{ place.x, place.y, place.z, range },
+        .Direction = .{ direction.x, direction.y, direction.z, 0 },
+        .Kind = light.mKind,
+        .Channels = light.mChannels.mask,
+    };
+}
 
 /// One layer's shapes for this render, one for each of `tree`'s items. An item with nothing to draw (hidden or gone since
 /// the tree was built, in a scene the view doesn't show, a text's click box, a see-through quad, cut off by its mask)
@@ -719,6 +856,8 @@ pub const FillView = struct {
         }
         self.mR2D.mOverlayData.FinishView();
         self.mR2D.mGameData.FinishView();
+        //the overlay's shapes are placed in world space here, so its lights are too
+        try self.GatherLights(engine_context, world, view_scenes, ShapeGeometry.WorldCanvas(world, camera_view));
     }
 };
 
@@ -775,15 +914,13 @@ fn PassVariant(self: *const Renderer, pipeline_kind: RenderPipeline.PipelineType
         self.mR2D.GetMergeCount(pipeline_kind),
         self.mR2D.GetShapeCount(pipeline_kind),
         self.mR2D.GetDirectCount(pipeline_kind),
+        self.mR2D.GetLitShapes(pipeline_kind),
     );
 }
 
 fn EndRendering(self: *Renderer, stats: *RenderStats, engine_context: *EngineContext, compute_texture: *ComputeOutput, rendering_mode: RenderingMode) !void {
     const zone = Tracy.ZoneInit("Renderer::EndRendering", @src());
     defer zone.Deinit();
-
-    //recorded into the frame's command buffer along with every other render this frame, and the present after them
-    const cmd = self.mPlatform.GetFrameCmdBuff();
 
     self.mPlatform.PushDebugGroup("End Rendering");
     defer self.mPlatform.PopDebugGroup();
@@ -823,6 +960,8 @@ fn EndRendering(self: *Renderer, stats: *RenderStats, engine_context: *EngineCon
         if (plan.Overlay) try self.mR2D.SetBuffers(stats, engine_context, copy_pass, .OverlayPipeline);
         if (plan.Game) try self.mR2D.SetBuffers(stats, engine_context, copy_pass, .GamePipeline);
         try self.mSDFShading.SetBuffers(engine_context, copy_pass);
+        try self.mRayQueue.Fit(engine_context, @intCast(compute_texture.GetWidth() * compute_texture.GetHeight()));
+        self.mRayQueue.Reset(copy_pass);
     }
 
     //====================first overlay render pipeline======================================
@@ -830,19 +969,12 @@ fn EndRendering(self: *Renderer, stats: *RenderStats, engine_context: *EngineCon
         self.mPlatform.PushDebugGroup("Draw - Overlay");
         defer self.mPlatform.PopDebugGroup();
 
-        const overlay_compute_pass = compute_texture.BeginComputePass(engine_context, true);
-
-        self.mOverlayPipeline.Bind(overlay_compute_pass, self.PassVariant(.OverlayPipeline));
-        self.mR2D.BindBuffers(overlay_compute_pass, .OverlayPipeline);
-        self.mSDFShading.BindBuffers(overlay_compute_pass);
-        self.mTextureManager.BindCompute(overlay_compute_pass);
-
         //a copy, since the game pass below still needs the camera itself
         var overlay_push_constants = OverlayPushConstants(self.mSDFPushConstants, self.mOverlayCanvas);
         overlay_push_constants.mShapesCount = self.mR2D.GetShapeCount(.OverlayPipeline);
         overlay_push_constants.mDirectCount = self.mR2D.GetDirectCount(.OverlayPipeline);
+        overlay_push_constants.mLightCount = self.mR2D.GetLightCount(.OverlayPipeline);
         overlay_push_constants.mFlags = if (plan.OverlayOnGameBackground) PushConstants.FLAG_GAME_BACKGROUND else 0;
-        self.mOverlayPipeline.PushUniforms(cmd, overlay_push_constants);
         if (self.mDumpOverlayBVH) {
             self.mDumpOverlayBVH = false;
             const buffers = &self.mR2D.mOverlayData;
@@ -857,8 +989,7 @@ fn EndRendering(self: *Renderer, stats: *RenderStats, engine_context: *EngineCon
             }
         }
 
-        self.mOverlayPipeline.Dispatch(overlay_compute_pass, @intCast(compute_texture.GetWidth()), @intCast(compute_texture.GetHeight()));
-        compute_texture.EndComputePass(overlay_compute_pass);
+        self.DrawLayer(engine_context, compute_texture, &self.mOverlayPipeline, .OverlayPipeline, overlay_push_constants, true);
     }
 
     //====================then the game layer, under what the overlay drew======================================
@@ -866,20 +997,63 @@ fn EndRendering(self: *Renderer, stats: *RenderStats, engine_context: *EngineCon
         self.mPlatform.PushDebugGroup("Draw - Game");
         defer self.mPlatform.PopDebugGroup();
 
-        //under an overlay it reads what that pass wrote, so the texture can't be swapped for a fresh one
-        const game_compute_pass = compute_texture.BeginComputePass(engine_context, !plan.GameUnderOverlay);
-
-        self.mGamePipeline.Bind(game_compute_pass, self.PassVariant(.GamePipeline));
-        self.mR2D.BindBuffers(game_compute_pass, .GamePipeline);
-        self.mSDFShading.BindBuffers(game_compute_pass);
-        self.mTextureManager.BindCompute(game_compute_pass);
-
         self.mSDFPushConstants.mShapesCount = self.mR2D.GetShapeCount(.GamePipeline);
         self.mSDFPushConstants.mDirectCount = self.mR2D.GetDirectCount(.GamePipeline);
+        self.mSDFPushConstants.mLightCount = self.mR2D.GetLightCount(.GamePipeline);
         self.mSDFPushConstants.mFlags = if (plan.GameUnderOverlay) PushConstants.FLAG_UNDER_OVERLAY else 0;
-        self.mGamePipeline.PushUniforms(cmd, self.mSDFPushConstants);
+        //under an overlay it reads what that pass wrote, so the texture can't be swapped for a fresh one
+        self.DrawLayer(engine_context, compute_texture, &self.mGamePipeline, .GamePipeline, self.mSDFPushConstants, !plan.GameUnderOverlay);
+    }
+}
 
-        self.mGamePipeline.Dispatch(game_compute_pass, @intCast(compute_texture.GetWidth()), @intCast(compute_texture.GetHeight()));
-        compute_texture.EndComputePass(game_compute_pass);
+/// One layer's pass: First over every pixel, then, unless it's the heatmap's, which isn't split, Overflow for the pixels
+/// First had no room to queue and as many rounds of FindNext and ColorNext as its see-through surfaces need
+/// (RayQueue.RoundsFor). Without any see-through surface no ray goes on, so First is the whole pass. Each kernel is a
+/// compute pass of its own, since each reads what the one before wrote. `cycle` is whether the first may swap in a
+/// fresh texture
+fn DrawLayer(self: *Renderer, engine_context: *EngineContext, compute_texture: *ComputeOutput, pipeline: anytype, comptime pipeline_kind: RenderPipeline.PipelineType, push_constants: PushConstants, cycle: bool) void {
+    const zone = Tracy.ZoneInit("Renderer::DrawLayer", @src());
+    defer zone.Deinit();
+    //recorded into the frame's command buffer along with every other render this frame, and the present after them
+    const cmd = self.mPlatform.GetFrameCmdBuff();
+    const layer: RayQueue.Layer = switch (pipeline_kind) {
+        .OverlayPipeline => .Overlay,
+        .GamePipeline => .Game,
+    };
+    const variant = self.PassVariant(pipeline_kind);
+    //the same for every kernel of the pass
+    const lights = Renderer.LightsUniform.Of(switch (pipeline_kind) {
+        .OverlayPipeline => self.mR2D.mOverlayData.mLights.items,
+        .GamePipeline => self.mR2D.mGameData.mLights.items,
+    });
+    const rounds = if (variant == .Heatmap) 0 else RayQueue.RoundsFor(self.mR2D.GetSeeThroughSurfaces(pipeline_kind));
+
+    //First, Overflow, then each round's FindNext and ColorNext
+    const steps: usize = if (rounds == 0) 1 else 2 + 2 * rounds;
+    for (0..steps) |step| {
+        const round: u32 = @intCast(step / 2);
+        const kernel: SDFPipelineKernel = if (step == 0) .First else if (step == 1) .Overflow else if (step % 2 == 0) .FindNext else .ColorNext;
+        var lists: RayQueue.Lists = switch (kernel) {
+            .First => .{ .Out = RayQueue.QueueCounter(layer, 1), .Last = @intFromBool(rounds == 0), .Overflow = RayQueue.OverflowCounter(layer) },
+            .Overflow => .{ .In = RayQueue.OverflowCounter(layer) },
+            .FindNext => .{ .In = RayQueue.QueueCounter(layer, round), .Out = RayQueue.HitCounter(layer, round) },
+            .ColorNext => .{ .In = RayQueue.HitCounter(layer, round), .Out = RayQueue.QueueCounter(layer, round + 1), .Last = @intFromBool(round == rounds) },
+        };
+        lists.Capacity = self.mRayQueue.mCapacity;
+
+        const pass = compute_texture.BeginComputePass(engine_context, cycle and step == 0, &self.mRayQueue.Buffers());
+        pipeline.Bind(pass, kernel, variant);
+        self.mR2D.BindBuffers(pass, pipeline_kind);
+        self.mSDFShading.BindBuffers(pass);
+        self.mTextureManager.BindCompute(pass);
+        pipeline.PushUniforms(cmd, push_constants);
+        pipeline.PushLists(cmd, lists);
+        pipeline.PushLights(cmd, &lights);
+        if (kernel == .First) {
+            pipeline.Dispatch(pass, @intCast(compute_texture.GetWidth()), @intCast(compute_texture.GetHeight()));
+        } else {
+            pipeline.DispatchQueued(pass, self.mRayQueue.CountersBuffer(), lists.In);
+        }
+        compute_texture.EndComputePass(pass);
     }
 }

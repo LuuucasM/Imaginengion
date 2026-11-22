@@ -12,6 +12,8 @@ const EngineContext = @import("../Core/EngineContext.zig");
 const RenderStats = @import("../Core/EngineStats.zig").RenderStats;
 const PipelineType = @import("RenderPipeline.zig").PipelineType;
 const ShadingBuffers = @import("Renderer.zig").ShadingBuffers;
+const SurfaceLighting = @import("Renderer.zig").SurfaceLighting;
+const LightData = @import("Renderer.zig").LightData;
 const ShapeType = @import("Renderer.zig").ShapeType;
 const GPUAsserts = @import("../Core/GPUAsserts.zig");
 
@@ -67,6 +69,14 @@ pub const ShapeData = extern struct {
     /// The ray checks how see-through the surface it hits is, and if it is at all, goes on to what is behind it.
     /// Without it a surface hides what is behind it whatever its alpha
     pub const FLAG_TRANSPARENT: u32 = 1 << 0;
+    /// Lit by the pass's lights (SurfaceComponent mLitAmount above 0). Without it the color is the surface's own, and
+    /// the marcher never looks at a light for it
+    pub const FLAG_LIT: u32 = 1 << 1;
+
+    /// FLAG_LIT for a shape painted with `lighting`
+    pub fn LitFlag(lighting: SurfaceLighting) u32 {
+        return if (lighting.IsLit()) FLAG_LIT else 0;
+    }
 
     //where the shape is and how it is turned, as the move from world space into the shape's own space, where it is axis
     //aligned and centered on the origin: the shape's own x, y and z axes in world space, each with -dot(axis, center)
@@ -154,6 +164,16 @@ pub const RenderBuffers = struct {
     mQuadCount: usize = 0,
     mGlyphCount: usize = 0,
     mMergeCount: usize = 0,
+    /// The surfaces of the shapes flagged see-through, two for a solid's near and far sides: the most a ray can go on
+    /// through, so how many rounds the pass's queued rays need (RayQueue.RoundsFor)
+    mSeeThroughSurfaces: u32 = 0,
+    /// The shapes flagged lit, which need the full shader (PassPlan.VariantFor) even with no light in the pass, since
+    /// then they are black
+    mLitShapes: u32 = 0,
+
+    /// The pass's lights (LightComponent), in its units, at most Renderer.MAX_LIGHTS. Pushed to the GPU as a uniform
+    /// (Renderer.LightsUniform), their count in the push constants
+    mLights: std.ArrayList(LightData) = .empty,
 
     /// `layer` names the layer they are for, at the front of their names ("Game layer shapes")
     pub fn Init(self: *RenderBuffers, engine_context: *EngineContext, comptime layer: []const u8) !void {
@@ -187,6 +207,8 @@ pub const RenderBuffers = struct {
 
         self.mBVHNodes.deinit(engine_context.Keep());
         self.mNodeBuffer.Deinit(engine_context);
+
+        self.mLights.deinit(engine_context.Keep());
     }
     pub fn Reset(self: *RenderBuffers, keep_allocator: std.mem.Allocator, reset_options: ResetOptions) void {
         switch (reset_options) {
@@ -197,6 +219,7 @@ pub const RenderBuffers = struct {
                 self.mPrograms.Deinit(keep_allocator);
                 self.mPrograms = .{};
                 self.mBVHNodes.clearAndFree(keep_allocator);
+                self.mLights.clearAndFree(keep_allocator);
             },
             .ClearRetainingCapacity => {
                 self.mShapeBufferBase.clearRetainingCapacity();
@@ -204,11 +227,14 @@ pub const RenderBuffers = struct {
                 self.mMaskBufferBase.clearRetainingCapacity();
                 self.mPrograms.Clear();
                 self.mBVHNodes.clearRetainingCapacity();
+                self.mLights.clearRetainingCapacity();
             },
         }
         self.mQuadCount = 0;
         self.mGlyphCount = 0;
         self.mMergeCount = 0;
+        self.mSeeThroughSurfaces = 0;
+        self.mLitShapes = 0;
         self.mDirectCount = 0;
     }
     pub fn SetBuffers(self: *RenderBuffers, stats: *RenderStats, engine_context: *EngineContext, copy_pass: *anyopaque) !void {
@@ -268,6 +294,8 @@ pub const RenderBuffers = struct {
             .Merge => self.mMergeCount += 1,
             .Box, .Sphere, .None => {},
         }
+        if (shape.Flags & ShapeData.FLAG_TRANSPARENT != 0) self.mSeeThroughSurfaces += if (shape.Type == .Box or shape.Type == .Sphere) 2 else 1;
+        if (shape.Flags & ShapeData.FLAG_LIT != 0) self.mLitShapes += 1;
     }
 
     /// A shape that is never drawn, which a ray test always misses: a tree item with nothing to draw this render (a
@@ -371,10 +399,33 @@ pub fn GetDirectCount(self: Renderer2D, pipeline_kind: PipelineType) u32 {
 }
 
 /// How many merges (MergeComponent) a pass draws, which decide whether it needs the full shader (PassPlan.VariantFor)
+pub fn GetSeeThroughSurfaces(self: Renderer2D, pipeline_kind: PipelineType) u32 {
+    return switch (pipeline_kind) {
+        .GamePipeline => self.mGameData.mSeeThroughSurfaces,
+        .OverlayPipeline => self.mOverlayData.mSeeThroughSurfaces,
+    };
+}
+
 pub fn GetMergeCount(self: Renderer2D, pipeline_kind: PipelineType) usize {
     return switch (pipeline_kind) {
         .GamePipeline => self.mGameData.mMergeCount,
         .OverlayPipeline => self.mOverlayData.mMergeCount,
+    };
+}
+
+/// How many of a pass's shapes are lit (ShapeData.FLAG_LIT), which decide whether it needs the full shader
+pub fn GetLitShapes(self: Renderer2D, pipeline_kind: PipelineType) u32 {
+    return switch (pipeline_kind) {
+        .GamePipeline => self.mGameData.mLitShapes,
+        .OverlayPipeline => self.mOverlayData.mLitShapes,
+    };
+}
+
+/// How many lights a pass has
+pub fn GetLightCount(self: Renderer2D, pipeline_kind: PipelineType) u32 {
+    return switch (pipeline_kind) {
+        .GamePipeline => @intCast(self.mGameData.mLights.items.len),
+        .OverlayPipeline => @intCast(self.mOverlayData.mLights.items.len),
     };
 }
 
@@ -410,16 +461,13 @@ pub fn DrawQuad(
 
     const texture_asset = try surface.mTexture.GetAsset(engine_context, Texture2D);
 
+    const lighting = SurfaceLighting.Of(surface);
     const shading_handle = if (shown) |target|
-        try shading_buff.AddSurfaceSlot(engine_context.Keep(), &surface.mTexOptions, target.Handle, target.Width, target.Height)
+        try shading_buff.AddSurfaceSlot(engine_context.Keep(), &surface.mTexOptions, target.Handle, target.Width, target.Height, lighting)
     else
-        try shading_buff.AddSurface(
-            engine_context.Keep(),
-            &surface.mTexOptions,
-            texture_asset,
-        );
+        try shading_buff.AddSurface(engine_context.Keep(), &surface.mTexOptions, texture_asset, lighting);
 
-    var shading_flag: u32 = 0;
+    var shading_flag: u32 = ShapeData.LitFlag(lighting);
     if (surface.mTexOptions.IsSeeThrough()) shading_flag |= ShapeData.FLAG_TRANSPARENT;
 
     //the border is a solid color: its own surface, which the marcher draws untextured
@@ -427,7 +475,7 @@ pub fn DrawQuad(
     if (box.BorderWidth > 0) {
         var border_options: Texture2D.TexOptions = .default;
         border_options.mColor = surface.mBorderColor;
-        border_shading_handle = try shading_buff.AddSurface(engine_context.Keep(), &border_options, texture_asset);
+        border_shading_handle = try shading_buff.AddSurface(engine_context.Keep(), &border_options, texture_asset, lighting);
         if (surface.mBorderColor.w < 1.0) shading_flag |= ShapeData.FLAG_TRANSPARENT;
     }
 
@@ -485,11 +533,13 @@ pub fn DrawMerge(
     plain.mTexture.mManager = &engine_context.mAssetManager;
     const surface = root.GetComponent(SurfaceComponent) orelse &plain;
     const texture_asset = try surface.mTexture.GetAsset(engine_context, Texture2D);
-    const shading_handle = try shading_buff.AddSurface(keep_allocator, &surface.mTexOptions, texture_asset);
+    //the whole merge is lit the way its root's surface is, after its parts' colors are blended (SDFRayMarcher.Lit)
+    const lighting = SurfaceLighting.Of(surface);
+    const shading_handle = try shading_buff.AddSurface(keep_allocator, &surface.mTexOptions, texture_asset, lighting);
 
     //each part's shading, from the surface that paints it, added once for every part it paints. See-through where any
     //of them is, the way a quad's surface is
-    var shading_flag: u32 = 0;
+    var shading_flag: u32 = ShapeData.LitFlag(lighting);
     var painters: std.AutoHashMapUnmanaged(Entity.Type, u32) = .empty;
     defer painters.deinit(keep_allocator);
     var plain_shading: ?u32 = null;
@@ -504,7 +554,7 @@ pub fn DrawMerge(
         if (!known.found_existing) {
             const painter_surface = painter_entity.GetComponent(SurfaceComponent).?;
             const painter_texture = try painter_surface.mTexture.GetAsset(engine_context, Texture2D);
-            known.value_ptr.* = @intCast(try shading_buff.AddSurface(keep_allocator, &painter_surface.mTexOptions, painter_texture));
+            known.value_ptr.* = @intCast(try shading_buff.AddSurface(keep_allocator, &painter_surface.mTexOptions, painter_texture, .unlit));
             if (painter_surface.mTexOptions.IsSeeThrough()) shading_flag |= ShapeData.FLAG_TRANSPARENT;
         }
         part.Shading = known.value_ptr.*;
@@ -518,7 +568,7 @@ pub fn DrawMerge(
         border_width = surface.mBorderWidth * @min(world_scale.x, world_scale.y) * if (canvas) |c| c.Scale else 1.0;
         var border_options: Texture2D.TexOptions = .default;
         border_options.mColor = surface.mBorderColor;
-        border_shading_handle = try shading_buff.AddSurface(keep_allocator, &border_options, texture_asset);
+        border_shading_handle = try shading_buff.AddSurface(keep_allocator, &border_options, texture_asset, lighting);
         if (surface.mBorderColor.w < 1.0) shading_flag |= ShapeData.FLAG_TRANSPARENT;
     }
 
@@ -563,8 +613,8 @@ pub fn AddColliderShadings(engine_context: *EngineContext, shading_buff: *Shadin
     var edge: Texture2D.TexOptions = .default;
     edge.mColor = COLLIDER_EDGE;
     return .{
-        .Fill = @intCast(try shading_buff.AddSurface(engine_context.Keep(), &fill, texture_asset)),
-        .Edge = @intCast(try shading_buff.AddSurface(engine_context.Keep(), &edge, texture_asset)),
+        .Fill = @intCast(try shading_buff.AddSurface(engine_context.Keep(), &fill, texture_asset, .unlit)),
+        .Edge = @intCast(try shading_buff.AddSurface(engine_context.Keep(), &edge, texture_asset, .unlit)),
     };
 }
 
@@ -635,7 +685,7 @@ pub fn ColliderShape(transform_component: *const EntityTransformComponent, colli
 /// A plain white surface's shading, for a merge's parts that nothing paints
 fn PlainShading(engine_context: *EngineContext, shading_buff: *ShadingBuffers, plain: *SurfaceComponent) !usize {
     const texture_asset = try plain.mTexture.GetAsset(engine_context, Texture2D);
-    return shading_buff.AddSurface(engine_context.Keep(), &plain.mTexOptions, texture_asset);
+    return shading_buff.AddSurface(engine_context.Keep(), &plain.mTexOptions, texture_asset, .unlit);
 }
 
 pub fn DrawText(
@@ -671,10 +721,11 @@ pub const TextFill = struct {
     pub fn Of(engine_context: *EngineContext, text_component: *const TextComponent, surface: *const SurfaceComponent, shading_buff: *ShadingBuffers) !TextFill {
         const font = try text_component.mTextAssetHandle.GetAsset(engine_context, TextAsset);
         const texture_asset = try surface.mTexture.GetAsset(engine_context, Texture2D);
-        const shading = try shading_buff.AddSurface(engine_context.Keep(), &surface.mTexOptions, texture_asset);
+        const lighting = SurfaceLighting.Of(surface);
+        const shading = try shading_buff.AddSurface(engine_context.Keep(), &surface.mTexOptions, texture_asset, lighting);
         return .{
             .Shading = @intCast(shading),
-            .Flags = if (surface.mTexOptions.IsSeeThrough()) ShapeData.FLAG_TRANSPARENT else 0,
+            .Flags = ShapeData.LitFlag(lighting) | @as(u32, if (surface.mTexOptions.IsSeeThrough()) ShapeData.FLAG_TRANSPARENT else 0),
             .Font = font,
         };
     }

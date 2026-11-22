@@ -9,6 +9,9 @@ const ProgramPart = @import("IM").ProgramPart;
 const BVHNode = @import("IM").BVHNode;
 const SurfShadingData = @import("IM").SurfShadingData;
 const MedShadingData = @import("IM").MedShadingData;
+const LightsUniform = @import("IM").LightsUniform;
+const LightData = @import("IM").LightData;
+const RayQueue = @import("IM").RayQueue;
 const Vec2 = @import("IM").Vec2;
 const Vec3 = @import("IM").Vec3;
 const Vec4 = @import("IM").Vec4;
@@ -81,7 +84,49 @@ pub const ProgramPartsSSBO = @extern(*addrspace(.storage_buffer) ProgramPartsBuf
 
 pub const OutTexture = @extern(*addrspace(.constant) Image2D, .{ .name = "OutTexture", .decoration = .{ .descriptor = .{ .set = 1, .binding = 0 } } });
 
+//the kernels' queue (RayQueue): the queued rays at the places A gave them, the places of the rays queued for the next
+//B, the places of the rays the last B found a hit for, and every list's counter, which the CPU dispatches B and C from
+const QueueEntriesArray = @SpirvType(.{ .runtime_array = RayQueue.Entry });
+pub const QueueEntriesBuf = extern struct { ptr: QueueEntriesArray };
+const PlacesArray = @SpirvType(.{ .runtime_array = u32 });
+pub const PlacesBuf = extern struct { ptr: PlacesArray };
+const CountersArray = @SpirvType(.{ .runtime_array = RayQueue.Counter });
+pub const CountersBuf = extern struct { ptr: CountersArray };
+
+pub const QueueEntriesSSBO = @extern(*addrspace(.storage_buffer) QueueEntriesBuf, .{ .name = "QueueEntriesSSBO", .decoration = .{ .descriptor = .{ .set = 1, .binding = 1 } } });
+pub const QueuedSSBO = @extern(*addrspace(.storage_buffer) PlacesBuf, .{ .name = "QueuedSSBO", .decoration = .{ .descriptor = .{ .set = 1, .binding = 2 } } });
+pub const HitsSSBO = @extern(*addrspace(.storage_buffer) PlacesBuf, .{ .name = "HitsSSBO", .decoration = .{ .descriptor = .{ .set = 1, .binding = 3 } } });
+pub const CountersSSBO = @extern(*addrspace(.storage_buffer) CountersBuf, .{ .name = "CountersSSBO", .decoration = .{ .descriptor = .{ .set = 1, .binding = 4 } } });
+/// the pixels A had no room to queue (RayQueue.OverflowCounter), as RayQueue.PackPixel packs them
+pub const OverflowSSBO = @extern(*addrspace(.storage_buffer) PlacesBuf, .{ .name = "OverflowSSBO", .decoration = .{ .descriptor = .{ .set = 1, .binding = 5 } } });
+
 pub const CameraUBO = @extern(*addrspace(.uniform) PushConstants, .{ .name = "CameraUBO", .decoration = .{ .descriptor = .{ .set = 2, .binding = 0 } } });
+/// which counters this dispatch reads and adds to
+pub const ListsUBO = @extern(*addrspace(.uniform) RayQueue.Lists, .{ .name = "ListsUBO", .decoration = .{ .descriptor = .{ .set = 2, .binding = 1 } } });
+/// the pass's lights, the first CameraUBO.mLightCount of them
+pub const LightsUBO = @extern(*addrspace(.uniform) LightsUniform, .{ .name = "LightsUBO", .decoration = .{ .descriptor = .{ .set = 2, .binding = 2 } } });
+
+/// Where the marcher reads the pass's lights from (RayMarcher mLights): the uniform itself each time, since a pointer
+/// to a uniform can't be kept in a variable the way a storage buffer's can
+pub const PassLights = extern struct {
+    pub fn Get(_: PassLights, index: u32) LightData {
+        return LightsUBO.Lights[index];
+    }
+};
+
+/// Adds `value` to the u32 at `ptr` in a storage buffer, as one step no other thread's add can come between, and gives
+/// back what it held before
+pub fn atomicAdd(ptr: *addrspace(.storage_buffer) u32, value: u32) u32 {
+    return asm volatile (
+        \\%ret = OpAtomicIAdd %U32 %ptr %scope %semantics %value
+        : [ret] "" (-> u32),
+        : [U32] "t" (u32),
+          [ptr] "" (ptr),
+          [scope] "" (@as(u32, @backingInt(std.spirv.Scope.device))),
+          [semantics] "" (@as(u32, @bitCast(std.spirv.MemorySemantics.none))),
+          [value] "" (value),
+    );
+}
 
 /// Read a texel from an image without a sampler.
 /// The type of `image` must be a pointer to a SPIR-V image.
