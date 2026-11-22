@@ -59,6 +59,8 @@ pub fn BuildShader(b: *std.Build, module: *std.Build.Module, target: std.Build.R
                         .{ .name = "shader_variant", .module = variant_options.createModule() },
                     },
                 }),
+                //release modes would otherwise pick LLVM, which has no Vulkan compute entry points (spirv_kernel)
+                .use_llvm = false,
             });
 
             engine_module_eng.addAnonymousImport(name, .{ .root_source_file = obj.getEmittedBin() });

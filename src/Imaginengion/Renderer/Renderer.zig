@@ -435,8 +435,8 @@ pub fn Init(self: *Renderer, engine_context: *EngineContext) !void {
     //what the window really does
     _ = self.SetPresentMode(engine_context, self.mPresentMode);
 
-    //the most the atlas may grow to: 8 layers of 64 MB. It starts at one and grows as it fills
-    try self.mTextureManager.Init(engine_context, 512 * 1024 * 1024);
+    //starts at one layer and grows as it fills, held to a game's video memory limit like everything else on the GPU
+    try self.mTextureManager.Init(engine_context);
 
     try self.mGamePipeline.Init(engine_context);
     try self.mOverlayPipeline.Init(engine_context);

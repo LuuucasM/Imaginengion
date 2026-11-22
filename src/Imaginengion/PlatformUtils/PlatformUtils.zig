@@ -55,9 +55,15 @@ extern "ntdll" fn NtQueryFullAttributesFile(
     FileInformation: *FILE_NETWORK_OPEN_INFORMATION,
 ) callconv(.winapi) windows.NTSTATUS;
 
-pub fn OpenFolder(allocator: std.mem.Allocator) ![]const u8 {
+/// `default_folder` is the folder the dialog opens in, null for the system's choice. Empty when cancelled
+pub fn OpenFolder(allocator: std.mem.Allocator, default_folder: ?[]const u8) ![]const u8 {
+    //the native separator, as Windows' dialog can't open a folder written with '/'
+    const folder: ?[:0]u8 = if (default_folder) |path| try allocator.dupeSentinel(u8, path, 0) else null;
+    defer if (folder) |path| allocator.free(path);
+    if (folder) |path| std.mem.replaceScalar(u8, path, if (std.fs.path.sep == '/') '\\' else '/', std.fs.path.sep);
+
     var outPath: [*c]nfd.nfdchar_t = undefined;
-    const folder_result = nfd.NFD_PickFolder(null, &outPath);
+    const folder_result = nfd.NFD_PickFolder(if (folder) |path| path.ptr else null, &outPath);
 
     if (folder_result != nfd.NFD_OKAY) {
         if (folder_result == nfd.NFD_ERROR) {

@@ -63,7 +63,7 @@ pub const Action = union(enum) {
     ToggleCollisionLayers,
     /// show the Light Channel Names panel if it is hidden, hide it if it is shown
     ToggleLightChannels,
-    /// build the game from the project's saved files into <project>/zig-out/<name>/, see GameExport.zig
+    /// build the game from the project's saved files into <folder>/<name>/, a folder picked now, see GameExport.zig
     ExportGame,
     Exit,
     /// show the panel if it is hidden, hide it if it is shown
@@ -177,7 +177,7 @@ pub fn Build(engine_context: *EngineContext, bar: Entity) !EditorMenuBar {
     self.mCollisionLayers = try self.Add(engine_context, project, "Collision Layer Names", check_options, .ToggleCollisionLayers);
     self.mLightChannels = try self.Add(engine_context, project, "Light Channel Names", check_options, .ToggleLightChannels);
     _ = try Widgets.Separator(engine_context, .{ .Entity = project });
-    self.mExportGame = try self.Add(engine_context, project, "Export Game", item_options, .ExportGame);
+    self.mExportGame = try self.Add(engine_context, project, "Export Game...", item_options, .ExportGame);
 
     const window = try Widgets.Menu(engine_context, bar, "Window");
     for (std.enums.values(Panel)) |panel| {

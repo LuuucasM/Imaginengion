@@ -12,6 +12,7 @@ const EngineContext = @import("EngineContext.zig");
 const WorldManager = @import("WorldManager.zig");
 const GPUAllocator = @import("GPUAllocator.zig");
 const GameMemory = @import("GameMemory.zig");
+const PlatformBudgets = @import("../GameBuild/PlatformBudgets.zig");
 
 const TargetPlatforms = @This();
 
@@ -46,7 +47,7 @@ pub const Platform = struct {
 };
 
 /// What a new project has
-const DEFAULT_PLATFORM = Platform{ .mName = Name.Of("PC"), .mCPUMemoryMB = 8192, .mVideoMemoryMB = 4096 };
+const DEFAULT_PLATFORM = Platform{ .mName = Name.Of(PlatformBudgets.DEFAULT_NAME), .mCPUMemoryMB = PlatformBudgets.DEFAULT_CPU_MB, .mVideoMemoryMB = PlatformBudgets.DEFAULT_VIDEO_MB };
 
 /// What the game is using, to set against a budget, and what it is made of
 pub const Usage = struct {
@@ -218,17 +219,9 @@ fn CutLength(text: []const u8) usize {
 
 pub const ProjectSettingsName = "Platforms";
 
-const SettingsPlatform = struct {
-    Name: []const u8 = "",
-    CPUMemoryMB: u32 = DEFAULT_PLATFORM.mCPUMemoryMB,
-    VideoMemoryMB: u32 = DEFAULT_PLATFORM.mVideoMemoryMB,
-};
-
-const SettingsFile = struct {
-    Platforms: []const SettingsPlatform = &.{},
-    /// the target's name
-    Target: []const u8 = "",
-};
+//the file's layout, which a project's build reads too
+const SettingsPlatform = PlatformBudgets.Platform;
+const SettingsFile = PlatformBudgets.File;
 
 pub fn SaveProjectSettings(self: *TargetPlatforms, _: *EngineContext, write_stream: *std.json.Stringify) !void {
     var platforms: [MAX_PLATFORMS]SettingsPlatform = undefined;

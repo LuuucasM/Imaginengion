@@ -4,6 +4,7 @@ const MakeEngineLib = @import("MakeEngineLib.zig").MakeEngineLib;
 const ScriptImports = @import("src/Imaginengion/Scripts/ScriptImports.zig");
 const EngineFiles = @import("src/Imaginengion/GameBuild/EngineFiles.zig");
 const ProjectWalk = @import("src/Imaginengion/GameBuild/ProjectWalk.zig");
+const PlatformBudgets = @import("src/Imaginengion/GameBuild/PlatformBudgets.zig");
 
 /// `zig build script -Dscript_path=<file> -Dscript_name=<name> [-Dproject_path=<folder>]`: builds one script into
 /// zig-out/bin/<name>.dll. The script file is only its variables, hooks and event handlers; the DLL's root is generated
@@ -190,7 +191,19 @@ pub fn ProjectBuild(b: *std.Build) void {
     const stats = b.option(bool, "stats", "Build the stats window in: Ctrl+Shift+F12 in the game shows the profiler's time and memory trees") orelse false;
     //a -Dstats game writes the engine's measured baseline back into its project
     const project_path = if (stats) b.root.root_dir.handle.realPathFileAlloc(b.graph.io, ".", b.allocator) catch "" else "";
-    const engine = b.dependency("GameEngine", .{ .target = target, .optimize = optimize, .@"packaged-game" = true, .stats = stats, .stats_project = project_path });
+    //the platform whose memory budgets the game is held to, crashing if it goes over (Core/MemoryLimits.zig)
+    const wanted_platform = b.option([]const u8, "platform", "Which target platform's memory budgets the game is held to (the project's target if not given)");
+    const budget = PickBudget(b, wanted_platform);
+    const engine = b.dependency("GameEngine", .{
+        .target = target,
+        .optimize = optimize,
+        .@"packaged-game" = true,
+        .stats = stats,
+        .stats_project = project_path,
+        .budget_platform = budget.Name,
+        .budget_cpu_mb = budget.CPUMemoryMB,
+        .budget_video_mb = budget.VideoMemoryMB,
+    });
 
     const check_step = b.step("check", "Check that the project's files compile");
     const game_step = b.step("game", "Build the game into zig-out/<name>/");
@@ -202,6 +215,20 @@ pub fn ProjectBuild(b: *std.Build) void {
         check_step.dependOn(&fail.step);
         game_step.dependOn(&fail.step);
     };
+}
+
+/// The platform the game is held to: `wanted`, or the project's target, from its Platforms.json (a new project's one
+/// platform without the file). A `wanted` it has no platform called stops the build saying so. The build runs again when
+/// the file changes
+fn PickBudget(b: *std.Build, wanted: ?[]const u8) PlatformBudgets.Platform {
+    const contents = b.root.root_dir.handle.readFileAlloc(b.graph.io, PlatformBudgets.FILE, b.allocator, .limited(1024 * 1024)) catch null;
+    if (contents != null) b.dependOnFileContents(b.path(PlatformBudgets.FILE));
+    const platform = PlatformBudgets.Pick(b.allocator, contents, wanted) catch |err| switch (err) {
+        error.UnknownPlatform => std.debug.panic("The project has no target platform called {s} (see Project Settings > Target platforms)", .{wanted.?}),
+        else => std.debug.panic("{s} could not be read: {s}", .{ PlatformBudgets.FILE, @errorName(err) }),
+    };
+    std.log.info("The game is held to {s}'s budgets: {d} MB CPU memory, {d} MB video memory", .{ platform.Name, platform.CPUMemoryMB, platform.VideoMemoryMB });
+    return platform;
 }
 
 fn AddProjectSteps(b: *std.Build, engine: *std.Build.Dependency, check_step: *std.Build.Step, game_step: *std.Build.Step, run_step: *std.Build.Step, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, stats: bool) !void {

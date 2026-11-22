@@ -1288,12 +1288,30 @@ fn NoticeSave(self: *EditorProgram, engine_context: *EngineContext, name: []cons
     try self.mSaveNotice.Show(engine_context, "Saved {s}", .{name});
 }
 
-/// Project > Export Game: starts building the game from the project's saved files, and says so. With no project open, or
-/// one export already running, does nothing (the item is greyed out then)
+/// Project > Export Game...: asks for the folder the game goes in, then starts building the game there from the project's
+/// saved files, and says so. With no project open, or one export already running, does nothing (the item is greyed out
+/// then)
 fn StartGameExport(self: *EditorProgram, engine_context: *EngineContext) !void {
     const project = &engine_context.mProject;
     if (!project.IsOpen() or self.mGameExport.IsRunning()) return;
-    self.mGameExport.Start(engine_context, project) catch |err| {
+
+    //the folder picked last time, or before any the project's zig-out, where `zig build game` puts it on its own
+    const scratch = engine_context.ProgramScratch();
+    const last_folder = self.mGameExport.mFolder.items;
+    const default_folder = if (last_folder.len > 0) last_folder else try project.GetAbsPath(scratch, "zig-out");
+    const folder = try PlatformUtils.OpenFolder(scratch, default_folder);
+    if (folder.len == 0) return;
+
+    const problem = GameExport.CheckFolder(scratch, engine_context.Io(), project, folder) catch |err| {
+        std.log.err("couldn't look in {s} before exporting the game there: {s}", .{ folder, @errorName(err) });
+        return try self.mSaveNotice.Show(engine_context, "Couldn't look in that folder, see the log", .{});
+    };
+    if (problem) |why| {
+        std.log.warn("didn't export the game: {s}", .{why});
+        return try self.mSaveNotice.Show(engine_context, "Can't export there: {s}", .{why});
+    }
+
+    self.mGameExport.Start(engine_context, project, folder) catch |err| {
         std.log.err("couldn't start zig build game to export the game: {s}", .{@errorName(err)});
         return try self.mSaveNotice.Show(engine_context, "Couldn't start the game export, see the log", .{});
     };
@@ -1352,7 +1370,7 @@ fn RunMenuAction(self: *EditorProgram, engine_context: *EngineContext, action: E
             else => {},
         },
         .NewProject => {
-            const abs_path = try PlatformUtils.OpenFolder(engine_context.ProgramScratch());
+            const abs_path = try PlatformUtils.OpenFolder(engine_context.ProgramScratch(), null);
             if (abs_path.len > 0) {
                 try engine_context.mProject.New(engine_context, abs_path);
                 WriteProjectBuildFiles(engine_context);

@@ -14,6 +14,7 @@ const TextComponent = @import("../../ECSComponents/EComponents.zig").TextCompone
 const GPUAllocator = @import("../../Core/GPUAllocator.zig");
 const EditorShell = @import("../../Programs/EditorShell.zig");
 const SelectedTag = @import("../../ECSComponents/EComponents.zig").SelectedTag;
+const WidgetActions = @import("../../UI/WidgetActions.zig");
 
 fn TextOf(label: Entity) []const u8 {
     return label.GetComponent(TextComponent).?.mText.items;
@@ -54,6 +55,11 @@ test "the profiler window shows a row per node under its parent's, with numbers 
         if (row.Node == &engine_context.mEditorWorld.mMemory) editor_row = row_ind;
     }
     try std.testing.expectEqual(@as(?usize, 0), panel.mMemoryRows.items[editor_row.?].Parent);
+    //every row starts folded, so the row under the top one has no numbers until the top one is opened
+    try std.testing.expect(!std.mem.startsWith(u8, TextOf(panel.mMemoryRows.items[editor_row.?].Title), "Editor   "));
+    try WidgetActions.Fold(engine_context, panel.mMemoryRows.items[0].Fold.Content.?, .uninit);
+    engine_context.mDT = ProfilerPanel.REFRESH_SECONDS;
+    try panel.Update(engine_context, &profiler);
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mMemoryRows.items[editor_row.?].Title), "Editor   "));
     //every row's own count is at or above nothing: what is taken through a node is freed through it (styles included)
     for (panel.mMemoryRows.items) |row| {
@@ -69,7 +75,7 @@ test "the profiler window shows a row per node under its parent's, with numbers 
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mVideoRows.items[1].Title), "Made by the engine   "));
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mVideoRows.items[2].Title), "Not made by the engine"));
     //no atlas made here: none of it in use
-    try std.testing.expectEqualStrings("Texture atlas in use   0 B in slots holding a texture   the array 0 of at most 0 layers (0 B of 0 B)", TextOf(panel.mVideoRows.items[3].Title));
+    try std.testing.expectEqualStrings("Texture atlas in use   0 B in slots holding a texture   the array 0 layers (0 B)", TextOf(panel.mVideoRows.items[3].Title));
     try std.testing.expectEqualStrings("Up to 60 px   0 B in 0 slots   0 free in 0 pages of 8 x 8", TextOf(panel.mVideoRows.items[4].Title));
     //a group met since gets its owner's row and its own under what the engine made, on the next refresh
     try engine_context.mGPUAllocator.mGroups.append(engine_context.Keep(), .{ .Owner = GPUAllocator.ENGINE, .Name = try engine_context.Keep().dupe(u8, "Texture atlas"), .Kind = .Texture, .Bytes = 2048, .Peak = 4096, .Count = 1 });
@@ -102,9 +108,13 @@ test "the profiler window shows a row per node under its parent's, with numbers 
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mNote), "A pass of the loop, over the last 1:"));
     //the root's row and one for each node
     try std.testing.expectEqual(@as(usize, 3), panel.mRows.items.len);
-    //the top node starts open, so its row and the one under it both have numbers; called once a pass
+    //the top node's row always has numbers; called once a pass. It starts folded, so the one under it has none yet
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mRows.items[1].Title), "Loop   "));
     try std.testing.expect(std.mem.endsWith(u8, TextOf(panel.mRows.items[1].Title), "x1.0"));
+    try std.testing.expectEqualStrings("Inner", TextOf(panel.mRows.items[2].Title));
+    //opened, the row under it gets its numbers on the next refresh
+    try WidgetActions.Fold(engine_context, panel.mRows.items[1].Node.Content.?, .uninit);
+    try panel.Update(engine_context, &profiler);
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mRows.items[2].Title), "Inner   "));
 
     //a node met later gets its row on the next refresh, under its parent's

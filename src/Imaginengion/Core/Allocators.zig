@@ -11,6 +11,7 @@ const builtin = @import("builtin");
 const EngineContext = @import("EngineContext.zig");
 const AllocType = EngineContext.AllocType;
 const Tracy = @import("Tracy.zig");
+const MemoryLimits = @import("MemoryLimits.zig");
 
 /// Where Keep's memory comes from. Debug and ReleaseSafe keep their safety checks for memory too: DebugAllocator
 /// catches leaks, double frees and use after free, at a cost to speed. ReleaseFast and ReleaseSmall drop them for
@@ -156,6 +157,8 @@ pub const Counts = struct {
                 const now = self.mKeepBytes.fetchAdd(signed, .monotonic) + signed;
                 _ = self.mKeepPeak.fetchMax(now, .monotonic);
                 _ = self.mKeepAllocs.fetchAdd(1, .monotonic);
+                //a game's hard limit: every node's held memory added up as it goes, not walked for
+                MemoryLimits.CheckCPU(MemoryLimits.gHeldBytes.fetchAdd(signed, .monotonic) + signed, bytes);
             },
             .Scratch => _ = self.mScratchBytes.fetchAdd(signed, .monotonic),
         }
@@ -166,6 +169,7 @@ pub const Counts = struct {
             .Keep => {
                 _ = self.mKeepBytes.fetchSub(@intCast(bytes), .monotonic);
                 _ = self.mKeepAllocs.fetchSub(1, .monotonic);
+                _ = MemoryLimits.gHeldBytes.fetchSub(@intCast(bytes), .monotonic);
             },
             //an arena keeps what is freed until the end of the pass, which is when the count goes too
             .Scratch => {},
@@ -179,6 +183,8 @@ pub const Counts = struct {
             .Keep => {
                 const now = self.mKeepBytes.fetchAdd(change, .monotonic) + change;
                 _ = self.mKeepPeak.fetchMax(now, .monotonic);
+                const held = MemoryLimits.gHeldBytes.fetchAdd(change, .monotonic) + change;
+                if (change > 0) MemoryLimits.CheckCPU(held, @intCast(change));
             },
             .Scratch => if (change > 0) {
                 _ = self.mScratchBytes.fetchAdd(change, .monotonic);

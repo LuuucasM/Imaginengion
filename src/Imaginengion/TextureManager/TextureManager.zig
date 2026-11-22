@@ -15,8 +15,8 @@ const Impl = switch (builtin.os.tag) {
 
 _Impl: Impl = .{},
 
-pub fn Init(self: *TextureManager, engine_context: *EngineContext, vram_bytes_size: usize) !void {
-    try self._Impl.Init(engine_context, vram_bytes_size);
+pub fn Init(self: *TextureManager, engine_context: *EngineContext) !void {
+    try self._Impl.Init(engine_context);
 }
 
 pub fn Deinit(self: *TextureManager, engine_context: *EngineContext) void {

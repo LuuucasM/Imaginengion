@@ -6,6 +6,7 @@ const AudioManager = @import("../AudioManager/AudioManager.zig");
 const CollisionLayers = @import("../Physics/CollisionLayers.zig").CollisionLayers;
 const LightComponent = @import("../ECSComponents/Entity/LightComponent.zig");
 const TargetPlatforms = @import("TargetPlatforms.zig");
+const MemoryLimits = @import("MemoryLimits.zig");
 const InputManager = @import("../Inputs/Input.zig");
 const Renderer = @import("../Renderer/Renderer.zig");
 const Program = @import("../Programs/Program.zig");
@@ -285,7 +286,13 @@ pub fn EndScratchPass(self: *EngineContext) void {
     _ = self._Internal.ScratchArena.reset(.retain_capacity);
     self._Internal.ThreadScratchArenas.Reset();
     //from the top of the tree, so a node outside the engine's (the program's) has its pass ended too
-    self._Internal.Memory.Root().EndPass();
+    const root = self._Internal.Memory.Root();
+    root.EndPass();
+    //a game's hard limit: Scratch is emptied every pass, so it is measured once, as what the whole pass took
+    if (MemoryLimits.CPU_LIMIT != 0) {
+        MemoryLimits.gLastPassScratch = root.Totals().Scratch;
+        MemoryLimits.CheckCPU(MemoryLimits.gHeldBytes.load(.monotonic), 0);
+    }
 }
 
 /// Every world, each with allocators of its own

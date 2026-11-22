@@ -22,7 +22,11 @@ pub fn build(b: *std.Build) void {
     //==============================ENGINE MODULE===========================================================
     const engine_module_eng = MakeEngineLib(b, target, optimize, .Full);
     const engine_module_script = MakeEngineLib(b, target, optimize, .Script);
-    const engine_module_shader = MakeEngineLib(b, spirv_target, .Debug, .Shader);
+    //shaders follow the build: debug for a debug build, fast for any release one. The driver compiles both to the same
+    //GPU code (traced 2026-11-22), fast just makes the .spv and the exe smaller
+    const shader_optimize = b.option(std.builtin.OptimizeMode, "shader-optimize", "optimize mode for the SPIR-V shaders (default: debug for debug builds, fast otherwise)") orelse
+        @as(std.builtin.OptimizeMode, if (optimize == .debug) .debug else .fast);
+    const engine_module_shader = MakeEngineLib(b, spirv_target, shader_optimize, .Shader);
     //=================================END ENGINE MODULE============================================================
 
     //==================================OPTIONS============================================================
@@ -56,11 +60,19 @@ pub fn build(b: *std.Build) void {
     game_build_options.addOption(bool, "stats", stats);
     //the project a -Dstats game was built from, which it writes the engine's measured baseline into (GameMemory)
     game_build_options.addOption([]const u8, "stats_project", b.option([]const u8, "stats_project", "the project a -Dstats game was built from") orelse "");
+    //a game's hard memory limits, its target platform's budgets (Core/MemoryLimits.zig), which a project's build reads
+    //from its Platforms.json. None for the editor
+    game_build_options.addOption([]const u8, "budget_platform", b.option([]const u8, "budget_platform", "the platform whose memory budgets a game is held to") orelse "");
+    game_build_options.addOption(u32, "budget_cpu_mb", b.option(u32, "budget_cpu_mb", "a game's CPU memory limit in MB, 0 for none") orelse 0);
+    game_build_options.addOption(u32, "budget_video_mb", b.option(u32, "budget_video_mb", "a game's video memory limit in MB, 0 for none") orelse 0);
     engine_module_eng.addOptions("game_build_options", game_build_options);
     var script_build_options = b.addOptions();
     script_build_options.addOption(bool, "packaged_game", false);
     script_build_options.addOption(bool, "stats", false);
     script_build_options.addOption([]const u8, "stats_project", "");
+    script_build_options.addOption([]const u8, "budget_platform", "");
+    script_build_options.addOption(u32, "budget_cpu_mb", 0);
+    script_build_options.addOption(u32, "budget_video_mb", 0);
     engine_module_script.addOptions("game_build_options", script_build_options);
 
     var compute_build_options = b.addOptions();
@@ -69,7 +81,7 @@ pub fn build(b: *std.Build) void {
     //=======================================END OPTIONS========================================================
 
     //=========================================SHADER STEP=========================================
-    build_shaders.BuildShader(b, engine_module_shader, spirv_target, .Debug, engine_module_eng);
+    build_shaders.BuildShader(b, engine_module_shader, spirv_target, shader_optimize, engine_module_eng);
     //=========================================END SHADER STEP=====================================
 
     //=========================================SCRIPT STEP=========================================

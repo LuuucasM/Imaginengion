@@ -1,4 +1,4 @@
-//! The Profiler panel: a floating window, in the editor's own UI and in a game built with -Dstats (Programs/GameStats.zig),
+﻿//! The Profiler panel: a floating window, in the editor's own UI and in a game built with -Dstats (Programs/GameStats.zig),
 //! showing the engine profiler's tree (Core/Profiler.zig),
 //! a node per zone per place it was called from, each titled with how long it takes a pass of the loop over the passes
 //! the profiler remembers: on average, the 99th percentile, the worst, its own time without the zones inside it, and how
@@ -175,9 +175,9 @@ pub fn Build(engine_context: *EngineContext, scene: Scene, shows: Shows) !Profil
     defer zone.Deinit();
     const window = try Widgets.FloatingWindow(engine_context, scene, "Profiler", SIZE, AT);
     const rates = try Widgets.Label(engine_context, .{ .Entity = window.Content }, "");
-    const time = try Widgets.CollapsingHeader(engine_context, .{ .Entity = window.Content }, "Time", true);
-    const memory = try Widgets.CollapsingHeader(engine_context, .{ .Entity = window.Content }, "Memory", true);
-    const video = try Widgets.CollapsingHeader(engine_context, .{ .Entity = window.Content }, "Video memory", true);
+    const time = try Widgets.CollapsingHeader(engine_context, .{ .Entity = window.Content }, "Time", false);
+    const memory = try Widgets.CollapsingHeader(engine_context, .{ .Entity = window.Content }, "Memory", false);
+    const video = try Widgets.CollapsingHeader(engine_context, .{ .Entity = window.Content }, "Video memory", false);
     var self = ProfilerPanel{
         .mWindow = window.Window,
         .mRates = rates,
@@ -265,7 +265,7 @@ fn UpdateMemory(self: *ProfilerPanel, engine_context: *EngineContext) !void {
         self.mMemoryRows.clearRetainingCapacity();
         const tree = try Widgets.Tree(engine_context, .{ .Entity = self.mMemoryContent });
         self.mMemoryTree = tree;
-        try self.AddMemoryRows(engine_context, root, tree, null, 0);
+        try self.AddMemoryRows(engine_context, root, tree, null);
         self.mMemoryVersion = version;
     }
 
@@ -289,15 +289,15 @@ fn UpdateMemory(self: *ProfilerPanel, engine_context: *EngineContext) !void {
     }
 }
 
-/// A row for `node` under `parent`, then rows for everything under it. The top two levels start open
-fn AddMemoryRows(self: *ProfilerPanel, engine_context: *EngineContext, node: *MemoryNode, parent: Entity, parent_row: ?usize, depth: usize) !void {
+/// A row for `node` under `parent`, then rows for everything under it, folded
+fn AddMemoryRows(self: *ProfilerPanel, engine_context: *EngineContext, node: *MemoryNode, parent: Entity, parent_row: ?usize) !void {
     const fold = try Widgets.TreeNode(engine_context, .{ .Entity = parent }, node.mName, .{
-        .Open = depth < 2,
+        .Open = false,
     });
     const row = self.mMemoryRows.items.len;
     try self.mMemoryRows.append(engine_context.ProgramKeep(), .{ .Node = node, .Fold = fold, .Title = UIManager.LabelOf(fold.Header).?, .Parent = parent_row });
     var children = node.Children();
-    while (children.next()) |child| try self.AddMemoryRows(engine_context, child, fold.Content.?, row, depth + 1);
+    while (children.next()) |child| try self.AddMemoryRows(engine_context, child, fold.Content.?, row);
 }
 
 /// What the game is using of one of the target platform's budgets, and what that is of: in the editor only as near as
@@ -376,12 +376,10 @@ fn UpdateVideo(self: *ProfilerPanel, engine_context: *EngineContext) !void {
                 try SetLine(engine_context, row.Title, "{s}   {f}   peak {f}   {s} x{d}", .{ group.Name, Bytes{ .mBytes = @intCast(group.Bytes) }, Bytes{ .mBytes = @intCast(group.Peak) }, group.Kind.Title(), group.Count });
             },
             .AtlasOwner => |owner| try SetLine(engine_context, row.Title, "{s}   {f}", .{ OwnerName(owner), Bytes{ .mBytes = @intCast(gpu.AtlasBytesOf(owner)) } }),
-            .Atlas => try SetLine(engine_context, row.Title, "Texture atlas in use   {f} in slots holding a texture   the array {d} of at most {d} layers ({f} of {f})", .{
+            .Atlas => try SetLine(engine_context, row.Title, "Texture atlas in use   {f} in slots holding a texture   the array {d} layers ({f})", .{
                 Bytes{ .mBytes = @intCast(atlas.UsedBytes) },
                 atlas.Layers,
-                atlas.MaxLayers,
                 Bytes{ .mBytes = @intCast(atlas.Layers * atlas.LayerBytes) },
-                Bytes{ .mBytes = @intCast(atlas.MaxLayers * atlas.LayerBytes) },
             }),
             .AtlasBin => |class_ind| {
                 const class = atlas.Classes[class_ind];
@@ -391,7 +389,7 @@ fn UpdateVideo(self: *ProfilerPanel, engine_context: *EngineContext) !void {
     }
 }
 
-/// Everything at the top, open, with what the engine made under it, by owner and then by group, and what it didn't
+/// Everything at the top, folded, with what the engine made under it, by owner and then by group, and what it didn't
 fn BuildVideoRows(self: *ProfilerPanel, engine_context: *EngineContext) !void {
     const gpu = &engine_context.mGPUAllocator;
     if (self.mVideoTree) |tree| try Widgets.Remove(engine_context, tree, &.{});
@@ -435,10 +433,10 @@ fn AtlasOwners(gpu: *const GPUAllocator) u32 {
     return owners;
 }
 
-/// A row of the video memory tree under `parent`, open. Returns where the rows under it go
+/// A row of the video memory tree under `parent`, folded. Returns where the rows under it go
 fn AddVideoRow(self: *ProfilerPanel, engine_context: *EngineContext, parent: Entity, of: VideoRowOf, leaf: bool) !Entity {
     const fold = try Widgets.TreeNode(engine_context, .{ .Entity = parent }, "", .{
-        .Open = true,
+        .Open = false,
         .Leaf = leaf,
     });
     try self.mVideoRows.append(engine_context.ProgramKeep(), .{ .Of = of, .Title = UIManager.LabelOf(fold.Header).? });
@@ -479,7 +477,7 @@ fn Title(engine_context: *EngineContext, profiler: *const Profiler, node: Profil
 }
 
 /// The row of each node met since the last refresh, under its parent's row. Nodes come after their parents, so the
-/// parent's row is always there already. The top ones start open, the rest folded
+/// parent's row is always there already. Every row starts folded
 fn AddRows(self: *ProfilerPanel, engine_context: *EngineContext, profiler: *const Profiler) !void {
     const keep_allocator = engine_context.ProgramKeep();
     if (self.mTree == null) {
@@ -492,7 +490,7 @@ fn AddRows(self: *ProfilerPanel, engine_context: *EngineContext, profiler: *cons
         const node: Profiler.NodeIndex = @intCast(node_ind);
         const parent = profiler.GetNode(node).mParent;
         const fold = try Widgets.TreeNode(engine_context, .{ .Entity = self.mRows.items[parent].Node.Content.? }, try Title(engine_context, profiler, node), .{
-            .Open = parent == Profiler.ROOT,
+            .Open = false,
         });
         try self.mRows.append(keep_allocator, .{ .Node = fold, .Title = UIManager.LabelOf(fold.Header).? });
     }

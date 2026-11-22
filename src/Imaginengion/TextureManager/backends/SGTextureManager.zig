@@ -2,9 +2,10 @@
 //! into, shared by every world, so a shader finds any texture from one u32 handle (AtlasHandle) instead of binding it:
 //! bindless, without the bindless resources SDL's GPU API doesn't have. Where each texture goes is AtlasSlots'.
 //!
-//! The array grows a layer at a time as it fills, up to the most it may have (mMaxLayers, from the budget it was given),
-//! and gives back the free layers at its end once there are a few (OnFrameEnd). Either way it is made again at its new
-//! size with every layer kept copied across on the GPU, to the same layer, so no handle changes. An array replaced while
+//! The array grows a layer at a time as it fills, with no budget of its own: it is one of the GPU's users like any other,
+//! held to a game's video memory limit with the rest (GPUAllocator, MemoryLimits), only ever as many layers as a handle
+//! can name (mMaxLayers). It gives back the free layers at its end once there are a few (OnFrameEnd). Either way it is
+//! made again at its new size with every layer kept copied across on the GPU, to the same layer, so no handle changes. An array replaced while
 //! a frame is being recorded may already be in that frame's commands, so it is only let go of once the frame is
 //! submitted.
 const std = @import("std");
@@ -34,14 +35,12 @@ mSlots: AtlasSlots = .{},
 /// Arrays replaced while a frame was being recorded, let go of once it is submitted (OnFrameEnd)
 mRetired: std.ArrayList(*sdl.SDL_GPUTexture) = .empty,
 
-/// Starts with one layer, and may grow to as many as `vram_bytes_size` holds
-pub fn Init(self: *SGTextureManager, engine_context: *EngineContext, vram_bytes_size: usize) !void {
+/// Starts with one layer
+pub fn Init(self: *SGTextureManager, engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("SGTextureManager::Init", @src());
     defer zone.Deinit();
 
-    self.mMaxLayers = @min(vram_bytes_size / BYTES_PER_LAYER, AtlasHandle.MAX_LAYERS);
-    std.debug.assert(self.mMaxLayers != 0);
-    std.log.info("TextureAtlasManager: up to {d} layers ({d}MB VRAM budget)", .{ self.mMaxLayers, vram_bytes_size / (1024 * 1024) });
+    self.mMaxLayers = AtlasHandle.MAX_LAYERS;
 
     const sampler_info = sdl.SDL_GPUSamplerCreateInfo{
         .min_filter = sdl.SDL_GPU_FILTER_LINEAR,

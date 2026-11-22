@@ -22,6 +22,7 @@ const std = @import("std");
 const sdl = @import("CImports.zig").sdl;
 const EngineContext = @import("EngineContext.zig");
 const Profiler = @import("Profiler.zig");
+const MemoryLimits = @import("MemoryLimits.zig");
 const VideoMemory = @import("../PlatformUtils/PlatformUtils.zig").VideoMemory;
 const Bytes = @import("Allocators.zig").Bytes;
 
@@ -158,6 +159,7 @@ pub fn DriverLine(self: *GPUAllocator, allocator: std.mem.Allocator) ![]const u8
 }
 
 pub fn CreateTexture(self: *GPUAllocator, engine_context: *EngineContext, info: *const sdl.SDL_GPUTextureCreateInfo, owner: Owner, name: []const u8) ?*sdl.SDL_GPUTexture {
+    self.CheckVideo(TextureBytes(info), name);
     const texture = sdl.SDL_CreateGPUTexture(Device(engine_context), info) orelse return null;
     self.Made(engine_context, texture, .Texture, TextureBytes(info), owner, name) catch {
         sdl.SDL_ReleaseGPUTexture(Device(engine_context), texture);
@@ -172,6 +174,7 @@ pub fn ReleaseTexture(self: *GPUAllocator, engine_context: *EngineContext, textu
 }
 
 pub fn CreateBuffer(self: *GPUAllocator, engine_context: *EngineContext, info: *const sdl.SDL_GPUBufferCreateInfo, owner: Owner, name: []const u8) ?*sdl.SDL_GPUBuffer {
+    self.CheckVideo(info.size, name);
     const buffer = sdl.SDL_CreateGPUBuffer(Device(engine_context), info) orelse return null;
     self.Made(engine_context, buffer, .Buffer, info.size, owner, name) catch {
         sdl.SDL_ReleaseGPUBuffer(Device(engine_context), buffer);
@@ -186,6 +189,7 @@ pub fn ReleaseBuffer(self: *GPUAllocator, engine_context: *EngineContext, buffer
 }
 
 pub fn CreateTransferBuffer(self: *GPUAllocator, engine_context: *EngineContext, info: *const sdl.SDL_GPUTransferBufferCreateInfo, owner: Owner, name: []const u8) ?*sdl.SDL_GPUTransferBuffer {
+    self.CheckVideo(info.size, name);
     const buffer = sdl.SDL_CreateGPUTransferBuffer(Device(engine_context), info) orelse return null;
     self.Made(engine_context, buffer, .TransferBuffer, info.size, owner, name) catch {
         sdl.SDL_ReleaseGPUTransferBuffer(Device(engine_context), buffer);
@@ -261,6 +265,14 @@ fn Gone(self: *GPUAllocator, resource: *anyopaque) void {
         .TransferBuffer => counts.TransferBuffers -= 1,
         .Sampler => counts.Samplers -= 1,
     }
+}
+
+/// A game's hard limit: `bytes` more for `name` against the video memory budget, with what the driver counts the game
+/// holding now, or what the engine made where it can't be asked. Nothing without a limit (the editor)
+fn CheckVideo(self: *GPUAllocator, bytes: u64, name: []const u8) void {
+    if (MemoryLimits.VIDEO_LIMIT == 0) return;
+    const in_use = if (self.mDriver.Read()) |driver| driver.Used + driver.Shared else self.TotalBytes();
+    MemoryLimits.CheckVideo(in_use, bytes, name);
 }
 
 /// The group of `owner`'s resources of `kind` named `name`, made if it is the first, with its own copy of the name

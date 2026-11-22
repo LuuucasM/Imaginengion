@@ -372,3 +372,25 @@ test "what the program keeps for itself is counted on the Program node, and on t
     engine_context.ProgramKeep().free(rows);
     try std.testing.expectEqual(0, program.mCounts.Read().KeepBytes);
 }
+
+test "every node's held memory is kept added up as it is taken, grown and freed, for a game's hard limit" {
+    const MemoryLimits = @import("../../Core/MemoryLimits.zig");
+    const engine_context = try std.heap.page_allocator.create(EngineContext);
+    defer std.heap.page_allocator.destroy(engine_context);
+    engine_context.* = .{};
+    defer _ = engine_context._Internal.KeepHeap.deinit();
+
+    const before = MemoryLimits.gHeldBytes.load(.monotonic);
+    const keep = engine_context.Keep();
+    var bytes = try keep.alloc(u8, 1000);
+    try std.testing.expectEqual(before + 1000, MemoryLimits.gHeldBytes.load(.monotonic));
+    bytes = try keep.realloc(bytes, 3000);
+    try std.testing.expectEqual(before + 3000, MemoryLimits.gHeldBytes.load(.monotonic));
+    keep.free(bytes);
+    try std.testing.expectEqual(before, MemoryLimits.gHeldBytes.load(.monotonic));
+
+    //no limits outside a game built for a platform: the editor and its tests are only warned
+    try std.testing.expectEqual(0, MemoryLimits.CPU_LIMIT);
+    try std.testing.expectEqual(0, MemoryLimits.VIDEO_LIMIT);
+    try std.testing.expect(MemoryLimits.Over(1025, 1024) and !MemoryLimits.Over(1024, 1024));
+}
