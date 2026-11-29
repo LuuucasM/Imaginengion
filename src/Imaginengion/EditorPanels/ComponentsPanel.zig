@@ -2,9 +2,10 @@
 //! components (ComponentList: a folding header each with its UIRender's rows, right click a header to delete it or the
 //! panel to add one). Under some components it adds rows that need the object rather than only the component (After):
 //! a rigid body's type, a scene's layer, an audio component's Preview and Stop, a template reference's Edit Template,
-//! a UI element's components with Edit UI Element, and a player's possessed entity, which an entity's row dropped on
-//! possesses (Player.Possess, which links both sides) and Clear lets go of. A line says why when there is nothing to list. Every frame the
-//! selection and which components it has are checked against what was built, and it is built again when they differ
+//! a surface's Edit UVs, a UI element's components with Edit UI Element, and a player's possessed entity,
+//! which an entity's row dropped on possesses (Player.Possess, which links both sides) and Clear lets go of. A line says
+//! why when there is nothing to list. Every frame the selection and which components it has are checked against what
+//! was built, and it is built again when they differ
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
@@ -52,6 +53,8 @@ pub const Action = union(enum) {
     Stop,
     /// the template the selected object was made from, opened for editing
     EditTemplate,
+    /// the UV editor window opened on the selected entity's surface
+    EditUVs,
     /// the UI Element panel shown
     EditUIElement,
     /// the selected player lets go of the entity it possesses
@@ -187,6 +190,9 @@ pub fn Run(self: *const ComponentsPanel, engine_context: *EngineContext, action:
             tmpl_ref.mTmpl.RetainAsset();
             try engine_context.mEditorEventManager.Insert(engine_context.Keep(), .EndOfFrame, .{ .OpenTmplEvent = .{ .mTmpl = tmpl_ref.mTmpl } });
         },
+        .EditUVs => if (built == .entity) {
+            try engine_context.mEditorEventManager.Insert(engine_context.Keep(), .EndOfFrame, .{ .OpenUVEditorEvent = .{ .mEntity = built.entity } });
+        },
         .EditUIElement => {},
         .Unpossess => if (built == .player) {
             const possess = built.player.GetComponentMut(PossessComponent) orelse return;
@@ -263,6 +269,11 @@ pub fn After(self: *ComponentsPanel, comptime component_type: type, ui: *Inspect
         const buttons = try ui.Buttons(&.{ "Preview", "Stop" });
         try self.mButtons.append(keep_allocator, .{ .Button = buttons[0], .Action = .Preview });
         try self.mButtons.append(keep_allocator, .{ .Button = buttons[1], .Action = .Stop });
+    }
+    if (comptime component_type == SurfaceComponent and Object == Entity) {
+        //with or without a texture: one without is drawn with the default texture, which its UVs pick a part of too
+        const buttons = try ui.Buttons(&.{"Edit UVs"});
+        try self.mButtons.append(keep_allocator, .{ .Button = buttons[0], .Action = .EditUVs });
     }
     if (comptime component_type == TmplRefComponent) {
         if (object.GetComponent(TmplRefComponent).?.mTmpl.IsIDValid()) {

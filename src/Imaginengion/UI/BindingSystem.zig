@@ -241,7 +241,7 @@ fn SameRotation(a: Quat(f32), b: Quat(f32)) bool {
 }
 
 /// Whether a widget, or anything in it, is being typed into or dragged: then it is the player's, not the field's
-fn IsBeingEdited(engine_context: *EngineContext, widget: Entity) bool {
+pub fn IsBeingEdited(engine_context: *EngineContext, widget: Entity) bool {
     const ui_manager = &engine_context.mUIManager;
     if (ui_manager.mFocusSystem.Focused()) |focused| {
         if (focused.IsInside(widget)) return true;

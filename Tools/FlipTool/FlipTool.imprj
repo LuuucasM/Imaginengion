@@ -1,0 +1,7 @@
+{
+  "Name": "FlipTool",
+  "WindowIcon": "",
+  "EntryScene": "scenes/Tool.imsc",
+  "EntryPlayer": "players/Player.impl",
+  "EntryGameContext": "gc/Tool.imgc"
+}

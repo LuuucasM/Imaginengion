@@ -10,7 +10,9 @@ test {
     _ = @import("Tests/ECSComponents/Asset/PendingDeleteTests.zig");
     _ = @import("Tests/ECSComponents/Asset/LoadFailedTagTests.zig");
     _ = @import("Tests/ECSComponents/Asset/EnumAssetTests.zig");
+    _ = @import("Tests/ECSManagers/AssetPathTests.zig");
     _ = @import("Tests/ECSComponents/EnumComponentTests.zig");
+    _ = @import("Tests/Animation/SpriteAnimTests.zig");
     _ = @import("Tests/ECSComponents/RenderTargetTests.zig");
     _ = @import("Tests/ECSObjects/TmplTests.zig");
     _ = @import("Tests/ECSObjects/LayerTagTests.zig");
@@ -63,6 +65,8 @@ test {
     _ = @import("Tests/EditorPanels/AudioBusesPanelTests.zig");
     _ = @import("Tests/EditorPanels/ProjectSettingsPanelTests.zig");
     _ = @import("Tests/EditorPanels/UIElementPanelTests.zig");
+    _ = @import("Tests/UI/RectPickerTests.zig");
+    _ = @import("Tests/EditorPanels/UVEditorPanelTests.zig");
     _ = @import("Tests/EditorPanels/PickingDebugPanelTests.zig");
     _ = @import("Tests/EditorPanels/ScriptsPanelTests.zig");
     _ = @import("Tests/EditorPanels/ContentBrowserPanelTests.zig");
@@ -97,6 +101,8 @@ pub const Tracy = @import("Core/Tracy.zig");
 //Entity stuff ------------------------------------
 pub const Entity = @import("ECSObjects/Entity.zig");
 pub const EntityComponents = @import("ECSComponents/EComponents.zig");
+/// A sprite animation file (.flip) as read, and Write for making one
+pub const SpriteAnimAsset = @import("ECSComponents/Asset/SpriteAnimAsset.zig");
 
 //Audio Stuff -----------------------------------------
 pub const Voice = @import("ECSObjects/Voice.zig");
@@ -138,6 +144,7 @@ pub const UIElement = @import("ECSObjects/UIElement.zig");
 pub const UIComponents = @import("ECSComponents/UIComponents.zig");
 pub const WidgetActions = @import("UI/WidgetActions.zig");
 pub const Widgets = @import("UI/Widgets.zig");
+pub const RectPicker = @import("UI/RectPicker.zig");
 
 //Physics Stuff ---------------------------------------------
 pub const CollisionInfo = @import("Physics/Collisions.zig").CollisionInfo;

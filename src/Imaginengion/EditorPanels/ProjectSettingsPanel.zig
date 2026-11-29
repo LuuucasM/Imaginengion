@@ -19,7 +19,6 @@ const Scene = @import("../ECSObjects/Scene.zig");
 const Widgets = @import("../UI/Widgets.zig");
 const WidgetActions = @import("../UI/WidgetActions.zig");
 const UIManager = @import("../UI/UIManager.zig");
-const PlatformUtils = @import("../PlatformUtils/PlatformUtils.zig");
 const TargetPlatforms = @import("../Core/TargetPlatforms.zig");
 const PointerDroppedEvent = @import("../Events/PointerEventData.zig").PointerDroppedEvent;
 const EntityUIEvent = @import("../Events/UIEventData.zig").EntityEvent;
@@ -237,11 +236,11 @@ pub fn ActionOf(self: *const ProjectSettingsPanel, button: Entity) ?Action {
 pub fn Run(engine_context: *EngineContext, action: Action) !void {
     switch (action) {
         .BrowseEntry => |entry| {
-            const abs_path = try PlatformUtils.OpenFile(engine_context.ProgramScratch(), entry.FileExtension());
+            const abs_path = try engine_context.mFileDialogs.OpenFile(engine_context.ProgramScratch(), entry.FileExtension());
             if (abs_path.len > 0) try SetEntry(engine_context, entry, abs_path);
         },
         .BrowseIcon => {
-            const abs_path = try PlatformUtils.OpenFile(engine_context.ProgramScratch(), ICON_EXTENSION);
+            const abs_path = try engine_context.mFileDialogs.OpenFile(engine_context.ProgramScratch(), ICON_EXTENSION);
             if (abs_path.len > 0) try SetWindowIcon(engine_context, abs_path);
         },
         .ClearIcon => try SetWindowIcon(engine_context, ""),

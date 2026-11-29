@@ -1,0 +1,11 @@
+{
+  "UUIDComponent": {
+    "UUID": 7300000000000000004
+  },
+  "NameComponent": {
+    "Name": "Player"
+  },
+  "RenderTargetComponent": {},
+  "PossessComponent": {},
+  "OverlayComponent": {}
+}

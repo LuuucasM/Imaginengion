@@ -13,11 +13,11 @@ const VertexBuffer = @import("../VertexBuffers/VertexBuffer.zig");
 const Player = @import("../ECSObjects/Player.zig");
 const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 const AssetHandle = @import("../ECSObjects/AssetHandle.zig");
-const PlatformUtils = @import("../PlatformUtils/PlatformUtils.zig");
 const GameContext = @import("../ECSObjects/GameContext.zig");
 
 const PhysicsManager = @import("../Physics/PhysicsManager.zig");
 const TransformSystem = @import("../Physics/TransformSystem.zig");
+const SpriteAnimSystem = @import("../Animation/SpriteAnimSystem.zig");
 const RayCast = @import("../Physics/RayCast.zig");
 
 const Assets = @import("../ECSComponents/AComponents.zig");
@@ -114,6 +114,7 @@ const Profiler = @import("../Core/Profiler.zig");
 const SaveNotice = @import("../EditorPanels/SaveNotice.zig");
 const PickingDebugPanel = @import("../EditorPanels/PickingDebugPanel.zig");
 const UIElementPanel = @import("../EditorPanels/UIElementPanel.zig");
+const UVEditorPanel = @import("../EditorPanels/UVEditorPanel.zig");
 const UIManager = @import("../UI/UIManager.zig");
 const UIECSEvent = UIManager.ECSManagerT.ECSEventManager.EventType;
 const HierarchyPanel = @import("../EditorPanels/HierarchyPanel.zig").HierarchyPanel;
@@ -209,6 +210,8 @@ mGameExport: GameExport = .{},
 mPickingDebugPanel: PickingDebugPanel = .{},
 /// The UI Element window, in the editor UI
 mUIElementPanel: UIElementPanel = .{},
+/// The Edit UVs window, in the editor UI, opened from a textured SurfaceComponent
+mUVEditorPanel: UVEditorPanel = .{},
 /// Hands the pointer's and the UI's events to entities' event scripts
 mEventScripts: ScriptsProcessor.EventScripts = .{},
 /// Whether the play preview is shown under the viewport (the menu bar's Play Preview)
@@ -315,6 +318,7 @@ pub fn Init(self: *EditorProgram, engine_context: *EngineContext, _: std.process
     self.mLightChannelsPanel = try LightChannelsPanel.Build(engine_context, self.mEditorUIScene);
     self.mProjectSettingsPanel = try ProjectSettingsPanel.Build(engine_context, self.mEditorUIScene);
     self.mUIElementPanel = try UIElementPanel.Build(engine_context, self.mEditorUIScene);
+    self.mUVEditorPanel = try UVEditorPanel.Build(engine_context, self.mEditorUIScene);
     self.mPickingDebugPanel = try PickingDebugPanel.Build(engine_context, self.mEditorUIScene);
     self.mScriptsPanel = try ScriptsPanel.Build(engine_context, self.mShell.mScriptsPage);
     self.mComponentsPanel = try ComponentsPanel.Build(engine_context, self.mShell.mComponentsPage);
@@ -502,6 +506,12 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
     {
         const animation_zone = Tracy.ZoneInit("Animation Section", @src());
         defer animation_zone.Deinit();
+        //what is being edited only shows the frame its clip starts on, so a sheet picked shows a frame, not the whole image
+        try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{ &engine_context.mGameWorld, @as(f32, 0) });
+        try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{ &engine_context.mTmplEditWorld, @as(f32, 0) });
+        if (self.mEditorState == .Play) {
+            try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{ &engine_context.mSimulateWorld, engine_context.mDT });
+        }
     }
     //-------------Animation End----------------
 
@@ -754,7 +764,7 @@ pub fn OnPointerEvent(editor_program: *anyopaque, engine_context: *EngineContext
     defer zone.Deinit();
     const self: *EditorProgram = @ptrCast(@alignCast(editor_program));
     self.mPickingDebugPanel.OnPointerEvent(event.*);
-    //e.g. a dragged scrollbar scrolls its region
+    //e.g. a dragged scrollbar scrolls its region, a drag on a rectangle picker picks
     try engine_context.mUIManager.OnPointerEvent(engine_context, event.*);
     //a menu bar item or a panel's button picked: one event per entity in the chain, the item's own is the one with its
     //action. A script that kept the click keeps it from the panels too: a tree node's arrow doesn't select its row
@@ -824,6 +834,8 @@ pub fn OnUIEvent(editor_program: *anyopaque, engine_context: *EngineContext, eve
     try self.mCollisionLayersPanel.OnUIEvent(engine_context, entity_event);
     try self.mLightChannelsPanel.OnUIEvent(engine_context, entity_event);
     try self.mProjectSettingsPanel.OnUIEvent(engine_context, entity_event);
+    //pixels typed into the UV editor
+    self.mUVEditorPanel.OnUIEvent(entity_event);
     for (self.mTmplEditPanels.items) |panel| try panel.OnUIEvent(engine_context, entity_event);
     try self.mEventScripts.OnUIEvent(engine_context, entity_event);
     return .Continue;
@@ -1096,6 +1108,7 @@ pub fn OnEditorEvent(editor_program: *anyopaque, engine_context: *EngineContext,
             //a file that can't be opened as a template shouldn't take the editor down with it
             std.log.err("Failed to open template: {s}", .{@errorName(err)});
         },
+        .OpenUVEditorEvent => |e| try self.mUVEditorPanel.Open(engine_context, e.mEntity),
         .DefaultEvent => {},
     }
     return .Continue;
@@ -1153,15 +1166,13 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
 
 /// Asks for a theme file and makes it the editor's theme, for this session: how the editor looks, not the game (a
 /// game's UI names its own theme files, see StyleComponent). A file in the open project is kept by the project's path,
-/// anything else by the engine's
+/// one in the engine's folder by the engine's, anything else by its whole path
 fn PickTheme(_: *EditorProgram, engine_context: *EngineContext) !void {
-    const abs_path = try PlatformUtils.OpenFile(engine_context.ProgramScratch(), ".imtheme");
+    const abs_path = try engine_context.mFileDialogs.OpenFile(engine_context.ProgramScratch(), ".imtheme");
     if (abs_path.len == 0) return;
 
     const asset_manager = &engine_context.mAssetManager;
-    const path_type = asset_manager.PathTypeOf(abs_path);
-    const rel_path = asset_manager.GetRelPath(abs_path, path_type);
-    const theme = try asset_manager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = rel_path, .path_type = path_type } });
+    const theme = try asset_manager.GetAssetHandle(engine_context, .{ .File = asset_manager.FileSourceOf(abs_path) });
     engine_context.mUIManager.SetTheme(engine_context, theme);
 }
 
@@ -1299,7 +1310,7 @@ fn StartGameExport(self: *EditorProgram, engine_context: *EngineContext) !void {
     const scratch = engine_context.ProgramScratch();
     const last_folder = self.mGameExport.mFolder.items;
     const default_folder = if (last_folder.len > 0) last_folder else try project.GetAbsPath(scratch, "zig-out");
-    const folder = try PlatformUtils.OpenFolder(scratch, default_folder);
+    const folder = try engine_context.mFileDialogs.OpenFolder(scratch, default_folder);
     if (folder.len == 0) return;
 
     const problem = GameExport.CheckFolder(scratch, engine_context.Io(), project, folder) catch |err| {
@@ -1353,11 +1364,10 @@ fn RunMenuAction(self: *EditorProgram, engine_context: *EngineContext, action: E
         .NewGameScene => _ = try engine_context.mGameWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig),
         .NewOverlayScene => _ = try engine_context.mGameWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig),
         .OpenScene => {
-            const abs_path = try PlatformUtils.OpenFile(engine_context.ProgramScratch(), ".imsc");
+            const abs_path = try engine_context.mFileDialogs.OpenFile(engine_context.ProgramScratch(), ".imsc");
             if (abs_path.len > 0) {
-                const asset_manager = &engine_context.mAssetManager;
-                const path_type = asset_manager.PathTypeOf(abs_path);
-                _ = try engine_context.mGameWorld.Load(Scene, engine_context, asset_manager.GetRelPath(abs_path, path_type), path_type);
+                const source = engine_context.mAssetManager.FileSourceOf(abs_path);
+                _ = try engine_context.mGameWorld.Load(Scene, engine_context, source.rel_path, source.path_type);
             }
         },
         .Save => try self.SaveSelected(engine_context, false),
@@ -1370,7 +1380,7 @@ fn RunMenuAction(self: *EditorProgram, engine_context: *EngineContext, action: E
             else => {},
         },
         .NewProject => {
-            const abs_path = try PlatformUtils.OpenFolder(engine_context.ProgramScratch(), null);
+            const abs_path = try engine_context.mFileDialogs.OpenFolder(engine_context.ProgramScratch(), null);
             if (abs_path.len > 0) {
                 try engine_context.mProject.New(engine_context, abs_path);
                 WriteProjectBuildFiles(engine_context);
@@ -1378,7 +1388,7 @@ fn RunMenuAction(self: *EditorProgram, engine_context: *EngineContext, action: E
             }
         },
         .OpenProject => {
-            const abs_path = try PlatformUtils.OpenFile(engine_context.ProgramScratch(), ".imprj");
+            const abs_path = try engine_context.mFileDialogs.OpenFile(engine_context.ProgramScratch(), ".imprj");
             if (abs_path.len > 0) {
                 try engine_context.mProject.Open(engine_context, abs_path);
                 WriteProjectBuildFiles(engine_context);
@@ -1455,6 +1465,7 @@ fn UpdateShell(self: *EditorProgram, engine_context: *EngineContext) !void {
     try self.mLightChannelsPanel.Update(engine_context);
     try self.mProjectSettingsPanel.Update(engine_context);
     try self.mUIElementPanel.Update(engine_context, self.mSelectedObj);
+    try self.mUVEditorPanel.Update(engine_context);
     try self.mScriptsPanel.Update(engine_context, self.mSelectedObj);
     try self.mComponentsPanel.Update(engine_context, self.mSelectedObj);
     //the world being edited: the game's, or its copy while playing

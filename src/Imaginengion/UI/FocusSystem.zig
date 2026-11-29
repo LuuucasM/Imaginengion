@@ -23,7 +23,6 @@ const PointerClickedEvent = @import("../Events/PointerEventData.zig").PointerCli
 const PointerSystem = @import("../Pointer/PointerSystem.zig");
 const TextEdit = @import("TextEdit.zig");
 const TextLayout = @import("../Renderer/TextLayout.zig");
-const ShapeGeometry = @import("../Renderer/ShapeGeometry.zig");
 const TextAsset = @import("../ECSComponents/AComponents.zig").TextAsset;
 const MathTypes = @import("../Math/MathTypes.zig");
 const Vec2 = MathTypes.Vec2;
@@ -351,26 +350,11 @@ fn PlaceCaretAt(self: *FocusSystem, engine_context: *EngineContext, focused: Ent
     self.mBlinkTime = 0;
     const text = focused.GetComponent(TextComponent) orelse return;
     if (!text.mTextAssetHandle.IsIDValid()) return;
-    const local = LocalPoint(focused, pointer_input) orelse return;
+    const local = PointerSystem.LocalPoint(focused, pointer_input.Position, pointer_input.View) orelse return;
     const font = try text.mTextAssetHandle.GetAsset(engine_context, TextAsset);
     //lines start at the left bound, x = 0 for text layout
     const point = Vec2(f32){ .x = local.x + text.mBounds.x, .y = local.y };
     self.mCaret = TextLayout.CaretIndexAt(TextAsset, text.mText.items, font, text.mFontSize, WrapWidth(text), point);
-}
-
-/// Where the pointer went down, in `entity`'s own space: before its scale, the space its children and its text are
-/// laid out in
-fn LocalPoint(entity: Entity, pointer_input: PointerSystem.Input) ?Vec2(f32) {
-    const transform = entity.GetComponent(TransformComponent) orelse return null;
-    var point = pointer_input.Position;
-    if (entity.GetLayer() == .OverlayLayer) {
-        const view = pointer_input.View orelse return null;
-        point = ShapeGeometry.WorldCanvas(entity.mManager, view.CameraView).ToCanvasPoint(point);
-    }
-    const scale = transform.GetWorldScale();
-    if (scale.x == 0 or scale.y == 0) return null;
-    const local = point.SubVec(transform.GetWorldPosition()).InvQuatRotate(transform.GetWorldRotation());
-    return .{ .x = local.x / scale.x, .y = local.y / scale.y };
 }
 
 /// The width the text wraps at in its own space, the same as the renderer's (ShapeGeometry.GetTextParams) before scale

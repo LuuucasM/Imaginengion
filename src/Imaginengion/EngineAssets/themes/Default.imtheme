@@ -156,6 +156,11 @@
         "Hovered": [0.949, 0.784, 0.357, 1.0]
       },
       "BorderWidth": 2
+    },
+    "RectOutline": {
+      "Background": { "Normal": [0.0, 0.0, 0.0, 0.0] },
+      "Border": { "Normal": [0.949, 0.784, 0.357, 1.0] },
+      "BorderWidth": 2
     }
   }
 }

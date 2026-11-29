@@ -12,7 +12,6 @@ const Bus = @import("../ECSObjects/Bus.zig");
 const TextSerializer = @import("TextSerializer.zig");
 const PathType = @import("../ECSManagers/AManager.zig").PathType;
 
-const PlatformUtils = @import("../PlatformUtils/PlatformUtils.zig");
 
 const Serializer = @This();
 
@@ -112,12 +111,12 @@ pub fn SaveECSObject(self: *Serializer, engine_context: *EngineContext, object: 
 /// Asks for a file and writes `object` to it. error.SaveCancelled when the dialog was closed without picking one, so
 /// nothing was written
 pub fn SaveECSObjAs(self: *Serializer, engine_context: *EngineContext, object: anytype) !void {
-    const abs_path = try PlatformUtils.SaveFile(engine_context.Scratch(), FileExtension(@TypeOf(object)), null);
+    const abs_path = try engine_context.mFileDialogs.SaveFile(engine_context.Scratch(), FileExtension(@TypeOf(object)), null);
     if (abs_path.len == 0) return error.SaveCancelled;
 
     try SerializeECSObject(engine_context, object, abs_path, .Text);
-    const path_type = engine_context.mAssetManager.PathTypeOf(abs_path);
-    try self.TrackFile(engine_context, object.GetUUID(), engine_context.mAssetManager.GetRelPath(abs_path, path_type), path_type);
+    const source = engine_context.mAssetManager.FileSourceOf(abs_path);
+    try self.TrackFile(engine_context, object.GetUUID(), source.rel_path, source.path_type);
 }
 
 /// Fills an already created object from the file at rel_path under path_type's root. The object should be blank

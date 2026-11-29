@@ -8,6 +8,9 @@
 	- This is the same as in unreal engine saying like "AttackInput" and then assigning it to a specific key
 	- This decouples the hardware from the intent of the input which easily allows things like key rebinding, it also allows multiple input sources (keyboard, controller, etc) as you can map "AttackInput" to a specific key if the player is using keyboard, or map it to a different input if player is using controller and then games can natively support input switching in runtime without worrying
 - maybe in the future i can introduce like saved editor states where you can like hotkey or save specific scene setups so you can use later that way you can hot swap like if you want to start a game from the main menu screen after working on some other scene you can quick load the main menu setup and play from there and when it ends you can quick load back to the setup that ur editing currently
+- Create a tool where you load a png and then you create a sprite flipbook style animation and then save it and thats it with the tool. 
+	- Can probably make this tool IN imaginenion so it has a nice gui and stuff instead of vibe coding something from scratch
+	- the tool can also convert other spirte flipbook formats like from aesprite (or whatever else im forgetting the name right now)
 - Add localization for Korean
 	- zig provides functions that allow you to store and read utf-8 strings (which is what i will need to support multiple languages)
 	- ill need to change literally everything to utf-8 including entity names, and anything that is displayed onto the screen

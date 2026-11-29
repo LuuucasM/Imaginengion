@@ -32,6 +32,15 @@ pub const Missing = struct {
     mFrom: []const u8,
 };
 
+/// A file saved by its whole path (AManager.PathType.Abs): outside the project and the engine, so a game can't bring it
+pub const Outside = struct {
+    mPath: []const u8,
+    /// the file that names it
+    mFrom: []const u8,
+    /// what in mFrom names it, in words
+    mVia: []const u8,
+};
+
 pub const Unreadable = struct {
     mPath: []const u8,
     mReason: []const u8,
@@ -165,6 +174,8 @@ pub const Result = struct {
     /// every saved object with a UUID, by that UUID
     mSymbols: std.AutoHashMapUnmanaged(u64, ObjectSymbol) = .empty,
     mMissing: std.ArrayList(Missing) = .empty,
+    /// files named by their whole path, each once, which a game goes without
+    mOutside: std.ArrayList(Outside) = .empty,
     /// object and theme files that are there but aren't JSON, so what they name is unknown
     mUnreadable: std.ArrayList(Unreadable) = .empty,
     /// the project file's fields for the entries that aren't set
@@ -319,6 +330,15 @@ const Walker = struct {
         try self.mToRead.append(self.mArena, .{ .mRoot = root, .mPath = normalized });
     }
 
+    /// `path`, a whole one, is named by `via` in `from`. It is only reported: what it names isn't read, as the game won't
+    /// have it
+    fn AddOutside(self: *Walker, path: []const u8, from: FileId, via: []const u8) !void {
+        const normalized = try Normalize(self.mArena, path);
+        const seen = try self.mSeen.getOrPut(self.mArena, try std.fmt.allocPrint(self.mArena, "Abs:{s}", .{normalized}));
+        if (seen.found_existing) return;
+        try self.mResult.mOutside.append(self.mArena, .{ .mPath = normalized, .mFrom = from.mPath, .mVia = via });
+    }
+
     fn FullPath(self: *Walker, root: FileRoot, path: []const u8) ![]const u8 {
         return try std.fs.path.join(self.mArena, &.{ if (root == .Prj) self.mProjectPath else self.mEnginePath, path });
     }
@@ -414,6 +434,7 @@ const Walker = struct {
     fn ScanValue(self: *Walker, value: std.json.Value, from: FileId, default_root: ?FileRoot, via: []const u8) anyerror!void {
         switch (value) {
             .object => |object| {
+                if (OutsidePathOf(object)) |path| return try self.AddOutside(path, from, via);
                 if (FileRefOf(object, default_root)) |ref| return try self.Add(ref.mRoot, ref.mPath, from, via);
                 var iter = object.iterator();
                 while (iter.next()) |entry| try self.ScanValue(entry.value_ptr.*, from, default_root, via);
@@ -462,8 +483,13 @@ const Walker = struct {
             if (script != .object) continue;
             const ref = script.object.get("Script") orelse continue;
             if (ref != .object) continue;
+            const script_via = try std.fmt.allocPrint(self.mArena, "script on \"{s}\"", .{object.mName});
+            if (OutsidePathOf(ref.object)) |path| {
+                try self.AddOutside(path, file, script_via);
+                continue;
+            }
             const script_file = FileRefOf(ref.object, null) orelse continue;
-            try self.Add(script_file.mRoot, script_file.mPath, file, try std.fmt.allocPrint(self.mArena, "script on \"{s}\"", .{object.mName}));
+            try self.Add(script_file.mRoot, script_file.mPath, file, script_via);
 
             var use: ScriptUse = .{ .mFile = .{ .mRoot = script_file.mRoot, .mPath = try Normalize(self.mArena, script_file.mPath) } };
             try self.mResult.mLoadedScripts.getPtr(use.mFile.mRoot).put(self.mArena, use.mFile.mPath, {});
@@ -585,6 +611,14 @@ pub fn FileRefOf(object: std.json.ObjectMap, default_root: ?FileRoot) ?FileId {
     } else default_root orelse return null;
 
     return .{ .mRoot = root, .mPath = path.string };
+}
+
+/// The whole path a saved JSON object names a file by (a reference with "PathType": "Abs"), null if it isn't one
+pub fn OutsidePathOf(object: std.json.ObjectMap) ?[]const u8 {
+    const path_type = object.get("PathType") orelse return null;
+    if (path_type != .string or !std.mem.eql(u8, path_type.string, "Abs")) return null;
+    const path = object.get("Path") orelse return null;
+    return if (path == .string) path.string else null;
 }
 
 /// `path` with / between folders
@@ -823,7 +857,7 @@ pub fn WriteReport(out: *std.Io.Writer, game_name: []const u8, result: *const Re
     try WriteFileSets(out, "Fonts, shipped as their atlas", &result.mFonts);
     try WriteFileSets(out, "Code, not shipped", &result.mCode);
 
-    const problem_count = result.mMissing.items.len + result.mUnreadable.items.len + result.mUnsetEntries.items.len;
+    const problem_count = result.mMissing.items.len + result.mOutside.items.len + result.mUnreadable.items.len + result.mUnsetEntries.items.len;
     if (problem_count == 0) {
         try out.writeAll("Missing: none\n");
         return;
@@ -833,6 +867,9 @@ pub fn WriteReport(out: *std.Io.Writer, game_name: []const u8, result: *const Re
     for (result.mMissing.items) |missing| {
         const prefix = if (missing.mRoot == .Eng) "(engine) " else "";
         try out.print("  {s}{s}, named by {s}\n", .{ prefix, EngineRelative(missing.mPath), missing.mFrom });
+    }
+    for (result.mOutside.items) |outside| {
+        try out.print("  {s}, named by {s} ({s}): outside the project, so the game can't bring it. Move it into the project and pick it again\n", .{ outside.mPath, outside.mFrom, outside.mVia });
     }
     for (result.mUnreadable.items) |unreadable| try out.print("  {s} can't be read: {s}\n", .{ unreadable.mPath, unreadable.mReason });
 }

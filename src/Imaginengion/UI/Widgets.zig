@@ -20,6 +20,7 @@ const NumberFieldSystem = @import("NumberFieldSystem.zig");
 const ScrollSystem = @import("ScrollSystem.zig");
 const WidgetActions = @import("WidgetActions.zig");
 const Layout = @import("Layout.zig");
+const RectPickerMath = @import("RectPicker.zig");
 const MathTypes = @import("../Math/MathTypes.zig");
 const Vec2 = MathTypes.Vec2;
 const Vec3 = MathTypes.Vec3;
@@ -39,6 +40,7 @@ const TextInputComponent = UIComponents.TextInputComponent;
 const PopupComponent = UIComponents.PopupComponent;
 const PopupRefComponent = UIComponents.PopupRefComponent;
 const SelectionGroupComponent = UIComponents.SelectionGroupComponent;
+const RectPickerComponent = UIComponents.RectPickerComponent;
 const FloatingWindowComponent = UIComponents.FloatingWindowComponent;
 const UIElementComponent = EntityComponents.UIElementComponent;
 
@@ -327,6 +329,20 @@ pub fn Separator(engine_context: *EngineContext, parent: Parent) !Entity {
 pub fn Image(engine_context: *EngineContext, parent: Parent, texture: AssetHandle, size: Vec2(f32)) !Entity {
     texture.RetainAsset();
     return try Box(engine_context, parent, .{ .Quad = .{ .mTexture = texture }, .Item = FixedSize(size.x, size.y) });
+}
+
+/// `texture`, `texture_size` pixels, drawn as big as fits in `room` keeping its shape, which a left drag on picks a
+/// rectangle of (RectPickerSystem): each change of what is picked sends the picker and everything it is inside a
+/// ValueChanged, read with RectPicker.PickedOf. No outlines yet: RectPicker.ShowRects puts them on it. Everything it
+/// makes is inside the image it hands back, so deleting it takes it all away
+pub fn RectPicker(engine_context: *EngineContext, parent: Parent, texture: AssetHandle, texture_size: Vec2(f32), room: Vec2(f32)) !Entity {
+    const image_size = RectPickerMath.FitSize(texture_size, room);
+    const image = try Image(engine_context, parent, texture, image_size);
+    //drawn over what it is on where the texture is see-through, as a sprite sheet's gaps are
+    image.GetComponentMut(SurfaceComponent).?.mTexOptions.mIsTransparent = true;
+    if (!image.HasComponent(UIElementComponent)) _ = try image.AddComponent(engine_context, UIElementComponent{});
+    _ = try UIManager.ElementOf(image).?.AddComponent(engine_context, RectPickerComponent{ .mTextureSize = texture_size, .mImageSize = image_size });
+    return image;
 }
 
 /// A quad that fits a label with room around it. Style "Button", so it lights up when hovered and pressed. It does

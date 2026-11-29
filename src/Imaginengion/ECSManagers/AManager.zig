@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const game_build_options = @import("game_build_options");
 
 const ECSManager = @import("../ECS/ECSManager.zig");
@@ -23,6 +24,7 @@ const Texture2D = AssetComponents.Texture2D;
 const TextAsset = AssetComponents.TextAsset;
 const AudioAsset = AssetComponents.AudioAsset;
 const EnumAsset = AssetComponents.EnumAsset;
+const SpriteAnimAsset = AssetComponents.SpriteAnimAsset;
 const EngineContext = @import("../Core/EngineContext.zig");
 const Project = @import("../Core/Project.zig");
 const ScriptABI = @import("../Scripts/ScriptABI.zig");
@@ -50,10 +52,17 @@ pub const EventType = enum {
     ECSRemove,
 };
 
+/// Which folder a file's path is from
 pub const PathType = enum {
+    /// the engine's (the working directory)
     Eng,
+    /// the open project's
     Prj,
+    /// none: made while running, with no file
     Gen,
+    /// none: a file outside both, by its whole path, such as one a tool's user picked from anywhere on their computer.
+    /// The path only means something on this computer
+    Abs,
 };
 
 pub const FileSource = struct {
@@ -114,6 +123,7 @@ const InternalData = struct {
         .DefaultTextAsset = .{},
         .DefaultAudioAsset = .{},
         .DefaultEnumAsset = .{},
+        .DefaultSpriteAnimAsset = .{},
     };
     /// The stand-ins for a texture, font and sound are never made, so have nothing to let go of
     pub fn Deinit(self: *InternalData, engine_context: *EngineContext) void {
@@ -135,6 +145,8 @@ const InternalData = struct {
     DefaultAudioAsset: AudioAsset,
     /// no values: an enum file that can't be read shows an empty dropdown
     DefaultEnumAsset: EnumAsset,
+    /// no frames or clips: a sheet that can't be read plays nothing
+    DefaultSpriteAnimAsset: SpriteAnimAsset,
 };
 
 pub const empty: AManager = .{
@@ -467,6 +479,8 @@ pub fn OpenFileStats(self: *AManager, engine_context: *EngineContext, rel_path: 
         .Eng => return try PlatformUtils.StatTimeAndSize(engine_context.Io(), self.mCWD, rel_path),
         .Prj => return try PlatformUtils.StatTimeAndSize(engine_context.Io(), engine_context.mProject.GetDirectory(), rel_path),
         .Gen => return error.NoFileToOpen,
+        //a whole path is opened as it is, whatever folder it is asked from
+        .Abs => return try PlatformUtils.StatTimeAndSize(engine_context.Io(), self.mCWD, rel_path),
     }
 }
 
@@ -477,6 +491,7 @@ pub fn OpenFile(self: *AManager, engine_context: *EngineContext, rel_path: []con
         .Eng => return try self.mCWD.openFile(engine_context.Io(), rel_path, .{}),
         .Prj => return try engine_context.mProject.GetDirectory().openFile(engine_context.Io(), rel_path, .{}),
         .Gen => unreachable,
+        .Abs => return try self.mCWD.openFile(engine_context.Io(), rel_path, .{}),
     }
 }
 
@@ -501,22 +516,44 @@ pub fn GetAbsPath(self: *AManager, allocator: std.mem.Allocator, rel_path: []con
             return try self.GetProject().GetAbsPath(allocator, rel_path);
         },
         .Gen => unreachable,
+        .Abs => return try allocator.dupe(u8, rel_path),
     }
 }
 
 /// Which root an absolute path (from a file dialog) is kept by: the open project's if it is inside it, else the
-/// engine's
+/// engine's if it is inside that, else none (.Abs)
 pub fn PathTypeOf(self: *AManager, abs_path: []const u8) PathType {
     const project = self.GetProject();
-    return if (project.IsOpen() and std.mem.startsWith(u8, abs_path, project.mPath.items)) .Prj else .Eng;
+    if (project.IsOpen() and IsInside(abs_path, project.mPath.items)) return .Prj;
+    if (IsInside(abs_path, self.mCWDPath.items)) return .Eng;
+    return .Abs;
 }
 
+/// `abs_path` from the root PathTypeOf picks for it, to ask for its asset by:
+///     const texture = try engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = asset_manager.FileSourceOf(abs_path) });
+/// The path is a part of `abs_path`
+pub fn FileSourceOf(self: *AManager, abs_path: []const u8) FileSource {
+    const path_type = self.PathTypeOf(abs_path);
+    return .{ .rel_path = self.GetRelPath(abs_path, path_type), .path_type = path_type };
+}
+
+/// `abs_path` from `path_type`'s root, which it has to be inside (PathTypeOf). A part of `abs_path`
 pub fn GetRelPath(self: *AManager, abs_path: []const u8, path_type: PathType) []const u8 {
     return switch (path_type) {
         .Eng => abs_path[self.mCWDPath.items.len + 1 ..],
         .Prj => self.GetProject().GetRelPath(abs_path),
         .Gen => unreachable,
+        .Abs => abs_path,
     };
+}
+
+/// Whether `path` is of something inside `folder`, both absolute: a file in "C:/Games/Pong" is in "C:/Games" but not in
+/// "C:/Game". Windows' paths are the same whatever their letters' case
+pub fn IsInside(path: []const u8, folder: []const u8) bool {
+    if (folder.len == 0 or path.len <= folder.len) return false;
+    if (!std.fs.path.isSep(path[folder.len])) return false;
+    const start = path[0..folder.len];
+    return if (builtin.os.tag == .windows) std.ascii.eqlIgnoreCase(start, folder) else std.mem.eql(u8, start, folder);
 }
 
 //From general managers
@@ -661,6 +698,8 @@ fn GetDefaultAsset(self: *AManager, engine_context: *EngineContext, asset_type: 
         return try self.GetAsset(engine_context, asset_type, held.mID);
     } else if (asset_type == EnumAsset) {
         return &self._internal.DefaultEnumAsset;
+    } else if (asset_type == SpriteAnimAsset) {
+        return &self._internal.DefaultSpriteAnimAsset;
     } else {
         //not every asset type has a stand-in; those just fail the load instead
         std.log.err("No default asset available for asset type {s}", .{@typeName(asset_type)});

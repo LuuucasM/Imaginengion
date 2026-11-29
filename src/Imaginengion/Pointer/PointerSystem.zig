@@ -41,6 +41,7 @@ const DropTargetComponent = EntityComponents.DropTargetComponent;
 const FileRefComponent = EntityComponents.FileRefComponent;
 const ObjectRefComponent = EntityComponents.ObjectRefComponent;
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
+const TransformComponent = EntityComponents.TransformComponent;
 
 const PointerSystem = @This();
 
@@ -324,6 +325,29 @@ fn DragPoint(held: Held, input: Input) ?Vec3(f32) {
             return view.Ray.Origin.AddVec(view.Ray.Dir.MulScalar(t));
         },
     }
+}
+
+/// `point`, a spot in the world (like Input.Position), in `entity`'s own space: before its scale, the space its
+/// children and its text are laid out in. An overlay entity's is put on its canvas through `view` first, so it is null
+/// with no view. Null too for an entity scaled to nothing
+pub fn LocalPoint(entity: Entity, point: Vec3(f32), view: ?View) ?Vec2(f32) {
+    const transform = entity.GetComponent(TransformComponent) orelse return null;
+    var placed = point;
+    if (entity.GetLayer() == .OverlayLayer) {
+        const through = view orelse return null;
+        placed = ShapeGeometry.WorldCanvas(entity.mManager, through.CameraView).ToCanvasPoint(point);
+    }
+    return LocalVector(entity, placed.SubVec(transform.GetWorldPosition()));
+}
+
+/// `moved`, a distance in the units `entity` is placed in (a drag's, see PointerDragEvent), in its own space: turned
+/// back by its rotation and taken out of its scale. Null for an entity scaled to nothing
+pub fn LocalVector(entity: Entity, moved: Vec3(f32)) ?Vec2(f32) {
+    const transform = entity.GetComponent(TransformComponent) orelse return null;
+    const scale = transform.GetWorldScale();
+    if (scale.x == 0 or scale.y == 0) return null;
+    const local = moved.InvQuatRotate(transform.GetWorldRotation());
+    return .{ .x = local.x / scale.x, .y = local.y / scale.y };
 }
 
 /// A mouse button went down: on whatever the pointer is over as of the last Update

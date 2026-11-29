@@ -1,0 +1,10 @@
+//Written by hand like the editor writes one
+.{
+    .name = .game,
+    .version = "0.0.0",
+    .fingerprint = 0x232b318c9b67dc0b,
+    .paths = .{""},
+    .dependencies = .{
+        .GameEngine = .{ .path = "../.." },
+    },
+}

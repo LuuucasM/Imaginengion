@@ -18,6 +18,7 @@ const Renderer = @import("../Renderer/Renderer.zig");
 const RayCast = @import("../Physics/RayCast.zig");
 const PhysicsManager = @import("../Physics/PhysicsManager.zig");
 const TransformSystem = @import("../Physics/TransformSystem.zig");
+const SpriteAnimSystem = @import("../Animation/SpriteAnimSystem.zig");
 const LayoutSystem = @import("../UI/LayoutSystem.zig");
 const UIManager = @import("../UI/UIManager.zig");
 const PointerSystem = @import("../Pointer/PointerSystem.zig");
@@ -235,6 +236,15 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         try ScriptsProcessor.ProcessGameEvents(engine_context, game_world, .AfterUpdate);
     }
     //-------------Game Logic End----------------
+
+    //-------------Animation Begin--------------
+    //after the scripts, which pick what plays
+    {
+        const animation_zone = Tracy.ZoneInit("Animation Section", @src());
+        defer animation_zone.Deinit();
+        try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{ game_world, engine_context.mDT });
+    }
+    //-------------Animation End----------------
 
     //--------------Layout Update --------------
     {

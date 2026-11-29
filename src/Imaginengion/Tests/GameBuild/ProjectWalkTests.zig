@@ -878,3 +878,47 @@ test "the report counts files by kind and lists what isn't needed and what's mis
         \\
     , out.buffered());
 }
+
+test "a file saved by its whole path is reported once as outside the project, and isn't followed" {
+    var game = try TestGame.Init();
+    defer game.Deinit();
+    //a real file, so it's only the path type that keeps it out
+    try game.WriteFile("art/bird.png", "");
+    const outside = try game.FullPath("art/bird.png");
+    const outside_json = try std.json.Stringify.valueAlloc(game.mArena.allocator(), outside, .{});
+    const script = try game.FullPath("art/Flap.zig");
+    try game.WriteFile("art/Flap.zig", "");
+    const script_json = try std.json.Stringify.valueAlloc(game.mArena.allocator(), script, .{});
+
+    try game.Write("game.imprj",
+        \\{"Name": "game", "EntryScene": "scenes/Main.imsc"}
+    );
+    try game.Write("scenes/Main.imsc", try std.fmt.allocPrint(game.mArena.allocator(),
+        \\{{"NameComponent": {{"Name": "Main"}}, "Entities": [
+        \\  {{"NameComponent": {{"Name": "Bird"}}, "SurfaceComponent": {{"Texture": {{"Path": {s}, "PathType": "Abs"}}}},
+        \\   "Scripts": [{{"Script": {{"Path": {s}, "PathType": "Abs"}}}}]}},
+        \\  {{"NameComponent": {{"Name": "Other"}}, "SurfaceComponent": {{"Texture": {{"Path": {s}, "PathType": "Abs"}}}}}}]}}
+    , .{ outside_json, script_json, outside_json }));
+
+    var result = try game.Walk();
+
+    try std.testing.expectEqual(2, result.mOutside.items.len);
+    const texture = result.mOutside.items[0];
+    try std.testing.expectEqualStrings(try ProjectWalk.Normalize(game.mArena.allocator(), outside), texture.mPath);
+    try std.testing.expectEqualStrings("scenes/Main.imsc", texture.mFrom);
+    try std.testing.expectEqualStrings("Surface on \"Bird\"", texture.mVia);
+    try std.testing.expectEqualStrings("script on \"Bird\"", result.mOutside.items[1].mVia);
+    //not needed, not missing, and the script isn't one the game loads
+    try std.testing.expectEqual(0, result.mMissing.items.len);
+    try std.testing.expectEqual(0, result.mLoadedScripts.getPtrConst(.Prj).count());
+    for (result.mProject.keys()) |path| try std.testing.expect(!std.mem.endsWith(u8, path, "bird.png"));
+
+    var buffer: [4096]u8 = undefined;
+    var out: std.Io.Writer = .fixed(&buffer);
+    try ProjectWalk.WriteReport(&out, "game", &result, &.{});
+    const expected_line = try std.fmt.allocPrint(game.mArena.allocator(), "  {s}, named by scenes/Main.imsc (Surface on \"Bird\"): outside the project, so the game can't bring it. Move it into the project and pick it again\n", .{texture.mPath});
+    try std.testing.expect(std.mem.indexOf(u8, out.buffered(), expected_line) != null);
+    //with the player and game context entries this project leaves unset
+    try std.testing.expectEqual(2, result.mUnsetEntries.items.len);
+    try std.testing.expect(std.mem.indexOf(u8, out.buffered(), "Missing (4):\n") != null);
+}

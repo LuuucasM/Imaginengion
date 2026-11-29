@@ -42,6 +42,8 @@ const Allocators = @import("Allocators.zig");
 const GPUAllocator = @import("GPUAllocator.zig");
 const MakeIoVTable = @import("Ios.zig").MakeIoVTable;
 const JobGroup = @import("JobGroup.zig");
+const FileDialogs = @import("../PlatformUtils/FileDialogs.zig");
+const PlatformUtils = @import("../PlatformUtils/PlatformUtils.zig");
 
 const InternalData = struct {
     /// Where Keep's memory comes from, picked by build mode (Allocators.KeepHeap)
@@ -106,6 +108,8 @@ mTransactions: Transactions = .empty,
 mJobPool: JobGroup.Pool = .{},
 
 mAppWindow: Window = .{},
+/// The system's open, save and folder dialogs, which scripts can call (see PlatformUtils/FileDialogs.zig)
+mFileDialogs: FileDialogs = .{},
 
 /// The open project, if any: its folder and the settings kept per project
 mProject: Project = .{},
@@ -172,6 +176,8 @@ pub fn Init(self: *EngineContext, environ: std.process.Environ) !void {
     self.mJobPool = .{ .mIo = self._Internal.ThreadPool.io(), .mWorkers = cores -| 1 };
 
     self.mEngineStats.AppTimer = .now(self._Internal.ThreadPool.io(), .awake);
+    //the exe's dialogs: a script DLL's copy of the engine can't link nativefiledialog, so it calls these
+    self.mFileDialogs = PlatformUtils.FILE_DIALOGS;
 
     self.mAppWindow.Init(self);
 

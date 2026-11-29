@@ -35,9 +35,7 @@ pub const TexOptions = struct {
     pub fn UIRender(self: *TexOptions, ui: *Inspector.Builder) !void {
         try ui.Color(&self.mColor, "Color", .{});
         try ui.Float(&self.mTilingFactor, "Tiling", .{ .Speed = 0.1 });
-        //the part of the texture shown, 0 to 1 across it
-        try ui.Vec2Field(&self.mTextureUV0, "UV Min", .{ .Speed = 0.01 });
-        try ui.Vec2Field(&self.mTextureUV1, "UV Max", .{ .Speed = 0.01 });
+        //the part of the texture shown (mTextureUV0/1) is edited in the Edit UVs window (EditorPanels/UVEditorPanel.zig)
         try ui.Bool(&self.mIsTransparent, "Can Be Transparent", .{});
     }
 

@@ -2,6 +2,7 @@
 //! things that need the editor's own state, like the selection, or the content browser's folder to save into.
 const SelectedObject = @import("../Programs/EditorProgram.zig").SelectedObject;
 const AssetHandle = @import("../ECSObjects/AssetHandle.zig");
+const Entity = @import("../ECSObjects/Entity.zig");
 
 pub const EventCategories = enum {
     EndOfFrame,
@@ -12,6 +13,7 @@ pub const EventT = union(enum) {
     SelectObjectEvent: SelectObjectEvent,
     MakeTmplEvent: MakeTmplEvent,
     OpenTmplEvent: OpenTmplEvent,
+    OpenUVEditorEvent: OpenUVEditorEvent,
 };
 
 pub const DefaultEvent = struct {};
@@ -31,4 +33,11 @@ pub const MakeTmplEvent = struct {
 /// Carries a reference of its own on the handle, which the editor takes over or releases
 pub const OpenTmplEvent = struct {
     mTmpl: AssetHandle,
+};
+
+/// A SurfaceComponent's Edit UVs: the UV editor window opened on the entity (see UVEditorPanel). Sent rather than done
+/// by the Components panel, since there is one window and the editor has it, and template windows have Components
+/// panels of their own
+pub const OpenUVEditorEvent = struct {
+    mEntity: Entity,
 };

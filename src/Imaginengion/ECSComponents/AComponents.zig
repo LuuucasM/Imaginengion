@@ -12,6 +12,7 @@ pub const TextAsset = @import("Asset/TextAsset.zig");
 pub const AudioAsset = @import("Asset/AudioAsset.zig");
 pub const ThemeAsset = @import("Asset/ThemeAsset.zig");
 pub const EnumAsset = @import("Asset/EnumAsset.zig");
+pub const SpriteAnimAsset = @import("Asset/SpriteAnimAsset.zig");
 
 //the ECS objects loaded from their files, see ObjectAsset.zig
 const ObjectAsset = @import("Asset/ObjectAsset.zig").ObjectAsset;
@@ -43,6 +44,7 @@ pub const ComponentsList = [_]type{
     AudioAsset,
     ThemeAsset,
     EnumAsset,
+    SpriteAnimAsset,
     EntityAsset,
     SceneAsset,
     PlayerAsset,
@@ -63,6 +65,7 @@ pub const EComponents = enum(16) {
     AudioAsset = ListInd(&ComponentsList, AudioAsset),
     ThemeAsset = ListInd(&ComponentsList, ThemeAsset),
     EnumAsset = ListInd(&ComponentsList, EnumAsset),
+    SpriteAnimAsset = ListInd(&ComponentsList, SpriteAnimAsset),
     EntityAsset = ListInd(&ComponentsList, EntityAsset),
     SceneAsset = ListInd(&ComponentsList, SceneAsset),
     PlayerAsset = ListInd(&ComponentsList, PlayerAsset),
@@ -78,6 +81,7 @@ pub const FileUpdateList = [_]type{
     AudioAsset,
     ThemeAsset,
     EnumAsset,
+    SpriteAnimAsset,
     EntityAsset,
     SceneAsset,
     PlayerAsset,

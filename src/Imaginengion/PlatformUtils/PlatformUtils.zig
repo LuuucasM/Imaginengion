@@ -7,6 +7,10 @@ const PlatformUtils = @This();
 /// What the GPU driver says the application holds in video memory
 pub const VideoMemory = @import("VideoMemory.zig");
 
+/// The system's file dialogs, for EngineContext.mFileDialogs: the exe's, which scripts reach through it
+pub const FILE_DIALOGS = FileDialogs{ .mOpenFile = OpenFile, .mSaveFile = SaveFile, .mOpenFolder = OpenFolder };
+const FileDialogs = @import("FileDialogs.zig");
+
 /// The part of a stat the asset manager compares to tell whether a file changed
 pub const FileTimeAndSize = struct {
     mtime: std.Io.Timestamp,
@@ -56,7 +60,7 @@ extern "ntdll" fn NtQueryFullAttributesFile(
 ) callconv(.winapi) windows.NTSTATUS;
 
 /// `default_folder` is the folder the dialog opens in, null for the system's choice. Empty when cancelled
-pub fn OpenFolder(allocator: std.mem.Allocator, default_folder: ?[]const u8) ![]const u8 {
+fn OpenFolder(allocator: std.mem.Allocator, default_folder: ?[]const u8) std.mem.Allocator.Error![]const u8 {
     //the native separator, as Windows' dialog can't open a folder written with '/'
     const folder: ?[:0]u8 = if (default_folder) |path| try allocator.dupeSentinel(u8, path, 0) else null;
     defer if (folder) |path| allocator.free(path);
@@ -80,7 +84,7 @@ pub fn OpenFolder(allocator: std.mem.Allocator, default_folder: ?[]const u8) ![]
     return path_result;
 }
 
-pub fn OpenFile(allocator: std.mem.Allocator, filter: [*c]const u8) ![]const u8 {
+fn OpenFile(allocator: std.mem.Allocator, filter: [*c]const u8) std.mem.Allocator.Error![]const u8 {
     var outPath: [*c]nfd.nfdchar_t = undefined;
     const file_result = nfd.NFD_OpenDialog(&filter[1], null, &outPath);
 
@@ -101,7 +105,7 @@ pub fn OpenFile(allocator: std.mem.Allocator, filter: [*c]const u8) ![]const u8 
 }
 
 /// `default_folder` is the folder the dialog opens in, null for the system's choice
-pub fn SaveFile(allocator: std.mem.Allocator, filter: [*c]const u8, default_folder: ?[]const u8) ![]const u8 {
+fn SaveFile(allocator: std.mem.Allocator, filter: [*c]const u8, default_folder: ?[]const u8) std.mem.Allocator.Error![]const u8 {
     //the native separator, as Windows' dialog can't open a folder written with '/'
     const folder: ?[:0]u8 = if (default_folder) |path| try allocator.dupeSentinel(u8, path, 0) else null;
     defer if (folder) |path| allocator.free(path);

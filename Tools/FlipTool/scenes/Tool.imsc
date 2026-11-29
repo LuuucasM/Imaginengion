@@ -1,0 +1,96 @@
+{
+  "UUIDComponent": {
+    "UUID": 7300000000000000001
+  },
+  "NameComponent": {
+    "Name": "Tool"
+  },
+  "SceneComponent": {},
+  "OverlayLayerTag": {},
+  "Scripts": [
+    {
+      "Script": {
+        "Path": "scenes/ToolStart.zig",
+        "PathType": "Prj"
+      },
+      "Values": {
+        "Camera": 7300000000000000002
+      }
+    }
+  ],
+  "Entities": [
+    {
+      "UUIDComponent": {
+        "UUID": 7300000000000000002
+      },
+      "NameComponent": {
+        "Name": "Camera"
+      },
+      "PlayerSlotComponent": {},
+      "TransformComponent": {
+        "Translation": {
+          "x": 0,
+          "y": 0,
+          "z": 50
+        },
+        "Rotation": {
+          "w": 1,
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "Scale": {
+          "x": 1,
+          "y": 1,
+          "z": 1
+        }
+      },
+      "LensComponent": {
+        "IsFixedAspectRatio": false,
+        "PerspectiveFOVRad": 1.7976890802383423,
+        "PerspectiveNear": 0.01,
+        "PerspectiveFar": 1000,
+        "AreaRect": {
+          "x": 0,
+          "y": 0,
+          "z": 1,
+          "w": 1
+        }
+      }
+    },
+    {
+      "UUIDComponent": {
+        "UUID": 7300000000000000003
+      },
+      "NameComponent": {
+        "Name": "Tool"
+      },
+      "TransformComponent": {
+        "Translation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "Rotation": {
+          "w": 1,
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "Scale": {
+          "x": 1,
+          "y": 1,
+          "z": 1
+        }
+      },
+      "Scripts": [
+        {
+          "Script": {
+            "Path": "scripts/Tool.zig",
+            "PathType": "Prj"
+          }
+        }
+      ]
+    }
+  ]
+}

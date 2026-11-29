@@ -5,7 +5,8 @@
 //!     (UIComponents.zig). An entity has one through its UIElementComponent, and its element points back at it
 //!   - an event manager for what the UI does (Events/UIEventData.zig)
 //!   - the parts that do the UI: typing into text inputs (FocusSystem), popups (PopupSystem), scrolling
-//!     (ScrollSystem), number fields (NumberFieldSystem) and how things look (StyleSystem, out of the current theme)
+//!     (ScrollSystem), number fields (NumberFieldSystem), rectangle pickers (RectPickerSystem) and how things look
+//!     (StyleSystem, out of the current theme)
 //!
 //! An element is never left without its entity, or shared by two. Every way an entity gets its component goes through
 //! Adopt, which hands it a fresh element if it has none and points the element back at it: added in the panel or from
@@ -43,6 +44,7 @@ const PopupSystem = @import("PopupSystem.zig");
 const ScrollSystem = @import("ScrollSystem.zig");
 const StyleSystem = @import("StyleSystem.zig");
 const NumberFieldSystem = @import("NumberFieldSystem.zig");
+const RectPickerSystem = @import("RectPickerSystem.zig");
 const BindingSystem = @import("BindingSystem.zig");
 const AssetHandle = @import("../ECSObjects/AssetHandle.zig");
 const ThemeAsset = @import("../ECSComponents/AComponents.zig").ThemeAsset;
@@ -78,6 +80,7 @@ mScrollSystem: ScrollSystem = .empty,
 mStyleSystem: StyleSystem = .empty,
 /// Dragging and typing number fields, and keeping their text showing their value
 mNumberFieldSystem: NumberFieldSystem = .empty,
+mRectPickerSystem: RectPickerSystem = .empty,
 /// Widgets tied to fields of objects' components, kept showing them and writing edits back
 mBindingSystem: BindingSystem = .empty,
 /// The editor's theme, which a style with no theme file of its own is looked up in. uninit until something asks for
@@ -194,12 +197,13 @@ pub fn OnKeyTaken(self: *UIManager, engine_context: *EngineContext, taker: KeyTa
 }
 
 /// One of the frame's pointer events: a dragged scrollbar scrolls its region, a dragged number field changes its value,
-/// and a double click can start typing
+/// a drag on a rectangle picker picks, and a double click can start typing
 pub fn OnPointerEvent(self: *UIManager, engine_context: *EngineContext, event: EntityPointerEvent) !void {
     const zone = Tracy.ZoneInit("UIManager::OnPointerEvent", @src());
     defer zone.Deinit();
     try engine_context.mSystems.RunSystem(ScrollSystem.OnPointerEvent, engine_context, .{ &self.mScrollSystem, event });
     try engine_context.mSystems.RunSystem(NumberFieldSystem.OnPointerEvent, engine_context, .{ &self.mNumberFieldSystem, event });
+    try engine_context.mSystems.RunSystem(RectPickerSystem.OnPointerEvent, engine_context, .{ &self.mRectPickerSystem, event });
     //a file dropped on an asset field
     try engine_context.mSystems.RunSystem(BindingSystem.OnPointerEvent, engine_context, .{ &self.mBindingSystem, event });
     switch (event.mEvent) {

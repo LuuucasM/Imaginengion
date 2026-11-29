@@ -9,6 +9,7 @@ pub const NumberFieldComponent = @import("UIElement/NumberFieldComponent.zig");
 pub const SelectionGroupComponent = @import("UIElement/SelectionGroupComponent.zig");
 pub const FloatingWindowComponent = @import("UIElement/FloatingWindowComponent.zig");
 pub const FieldBindingComponent = @import("UIElement/FieldBindingComponent.zig");
+pub const RectPickerComponent = @import("UIElement/RectPickerComponent.zig");
 pub const StyleDirtyTag = @import("UIElement/StyleDirtyTag.zig");
 
 /// The components of the UIManager's objects, its UI elements: the parts of an entity's UI that only the UI ever uses
@@ -24,6 +25,8 @@ pub const ComponentsList = [_]type{
     NumberFieldComponent,
     SelectionGroupComponent,
     FloatingWindowComponent,
+    //never saved: a picker is built in code (Widgets.RectPicker), which is told its texture's size
+    RectPickerComponent,
     //never saved: the inspector that makes it is built again from its object
     FieldBindingComponent,
     //never saved: worked out while it runs

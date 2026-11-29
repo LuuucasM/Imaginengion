@@ -13,6 +13,7 @@ pub const NameComponent = @import("Shared/NameComponent.zig");
 pub const PlayerSlotComponent = @import("Entity/PlayerSlotComponent.zig");
 pub const ShapeComponent = @import("Entity/ShapeComponent.zig");
 pub const SurfaceComponent = @import("Entity/SurfaceComponent.zig");
+pub const SpriteAnimComponent = @import("Entity/SpriteAnimComponent.zig");
 pub const MergeComponent = @import("Entity/MergeComponent.zig");
 pub const CombineOpComponent = @import("Entity/CombineOpComponent.zig");
 pub const RigidBodyComponent = @import("Entity/RigidBodyComponent.zig");
@@ -81,6 +82,7 @@ pub const ComponentsList = [_]type{
     PlayerSlotComponent,
     ShapeComponent,
     SurfaceComponent,
+    SpriteAnimComponent,
     MergeComponent,
     CombineOpComponent,
     RigidBodyComponent,
@@ -149,6 +151,7 @@ pub const SerializeList = [_]type{
     PlayerSlotComponent,
     ShapeComponent,
     SurfaceComponent,
+    SpriteAnimComponent,
     MergeComponent,
     CombineOpComponent,
     //the body type is the tag, so the tag is what is saved. Ahead of RigidBodyComponent on purpose: a rigid
@@ -197,6 +200,7 @@ pub const ComponentPanelList = [_]type{
     PlayerSlotComponent,
     ShapeComponent,
     SurfaceComponent,
+    SpriteAnimComponent,
     MergeComponent,
     CombineOpComponent,
     RigidBodyComponent,
@@ -237,6 +241,7 @@ pub const EComponents = enum(u16) {
     PlayerSlotComponent = ListInd(&ComponentsList, PlayerSlotComponent),
     ShapeComponent = ListInd(&ComponentsList, ShapeComponent),
     SurfaceComponent = ListInd(&ComponentsList, SurfaceComponent),
+    SpriteAnimComponent = ListInd(&ComponentsList, SpriteAnimComponent),
     MergeComponent = ListInd(&ComponentsList, MergeComponent),
     CombineOpComponent = ListInd(&ComponentsList, CombineOpComponent),
     RigidBodyComponent = ListInd(&ComponentsList, RigidBodyComponent),
