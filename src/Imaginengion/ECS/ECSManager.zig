@@ -590,6 +590,53 @@ pub fn ECSManager(entity_t: type, comptime components_types: []const type, compt
             }
         }
 
+        /// Moves child `entity_id` to just before `before_id` among its parent's children (in the same list: entities
+        /// among entities, scripts among scripts), or to the end for null. Only the links change: the entity keeps its
+        /// parent and everything on it, and nothing is added to or taken out of any array, so pointers stay good. On
+        /// the main thread, like the rest of the hierarchy (links aren't held back by transactions).
+        /// error.NoParent for an entity that isn't a child, error.NotSiblings for a `before_id` that isn't in its list
+        pub fn MoveBefore(self: *Self, entity_id: entity_t, before_id: ?entity_t) error{ NoParent, NotSiblings }!void {
+            std.debug.assert(self.IsActiveEntity(entity_id));
+            self._CheckMainThread("Moving an object among its siblings");
+            const zone = Tracy.ZoneInit(debug_name ++ "::MoveBefore", @src());
+            defer zone.Deinit();
+
+            const child_component = self.GetComponentMut(ChildComponent, entity_id) orelse return error.NoParent;
+            const parent_id = child_component.mParent;
+            const is_script = self.HasComponent(ScriptTagComponent, entity_id);
+            if (before_id) |before| {
+                if (before == entity_id) return;
+                const before_component = self.GetComponent(ChildComponent, before) orelse return error.NotSiblings;
+                if (before_component.mParent != parent_id or self.HasComponent(ScriptTagComponent, before) != is_script) return error.NotSiblings;
+            }
+            // the only one in its list goes nowhere
+            if (child_component.mNext == entity_id) return;
+
+            const parent_component = self.GetComponentMut(ParentComponent, parent_id).?;
+            const list_first = if (is_script) &parent_component.mFirstScript else &parent_component.mFirstEntity;
+
+            // out of the circle, the one after it taking its place as the first if it was
+            const next_id = child_component.mNext;
+            const prev_id = child_component.mPrev;
+            self.GetComponentMut(ChildComponent, next_id).?.mPrev = prev_id;
+            self.GetComponentMut(ChildComponent, prev_id).?.mNext = next_id;
+            if (list_first.* == entity_id) list_first.* = next_id;
+
+            // back in before `before_id`; before the first is the end too, as the list is circular, only then it
+            // becomes the first itself
+            const target_id = before_id orelse list_first.*;
+            const target_component = self.GetComponentMut(ChildComponent, target_id).?;
+            const target_prev_id = target_component.mPrev;
+            target_component.mPrev = entity_id;
+            self.GetComponentMut(ChildComponent, target_prev_id).?.mNext = entity_id;
+            child_component.mPrev = target_prev_id;
+            child_component.mNext = target_id;
+            if (before_id != null and before_id.? == list_first.*) list_first.* = entity_id;
+
+            // every child carries its list's first in mFirst
+            self._InternalSetListFirst(list_first.*);
+        }
+
         /// Points this ECS at the systems layer's count of runs going on (null to stop), see mRunDepth
         pub fn SetRunDepth(self: *Self, run_depth: ?*const u32) void {
             self.mRunDepth = run_depth;

@@ -250,5 +250,6 @@ pub const IsActive = Core.IsActive;
 
 pub const IsIDValid = Core.IsIDValid;
 pub const Eq = Core.Eq;
+pub const MoveBefore = Core.MoveBefore;
 
 pub const Invalidate = Core.Invalidate;

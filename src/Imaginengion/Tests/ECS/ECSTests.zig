@@ -401,6 +401,85 @@ test "ECS scripts and entities are separate child lists" {
     try std.testing.expectEqual(NullEntity, after_component.mFirstScript);
 }
 
+/// `root`'s entity children, in order, walking the list from its first, checking every link and mFirst on the way: each
+/// one's next's prev is it, and all of them name the same first
+fn ExpectChildOrder(ecs: *TestECSManager, root: u32, expected: []const u32) !void {
+    const first = ecs.GetComponent(TestECSManager.ParentComponent, root).?.mFirstEntity;
+    var order: std.ArrayList(u32) = .empty;
+    defer order.deinit(std.testing.allocator);
+    var current = first;
+    while (true) {
+        const component = ecs.GetComponent(TestECSManager.ChildComponent, current).?;
+        try std.testing.expectEqual(first, component.mFirst);
+        try std.testing.expectEqual(root, component.mParent);
+        try std.testing.expectEqual(current, ecs.GetComponent(TestECSManager.ChildComponent, component.mNext).?.mPrev);
+        try order.append(std.testing.allocator, current);
+        current = component.mNext;
+        if (current == first) break;
+    }
+    try std.testing.expectEqualSlices(u32, expected, order.items);
+}
+
+test "ECS moves a child among its siblings: before another, to the end, to the front" {
+    const test_ecs = try TestECS.Init();
+    defer test_ecs.Deinit() catch unreachable;
+    const ecs = &test_ecs.mECSManager;
+    const engine_context = test_ecs.mEngineContext;
+
+    const root = try ecs.CreateEntity();
+    const a = try ecs.AddChild(engine_context, root, .Entity);
+    const b = try ecs.AddChild(engine_context, root, .Entity);
+    const c = try ecs.AddChild(engine_context, root, .Entity);
+    const d = try ecs.AddChild(engine_context, root, .Entity);
+    try ExpectChildOrder(ecs, root, &.{ a, b, c, d });
+
+    //one from the middle back, to before another
+    try ecs.MoveBefore(c, b);
+    try ExpectChildOrder(ecs, root, &.{ a, c, b, d });
+    //to the end
+    try ecs.MoveBefore(c, null);
+    try ExpectChildOrder(ecs, root, &.{ a, b, d, c });
+    //to the front: before the first, which it then is
+    try ecs.MoveBefore(d, a);
+    try ExpectChildOrder(ecs, root, &.{ d, a, b, c });
+    //the first moved away: the next one is the first
+    try ecs.MoveBefore(d, c);
+    try ExpectChildOrder(ecs, root, &.{ a, b, d, c });
+    //the last to the end, before itself, and before the one already after it: nothing moves
+    try ecs.MoveBefore(c, null);
+    try ecs.MoveBefore(b, b);
+    try ecs.MoveBefore(a, b);
+    try ExpectChildOrder(ecs, root, &.{ a, b, d, c });
+}
+
+test "ECS a move stays among its siblings: an only child, two, and ones that aren't" {
+    const test_ecs = try TestECS.Init();
+    defer test_ecs.Deinit() catch unreachable;
+    const ecs = &test_ecs.mECSManager;
+    const engine_context = test_ecs.mEngineContext;
+
+    const root = try ecs.CreateEntity();
+    const only = try ecs.AddChild(engine_context, root, .Entity);
+    try ecs.MoveBefore(only, null);
+    try ExpectChildOrder(ecs, root, &.{only});
+    const second = try ecs.AddChild(engine_context, root, .Entity);
+    try ecs.MoveBefore(only, null);
+    try ExpectChildOrder(ecs, root, &.{ second, only });
+    try ecs.MoveBefore(only, second);
+    try ExpectChildOrder(ecs, root, &.{ only, second });
+
+    //not a child, a child of another, a script among entities: refused, nothing moved
+    const other_root = try ecs.CreateEntity();
+    const cousin = try ecs.AddChild(engine_context, other_root, .Entity);
+    const script = try ecs.AddChild(engine_context, root, .Script);
+    try std.testing.expectError(error.NoParent, ecs.MoveBefore(root, null));
+    try std.testing.expectError(error.NotSiblings, ecs.MoveBefore(only, cousin));
+    try std.testing.expectError(error.NotSiblings, ecs.MoveBefore(only, other_root));
+    try std.testing.expectError(error.NotSiblings, ecs.MoveBefore(only, script));
+    try ExpectChildOrder(ecs, root, &.{ only, second });
+    try std.testing.expectEqual(script, ecs.GetComponent(TestECSManager.ParentComponent, root).?.mFirstScript);
+}
+
 test "ECS recycles destroyed ids with a new generation" {
     const test_ecs = try TestECS.Init();
     defer test_ecs.Deinit() catch unreachable;

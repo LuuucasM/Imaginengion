@@ -1,4 +1,4 @@
-- add reparenting
+- reparenting
 - keeping track of whats modified so we can do a SAVE ALL
 - when anchor to top as a base entity so no parent container, and no layoutcontainer it goes outside the camera
 - add a circle shape to 2d shapes

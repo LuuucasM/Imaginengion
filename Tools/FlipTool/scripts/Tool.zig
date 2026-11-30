@@ -569,8 +569,8 @@ fn DeleteRow(self: *Script, engine_context: *IM.EngineContext, section: Entity, 
     try self.MakeCurrent(engine_context, section);
 }
 
-/// Swaps `row`'s frame with the one before it (Up) or after it (Down) in `section`: their corners, sizes and times, which
-/// is all a frame is. The first frame doesn't go up, nor the last down
+/// Moves `row` up past the frame before it, or down past the one after it, in `section` (Entity.MoveBefore: the row
+/// itself moves, with everything on it). The first frame doesn't go up, nor the last down
 fn MoveRow(self: *Script, engine_context: *IM.EngineContext, section: Entity, row: Entity, direction: enum { Up, Down }) !void {
     var before: Entity = .uninit;
     var other: Entity = .uninit;
@@ -584,13 +584,13 @@ fn MoveRow(self: *Script, engine_context: *IM.EngineContext, section: Entity, ro
     }
     if (!other.IsActive()) return;
 
-    const moving = .{ RowRect(row), RowMs(row) };
-    const staying = .{ RowRect(other), RowMs(other) };
-    SetFrame(row, staying[0], staying[1]);
-    SetFrame(other, moving[0], moving[1]);
+    //up: before the one before it. Down: the one after it before it
+    if (direction == .Up) try row.MoveBefore(engine_context, other) else try other.MoveBefore(engine_context, row);
+    try Renumber(engine_context, section);
+    try self.List.MarkLayoutDirty(engine_context);
     try self.MakeCurrent(engine_context, section);
-    //the frame moved stays picked out, in its new place
-    self.Selected = other;
+    //the frame moved stays picked out: it is the same row
+    self.Selected = row;
 }
 
 /// Picks out `row`'s frame in `section`, which becomes the current animation, and shows it in the preview from its start
@@ -605,13 +605,6 @@ fn SelectRow(self: *Script, engine_context: *IM.EngineContext, section: Entity, 
     }
     //a hair in, so it is that frame's time and not the end of the one before
     self.PreviewTime = (@as(f32, @floatFromInt(start)) + 0.5) / 1000;
-}
-
-/// Puts a frame's rectangle and time on a frame row, which its number fields then show
-fn SetFrame(row: Entity, rect: RectPicker.PixelRect, ms: u32) void {
-    SetRow(Part(row, ROW_CORNER), .{ .x = rect.X, .y = rect.Y });
-    SetRow(Part(row, ROW_SIZE), .{ .x = rect.W, .y = rect.H });
-    Part(row, ROW_MS).GetComponentMut(AttribComponent).?.mData.SetFromFloat(@floatFromInt(ms));
 }
 
 /// Each of `section`'s rows' numbers, from 1, after one is added or taken away

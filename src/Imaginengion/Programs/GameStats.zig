@@ -117,6 +117,8 @@ fn WriteBaseline(engine_context: *EngineContext, project: []const u8, baseline: 
     try write_stream.write(baseline);
     var dir = try std.Io.Dir.cwd().openDir(engine_context.Io(), project, .{});
     defer dir.close(engine_context.Io());
+    //a project may have no settings folder yet
+    if (std.fs.path.dirname(GameMemory.BASELINE_FILE)) |folder| try dir.createDirPath(engine_context.Io(), folder);
     try dir.writeFile(engine_context.Io(), .{ .sub_path = GameMemory.BASELINE_FILE, .data = out.written() });
 }
 

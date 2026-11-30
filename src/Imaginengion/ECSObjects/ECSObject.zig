@@ -491,6 +491,28 @@ pub fn Core(comptime Self: type) type {
             return false;
         }
 
+        /// Moves this object to just before `before` among its parent's children, or to the end of them for null: the
+        /// order a hierarchy shows them in, a row or column lays them out in (an entity's parent is laid out again),
+        /// and they are saved in. It keeps its parent and everything on it. error.NoParent for an object at the top,
+        /// error.NotSiblings for a `before` with another parent
+        pub fn MoveBefore(self: Self, engine_context: *EngineContext, before: ?Self) !void {
+            if (before) |sibling| {
+                if (sibling.mManager != self.mManager) return error.NotSiblings;
+            }
+            const manager = if (Self == Entity)
+                &self.mManager.mEManager
+            else if (Self == GameContext)
+                &self.mManager.mGCManager
+            else if (Self == Player)
+                &self.mManager.mPManager
+            else if (Self == Scene)
+                &self.mManager.mSManager
+            else
+                @compileError(std.fmt.comptimePrint("This isnt implemented yet for object type: {s}", .{@typeName(Self)}));
+            try manager.mECSManager.MoveBefore(self.mID, if (before) |sibling| sibling.mID else null);
+            if (Self == Entity) try GetParent(self).?.MarkLayoutDirty(engine_context);
+        }
+
         /// Puts the tag `tag_type` on the object, or takes it off straight away (RemoveComponentSync, which is safe
         /// for a tag), if it isn't that way already
         pub fn SetTag(self: Self, engine_context: *EngineContext, comptime tag_type: type, on: bool) !void {
