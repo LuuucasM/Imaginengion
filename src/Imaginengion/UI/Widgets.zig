@@ -443,10 +443,16 @@ pub fn TextField(engine_context: *EngineContext, parent: Parent, text: []const u
 /// a Vec2, Vec3 or Vec4. Its fields are its children with an AttribComponent, in order; a change to one sends the row
 /// a ValueChanged whose mTarget is that field
 pub fn NumberRow(engine_context: *EngineContext, parent: Parent, values: []const f32, settings: NumberFieldComponent) !Entity {
+    return try NumberRowNamed(engine_context, parent, values, &.{ "X", "Y", "Z", "W" }, settings);
+}
+
+/// NumberRow with `names` in its boxes in place of X, Y, Z, W, for numbers that aren't a position: a size's W and H.
+/// One name for each value, or more. Each box keeps the style of its place ("AxisX" for the first, and so on)
+pub fn NumberRowNamed(engine_context: *EngineContext, parent: Parent, values: []const f32, names: []const []const u8, settings: NumberFieldComponent) !Entity {
     std.debug.assert(values.len >= 2 and values.len <= 4);
+    std.debug.assert(names.len >= values.len);
     const row = try Box(engine_context, parent, .{ .Layout = .{ .mDirection = .Row, .mGap = PADDING / 2, .mCrossAlign = .Center }, .Item = FILL_WIDTH });
 
-    const axes = [_][]const u8{ "X", "Y", "Z", "W" };
     const styles = [_][]const u8{ "AxisX", "AxisY", "AxisZ", "AxisW" };
     for (values, 0..) |value, i| {
         const axis = try Box(engine_context, .{ .Entity = row }, .{
@@ -454,7 +460,7 @@ pub fn NumberRow(engine_context: *EngineContext, parent: Parent, values: []const
             .Layout = .{ .mDirection = .Row, .mPadding = ROW_PADDING, .mCrossAlign = .Center },
             .Style = styles[i],
         });
-        const letter = try Label(engine_context, .{ .Entity = axis }, axes[i]);
+        const letter = try Label(engine_context, .{ .Entity = axis }, names[i]);
         //the axis style has the bold font and the text color as well
         try UIManager.Style(engine_context, letter, styles[i]);
 

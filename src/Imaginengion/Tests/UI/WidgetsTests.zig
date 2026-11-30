@@ -257,6 +257,17 @@ test "a number field is a styled quad holding its value, with text typed into on
     try std.testing.expectEqual(@as(f32, 3), fields[2].GetComponent(AttribComponent).?.mData.float32);
     try std.testing.expectEqualStrings("AxisX", StyleOf(FirstChild(row)));
     try std.testing.expectEqualStrings("X", TextOf(FirstChild(row)));
+
+    //a size: its own names in the boxes, each box keeping its place's style
+    const size = try Widgets.NumberRowNamed(engine_context, .{ .Entity = world.mList }, &.{ 16, 8 }, &.{ "W", "H" }, .{});
+    var boxes = size.GetIterator(.Child);
+    const width_box = boxes.next().?;
+    _ = boxes.next();
+    const height_box = boxes.next().?;
+    try std.testing.expectEqualStrings("W", TextOf(width_box));
+    try std.testing.expectEqualStrings("AxisX", StyleOf(width_box));
+    try std.testing.expectEqualStrings("H", TextOf(height_box));
+    try std.testing.expectEqualStrings("AxisY", StyleOf(height_box));
 }
 
 /// A dropdown, open: its list and rows

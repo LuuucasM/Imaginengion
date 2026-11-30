@@ -103,6 +103,8 @@ pub const Entity = @import("ECSObjects/Entity.zig");
 pub const EntityComponents = @import("ECSComponents/EComponents.zig");
 /// A sprite animation file (.flip) as read, and Write for making one
 pub const SpriteAnimAsset = @import("ECSComponents/Asset/SpriteAnimAsset.zig");
+/// Aseprite's sprite sheet .json made into a .flip file's text, and the image the sheet names
+pub const AsepriteImport = @import("Animation/AsepriteImport.zig");
 
 //Audio Stuff -----------------------------------------
 pub const Voice = @import("ECSObjects/Voice.zig");

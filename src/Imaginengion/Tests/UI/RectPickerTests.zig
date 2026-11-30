@@ -26,6 +26,7 @@ const Vec2 = MathTypes.Vec2;
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const ShapeComponent = EntityComponents.ShapeComponent;
 const TransformComponent = EntityComponents.TransformComponent;
+const SelectedTag = EntityComponents.SelectedTag;
 
 /// The size the tests say the texture is, and the size it is drawn at: 64 x 32 fit into 480 x 400
 const TEXTURE_SIZE = Vec2(f32){ .x = 64, .y = 32 };
@@ -188,7 +189,7 @@ test "an outline per rectangle shown, kept as they move" {
     try ExpectVec2(IMAGE_SIZE, UIManager.GetUIComponent(picker, RectPickerComponent).?.mImageSize);
 
     //two rectangles, two outlines, each on its own
-    try RectPicker.ShowRects(engine_context, picker, &.{ .{ .X = 32, .Y = 0, .W = 32, .H = 16 }, .{ .X = 0, .Y = 0, .W = 64, .H = 32 } });
+    try RectPicker.ShowRects(engine_context, picker, &.{ .{ .X = 32, .Y = 0, .W = 32, .H = 16 }, .{ .X = 0, .Y = 0, .W = 64, .H = 32 } }, null);
     var outlines: [4]Entity = undefined;
     try std.testing.expectEqual(@as(usize, 2), test_picker.Outlines(&outlines));
     try ExpectVec2(.{ .x = 240, .y = 120 }, outlines[0].GetComponent(ShapeComponent).?.GetQuad().?.Size);
@@ -197,10 +198,34 @@ test "an outline per rectangle shown, kept as they move" {
     try ExpectVec2(IMAGE_SIZE, outlines[1].GetComponent(ShapeComponent).?.GetQuad().?.Size);
     //moved: the same outlines, placed again
     const first = outlines[0];
-    try RectPicker.ShowRects(engine_context, picker, &.{ .{ .X = 0, .Y = 0, .W = 8, .H = 8 }, .{ .X = 0, .Y = 0, .W = 64, .H = 32 } });
+    try RectPicker.ShowRects(engine_context, picker, &.{ .{ .X = 0, .Y = 0, .W = 8, .H = 8 }, .{ .X = 0, .Y = 0, .W = 64, .H = 32 } }, null);
     try std.testing.expectEqual(@as(usize, 2), test_picker.Outlines(&outlines));
     try std.testing.expect(outlines[0].Eq(first));
     try ExpectVec2(.{ .x = 60, .y = 60 }, outlines[0].GetComponent(ShapeComponent).?.GetQuad().?.Size);
+    try std.testing.expect(!outlines[0].HasComponent(SelectedTag) and !outlines[1].HasComponent(SelectedTag));
+}
+
+test "one outline picked out from the rest, and moved to another" {
+    const test_picker = try TestPicker.Init();
+    defer test_picker.Deinit();
+    const engine_context = test_picker.mEngineContext;
+    const picker = test_picker.mPicker;
+    const rects = [_]PixelRect{ .{ .X = 0, .Y = 0, .W = 8, .H = 8 }, .{ .X = 8, .Y = 0, .W = 8, .H = 8 }, .{ .X = 16, .Y = 0, .W = 8, .H = 8 } };
+    var outlines: [4]Entity = undefined;
+
+    try RectPicker.ShowRects(engine_context, picker, &rects, 1);
+    try std.testing.expectEqual(@as(usize, 3), test_picker.Outlines(&outlines));
+    try std.testing.expect(!outlines[0].HasComponent(SelectedTag));
+    try std.testing.expect(outlines[1].HasComponent(SelectedTag));
+    try std.testing.expect(!outlines[2].HasComponent(SelectedTag));
+
+    //another picked out: only it
+    try RectPicker.ShowRects(engine_context, picker, &rects, 2);
+    try std.testing.expect(!outlines[1].HasComponent(SelectedTag));
+    try std.testing.expect(outlines[2].HasComponent(SelectedTag));
+    //none, or one past the end: none
+    try RectPicker.ShowRects(engine_context, picker, &rects, 7);
+    for (outlines[0..3]) |outline| try std.testing.expect(!outline.HasComponent(SelectedTag));
 }
 
 test "a left drag picks a rectangle, which the picker keeps and sends it and what it is in a ValueChanged for" {

@@ -139,8 +139,8 @@ pub fn Show(self: *UVEditorPanel, engine_context: *EngineContext, texture: Asset
     //the same in pixels, which ShowRegion keeps showing the part and OnUIEvent writes from. Dragged a pixel at a time
     const note = try Widgets.Label(engine_context, .{ .Entity = body }, "In pixels, from the texture's top left");
     try UIManager.Style(engine_context, note, "TextDim");
-    const corner = try PixelRow(engine_context, body, "Corner", .{ .mSpeed = 1, .mDecimals = 2 });
-    const size_row = try PixelRow(engine_context, body, "Size", .{ .mSpeed = 1, .mMin = 0, .mDecimals = 2 });
+    const corner = try PixelRow(engine_context, body, "Corner", &.{ "X", "Y" }, .{ .mSpeed = 1, .mDecimals = 2 });
+    const size_row = try PixelRow(engine_context, body, "Size", &.{ "W", "H" }, .{ .mSpeed = 1, .mMin = 0, .mDecimals = 2 });
 
     self.mShown = .{
         .Entity = entity,
@@ -182,20 +182,20 @@ fn ShowRegion(self: *UVEditorPanel, engine_context: *EngineContext) !void {
     const shown = self.mShown.?;
     const region = Region.Of(shown.Entity.GetComponent(SurfaceComponent).?.mTexOptions);
     const rect = region.ToPixels(shown.TextureSize);
-    try RectPicker.ShowRects(engine_context, shown.Picker, &.{rect});
+    try RectPicker.ShowRects(engine_context, shown.Picker, &.{rect}, null);
 
     //a row being typed into or dragged is the user's until they are done with it
     if (!BindingSystem.IsBeingEdited(engine_context, shown.Corner)) ShowRow(shown.Corner, .{ .x = rect.X, .y = rect.Y });
     if (!BindingSystem.IsBeingEdited(engine_context, shown.Size)) ShowRow(shown.Size, .{ .x = rect.W, .y = rect.H });
 }
 
-/// A row as wide as the window with `label` and two number fields, X and Y, with `settings`
-fn PixelRow(engine_context: *EngineContext, parent: Entity, label: []const u8, settings: NumberFieldComponent) !Entity {
+/// A row as wide as the window with `label` and two number fields named `names`, with `settings`
+fn PixelRow(engine_context: *EngineContext, parent: Entity, label: []const u8, names: []const []const u8, settings: NumberFieldComponent) !Entity {
     const row = try Widgets.Row(engine_context, .{ .Entity = parent });
     row.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fill = 1 };
     const shown_label = try Widgets.Label(engine_context, .{ .Entity = row }, label);
     shown_label.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = Inspector.LABEL_WIDTH };
-    return try Widgets.NumberRow(engine_context, .{ .Entity = row }, &.{ 0, 0 }, settings);
+    return try Widgets.NumberRowNamed(engine_context, .{ .Entity = row }, &.{ 0, 0 }, names, settings);
 }
 
 /// A number row's two numbers, in order

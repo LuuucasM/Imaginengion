@@ -15,6 +15,7 @@ const UIManager = @import("UIManager.zig");
 const RectPickerComponent = @import("../ECSComponents/UIComponents.zig").RectPickerComponent;
 const Texture2D = @import("../ECSComponents/AComponents.zig").Texture2D;
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
+const SelectedTag = EntityComponents.SelectedTag;
 const ShapeComponent = EntityComponents.ShapeComponent;
 const TransformComponent = EntityComponents.TransformComponent;
 const MathTypes = @import("../Math/MathTypes.zig");
@@ -71,8 +72,9 @@ pub fn PickedOf(picker: Entity) ?PixelRect {
 }
 
 /// An outline over each of `rects` on `picker` (a Widgets.RectPicker), in order: one made for each it is short of, and
-/// the spare ones deleted
-pub fn ShowRects(engine_context: *EngineContext, picker: Entity, rects: []const PixelRect) !void {
+/// the spare ones deleted. The one at `picked_out`, if any, is picked out from the rest (SelectedTag: the "RectOutline"
+/// style's Selected border), as a list's chosen rectangle is
+pub fn ShowRects(engine_context: *EngineContext, picker: Entity, rects: []const PixelRect, picked_out: ?usize) !void {
     const zone = Tracy.ZoneInit("RectPicker::ShowRects", @src());
     defer zone.Deinit();
     const component = UIManager.GetUIComponent(picker, RectPickerComponent) orelse return;
@@ -89,6 +91,7 @@ pub fn ShowRects(engine_context: *EngineContext, picker: Entity, rects: []const 
         if (current.x != translation.x or current.y != translation.y or current.z != translation.z) {
             try outline.SetTranslation(engine_context, translation);
         }
+        try outline.SetTag(engine_context, SelectedTag, picked_out == i);
     }
     if (outlines.items.len > rects.len) {
         for (outlines.items[rects.len..]) |spare| try spare.Delete(engine_context);

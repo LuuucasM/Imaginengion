@@ -1,7 +1,8 @@
 //! Turns the .json Aseprite's "Export Sprite Sheet" writes (or a texture packer's, the same shape) into a .flip file
 //! (SpriteAnimAsset): each frame tag becomes an animation of that name, its frames in the order its direction plays
 //! them, each shown for its own duration. A file with no tags becomes one animation of every frame, named for the file.
-//! The editor's, from the Content Browser's Import Aseprite Sheet: a game only ever reads .flip files. E.g.:
+//! For the Content Browser's Import Aseprite Sheet and the flip tool's Import Aseprite (Tools/FlipTool): a game only
+//! ever reads .flip files. E.g.:
 //!     { "frames": { "bird 0.aseprite": { "frame": { "x": 0, "y": 0, "w": 17, "h": 12 }, "duration": 100 }, ... },
 //!       "meta": { "size": { "w": 51, "h": 12 },
 //!                 "frameTags": [ { "name": "Flap", "from": 0, "to": 2, "direction": "forward" } ] } }
@@ -86,6 +87,21 @@ pub fn Convert(allocator: std.mem.Allocator, contents: []const u8, untagged_name
     }
 
     return try SpriteAnimAsset.Write(allocator, anims.items);
+}
+
+/// The sheet image Aseprite's .json `contents` names ("meta": { "image": ... }), as written: a path from the .json's
+/// folder, usually just a file name. In `allocator`, an arena. Null when it names none, or isn't JSON
+pub fn ImageOf(allocator: std.mem.Allocator, contents: []const u8) std.mem.Allocator.Error!?[]const u8 {
+    const root = std.json.parseFromSliceLeaky(std.json.Value, allocator, contents, .{}) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return null,
+    };
+    if (root != .object) return null;
+    const meta = root.object.get("meta") orelse return null;
+    if (meta != .object) return null;
+    const image = meta.object.get("image") orelse return null;
+    if (image != .string or image.string.len == 0) return null;
+    return image.string;
 }
 
 fn ParseFrame(value: std.json.Value) ConvertError!Frame {

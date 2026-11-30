@@ -4,7 +4,8 @@
 //! made with New animation), whose frames are the ones outlined, and a new frame starts with the time of the one
 //! before it. A preview above the list plays the current animation, looping, which Pause holds on the frame it is on.
 //! Save .flip... writes every animation to
-//! one file.
+//! one file, and Open .flip... reads one back in to go on with, onto the PNG open (a .flip doesn't say which it is).
+//! Import Aseprite... reads Aseprite's sprite sheet .json the same way, opening the image it names.
 //! Builds its UI under the entity it is on the first frame, and hears its buttons' clicks and the picker's picks
 //! because they are all inside that entity. The list is the animations: its names and numbers are what is saved, so
 //! there is nothing else to keep in step
@@ -50,11 +51,15 @@ const ROW_NUMBER = 0;
 const ROW_CORNER = 1;
 const ROW_SIZE = 2;
 const ROW_MS = 3;
-const ROW_DELETE = 4;
+const ROW_UP = 4;
+const ROW_DOWN = 5;
+const ROW_DELETE = 6;
 
 //what it built, found again by these. None of it is saved: it is built again each run
 Root: Entity = .uninit,
 OpenButton: Entity = .uninit,
+OpenFlipButton: Entity = .uninit,
+ImportButton: Entity = .uninit,
 NewButton: Entity = .uninit,
 SaveButton: Entity = .uninit,
 Message: Entity = .uninit,
@@ -70,6 +75,8 @@ TextureSize: Vec2(f32) = .{ .x = 0, .y = 0 },
 BuiltRoom: Vec2(f32) = .{ .x = 0, .y = 0 },
 /// the frame the drag going on is picking, and whether the next pick is a new drag's first
 DragRow: Entity = .uninit,
+/// the frame picked out: its outline stands out from the rest. The last one clicked in the list or dragged out
+Selected: Entity = .uninit,
 NewDrag: bool = false,
 /// how many animations have been made, for the next one's name
 Made: u32 = 0,
@@ -102,11 +109,15 @@ pub fn OnUpdate(self: *Script, engine_context: *IM.EngineContext, owner: Entity)
     }
 
     var rects: std.ArrayList(RectPicker.PixelRect) = .empty;
+    var picked_out: ?usize = null;
     if (self.Current.IsActive()) {
         var rows = FrameRows(self.Current);
-        while (rows.next()) |row| try rects.append(engine_context.Scratch(), RowRect(row));
+        while (rows.next()) |row| {
+            if (row.Eq(self.Selected)) picked_out = rects.items.len;
+            try rects.append(engine_context.Scratch(), RowRect(row));
+        }
     }
-    try RectPicker.ShowRects(engine_context, self.Picker, rects.items);
+    try RectPicker.ShowRects(engine_context, self.Picker, rects.items, picked_out);
     try self.PlayPreview(engine_context);
     return .Continue;
 }
@@ -122,7 +133,9 @@ pub fn OnPointerEvent(self: *Script, engine_context: *IM.EngineContext, owner: E
         .PointerClicked => |click| if (click.mButton == .BUTTON_LEFT and !owner.Eq(click.mTarget)) {
             const target = click.mTarget;
             if (target.IsInside(self.OpenButton)) return try Done(self.Open(engine_context));
-            if (target.IsInside(self.NewButton)) return try Done(self.NewAnimation(engine_context));
+            if (target.IsInside(self.OpenFlipButton)) return try Done(self.OpenFlip(engine_context));
+            if (target.IsInside(self.ImportButton)) return try Done(self.ImportAseprite(engine_context));
+            if (target.IsInside(self.NewButton)) return try Done(self.NewAnimationOnly(engine_context));
             if (target.IsInside(self.SaveButton)) return try Done(self.Save(engine_context));
             if (target.IsInside(self.PauseButton)) return try Done(self.TogglePause(engine_context));
             var sections = self.List.GetIterator(.Child);
@@ -132,6 +145,10 @@ pub fn OnPointerEvent(self: *Script, engine_context: *IM.EngineContext, owner: E
                 var rows = FrameRows(section);
                 while (rows.next()) |row| {
                     if (target.IsInside(Part(row, ROW_DELETE))) return try Done(self.DeleteRow(engine_context, section, row));
+                    if (target.IsInside(Part(row, ROW_UP))) return try Done(self.MoveRow(engine_context, section, row, .Up));
+                    if (target.IsInside(Part(row, ROW_DOWN))) return try Done(self.MoveRow(engine_context, section, row, .Down));
+                    //anywhere else on it: its number, a number being typed or dragged
+                    if (target.IsInside(row)) return try Done(self.SelectRow(engine_context, section, row));
                 }
                 //anywhere else in it: its name, a number, a gap
                 return try Done(self.MakeCurrent(engine_context, section));
@@ -151,8 +168,9 @@ pub fn OnUIEvent(self: *Script, engine_context: *IM.EngineContext, owner: Entity
             //a drag's first pick is a new frame of the current animation, the rest of it move that frame
             if (self.NewDrag or !self.DragRow.IsActive()) {
                 self.NewDrag = false;
-                if (!self.Current.IsActive()) try self.NewAnimation(engine_context);
-                self.DragRow = try self.AddRow(engine_context, self.Current, rect);
+                if (!self.Current.IsActive()) _ = try self.NewAnimation(engine_context, null);
+                self.DragRow = try self.AddRow(engine_context, self.Current, rect, null);
+                self.Selected = self.DragRow;
             } else {
                 SetRow(Part(self.DragRow, ROW_CORNER), .{ .x = rect.X, .y = rect.Y });
                 SetRow(Part(self.DragRow, ROW_SIZE), .{ .x = rect.W, .y = rect.H });
@@ -184,6 +202,8 @@ fn Build(self: *Script, engine_context: *IM.EngineContext, owner: Entity) !void 
 
     const top = try Widgets.Row(engine_context, .{ .Entity = self.Root });
     self.OpenButton = try Widgets.Button(engine_context, .{ .Entity = top }, "Open PNG...");
+    self.OpenFlipButton = try Widgets.Button(engine_context, .{ .Entity = top }, "Open .flip...");
+    self.ImportButton = try Widgets.Button(engine_context, .{ .Entity = top }, "Import Aseprite...");
     self.NewButton = try Widgets.Button(engine_context, .{ .Entity = top }, "New animation");
     self.SaveButton = try Widgets.Button(engine_context, .{ .Entity = top }, "Save .flip...");
     self.Message = try Widgets.Label(engine_context, .{ .Entity = top }, "Open a PNG, then drag on it to add frames");
@@ -223,12 +243,19 @@ fn Room(self: *Script) Vec2(f32) {
 
 /// Asks for a PNG and shows it to drag on, in place of the one shown before, with one empty animation
 fn Open(self: *Script, engine_context: *IM.EngineContext) !void {
-    const scratch_allocator = engine_context.Scratch();
-    const path = try engine_context.mFileDialogs.OpenFile(scratch_allocator, ".png");
+    const path = try engine_context.mFileDialogs.OpenFile(engine_context.Scratch(), ".png");
     if (path.len == 0) return;
+    _ = try self.OpenPng(engine_context, path);
+}
+
+/// Shows the PNG at `path` to drag on, in place of the one shown before, with one empty animation. False, said on the
+/// message line, for one that can't be read
+fn OpenPng(self: *Script, engine_context: *IM.EngineContext, path: []const u8) !bool {
+    const scratch_allocator = engine_context.Scratch();
     const size = PngSize(engine_context, path) catch |err| {
         const line = try std.fmt.allocPrint(scratch_allocator, "{s} can't be read as a PNG: {s}", .{ std.fs.path.basename(path), @errorName(err) });
-        return try WidgetActions.ShowLine(engine_context, self.Message, line);
+        try WidgetActions.ShowLine(engine_context, self.Message, line);
+        return false;
     };
 
     const assets = &engine_context.mAssetManager;
@@ -249,24 +276,128 @@ fn Open(self: *Script, engine_context: *IM.EngineContext) !void {
     try self.PreviewBox.MarkLayoutDirty(engine_context);
 
     //the old texture's animations mean nothing on this one
-    var sections = self.List.GetIterator(.Child);
-    var old_sections: std.ArrayList(Entity) = .empty;
-    while (sections.next()) |section| try old_sections.append(scratch_allocator, section);
-    for (old_sections.items) |section| try section.Delete(engine_context);
-    self.Current = .uninit;
-    self.DragRow = .uninit;
-    self.Made = 0;
-    try self.NewAnimation(engine_context);
+    try self.ClearAnimations(engine_context);
+    _ = try self.NewAnimation(engine_context, null);
 
     const line = try std.fmt.allocPrint(scratch_allocator, "{s}, {d} x {d} pixels: drag on it to add frames", .{ std.fs.path.basename(path), size.x, size.y });
     try WidgetActions.ShowLine(engine_context, self.Message, line);
+    return true;
 }
 
-/// A new animation at the end of the list, with no frames, which new frames now go in
-fn NewAnimation(self: *Script, engine_context: *IM.EngineContext) !void {
+/// Asks for a .flip file and puts its animations in the list in place of the ones there, their frames on the PNG open
+fn OpenFlip(self: *Script, engine_context: *IM.EngineContext) !void {
+    const scratch_allocator = engine_context.Scratch();
+    if (!self.Picker.IsActive()) return try WidgetActions.ShowLine(engine_context, self.Message, "Open the PNG its frames are on first: a .flip doesn't say which it is");
+    const path = try engine_context.mFileDialogs.OpenFile(scratch_allocator, SpriteAnimAsset.FILE_EXTENSION);
+    if (path.len == 0) return;
+    const contents = try self.ReadFile(engine_context, path) orelse return;
+    try self.LoadFlip(engine_context, contents, "Opened", std.fs.path.basename(path));
+}
+
+/// Asks for the .json Aseprite's Export Sprite Sheet writes, opens the sheet image it names (when it is there: else the
+/// PNG open is used), and puts its tags in the list as animations (AsepriteImport, as the editor's import does), to go
+/// on with and save as a .flip
+fn ImportAseprite(self: *Script, engine_context: *IM.EngineContext) !void {
+    const scratch_allocator = engine_context.Scratch();
+    const path = try engine_context.mFileDialogs.OpenFile(scratch_allocator, ".json");
+    if (path.len == 0) return;
+    const name = std.fs.path.basename(path);
+    const contents = try self.ReadFile(engine_context, path) orelse return;
+
+    //its image, said as a path from the .json's folder
+    const image = try IM.AsepriteImport.ImageOf(scratch_allocator, contents);
+    const image_path = if (image) |image_name| try std.fs.path.resolveAlloc(scratch_allocator, &.{ std.fs.path.dirname(path) orelse ".", image_name }) else null;
+    const image_there = if (image_path) |image_file| blk: {
+        std.Io.Dir.cwd().access(engine_context.Io(), image_file, .{}) catch break :blk false;
+        break :blk true;
+    } else false;
+    if (image_there) {
+        if (!try self.OpenPng(engine_context, image_path.?)) return;
+    } else if (!self.Picker.IsActive()) {
+        const line = try std.fmt.allocPrint(scratch_allocator, "{s} names no image here ({s}): open its PNG first, then import it", .{ name, image orelse "none" });
+        return try WidgetActions.ShowLine(engine_context, self.Message, line);
+    }
+
+    const text = IM.AsepriteImport.Convert(scratch_allocator, contents, std.fs.path.stem(path)) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => {
+            const line = try std.fmt.allocPrint(scratch_allocator, "{s} isn't a sprite sheet Aseprite wrote, or has frames that can't be read: {s}", .{ name, @errorName(err) });
+            return try WidgetActions.ShowLine(engine_context, self.Message, line);
+        },
+    };
+    try self.LoadFlip(engine_context, text, "Imported", name);
+}
+
+/// `path`'s contents in scratch, null (said on the message line) when it can't be read
+fn ReadFile(self: *Script, engine_context: *IM.EngineContext, path: []const u8) !?[]const u8 {
+    const scratch_allocator = engine_context.Scratch();
+    return std.Io.Dir.cwd().readFileAlloc(engine_context.Io(), path, scratch_allocator, .limited(64 << 20)) catch |err| {
+        const line = try std.fmt.allocPrint(scratch_allocator, "Couldn't read {s}: {s}", .{ std.fs.path.basename(path), @errorName(err) });
+        try WidgetActions.ShowLine(engine_context, self.Message, line);
+        return null;
+    };
+}
+
+/// Puts the animations of .flip text `contents` in the list in place of the ones there, their frames on the PNG open,
+/// and says `done` `name` on the message line. Text a game couldn't read (SpriteAnimAsset.Parse, what a game reads one
+/// with) is only said so, leaving the list
+fn LoadFlip(self: *Script, engine_context: *IM.EngineContext, contents: []const u8, done: []const u8, name: []const u8) !void {
+    const scratch_allocator = engine_context.Scratch();
+    //all of it in scratch: only read here, never kept
+    const file = SpriteAnimAsset.Parse(scratch_allocator, scratch_allocator, contents) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => {
+            const line = try std.fmt.allocPrint(scratch_allocator, "{s} isn't a sprite animation file a game can read: {s}", .{ name, @errorName(err) });
+            return try WidgetActions.ShowLine(engine_context, self.Message, line);
+        },
+    };
+
+    try self.ClearAnimations(engine_context);
+    const uv0s = file.mFrames.items(.mUV0);
+    const uv1s = file.mFrames.items(.mUV1);
+    const ends = file.mFrames.items(.mEnd);
+    var first: ?Entity = null;
+    for (0..file.mAnims.len) |anim_index| {
+        const anim = file.mAnims.get(anim_index);
+        const section = try self.NewAnimation(engine_context, file.AnimName(@intCast(anim_index)));
+        if (first == null) first = section;
+        var previous_end: u32 = 0;
+        for (anim.mFirst..anim.mFirst + anim.mCount) |frame_index| {
+            //as whole pixels, which a frame picked by hand always is: a UV saved as a decimal comes back a hair off
+            const exact = (RectPicker.Region{ .UV0 = uv0s[frame_index], .UV1 = uv1s[frame_index] }).ToPixels(self.TextureSize);
+            const rect = RectPicker.PixelRect{ .X = @round(exact.X), .Y = @round(exact.Y), .W = @round(exact.W), .H = @round(exact.H) };
+            _ = try self.AddRow(engine_context, section, rect, ends[frame_index] - previous_end);
+            previous_end = ends[frame_index];
+        }
+    }
+    if (first) |section| try self.MakeCurrent(engine_context, section);
+    const line = try std.fmt.allocPrint(scratch_allocator, "{s} {s}: {d} animations, {d} frames", .{ done, name, file.mAnims.len, file.mFrames.len });
+    try WidgetActions.ShowLine(engine_context, self.Message, line);
+}
+
+/// Takes every animation out of the list
+fn ClearAnimations(self: *Script, engine_context: *IM.EngineContext) !void {
+    var sections = self.List.GetIterator(.Child);
+    var old_sections: std.ArrayList(Entity) = .empty;
+    while (sections.next()) |section| try old_sections.append(engine_context.Scratch(), section);
+    for (old_sections.items) |section| try section.Delete(engine_context);
+    try self.List.MarkLayoutDirty(engine_context);
+    self.Current = .uninit;
+    self.DragRow = .uninit;
+    self.Made = 0;
+}
+
+/// New animation's button
+fn NewAnimationOnly(self: *Script, engine_context: *IM.EngineContext) !void {
+    _ = try self.NewAnimation(engine_context, null);
+}
+
+/// A new animation at the end of the list, with no frames, which new frames now go in. Called `given_name`, or for
+/// null "Animation" and a number
+fn NewAnimation(self: *Script, engine_context: *IM.EngineContext, given_name: ?[]const u8) !Entity {
     self.Made += 1;
     var buffer: [32]u8 = undefined;
-    const name = try std.fmt.bufPrint(&buffer, "Animation {d}", .{self.Made});
+    const name = given_name orelse try std.fmt.bufPrint(&buffer, "Animation {d}", .{self.Made});
 
     const section = try Widgets.Column(engine_context, .{ .Entity = self.List });
     section.GetComponentMut(LayoutComponent).?.mGap = MARGIN / 3;
@@ -276,6 +407,7 @@ fn NewAnimation(self: *Script, engine_context: *IM.EngineContext) !void {
     _ = try Widgets.Button(engine_context, .{ .Entity = header }, "Delete animation");
     try self.List.MarkLayoutDirty(engine_context);
     try self.MakeCurrent(engine_context, section);
+    return section;
 }
 
 /// New frames go in `section` from now on, and its frames are the ones outlined
@@ -406,19 +538,22 @@ fn SectionLength(section: Entity) u32 {
     return length;
 }
 
-/// A row at the end of `section` for `rect`: its number, its corner, size and time shown to type into, and a Delete
-/// button. Its time is the section's last row's, the first's FIRST_FRAME_MS
-fn AddRow(self: *Script, engine_context: *IM.EngineContext, section: Entity, rect: RectPicker.PixelRect) !Entity {
+/// A row at the end of `section` for `rect`: its number, its corner, size and time shown to type into, Up and Down to
+/// move it, and a Delete button. Its time is the section's last row's, the first's FIRST_FRAME_MS
+fn AddRow(self: *Script, engine_context: *IM.EngineContext, section: Entity, rect: RectPicker.PixelRect, given_ms: ?u32) !Entity {
     var ms = FIRST_FRAME_MS;
     var rows = FrameRows(section);
     while (rows.next()) |row| ms = RowMs(row);
+    if (given_ms) |time| ms = time;
 
     const row = try Widgets.Row(engine_context, .{ .Entity = section });
     row.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fill = 1 };
     _ = try Widgets.Label(engine_context, .{ .Entity = row }, "");
     _ = try Widgets.NumberRow(engine_context, .{ .Entity = row }, &.{ rect.X, rect.Y }, PIXEL_FIELD);
-    _ = try Widgets.NumberRow(engine_context, .{ .Entity = row }, &.{ rect.W, rect.H }, SIZE_FIELD);
+    _ = try Widgets.NumberRowNamed(engine_context, .{ .Entity = row }, &.{ rect.W, rect.H }, &.{ "W", "H" }, SIZE_FIELD);
     _ = try Widgets.NumberField(engine_context, .{ .Entity = row }, .{ .uint32 = ms }, MS_FIELD);
+    _ = try Widgets.Button(engine_context, .{ .Entity = row }, "Up");
+    _ = try Widgets.Button(engine_context, .{ .Entity = row }, "Down");
     _ = try Widgets.Button(engine_context, .{ .Entity = row }, "Delete");
     try Renumber(engine_context, section);
     try self.List.MarkLayoutDirty(engine_context);
@@ -427,10 +562,56 @@ fn AddRow(self: *Script, engine_context: *IM.EngineContext, section: Entity, rec
 
 fn DeleteRow(self: *Script, engine_context: *IM.EngineContext, section: Entity, row: Entity) !void {
     if (row.Eq(self.DragRow)) self.DragRow = .uninit;
+    if (row.Eq(self.Selected)) self.Selected = .uninit;
     try row.Delete(engine_context);
     try Renumber(engine_context, section);
     try self.List.MarkLayoutDirty(engine_context);
     try self.MakeCurrent(engine_context, section);
+}
+
+/// Swaps `row`'s frame with the one before it (Up) or after it (Down) in `section`: their corners, sizes and times, which
+/// is all a frame is. The first frame doesn't go up, nor the last down
+fn MoveRow(self: *Script, engine_context: *IM.EngineContext, section: Entity, row: Entity, direction: enum { Up, Down }) !void {
+    var before: Entity = .uninit;
+    var other: Entity = .uninit;
+    var rows = FrameRows(section);
+    while (rows.next()) |each| {
+        if (each.Eq(row)) {
+            other = if (direction == .Up) before else rows.next() orelse .uninit;
+            break;
+        }
+        before = each;
+    }
+    if (!other.IsActive()) return;
+
+    const moving = .{ RowRect(row), RowMs(row) };
+    const staying = .{ RowRect(other), RowMs(other) };
+    SetFrame(row, staying[0], staying[1]);
+    SetFrame(other, moving[0], moving[1]);
+    try self.MakeCurrent(engine_context, section);
+    //the frame moved stays picked out, in its new place
+    self.Selected = other;
+}
+
+/// Picks out `row`'s frame in `section`, which becomes the current animation, and shows it in the preview from its start
+fn SelectRow(self: *Script, engine_context: *IM.EngineContext, section: Entity, row: Entity) !void {
+    try self.MakeCurrent(engine_context, section);
+    self.Selected = row;
+    var start: u32 = 0;
+    var rows = FrameRows(section);
+    while (rows.next()) |each| {
+        if (each.Eq(row)) break;
+        start += RowMs(each);
+    }
+    //a hair in, so it is that frame's time and not the end of the one before
+    self.PreviewTime = (@as(f32, @floatFromInt(start)) + 0.5) / 1000;
+}
+
+/// Puts a frame's rectangle and time on a frame row, which its number fields then show
+fn SetFrame(row: Entity, rect: RectPicker.PixelRect, ms: u32) void {
+    SetRow(Part(row, ROW_CORNER), .{ .x = rect.X, .y = rect.Y });
+    SetRow(Part(row, ROW_SIZE), .{ .x = rect.W, .y = rect.H });
+    Part(row, ROW_MS).GetComponentMut(AttribComponent).?.mData.SetFromFloat(@floatFromInt(ms));
 }
 
 /// Each of `section`'s rows' numbers, from 1, after one is added or taken away

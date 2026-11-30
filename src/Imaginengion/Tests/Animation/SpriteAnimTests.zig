@@ -199,6 +199,16 @@ fn Import(arena: *std.heap.ArenaAllocator, contents: []const u8, untagged_name: 
     return try SpriteAnimAsset.Parse(std.testing.allocator, arena.allocator(), text);
 }
 
+test "an Aseprite sheet names its image, or doesn't" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("bird.png", (try AsepriteImport.ImageOf(a, ASEPRITE_HASH)).?);
+    try std.testing.expect(try AsepriteImport.ImageOf(a, "{ \"frames\": [], \"meta\": { \"size\": { \"w\": 1, \"h\": 1 } } }") == null);
+    try std.testing.expect(try AsepriteImport.ImageOf(a, "{ \"meta\": { \"image\": \"\" } }") == null);
+    try std.testing.expect(try AsepriteImport.ImageOf(a, "not json") == null);
+}
+
 fn ExpectEnds(file: *const SpriteAnimAsset, anim_index: u32, expected: []const u32) !void {
     const anim = file.mAnims.get(anim_index);
     try std.testing.expectEqualSlices(u32, expected, file.mFrames.items(.mEnd)[anim.mFirst..][0..anim.mCount]);
