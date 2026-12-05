@@ -306,13 +306,14 @@ fn HitShape(comptime features: Features, ray: Ray, shape: ShapeData) HitInfo {
         .Merge => if (features.Merges) SDFFunc.rayIMMerge(ray, shape) else .miss,
         .Box => SDFFunc.rayIMBox(ray, shape),
         .Sphere => SDFFunc.rayIMSphere(ray, shape),
+        .TaperedBox => SDFFunc.rayIMTaperedBox(ray, shape),
         .None => .miss,
     };
 }
 
 /// Whether a kind of shape is a solid, with an inside a ray goes into and comes out of, rather than a plate
 fn IsSolid(shape_type: ShapeType) bool {
-    return shape_type == .Box or shape_type == .Sphere;
+    return shape_type.IsSolid();
 }
 
 /// A hit a search can take on a shape, and whether it's where the ray comes out of a solid
@@ -342,7 +343,11 @@ fn SolidExit(ray: Ray, shape: ShapeData, t_exit: f32) HitInfo {
     return .{
         .T = t_exit,
         .TExit = t_exit,
-        .Normal = if (shape.Type == .Sphere) SDFFunc.exitNormalIMSphere(point, shape) else SDFFunc.exitNormalIMBox(point, shape),
+        .Normal = switch (shape.Type) {
+            .Sphere => SDFFunc.exitNormalIMSphere(point, shape),
+            .TaperedBox => SDFFunc.exitNormalIMTaperedBox(point, shape),
+            else => SDFFunc.exitNormalIMBox(point, shape),
+        },
         .StartedInside = false,
     };
 }
@@ -351,7 +356,7 @@ fn SolidExit(ray: Ray, shape: ShapeData, t_exit: f32) HitInfo {
 fn TieRank(shape_type: ShapeType) u32 {
     return switch (shape_type) {
         .Quad => 0,
-        .Merge, .Box, .Sphere => 1,
+        .Merge, .Box, .Sphere, .TaperedBox => 1,
         .Glyph => 2,
         .None => 3,
     };
@@ -656,6 +661,11 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
         /// turned into before the medium it goes through thins its color, so the overlay pass, in canvas units, is
         /// thinned the same as in world space
         mMediumScale: f32 = 1.0,
+        /// where the camera is (SDFPushConstants.mPosition), and how wide one of its pixels is a unit of distance away
+        /// (the size of mRayScale), both in the pass's units: a solid's edge band is given in pixels, and is that many
+        /// pixels wide wherever along it the ray hits, near or far
+        mCameraPosition: Vec3(f32) = .{ .x = 0, .y = 0, .z = 0 },
+        mPixelSpread: f32 = 0,
         /// the work this pixel's ray did, counted only by the heatmap variant (Features.Heatmap)
         mCounters: Counters = .{},
 
@@ -1002,7 +1012,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
                     .Merge => SDFProgram.sdIMMerge(point, shape, self.mInstrs, self.mParts),
                     //solids are only ever direct: marching into and out of one would need the march to know when
                     //it's inside, which nothing needs yet
-                    .Box, .Sphere, .None => continue,
+                    .Box, .Sphere, .TaperedBox, .None => continue,
                 };
                 const dist = SDFProgram.Masked(self.mMasks, self.mInstrs, self.mParts, shape.MaskIndex, shape_dist, point);
                 //an exact tie goes the way HitOrder settles one: a quad before a glyph, then the one drawn first
@@ -1046,7 +1056,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
             const hit_point = ray.Origin.AddVec(ray.Dir.MulScalar(hit.T));
             if (!self.InMasks(hit_point, shape.MaskIndex)) return false;
             return switch (shape.Type) {
-                .Quad, .Box, .Sphere => true,
+                .Quad, .Box, .Sphere, .TaperedBox => true,
                 //the coverage test needs where in the glyph's box the hit is, against its letter's atlas entry
                 .Glyph => SDFFunc.GetMSD(hit.UV, self.mSurfShading[self.mShapeSurfaces[shape.SurfaceIndex].AtlasHandle], textures_array, sample_sampler) >= 0.5,
                 //the box only says where it could be: the program says whether it is there. Left out of a variant
@@ -1115,12 +1125,17 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
                 //left out of a variant without merges (Features), along with all it calls
                 .Merge => return if (features.Merges) self.ShadeMerge(ray, shape_ind, shape, surface, hit, sample_sampler, textures_array) else .none,
                 //its surface's color, untextured: a solid's faces have no UVs yet, only the face a box is entered by.
-                //The band along a box's edges, or round a sphere's outline, is the border's
-                .Box, .Sphere => {
-                    const in_band = if (shape.Type == .Box)
-                        SDFFunc.InIMBoxEdge(ray.Origin.AddVec(ray.Dir.MulScalar(hit.T)), shape, surface.BorderWidth)
-                    else
-                        SDFFunc.InIMSphereRim(ray, shape, surface.BorderWidth);
+                //The band along a box's edges, or round a sphere's outline, is the border's. Its BorderWidth is in
+                //pixels, so how wide it is here is how big a pixel is at the hit's distance from the camera: the
+                //same on screen along all of a long shape, and on its far side through a see-through one
+                .Box, .Sphere, .TaperedBox => {
+                    const hit_point = ray.Origin.AddVec(ray.Dir.MulScalar(hit.T));
+                    const band_width = surface.BorderWidth * self.mPixelSpread * hit_point.SubVec(self.mCameraPosition).Len();
+                    const in_band = switch (shape.Type) {
+                        .Sphere => SDFFunc.InIMSphereRim(ray, shape, band_width),
+                        .TaperedBox => SDFFunc.InIMTaperedBoxEdge(hit_point, shape, band_width),
+                        else => SDFFunc.InIMBoxEdge(hit_point, shape, band_width),
+                    };
                     return .{
                         .Found = true,
                         .Shape = shape_ind,

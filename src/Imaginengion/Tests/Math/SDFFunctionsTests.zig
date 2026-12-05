@@ -465,3 +465,194 @@ test "a sphere's rim band is where the ray passes near its outline, from any sid
     try std.testing.expect(SDFFunc.InIMSphereRim(.{ .Origin = .{ .x = 0, .y = 0, .z = 0 }, .Dir = down }, sphere, 2));
     try std.testing.expect(!SDFFunc.InIMSphereRim(.{ .Origin = .{ .x = 0, .y = -1.85, .z = 0 }, .Dir = down }, sphere, 0));
 }
+
+//tapered boxes: a box whose face at +z and face at -z can be different sizes
+
+/// A tapered box: the face at +z `front` (half width and height), the face at -z `back`, `half_depth` either side of
+/// its center, the way SDFFunctions reads one
+fn MakeTaperedBox(center: Vec3(f32), rotation: Quat(f32), front: Vec2(f32), back: Vec2(f32), half_depth: f32) ShapeData {
+    var shape = MakeSolid(.TaperedBox, center, rotation, .{ .x = @max(front.x, back.x), .y = @max(front.y, back.y), .z = half_depth });
+    shape.Params = .{ front.x, front.y, back.x, back.y };
+    return shape;
+}
+
+/// A point given in a shape's own space, in world space
+fn WorldPoint(center: Vec3(f32), rotation: Quat(f32), local: Vec3(f32)) Vec3(f32) {
+    return center.AddVec(local.QuatRotate(rotation));
+}
+
+const SKEW_CENTER = Vec3(f32){ .x = 1, .y = -2, .z = 0.5 };
+fn SkewRotation() Quat(f32) {
+    return Quat(f32).FromAxisAngle((Vec3(f32){ .x = 0.3, .y = 1, .z = -0.2 }).Dir(), 0.7);
+}
+
+test "a tapered box with both faces the same is hit, left and banded exactly like a box" {
+    const rotation = SkewRotation();
+    const half = Vec3(f32){ .x = 1, .y = 2, .z = 0.5 };
+    const box = MakeSolid(.Box, SKEW_CENTER, rotation, half);
+    const tapered = MakeTaperedBox(SKEW_CENTER, rotation, .{ .x = 1, .y = 2 }, .{ .x = 1, .y = 2 }, 0.5);
+
+    const rays = [_]Ray{
+        //in through a face from far off, and out the other side
+        .{ .Origin = SKEW_CENTER.AddVec(.{ .x = 0.2, .y = 0.1, .z = 10 }), .Dir = (Vec3(f32){ .x = 0.05, .y = -0.02, .z = -1 }).Dir() },
+        .{ .Origin = SKEW_CENTER.AddVec(.{ .x = -8, .y = 0.3, .z = 0.1 }), .Dir = (Vec3(f32){ .x = 1, .y = 0.01, .z = 0.02 }).Dir() },
+        //starting inside
+        .{ .Origin = SKEW_CENTER, .Dir = (Vec3(f32){ .x = 0.3, .y = 0.6, .z = -0.2 }).Dir() },
+        //pointing away, and passing by
+        .{ .Origin = SKEW_CENTER.AddVec(.{ .x = 0, .y = 0, .z = 10 }), .Dir = .{ .x = 0, .y = 0, .z = 1 } },
+        .{ .Origin = SKEW_CENTER.AddVec(.{ .x = 6, .y = 0, .z = 10 }), .Dir = .{ .x = 0, .y = 0, .z = -1 } },
+    };
+    for (rays) |ray| {
+        const expected = SDFFunc.rayIMBox(ray, box);
+        const hit = SDFFunc.rayIMTaperedBox(ray, tapered);
+        try std.testing.expectEqual(expected.IsHit(), hit.IsHit());
+        if (!expected.IsHit()) continue;
+        try std.testing.expectEqual(expected.StartedInside, hit.StartedInside);
+        try std.testing.expectApproxEqAbs(expected.T, hit.T, eps);
+        try std.testing.expectApproxEqAbs(expected.TExit, hit.TExit, eps);
+        try ExpectVec3(expected.Normal, hit.Normal);
+    }
+
+    //leaving through the middle of each face
+    const faces = [_]Vec3(f32){ .{ .x = 1, .y = 0.3, .z = 0.1 }, .{ .x = -1, .y = 0.3, .z = 0.1 }, .{ .x = 0.2, .y = 2, .z = 0.1 }, .{ .x = 0.2, .y = -2, .z = 0.1 }, .{ .x = 0.2, .y = 0.3, .z = 0.5 }, .{ .x = 0.2, .y = 0.3, .z = -0.5 } };
+    for (faces) |local| {
+        const point = WorldPoint(SKEW_CENTER, rotation, local);
+        try ExpectVec3(SDFFunc.exitNormalIMBox(point, box), SDFFunc.exitNormalIMTaperedBox(point, tapered));
+    }
+
+    //the same points the box's band test uses: in, out, and near each kind of edge
+    const band_points = [_]Vec3(f32){ .{ .x = 0, .y = 0, .z = 0.5 }, .{ .x = 0.95, .y = 0, .z = 0.5 }, .{ .x = 0, .y = -1.95, .z = 0.5 }, .{ .x = -0.95, .y = 1.95, .z = 0.5 }, .{ .x = 0.85, .y = 0, .z = 0.5 }, .{ .x = 1, .y = 0.3, .z = -0.45 }, .{ .x = 1, .y = 0.3, .z = 0 } };
+    for (band_points) |local| {
+        const point = WorldPoint(SKEW_CENTER, rotation, local);
+        try std.testing.expectEqual(SDFFunc.InIMBoxEdge(point, box, 0.1), SDFFunc.InIMTaperedBoxEdge(point, tapered, 0.1));
+    }
+
+    const expected_bounds = SDFFunc.aabbIMShape(box);
+    const bounds = SDFFunc.aabbIMTaperedBox(tapered);
+    try ExpectVec3(expected_bounds.Min, bounds.Min);
+    try ExpectVec3(expected_bounds.Max, bounds.Max);
+}
+
+//the one used below: 1 by 0.5 at +z, 3 by 1.5 at -z, 1 either side of the middle. Halfway its half size is 2 by 1, and
+//each side leans out 1 (x) or 0.5 (y) for every unit toward -z
+const TAPER_FRONT = Vec2(f32){ .x = 1, .y = 0.5 };
+const TAPER_BACK = Vec2(f32){ .x = 3, .y = 1.5 };
+
+test "a ray goes into a tapered box through the face or leaning side it meets first, and out through another" {
+    const shape = MakeTaperedBox(.{ .x = 0, .y = 0, .z = 0 }, IDENTITY, TAPER_FRONT, TAPER_BACK, 1);
+
+    //straight down the middle: in the small face, out the big one
+    const down = SDFFunc.rayIMTaperedBox(.{ .Origin = .{ .x = 0, .y = 0, .z = 10 }, .Dir = .{ .x = 0, .y = 0, .z = -1 } }, shape);
+    try std.testing.expectApproxEqAbs(@as(f32, 9), down.T, eps);
+    try std.testing.expectApproxEqAbs(@as(f32, 11), down.TExit, eps);
+    try ExpectVec3(.{ .x = 0, .y = 0, .z = 1 }, down.Normal);
+
+    //across the middle: in through the -x side where it is 2 out, whose normal leans toward +z
+    const across = SDFFunc.rayIMTaperedBox(.{ .Origin = .{ .x = -10, .y = 0, .z = 0 }, .Dir = .{ .x = 1, .y = 0, .z = 0 } }, shape);
+    try std.testing.expectApproxEqAbs(@as(f32, 8), across.T, eps);
+    try std.testing.expectApproxEqAbs(@as(f32, 12), across.TExit, eps);
+    try ExpectVec3((Vec3(f32){ .x = -1, .y = 0, .z = 1 }).Dir(), across.Normal);
+
+    //at x = 2.5: past the side near the small face, inside it near the big one
+    const toward_y = Vec3(f32){ .x = 0, .y = 1, .z = 0 };
+    try std.testing.expect(!SDFFunc.rayIMTaperedBox(.{ .Origin = .{ .x = 2.5, .y = -10, .z = 0.9 }, .Dir = toward_y }, shape).IsHit());
+    try std.testing.expect(SDFFunc.rayIMTaperedBox(.{ .Origin = .{ .x = 2.5, .y = -10, .z = -0.9 }, .Dir = toward_y }, shape).IsHit());
+
+    //from inside: hit straight away, out where it leaves
+    const inside = SDFFunc.rayIMTaperedBox(.{ .Origin = .{ .x = 0, .y = 0, .z = 0 }, .Dir = .{ .x = 0, .y = 0, .z = 1 } }, shape);
+    try std.testing.expect(inside.StartedInside);
+    try std.testing.expectEqual(@as(f32, 0), inside.T);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), inside.TExit, eps);
+
+    //pointing away
+    try std.testing.expect(!SDFFunc.rayIMTaperedBox(.{ .Origin = .{ .x = 0, .y = 0, .z = 10 }, .Dir = .{ .x = 0, .y = 0, .z = 1 } }, shape).IsHit());
+}
+
+test "a camera's view as a tapered box: from the camera, every ray inside its spread goes in the near face and out the far one" {
+    //looking down -z from the origin, taking in 0.8 across and 0.5 up for every unit ahead, from 1 to 3 ahead
+    const spread = Vec2(f32){ .x = 0.8, .y = 0.5 };
+    const view = MakeTaperedBox(.{ .x = 0, .y = 0, .z = -2 }, IDENTITY, spread, spread.MulScalar(3), 1);
+
+    const inside = (Vec3(f32){ .x = 0.3, .y = -0.2, .z = -1 }).Dir();
+    const hit = SDFFunc.rayIMTaperedBox(.{ .Origin = .{ .x = 0, .y = 0, .z = 0 }, .Dir = inside }, view);
+    try std.testing.expect(hit.IsHit() and !hit.StartedInside);
+    //along a ray, a unit of z ahead is 1 / -dir.z of it
+    try std.testing.expectApproxEqAbs(1 / -inside.z, hit.T, eps);
+    try std.testing.expectApproxEqAbs(3 / -inside.z, hit.TExit, eps);
+    try ExpectVec3(.{ .x = 0, .y = 0, .z = 1 }, hit.Normal);
+
+    //just past its spread across, and up: never in it, however far ahead
+    try std.testing.expect(!SDFFunc.rayIMTaperedBox(.{ .Origin = .{ .x = 0, .y = 0, .z = 0 }, .Dir = (Vec3(f32){ .x = 0.85, .y = 0, .z = -1 }).Dir() }, view).IsHit());
+    try std.testing.expect(!SDFFunc.rayIMTaperedBox(.{ .Origin = .{ .x = 0, .y = 0, .z = 0 }, .Dir = (Vec3(f32){ .x = 0, .y = 0.55, .z = -1 }).Dir() }, view).IsHit());
+}
+
+test "a tapered box turned and moved is hit where the plain one is" {
+    const rotation = SkewRotation();
+    const plain = MakeTaperedBox(.{ .x = 0, .y = 0, .z = 0 }, IDENTITY, TAPER_FRONT, TAPER_BACK, 1);
+    const moved = MakeTaperedBox(SKEW_CENTER, rotation, TAPER_FRONT, TAPER_BACK, 1);
+    const local_ray = Ray{ .Origin = .{ .x = -10, .y = 0.3, .z = -0.4 }, .Dir = (Vec3(f32){ .x = 1, .y = 0.05, .z = 0.1 }).Dir() };
+    const world_ray = Ray{ .Origin = WorldPoint(SKEW_CENTER, rotation, local_ray.Origin), .Dir = local_ray.Dir.QuatRotate(rotation) };
+
+    const expected = SDFFunc.rayIMTaperedBox(local_ray, plain);
+    const hit = SDFFunc.rayIMTaperedBox(world_ray, moved);
+    try std.testing.expect(expected.IsHit());
+    try std.testing.expectApproxEqAbs(expected.T, hit.T, eps);
+    try std.testing.expectApproxEqAbs(expected.TExit, hit.TExit, eps);
+    try ExpectVec3(expected.Normal.QuatRotate(rotation), hit.Normal);
+}
+
+test "where a ray comes out of a tapered box, its normal faces into it, off the leaning side or the face it left by" {
+    const rotation = SkewRotation();
+    const shape = MakeTaperedBox(SKEW_CENTER, rotation, TAPER_FRONT, TAPER_BACK, 1);
+    //out the big face
+    try ExpectVec3((Vec3(f32){ .x = 0, .y = 0, .z = 1 }).QuatRotate(rotation), SDFFunc.exitNormalIMTaperedBox(WorldPoint(SKEW_CENTER, rotation, .{ .x = 0.5, .y = 0.2, .z = -1 }), shape));
+    //out the +x side halfway, 2 out, which leans back toward -z
+    try ExpectVec3((Vec3(f32){ .x = -1, .y = 0, .z = -1 }).Dir().QuatRotate(rotation), SDFFunc.exitNormalIMTaperedBox(WorldPoint(SKEW_CENTER, rotation, .{ .x = 2, .y = 0.1, .z = 0 }), shape));
+    //out the -y side halfway, 1 out, which leans half as much
+    try ExpectVec3((Vec3(f32){ .x = 0, .y = 1, .z = -0.5 }).Dir().QuatRotate(rotation), SDFFunc.exitNormalIMTaperedBox(WorldPoint(SKEW_CENTER, rotation, .{ .x = 0.1, .y = -1, .z = 0 }), shape));
+}
+
+test "a tapered box's edge band is measured along the face, so it is as wide on a leaning side as on a flat face" {
+    const rotation = SkewRotation();
+    const shape = MakeTaperedBox(SKEW_CENTER, rotation, TAPER_FRONT, TAPER_BACK, 1);
+    const Banded = struct {
+        fn At(s: ShapeData, local: Vec3(f32)) bool {
+            return SDFFunc.InIMTaperedBoxEdge(WorldPoint(SKEW_CENTER, SkewRotation(), local), s, 0.1);
+        }
+    };
+
+    //on the small face (z = 1, 1 by 0.5): its middle, 0.05 from its x edge, 0.15 from it
+    try std.testing.expect(!Banded.At(shape, .{ .x = 0, .y = 0, .z = 1 }));
+    try std.testing.expect(Banded.At(shape, .{ .x = 0.95, .y = 0, .z = 1 }));
+    try std.testing.expect(!Banded.At(shape, .{ .x = 0.85, .y = 0, .z = 1 }));
+    //on the +x side halfway (x = 2): its middle, then toward its +y edge (y = 1 there), 0.05 then 0.2 short of it
+    //across the side, which is 0.047 then 0.19 along the leaning side to the leaning edge
+    try std.testing.expect(!Banded.At(shape, .{ .x = 2, .y = 0, .z = 0 }));
+    try std.testing.expect(Banded.At(shape, .{ .x = 2, .y = 0.95, .z = 0 }));
+    try std.testing.expect(!Banded.At(shape, .{ .x = 2, .y = 0.8, .z = 0 }));
+    //on the +x side near the big face: 0.05 short of it in z is 0.07 up the slope, 0.1 short 0.14
+    try std.testing.expect(Banded.At(shape, .{ .x = 2.95, .y = 0, .z = -0.95 }));
+    try std.testing.expect(!Banded.At(shape, .{ .x = 2.9, .y = 0, .z = -0.9 }));
+    //no band at all
+    try std.testing.expect(!SDFFunc.InIMTaperedBoxEdge(WorldPoint(SKEW_CENTER, rotation, .{ .x = 0.95, .y = 0, .z = 1 }), shape, 0));
+}
+
+test "a tapered box's bounding box holds all eight corners and touches the furthest each way, however it's turned" {
+    const rotation = SkewRotation();
+    const shape = MakeTaperedBox(SKEW_CENTER, rotation, TAPER_FRONT, TAPER_BACK, 1);
+    var expected = Aabb.empty;
+    const signs = [_]f32{ -1, 1 };
+    for (signs) |sx| {
+        for (signs) |sy| {
+            for (signs) |sz| {
+                const face = if (sz > 0) TAPER_FRONT else TAPER_BACK;
+                const corner = WorldPoint(SKEW_CENTER, rotation, .{ .x = sx * face.x, .y = sy * face.y, .z = sz });
+                expected = expected.Union(.{ .Min = corner, .Max = corner });
+            }
+        }
+    }
+    for ([_]Aabb{ SDFFunc.aabbIMTaperedBox(shape), SDFFunc.aabbIMShape(shape) }) |bounds| {
+        try ExpectVec3(expected.Min, bounds.Min);
+        try ExpectVec3(expected.Max, bounds.Max);
+    }
+}

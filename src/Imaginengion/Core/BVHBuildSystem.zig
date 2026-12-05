@@ -70,7 +70,7 @@ pub fn Run(engine_context: *EngineContext, world: *WorldManager, fonts: anytype)
     };
 
     try builder.AddVisuals(world, fonts);
-    try builder.AddColliders(world);
+    try builder.AddColliders(world, engine_context.mRenderer.mShowColliders);
 
     try bvh.mGame.Build(keep_allocator, scratch_allocator);
     try bvh.mOverlay.Build(keep_allocator, scratch_allocator);
@@ -169,17 +169,19 @@ const Builder = struct {
         return room;
     }
 
-    /// What physics collides: every collider, the same as its own query (CollisionManager.QueryColliderGroups)
-    fn AddColliders(self: *Builder, world: *WorldManager) !void {
+    /// What physics collides: every collider, the same as its own query (CollisionManager.QueryColliderGroups). Drawn
+    /// too while colliders are `shown` (Renderer.mShowColliders), so the GPU walk enters a leaf holding only colliders
+    fn AddColliders(self: *Builder, world: *WorldManager, shown: bool) !void {
         const zone = Tracy.ZoneInit("WorldBVH::AddColliders", @src());
         defer zone.Deinit();
 
         const colliders = try world.GetEntityGroup(self.mScratchAllocator, .{ .Component = ColliderComponent });
         zone.Value(colliders.items.len);
+        const mask = BVH.Mask.PHYSICS | (if (shown) BVH.Mask.RENDER else 0);
         for (colliders.items) |entity_id| {
             const entity = world.GetEntity(entity_id);
             const bounds = ColliderBounds(entity) orelse continue;
-            try self.Add(entity, .Collider, 0, bounds, BVH.Mask.PHYSICS);
+            try self.Add(entity, .Collider, 0, bounds, mask);
         }
     }
 

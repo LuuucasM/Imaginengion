@@ -1,3 +1,4 @@
+const std = @import("std");
 const MathTypes = @import("MathTypes.zig");
 const Vec3 = MathTypes.Vec3;
 const Quat = MathTypes.Quat;
@@ -221,6 +222,7 @@ pub fn aabbIMShape(shape: ShapeData) Aabb {
         .Merge => aabbIMBoxShape(shape),
         //a sphere's Size is its radius on every axis, so the box around it is exact
         .Box, .Sphere => aabbIMBoxShape(shape),
+        .TaperedBox => aabbIMTaperedBox(shape),
         .None => Aabb.empty,
     };
 }
@@ -389,6 +391,213 @@ pub fn exitNormalIMBox(point: Vec3(f32), box: ShapeData) Vec3(f32) {
 /// exitNormalIMBox for a solid sphere: toward its center
 pub fn exitNormalIMSphere(point: Vec3(f32), sphere: ShapeData) Vec3(f32) {
     return ShapeWorldDir(sphere, gradSphere(ShapeLocalPoint(sphere, point))).Neg();
+}
+
+//==================================tapered box==================================
+//A solid box whose face at +z and face at -z can be different sizes, its four sides leaning to join them: a box when
+//they match, a camera's view (a small face near the camera, a big one far away) when they don't. In its own space it is
+//centered on the origin, Size.z deep either side of z = 0. Params: the face at +z's half width and half height, then
+//the face at -z's. Size.x and Size.y are the bigger of each, so the plain box Size makes is around it.
+//
+//It's six flat planes: the two faces, and the four sides. Each side is where the half width (or height) is, which runs
+//straight from one face's to the other's: half(z) = Mid + Slope * z.
+
+/// A tapered box's six planes, in its own space. A point's signed distance to each is how far outside that plane it is,
+/// negative inside: inside the solid is inside all six
+const TaperedPlanes = struct {
+    //half width and height at z = 0, halfway between the faces
+    MidX: f32,
+    MidY: f32,
+    //how much each grows going toward +z, per unit of z
+    SlopeX: f32,
+    SlopeY: f32,
+    HalfDepth: f32,
+    //1 over the length of the sides' normals before they're made unit length: (+-1, 0, -SlopeX) and (0, +-1, -SlopeY)
+    InvLenX: f32,
+    InvLenY: f32,
+
+    fn Of(shape: ShapeData) TaperedPlanes {
+        const faces: Vec4(f32) = .FromVector(shape.Params);
+        const half_depth = Vec3(f32).FromVector(shape.Size).z;
+        //a box with no depth has no sides to lean: its slope is 0, and its two faces are the same plate
+        const slope_x = if (half_depth > 0) (faces.x - faces.z) / (2 * half_depth) else 0;
+        const slope_y = if (half_depth > 0) (faces.y - faces.w) / (2 * half_depth) else 0;
+        return .{
+            .MidX = (faces.x + faces.z) * 0.5,
+            .MidY = (faces.y + faces.w) * 0.5,
+            .SlopeX = slope_x,
+            .SlopeY = slope_y,
+            .HalfDepth = half_depth,
+            .InvLenX = 1 / @sqrt(1 + slope_x * slope_x),
+            .InvLenY = 1 / @sqrt(1 + slope_y * slope_y),
+        };
+    }
+
+    //each plane's outward normal, unit length
+    fn NormalPosX(self: TaperedPlanes) Vec3(f32) {
+        return .{ .x = self.InvLenX, .y = 0, .z = -self.SlopeX * self.InvLenX };
+    }
+    fn NormalNegX(self: TaperedPlanes) Vec3(f32) {
+        return .{ .x = -self.InvLenX, .y = 0, .z = -self.SlopeX * self.InvLenX };
+    }
+    fn NormalPosY(self: TaperedPlanes) Vec3(f32) {
+        return .{ .x = 0, .y = self.InvLenY, .z = -self.SlopeY * self.InvLenY };
+    }
+    fn NormalNegY(self: TaperedPlanes) Vec3(f32) {
+        return .{ .x = 0, .y = -self.InvLenY, .z = -self.SlopeY * self.InvLenY };
+    }
+
+    /// The signed distance from `point` (in the shape's own space) to each plane: the +x, +y and +z ones in Pos, the
+    /// -x, -y and -z ones in Neg
+    fn Distances(self: TaperedPlanes, point: Vec3(f32)) PlaneDistances {
+        const side_x = -self.SlopeX * point.z - self.MidX;
+        const side_y = -self.SlopeY * point.z - self.MidY;
+        return .{
+            .Pos = .{ .x = (point.x + side_x) * self.InvLenX, .y = (point.y + side_y) * self.InvLenY, .z = point.z - self.HalfDepth },
+            .Neg = .{ .x = (-point.x + side_x) * self.InvLenX, .y = (-point.y + side_y) * self.InvLenY, .z = -point.z - self.HalfDepth },
+        };
+    }
+};
+
+const PlaneDistances = struct {
+    Pos: Vec3(f32),
+    Neg: Vec3(f32),
+};
+
+/// How much of a ray is inside the planes clipped so far: from Enter to Exit, and the normal of the plane it went in
+/// through last. Every plane cuts it down, the way the slab test does a box's three pairs of walls
+const PlaneClip = struct {
+    Enter: f32 = -std.math.inf(f32),
+    Exit: f32 = std.math.inf(f32),
+    EnterNormal: Vec3(f32) = .{ .x = 0, .y = 0, .z = 0 },
+    //parallel to a plane and outside it: never inside
+    Missed: bool = false,
+
+    /// Cut by one plane: `start` is the ray origin's signed distance to it, `rate` how fast that changes along the
+    /// ray, and `normal` its outward normal. Going in (getting more inside) moves Enter up, coming out moves Exit down
+    fn Plane(self: PlaneClip, start: f32, rate: f32, normal: Vec3(f32)) PlaneClip {
+        var clip = self;
+        if (rate < 0) {
+            const t = -start / rate;
+            if (t > clip.Enter) {
+                clip.Enter = t;
+                clip.EnterNormal = normal;
+            }
+        } else if (rate > 0) {
+            clip.Exit = @min(clip.Exit, -start / rate);
+        } else if (start > 0) {
+            clip.Missed = true;
+        }
+        return clip;
+    }
+};
+
+/// The ray against a tapered box, every face of it, the same way as rayIMBox: where it goes in, its normal facing back
+/// toward the ray, and where it comes out. A ray that starts inside hits at T = 0. No face or UV, like any solid's.
+/// A tapered box with no depth is never hit
+pub fn rayIMTaperedBox(ray: Ray, shape: ShapeData) HitInfo {
+    const planes = TaperedPlanes.Of(shape);
+    if (planes.HalfDepth <= 0) return .miss;
+    const origin = ShapeLocalPoint(shape, ray.Origin);
+    const dir = ShapeLocalDir(shape, ray.Dir);
+
+    //each plane's distance is linear along the ray: where it starts, and how fast it changes (the normal along Dir)
+    const start = planes.Distances(origin);
+    const pos_x = planes.NormalPosX();
+    const neg_x = planes.NormalNegX();
+    const pos_y = planes.NormalPosY();
+    const neg_y = planes.NormalNegY();
+    const clip = (PlaneClip{})
+        .Plane(start.Pos.x, pos_x.Dot(dir), pos_x)
+        .Plane(start.Neg.x, neg_x.Dot(dir), neg_x)
+        .Plane(start.Pos.y, pos_y.Dot(dir), pos_y)
+        .Plane(start.Neg.y, neg_y.Dot(dir), neg_y)
+        .Plane(start.Pos.z, dir.z, .{ .x = 0, .y = 0, .z = 1 })
+        .Plane(start.Neg.z, -dir.z, .{ .x = 0, .y = 0, .z = -1 });
+
+    if (clip.Missed or clip.Enter > clip.Exit or clip.Exit < 0) return .miss;
+    if (clip.Enter < 0) {
+        return .{ .T = 0, .TExit = clip.Exit, .Normal = ray.Dir.Neg(), .StartedInside = true };
+    }
+    return .{ .T = clip.Enter, .TExit = clip.Exit, .Normal = ShapeWorldDir(shape, clip.EnterNormal), .StartedInside = false };
+}
+
+/// Whether a point on a tapered box is in its edge band: within `edge_width` of one of its 12 edges, measured along the
+/// face it's on, the way InIMBoxEdge is for a box. Its faces don't all meet at right angles, so how far a point is from
+/// an edge isn't just how far it is from the other face: that's divided by the sine of the angle between the two
+/// faces. Two sides that face each other (+x and -x) only meet past a face, where the box would come to a point, so
+/// that line is only in reach of a face narrower than the band, which is then all band
+pub fn InIMTaperedBoxEdge(point: Vec3(f32), shape: ShapeData, edge_width: f32) bool {
+    if (edge_width <= 0) return false;
+    const planes = TaperedPlanes.Of(shape);
+    const d = planes.Distances(ShapeLocalPoint(shape, point));
+    const w = edge_width;
+
+    //the cosine between each pair of planes' normals, from the normals above
+    const side_side = planes.SlopeX * planes.SlopeY * planes.InvLenX * planes.InvLenY;
+    const x_front = -planes.SlopeX * planes.InvLenX; //+-x with +z, and the negative of it with -z
+    const y_front = -planes.SlopeY * planes.InvLenY;
+    const x_across = (planes.SlopeX * planes.SlopeX - 1) * planes.InvLenX * planes.InvLenX;
+    const y_across = (planes.SlopeY * planes.SlopeY - 1) * planes.InvLenY * planes.InvLenY;
+
+    //the four edges along the sides, the eight round the two faces, then where opposite sides meet
+    return NearEdge(d.Pos.x, d.Pos.y, side_side, w) or NearEdge(d.Pos.x, d.Neg.y, side_side, w) or
+        NearEdge(d.Neg.x, d.Pos.y, side_side, w) or NearEdge(d.Neg.x, d.Neg.y, side_side, w) or
+        NearEdge(d.Pos.x, d.Pos.z, x_front, w) or NearEdge(d.Neg.x, d.Pos.z, x_front, w) or
+        NearEdge(d.Pos.x, d.Neg.z, -x_front, w) or NearEdge(d.Neg.x, d.Neg.z, -x_front, w) or
+        NearEdge(d.Pos.y, d.Pos.z, y_front, w) or NearEdge(d.Neg.y, d.Pos.z, y_front, w) or
+        NearEdge(d.Pos.y, d.Neg.z, -y_front, w) or NearEdge(d.Neg.y, d.Neg.z, -y_front, w) or
+        NearEdge(d.Pos.x, d.Neg.x, x_across, w) or NearEdge(d.Pos.y, d.Neg.y, y_across, w);
+}
+
+/// Whether a point `a` and `b` from two planes (signed distances) is within `width` of the line where they meet, the
+/// cosine of the angle between their normals `cos`. Its distance from that line squared is
+/// (a^2 + b^2 - 2ab cos) / sin^2, kept multiplied out so planes that never meet (sin of 0) are never near
+fn NearEdge(a: f32, b: f32, cos: f32, width: f32) bool {
+    const sin_squared = 1 - cos * cos;
+    return a * a + b * b - 2 * a * b * cos < width * width * sin_squared;
+}
+
+/// The normal where a ray comes out of a tapered box at `point`, facing back toward the ray the way a hit's normal
+/// does: into the solid, the opposite of the outward normal of the plane it is nearest the outside of
+pub fn exitNormalIMTaperedBox(point: Vec3(f32), shape: ShapeData) Vec3(f32) {
+    const planes = TaperedPlanes.Of(shape);
+    const d = planes.Distances(ShapeLocalPoint(shape, point));
+    var nearest = d.Pos.x;
+    var normal = planes.NormalPosX();
+    if (d.Neg.x > nearest) {
+        nearest = d.Neg.x;
+        normal = planes.NormalNegX();
+    }
+    if (d.Pos.y > nearest) {
+        nearest = d.Pos.y;
+        normal = planes.NormalPosY();
+    }
+    if (d.Neg.y > nearest) {
+        nearest = d.Neg.y;
+        normal = planes.NormalNegY();
+    }
+    if (d.Pos.z > nearest) {
+        nearest = d.Pos.z;
+        normal = .{ .x = 0, .y = 0, .z = 1 };
+    }
+    if (d.Neg.z > nearest) normal = .{ .x = 0, .y = 0, .z = -1 };
+    return ShapeWorldDir(shape, normal).Neg();
+}
+
+/// A tapered box's bounding box: around its two faces, which hold all eight of its corners, so it touches the
+/// furthest one on every side however it's turned
+pub fn aabbIMTaperedBox(shape: ShapeData) Aabb {
+    const faces: Vec4(f32) = .FromVector(shape.Params);
+    const half_depth = Vec3(f32).FromVector(shape.Size).z;
+    const center = ShapeCenter(shape);
+    const axis_x = Vec4(f32).FromVector(shape.AxisX).ToVec3();
+    const axis_y = Vec4(f32).FromVector(shape.AxisY).ToVec3();
+    const axis_z = Vec4(f32).FromVector(shape.AxisZ).ToVec3();
+    //each face is a flat rectangle: a box with no depth
+    const front = aabbBox(center.AddVec(axis_z.MulScalar(half_depth)), axis_x, axis_y, axis_z, .{ .x = faces.x, .y = faces.y, .z = 0 });
+    const back = aabbBox(center.SubVec(axis_z.MulScalar(half_depth)), axis_x, axis_y, axis_z, .{ .x = faces.z, .y = faces.w, .z = 0 });
+    return front.Union(back);
 }
 
 /// A 0 to 1 position within a texture, as the texture manager's UV for that texture's slot.

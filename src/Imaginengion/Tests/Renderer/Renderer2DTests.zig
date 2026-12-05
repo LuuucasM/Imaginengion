@@ -41,13 +41,13 @@ test "a surface is see-through by its color alone, or by its flag when only its 
     try std.testing.expect(!Surface(1, false, 0, 1).mTexOptions.IsSeeThrough());
 }
 
-//==================================colliders, when the editor shows them==================================
+//==================================areas: colliders while the editor shows them, and the rest==================================
 
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const ColliderComponent = EntityComponents.ColliderComponent;
 const TransformComponent = EntityComponents.TransformComponent;
-const CameraView = @import("../../Renderer/Renderer.zig").CameraView;
 const SDFFunc = @import("../../Math/SDFFunctions.zig");
+const SDFProgram = @import("../../Renderer/SDFProgram.zig");
 const MathTypes = @import("../../Math/MathTypes.zig");
 const Vec3 = MathTypes.Vec3;
 
@@ -60,19 +60,6 @@ fn PlacedAt(position: Vec3(f32), scale: Vec3(f32)) TransformComponent {
     return transform;
 }
 
-/// A camera at the origin whose view is 1 unit tall at a distance of 1, drawn 100 pixels tall: a pixel is a hundredth
-/// of the distance across
-fn TestCamera(display_scale: f32) CameraView {
-    return .{
-        .Pose = .{ .Position = .{ .x = 0, .y = 0, .z = 0 }, .Rotation = .{ .w = 1, .x = 0, .y = 0, .z = 0 } },
-        .TanHalfFov = 0.5,
-        .TargetWidth = 100,
-        .TargetHeight = 100,
-        .FarDistance = 1000,
-        .DisplayScale = display_scale,
-    };
-}
-
 fn ExpectVec3(expected: Vec3(f32), actual: Vec3(f32)) !void {
     try std.testing.expectApproxEqAbs(expected.x, actual.x, eps);
     try std.testing.expectApproxEqAbs(expected.y, actual.y, eps);
@@ -82,29 +69,31 @@ fn ExpectVec3(expected: Vec3(f32), actual: Vec3(f32)) !void {
 test "a box collider is drawn as a see-through box the size physics tests, where its entity is" {
     const transform = PlacedAt(.{ .x = 1, .y = 2, .z = -10 }, .{ .x = 2, .y = 1, .z = 1 });
     const collider = ColliderComponent{ .mShape = .Box, .mBoxSize = .{ .x = 1, .y = 1, .z = 3 } };
-    const drawn = Renderer2D.ColliderShape(&transform, &collider, null, TestCamera(1));
-    try std.testing.expectEqual(.Box, drawn.Shape.Type);
-    try std.testing.expect(drawn.Shape.Flags & Renderer2D.ShapeData.FLAG_TRANSPARENT != 0);
-    try ExpectVec3(.{ .x = 1, .y = 0.5, .z = 1.5 }, Vec3(f32).FromArray(drawn.Shape.Size));
-    try ExpectVec3(.{ .x = 1, .y = 2, .z = -10 }, SDFFunc.ShapeCenter(drawn.Shape));
+    const drawn = Renderer2D.AreaShapeData(Renderer2D.ColliderArea(&transform, &collider, null));
+    try std.testing.expectEqual(.Box, drawn.Type);
+    try std.testing.expect(drawn.Flags & Renderer2D.ShapeData.FLAG_TRANSPARENT != 0);
+    try ExpectVec3(.{ .x = 1, .y = 0.5, .z = 1.5 }, Vec3(f32).FromArray(drawn.Size));
+    try ExpectVec3(.{ .x = 1, .y = 2, .z = -10 }, SDFFunc.ShapeCenter(drawn));
 }
 
 test "a sphere collider is drawn as a sphere its radius grown by its largest scale axis" {
     const transform = PlacedAt(.{ .x = 0, .y = 0, .z = -10 }, .{ .x = 1, .y = 3, .z = 1 });
     const collider = ColliderComponent{ .mShape = .Sphere, .mRadius = 0.5 };
-    const drawn = Renderer2D.ColliderShape(&transform, &collider, null, TestCamera(1));
-    try std.testing.expectEqual(.Sphere, drawn.Shape.Type);
-    try ExpectVec3(.{ .x = 1.5, .y = 1.5, .z = 1.5 }, Vec3(f32).FromArray(drawn.Shape.Size));
+    const drawn = Renderer2D.AreaShapeData(Renderer2D.ColliderArea(&transform, &collider, null));
+    try std.testing.expectEqual(.Sphere, drawn.Type);
+    try ExpectVec3(.{ .x = 1.5, .y = 1.5, .z = 1.5 }, Vec3(f32).FromArray(drawn.Size));
 }
 
-test "a collider's edge band is the same number of pixels wide on screen however far away it is" {
-    const collider = ColliderComponent{ .mShape = .Box };
-    const near = PlacedAt(.{ .x = 0, .y = 0, .z = -10 }, .{ .x = 1, .y = 1, .z = 1 });
-    const far = PlacedAt(.{ .x = 0, .y = 0, .z = -20 }, .{ .x = 1, .y = 1, .z = 1 });
-    //a pixel 10 away is 2 * 10 * 0.5 / 100 = 0.1 across
-    const pixel_at_10: f32 = 0.1;
-    try std.testing.expectApproxEqAbs(Renderer2D.COLLIDER_EDGE_PIXELS * pixel_at_10, Renderer2D.ColliderShape(&near, &collider, null, TestCamera(1)).EdgeWidth, eps);
-    try std.testing.expectApproxEqAbs(Renderer2D.COLLIDER_EDGE_PIXELS * pixel_at_10 * 2, Renderer2D.ColliderShape(&far, &collider, null, TestCamera(1)).EdgeWidth, eps);
-    //and wider on a display scaled up, the way the rest of the UI is
-    try std.testing.expectApproxEqAbs(Renderer2D.COLLIDER_EDGE_PIXELS * pixel_at_10 * 2, Renderer2D.ColliderShape(&near, &collider, null, TestCamera(2)).EdgeWidth, eps);
+test "a tapered area keeps both faces' sizes, its bounds sized by the bigger of each, see-through and never cut" {
+    const area = Renderer2D.Area{
+        .Center = .{ .x = 0, .y = 1, .z = -5 },
+        .Shape = .{ .TaperedBox = .{ .Front = .{ .x = 0.5, .y = 2 }, .Back = .{ .x = 3, .y = 1 }, .HalfDepth = 4 } },
+    };
+    const drawn = Renderer2D.AreaShapeData(area);
+    try std.testing.expectEqual(.TaperedBox, drawn.Type);
+    try ExpectVec3(.{ .x = 3, .y = 2, .z = 4 }, Vec3(f32).FromArray(drawn.Size));
+    try std.testing.expectEqual([4]f32{ 0.5, 2, 3, 1 }, drawn.Params);
+    try std.testing.expect(drawn.Flags & Renderer2D.ShapeData.FLAG_TRANSPARENT != 0);
+    try std.testing.expectEqual(SDFProgram.NO_MASK, drawn.MaskIndex);
+    try ExpectVec3(area.Center, SDFFunc.ShapeCenter(drawn));
 }

@@ -243,6 +243,18 @@ pub const ShapeType = enum(u32) {
     Box,
     /// a solid sphere, its radius in each of Size's components, so its box is its bounds
     Sphere,
+    /// a solid box whose face at +z and face at -z can be different sizes, its sides leaning to join them: Size.z its
+    /// half depth, Params the +z face's half width and height then the -z face's (SDFFunctions.rayIMTaperedBox)
+    TaperedBox,
+
+    /// Whether it's a solid, with an inside a ray goes into and comes out of, rather than a plate: drawn where the ray
+    /// goes in and again where it comes out, so a see-through one is two surfaces along a ray
+    pub fn IsSolid(self: ShapeType) bool {
+        return switch (self) {
+            .Box, .Sphere, .TaperedBox => true,
+            .None, .Quad, .Glyph, .Merge => false,
+        };
+    }
 };
 
 pub const ShadingBuffers = struct {
@@ -404,7 +416,7 @@ mReady: bool = false,
 /// The shader heatmap: which count of each pixel's work every pass draws instead of the picture, null for the picture.
 /// The editor's debug view (Editor > Shader Heatmap)
 mHeatmap: ?HeatMetric = null,
-/// Draws every collider as well, see-through with its edges marked (Renderer2D.DrawCollider). The editor's debug view
+/// Draws every collider as well, see-through with its edges marked (Renderer2D.ColliderArea). The editor's debug view
 /// (Editor > Show Colliders)
 mShowColliders: bool = false,
 /// Writes the next overlay pass's camera, shapes and BVH to a file (BVHDump), then goes back off. The editor's debug
@@ -578,15 +590,15 @@ pub const Fill = struct {
         const bvh = &world.mBVH;
         const canvas = ShapeGeometry.WorldCanvas(world, camera_view);
         self.mOverlayCanvas = canvas;
-        const colliders: ?Renderer2D.ColliderShadings = if (self.mShowColliders) try Renderer2D.AddColliderShadings(engine_context, &self.mSDFShading) else null;
+        const colliders: ?Renderer2D.AreaShadings = if (self.mShowColliders) try Renderer2D.AddAreaShadings(engine_context, &self.mSDFShading, Renderer2D.COLLIDER_LOOK, camera_view.DisplayScale) else null;
 
         const game_scenes: u64 = switch (view_scenes.Game) {
             .All => std.math.maxInt(u64),
             .One => |scene_id| bvh.SceneBits(&.{scene_id}),
             .None => 0,
         };
-        try self.FillLayer(engine_context, world, bvh.Tree(.OverlayLayer), &self.mR2D.mOverlayData, bvh.SceneBits(view_scenes.Overlays), CanvasCameraView(camera_view, canvas), colliders, stats);
-        try self.FillLayer(engine_context, world, bvh.Tree(.GameLayer), &self.mR2D.mGameData, game_scenes, camera_view, colliders, stats);
+        try self.FillLayer(engine_context, world, bvh.Tree(.OverlayLayer), &self.mR2D.mOverlayData, bvh.SceneBits(view_scenes.Overlays), colliders, stats);
+        try self.FillLayer(engine_context, world, bvh.Tree(.GameLayer), &self.mR2D.mGameData, game_scenes, colliders, stats);
         //the overlay's lights are in canvas units already, like its shapes
         try self.GatherLights(engine_context, world, view_scenes, null);
     }
@@ -675,9 +687,8 @@ pub fn PointCutoff(brightness: f32) f32 {
 
 /// One layer's shapes for this render, one for each of `tree`'s items. An item with nothing to draw (hidden or gone since
 /// the tree was built, in a scene the view doesn't show, a text's click box, a see-through quad, cut off by its mask)
-/// is a shape a ray never hits (RenderBuffers.AddNone), so every other item keeps its place in the tree's leaves. `view`
-/// is the camera in the tree's units, which only a collider's edge band reads
-fn FillLayer(self: *Renderer, engine_context: *EngineContext, world: *WorldManager, tree: *const WorldBVH.LayerTree, buffers: *Renderer2D.RenderBuffers, scenes: u64, view: CameraView, colliders: ?Renderer2D.ColliderShadings, stats: *RenderStats) !void {
+/// is a shape a ray never hits (RenderBuffers.AddNone), so every other item keeps its place in the tree's leaves
+fn FillLayer(self: *Renderer, engine_context: *EngineContext, world: *WorldManager, tree: *const WorldBVH.LayerTree, buffers: *Renderer2D.RenderBuffers, scenes: u64, colliders: ?Renderer2D.AreaShadings, stats: *RenderStats) !void {
     if (scenes == 0) return;
     const scratch_allocator = engine_context.Scratch();
     const keep_allocator = engine_context.Keep();
@@ -702,7 +713,7 @@ fn FillLayer(self: *Renderer, engine_context: *EngineContext, world: *WorldManag
             if (item.Kind == .Text) {
                 if (DrawsLetters(world, item)) try texts.append(scratch_allocator, .{ .Item = item, .Shape = @intCast(item_ind), .Mask = mask });
             } else {
-                try self.DrawItem(engine_context, world, buffers, item, mask, &masks, view, colliders);
+                try self.DrawItem(engine_context, world, buffers, item, mask, &masks, colliders);
                 if (buffers.mShapeBufferBase.items.len != before) stats.TotalObjects += 1;
             }
         }
@@ -834,7 +845,7 @@ fn Draws(world: *WorldManager, item: WorldBVH.WorldItem, item_mask: u4, scenes: 
 
 /// Draws one tree item other than a text (DrawLetters), in its tree's units (no canvas). Adds at most one shape,
 /// none for one with nothing to draw
-fn DrawItem(self: *Renderer, engine_context: *EngineContext, world: *WorldManager, buffers: *Renderer2D.RenderBuffers, item: WorldBVH.WorldItem, mask: u32, masks: *const ShapeGeometry.ViewMasks, view: CameraView, colliders: ?Renderer2D.ColliderShadings) !void {
+fn DrawItem(self: *Renderer, engine_context: *EngineContext, world: *WorldManager, buffers: *Renderer2D.RenderBuffers, item: WorldBVH.WorldItem, mask: u32, masks: *const ShapeGeometry.ViewMasks, colliders: ?Renderer2D.AreaShadings) !void {
     const entity = world.GetEntity(item.Entity);
     switch (item.Kind) {
         //drawn as one shape for all its parts, whether its root has a shape, a surface or a transform or not
@@ -849,23 +860,10 @@ fn DrawItem(self: *Renderer, engine_context: *EngineContext, world: *WorldManage
         .Collider => {
             const transform = entity.GetComponent(TransformComponent) orelse return;
             const collider = entity.GetComponent(ColliderComponent) orelse return;
-            try self.mR2D.DrawCollider(buffers, engine_context, transform, collider, null, view, colliders.?);
+            try Renderer2D.DrawArea(buffers, engine_context.Keep(), Renderer2D.ColliderArea(transform, collider, null), colliders.?);
         },
         .Text => unreachable,
     }
-}
-
-/// `camera_view` as seen from the world's screen space (`canvas`), where the overlay's shapes are: what the overlay pass
-/// looks through. The canvas is turned the camera's way and sits straight in front of it, so this camera is always
-/// unturned, CANVAS_DISTANCE / Scale back along the canvas's z, and every distance is the world one over the scale
-pub fn CanvasCameraView(camera_view: CameraView, canvas: OverlayCanvas.CanvasTransform) CameraView {
-    var view = camera_view;
-    view.Pose = .{
-        .Position = canvas.ToCanvasPoint(camera_view.Pose.Position),
-        .Rotation = canvas.Rotation.Conjugate().MulQuat(camera_view.Pose.Rotation),
-    };
-    view.FarDistance = camera_view.FarDistance / canvas.Scale;
-    return view;
 }
 
 /// The overlay pass's push constants from the render's: its own far distance, since the canvas always sits
@@ -904,11 +902,11 @@ pub const FillView = struct {
 
         if (self.mShowColliders) {
             const colliders = try ShapeGeometry.GatherViewShapes(scratch_allocator, world, camera_view, view_scenes, .{ .Component = ColliderComponent });
-            const shadings = try Renderer2D.AddColliderShadings(engine_context, &self.mSDFShading);
+            const shadings = try Renderer2D.AddAreaShadings(engine_context, &self.mSDFShading, Renderer2D.COLLIDER_LOOK, camera_view.DisplayScale);
             for (colliders.Shapes.items) |shape| {
                 const transform_component = shape.Entity.GetComponent(TransformComponent) orelse continue;
                 const collider = shape.Entity.GetComponent(ColliderComponent).?;
-                try self.mR2D.DrawCollider(self.ViewBuffers(shape.Canvas), engine_context, transform_component, collider, shape.Canvas, camera_view, shadings);
+                try Renderer2D.DrawArea(self.ViewBuffers(shape.Canvas), keep_allocator, Renderer2D.ColliderArea(transform_component, collider, shape.Canvas), shadings);
             }
         }
         self.mR2D.mOverlayData.FinishView();

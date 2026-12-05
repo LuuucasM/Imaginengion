@@ -167,6 +167,8 @@ fn TracePass(renderer: *const Renderer, buffers: *const Renderer2D.RenderBuffers
         .mLightCount = @intCast(buffers.mLights.items.len),
         .mPerspectiveFar = push_constants.mPerspectiveFar,
         .mMediumScale = push_constants.mMediumScale,
+        .mCameraPosition = .FromArray(push_constants.mPosition),
+        .mPixelSpread = @abs(push_constants.mRayScale[1]),
     };
     return marcher.Trace(PassRay(push_constants, pixel), FakeSample, &TEXTURES);
 }
@@ -430,6 +432,31 @@ test "a surface faded by its color shows what is behind it, not the background, 
     //half faded: half and half of the two quads, none of the background, and as solid as the quad behind
     const half = try FadedOverRed(.{ .x = 0, .y = 0, .z = 1, .w = 0.5 });
     try std.testing.expect(Same(.{ .x = 0.5, .y = 0, .z = 0.5, .w = 1 }, half));
+}
+
+test "a collider with nothing drawn near it is still drawn while colliders are shown, and not while they aren't" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const level = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    //an invisible wall: a collider and nothing else, alone in its part of the tree
+    const wall = try level.CreateEntity(engine_context, Entity.DefaultConfig);
+    try wall.SetTranslation(engine_context, .{ .x = 0, .y = 0, .z = -6 });
+    _ = try wall.AddComponent(engine_context, ColliderComponent{ .mShape = .Box, .mBoxSize = .{ .x = 2, .y = 2, .z = 2 } });
+
+    //the middle of the screen, from the tree, with the colliders hidden then shown
+    var middle: [2]Vec4(f32) = undefined;
+    for ([_]bool{ false, true }, &middle) |show, *color| {
+        engine_context.mRenderer.mShowColliders = show;
+        try engine_context.mEditorWorld.BuildBVH(engine_context);
+        var stats: RenderStats = .{};
+        var renderer: Renderer = .{};
+        defer FreeCPU(&renderer, engine_context.Keep());
+        renderer.mShowColliders = show;
+        try engine_context.mSystems.RunSystem(Renderer.Fill, engine_context, .{ &renderer, &engine_context.mEditorWorld, Renderer.ViewScenes{ .Overlays = &.{} }, VIEW, &stats });
+        color.* = TracePass(&renderer, &renderer.mR2D.mGameData, ViewPushConstants(), GAME_BACKGROUND, .{ .x = WIDTH / 2, .y = HEIGHT / 2 }, .BVH);
+    }
+    try std.testing.expect(!Same(middle[0], middle[1]));
 }
 
 test "a tree item's surface is put at its place before the build, so a tie at the same depth goes the same way however the tree is built" {

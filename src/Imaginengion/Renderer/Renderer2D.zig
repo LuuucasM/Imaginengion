@@ -38,7 +38,6 @@ const ShapeComponent = EntityComponents.ShapeComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const TextComponent = EntityComponents.TextComponent;
 const ColliderComponent = EntityComponents.ColliderComponent;
-const CameraView = @import("Renderer.zig").CameraView;
 
 const StorageBufferBinding = @import("RenderPlatform.zig").StorageBufferBinding;
 const TextLayout = @import("TextLayout.zig");
@@ -120,7 +119,8 @@ pub const ShapeSurface = extern struct {
     //solid's band is along a box's edges or round a sphere's outline (SDFFunctions.InIMBoxEdge, InIMSphereRim).
     //ShadingHandle again for a shape without a border
     BorderShadingHandle: u32,
-    //a quad's border: world units, already scaled and kept to at most half the smaller side. 0 for none
+    //a quad's border: world units, already scaled and kept to at most half the smaller side. A solid's band: pixels
+    //on screen, sized at each hit by its distance from the camera (SDFRayMarcher's mPixelSpread). 0 for none
     BorderWidth: f32,
     //a glyph's atlas entry: where its letter is in the font atlas, shared by every glyph of that letter
     //(ShadingBuffers.GlyphSurface). Unused by other shapes
@@ -292,9 +292,9 @@ pub const RenderBuffers = struct {
             .Quad => self.mQuadCount += 1,
             .Glyph => self.mGlyphCount += 1,
             .Merge => self.mMergeCount += 1,
-            .Box, .Sphere, .None => {},
+            .Box, .Sphere, .TaperedBox, .None => {},
         }
-        if (shape.Flags & ShapeData.FLAG_TRANSPARENT != 0) self.mSeeThroughSurfaces += if (shape.Type == .Box or shape.Type == .Sphere) 2 else 1;
+        if (shape.Flags & ShapeData.FLAG_TRANSPARENT != 0) self.mSeeThroughSurfaces += if (shape.Type.IsSolid()) 2 else 1;
         if (shape.Flags & ShapeData.FLAG_LIT != 0) self.mLitShapes += 1;
     }
 
@@ -590,95 +590,120 @@ pub fn DrawMerge(
     });
 }
 
-/// How colliders look when the editor shows them (Renderer.mShowColliders): a faint see-through fill, and a solid band
-/// along a box's edges or round a sphere's outline. One look for every collider for now
-const COLLIDER_FILL = Vec4(f32){ .x = 0.2, .y = 1.0, .z = 0.4, .w = 0.15 };
-const COLLIDER_EDGE = Vec4(f32){ .x = 0.2, .y = 1.0, .z = 0.4, .w = 0.9 };
-/// how wide the band is on screen, in pixels at the display's scale, however near or far the collider is
-pub const COLLIDER_EDGE_PIXELS: f32 = 2.0;
-
-/// The shadings every collider a render draws is painted with, added once for all of them
-pub const ColliderShadings = struct {
-    Fill: u32,
-    Edge: u32,
+/// A see-through area with its edges marked: a collider while colliders are shown, a camera's view, a stealth guard's
+/// sight. Its place and shape only; how it looks is an AreaLook. In its pass's units (canvas units in the overlay)
+pub const Area = struct {
+    Center: Vec3(f32),
+    Rotation: Quat(f32) = .{ .w = 1, .x = 0, .y = 0, .z = 0 },
+    Shape: AreaShape,
 };
 
-/// Adds the colliders' fill and edge shadings: plain white tinted by each color
-pub fn AddColliderShadings(engine_context: *EngineContext, shading_buff: *ShadingBuffers) !ColliderShadings {
+/// The shapes an area can be, each a solid the marcher tests directly (ShapeType.IsSolid)
+pub const AreaShape = union(enum) {
+    /// half width, height and depth
+    Box: Vec3(f32),
+    /// radius
+    Sphere: f32,
+    /// a box whose two faces along z are different sizes, a camera's view from near to far: each face's half width
+    /// and height, and half the depth between them
+    TaperedBox: struct { Front: Vec2(f32), Back: Vec2(f32), HalfDepth: f32 },
+};
+
+/// How an area looks: a see-through fill, and a band along its edges (round a sphere's outline) EdgePixels wide on
+/// screen at the display's scale, however near or far each part of it is
+pub const AreaLook = struct {
+    Fill: Vec4(f32),
+    Edge: Vec4(f32),
+    EdgePixels: f32 = 2.0,
+};
+
+/// How colliders look when the editor shows them (Renderer.mShowColliders). One look for every collider for now
+pub const COLLIDER_LOOK = AreaLook{
+    .Fill = .{ .x = 0.2, .y = 1.0, .z = 0.4, .w = 0.15 },
+    .Edge = .{ .x = 0.2, .y = 1.0, .z = 0.4, .w = 0.9 },
+};
+
+/// One look's shadings and band width, added once for every area of it a render draws
+pub const AreaShadings = struct {
+    Fill: u32,
+    Edge: u32,
+    /// pixels, at the display's scale (ShapeSurface.BorderWidth)
+    EdgeWidth: f32,
+};
+
+/// Adds `look`'s fill and edge shadings, plain white tinted by each color, with its band at `display_scale` (the OS
+/// display scale, CameraView.DisplayScale)
+pub fn AddAreaShadings(engine_context: *EngineContext, shading_buff: *ShadingBuffers, look: AreaLook, display_scale: f32) !AreaShadings {
     var plain = SurfaceComponent{};
     plain.mTexture.mManager = &engine_context.mAssetManager;
     const texture_asset = try plain.mTexture.GetAsset(engine_context, Texture2D);
     var fill: Texture2D.TexOptions = .default;
-    fill.mColor = COLLIDER_FILL;
+    fill.mColor = look.Fill;
     var edge: Texture2D.TexOptions = .default;
-    edge.mColor = COLLIDER_EDGE;
+    edge.mColor = look.Edge;
     return .{
         .Fill = @intCast(try shading_buff.AddSurface(engine_context.Keep(), &fill, texture_asset, .unlit)),
         .Edge = @intCast(try shading_buff.AddSurface(engine_context.Keep(), &edge, texture_asset, .unlit)),
+        .EdgeWidth = look.EdgePixels * display_scale,
     };
 }
 
-/// Draws a collider (ColliderShape), in the overlay pass for an overlay entity
-pub fn DrawCollider(
-    self: *Renderer2D,
-    buffers: *RenderBuffers, //the pass it is drawn in
-    engine_context: *EngineContext,
-    transform_component: *const EntityTransformComponent,
-    collider: *const ColliderComponent,
-    canvas: ?CanvasTransform, //set for overlay scenes, whose transforms are in canvas units, and drawn in the overlay pass
-    camera_view: CameraView,
-    shadings: ColliderShadings,
-) !void {
-    _ = self;
-    const drawn = ColliderShape(transform_component, collider, canvas, camera_view);
-    try buffers.AddShape(engine_context.Keep(), drawn.Shape, .{
+/// Draws an area (AreaShapeData) painted with `shadings`
+pub fn DrawArea(buffers: *RenderBuffers, keep_allocator: std.mem.Allocator, area: Area, shadings: AreaShadings) !void {
+    try buffers.AddShape(keep_allocator, AreaShapeData(area), .{
         .ShadingHandle = shadings.Fill,
         .BorderShadingHandle = shadings.Edge,
-        .BorderWidth = drawn.EdgeWidth,
+        .BorderWidth = shadings.EdgeWidth,
     });
 }
 
-/// A collider as it's drawn: its shape, and how wide its edge band is
-pub const DrawnCollider = struct {
-    Shape: ShapeData,
-    EdgeWidth: f32,
-};
+/// An area as the shape the marcher draws: see-through, never cut by a mask and never picked. Its SurfaceIndex is
+/// AddShape's to fill in
+pub fn AreaShapeData(area: Area) ShapeData {
+    var size: Vec3(f32) = undefined;
+    var params = [4]f32{ 0, 0, 0, 0 };
+    const shape_type: ShapeType = switch (area.Shape) {
+        .Box => |half| blk: {
+            size = half;
+            break :blk .Box;
+        },
+        .Sphere => |radius| blk: {
+            size = .{ .x = radius, .y = radius, .z = radius };
+            break :blk .Sphere;
+        },
+        .TaperedBox => |tapered| blk: {
+            size = .{ .x = @max(tapered.Front.x, tapered.Back.x), .y = @max(tapered.Front.y, tapered.Back.y), .z = tapered.HalfDepth };
+            params = .{ tapered.Front.x, tapered.Front.y, tapered.Back.x, tapered.Back.y };
+            break :blk .TaperedBox;
+        },
+    };
+    const axes = ShapeAxes(area.Center, area.Rotation);
+    return .{
+        .AxisX = axes[0],
+        .AxisY = axes[1],
+        .AxisZ = axes[2],
+        .Size = size.ToArray(),
+        .Params = params,
+        .Type = shape_type,
+        .MaskIndex = SDFProgram.NO_MASK,
+        .SurfaceIndex = undefined,
+        .Flags = ShapeData.FLAG_TRANSPARENT,
+    };
+}
 
 /// A collider as the solid physics tests: its box (with the corners sharp, the way picking and raycasts test it) or its
-/// sphere, see-through, with the band along its edges COLLIDER_EDGE_PIXELS wide on screen at its center's distance from
-/// the camera. Never cut by a mask, the same as raycasts against colliders, and never picked, since picking tests the
-/// entities' visuals. Its SurfaceIndex is AddShape's to fill in
-pub fn ColliderShape(transform_component: *const EntityTransformComponent, collider: *const ColliderComponent, canvas: ?CanvasTransform, camera_view: CameraView) DrawnCollider {
-    const Solid = struct { Center: Vec3(f32), Rotation: Quat(f32), Size: Vec3(f32), Type: ShapeType };
-    const solid: Solid = switch (collider.mShape) {
+/// sphere. Never cut by a mask, the same as raycasts against colliders, and never picked, since picking tests the
+/// entities' visuals
+pub fn ColliderArea(transform_component: *const EntityTransformComponent, collider: *const ColliderComponent, canvas: ?CanvasTransform) Area {
+    return switch (collider.mShape) {
         .Box => blk: {
             const box = ShapeGeometry.ColliderBox(transform_component, collider, canvas);
-            break :blk .{ .Center = box.Center, .Rotation = box.Rotation, .Size = box.HalfExtents, .Type = .Box };
+            break :blk .{ .Center = box.Center, .Rotation = box.Rotation, .Shape = .{ .Box = box.HalfExtents } };
         },
         .Sphere => blk: {
             const sphere = ShapeGeometry.ColliderSphere(transform_component, collider, canvas);
-            const radius = Vec3(f32){ .x = sphere.Radius, .y = sphere.Radius, .z = sphere.Radius };
-            break :blk .{ .Center = sphere.Center, .Rotation = .{ .w = 1, .x = 0, .y = 0, .z = 0 }, .Size = radius, .Type = .Sphere };
+            break :blk .{ .Center = sphere.Center, .Shape = .{ .Sphere = sphere.Radius } };
         },
-    };
-
-    //one pixel's size in world units at the center's distance, from how much the view takes in from top to bottom
-    const distance = solid.Center.SubVec(camera_view.Pose.Position).Len();
-    const pixel_size = if (camera_view.TargetHeight > 0) 2.0 * distance * camera_view.TanHalfFov / camera_view.TargetHeight else 0;
-    const axes = ShapeAxes(solid.Center, solid.Rotation);
-    return .{
-        .Shape = .{
-            .AxisX = axes[0],
-            .AxisY = axes[1],
-            .AxisZ = axes[2],
-            .Size = solid.Size.ToArray(),
-            .Params = .{ 0, 0, 0, 0 },
-            .Type = solid.Type,
-            .MaskIndex = SDFProgram.NO_MASK,
-            .SurfaceIndex = undefined,
-            .Flags = ShapeData.FLAG_TRANSPARENT,
-        },
-        .EdgeWidth = COLLIDER_EDGE_PIXELS * camera_view.DisplayScale * pixel_size,
     };
 }
 

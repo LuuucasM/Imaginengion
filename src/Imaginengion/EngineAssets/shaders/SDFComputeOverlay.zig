@@ -119,5 +119,7 @@ inline fn NewMarcher() OverlayRayMarcher {
         .mLightCount = CameraUBO.mLightCount,
         .mPerspectiveFar = CameraUBO.mPerspectiveFar,
         .mMediumScale = CameraUBO.mMediumScale,
+        .mCameraPosition = .FromVector(CameraUBO.mPosition),
+        .mPixelSpread = @abs(Vec2(f32).FromVector(CameraUBO.mRayScale).y),
     };
 }

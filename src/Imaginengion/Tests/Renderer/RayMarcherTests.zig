@@ -211,6 +211,14 @@ fn MakeSphere(center: Vec3(f32), radius: f32, shading: u32, flags: u32) TestShap
     return MakeSolid(.Sphere, center, IDENTITY, .{ .x = radius, .y = radius, .z = radius }, shading, flags);
 }
 
+/// A solid tapered box: its face at +z `front` (half width and height), its face at -z `back`, `half_depth` either
+/// side of its center
+fn MakeTaperedBox(center: Vec3(f32), rotation: Quat(f32), front: Vec2(f32), back: Vec2(f32), half_depth: f32, shading: u32, flags: u32) TestShape {
+    var tapered = MakeSolid(.TaperedBox, center, rotation, .{ .x = @max(front.x, back.x), .y = @max(front.y, back.y), .z = half_depth }, shading, flags);
+    tapered.Shape.Params = .{ front.x, front.y, back.x, back.y };
+    return tapered;
+}
+
 fn MakeSolid(shape_type: Renderer.ShapeType, center: Vec3(f32), rotation: Quat(f32), size: Vec3(f32), shading: u32, flags: u32) TestShape {
     const axes = Renderer2D.ShapeAxes(center, rotation);
     return .{
@@ -252,6 +260,11 @@ const TestScene = struct {
     Background: Vec4(f32) = DEFAULT_COLOR,
     //the pass's lights, which light only shapes flagged lit
     Lights: []const Renderer.LightData = &.{},
+    //the camera a solid's band (in pixels) is sized from: where it is, and how wide a pixel is a unit away. The
+    //default sits where RayAt's rays start, 9 from the shapes around z = 1, with a pixel 1/9 wide a unit away: so
+    //there a pixel is 1 unit, and a band reads as about that many units wide
+    CameraPosition: Vec3(f32) = .{ .x = 0, .y = 0, .z = 10 },
+    PixelSpread: f32 = 1.0 / 9.0,
 };
 
 fn TestMarcher(comptime search: SDFRayMarcher.DirectSearch, comptime features: SDFRayMarcher.Features) type {
@@ -280,7 +293,7 @@ const MAX_TEST_SHAPES = 32;
 fn Trace(scene: TestScene, ray: Ray) !Vec4(f32) {
     const direct = try TraceWith(scene, ray, scene.Shapes.len);
     for (scene.Shapes) |shape| {
-        if (shape.Shape.Type == .Box or shape.Shape.Type == .Sphere) return direct;
+        if (shape.Shape.Type.IsSolid()) return direct;
     }
     const marched = try TraceSearch(scene, ray, 0, .BVH, .full);
     ExpectColor(direct, marched) catch |err| {
@@ -417,6 +430,8 @@ const BuiltScene = struct {
             .mLights = .{ .Items = self.Scene.Lights.ptr },
             .mLightCount = @intCast(self.Scene.Lights.len),
             .mPerspectiveFar = FAR,
+            .mCameraPosition = self.Scene.CameraPosition,
+            .mPixelSpread = self.Scene.PixelSpread,
         };
     }
 };
@@ -440,7 +455,7 @@ fn TraceInKernels(scene: TestScene, rays: []const Ray, capacity: u32, colors: []
     //what Renderer2D counts as the shapes are added
     var see_through: u32 = 0;
     for (built.Shapes[0..scene.Shapes.len]) |shape| {
-        if (shape.Flags & ShapeData.FLAG_TRANSPARENT != 0) see_through += if (shape.Type == .Box or shape.Type == .Sphere) 2 else 1;
+        if (shape.Flags & ShapeData.FLAG_TRANSPARENT != 0) see_through += if (shape.Type.IsSolid()) 2 else 1;
     }
     const rounds = RayQueue.RoundsFor(see_through);
 
@@ -858,6 +873,67 @@ test "a solid with no band is its fill right up to its edges" {
     const scene = TestScene{ .Shapes = &shapes, .Shadings = &shadings };
     try ExpectColor(RED, try Trace(scene, RayAt(-1.01, 0.99)));
     try ExpectColor(RED, try Trace(scene, RayAt(2.99, 0)));
+}
+
+//a tapered box 0.5 across at +z and 1.5 across at -z, 1 either side of z = 0: looking down at it, its small face is in
+//the middle and its four sides lean out around it, down to x = 1.5. On the +x side, x is 1 - 0.5z
+const TAPER_SMALL = Vec2(f32){ .x = 0.5, .y = 0.5 };
+const TAPER_BIG = Vec2(f32){ .x = 1.5, .y = 1.5 };
+
+test "a tapered box is drawn on its small face and its leaning sides, and missed past its big face" {
+    const shadings = [_]SurfShadingData{ColorShading(RED)};
+    const shapes = [_]TestShape{MakeTaperedBox(.{ .x = 0, .y = 0, .z = 0 }, IDENTITY, TAPER_SMALL, TAPER_BIG, 1, 0, 0)};
+    const scene = TestScene{ .Shapes = &shapes, .Shadings = &shadings };
+    try ExpectColor(RED, try Trace(scene, RayAt(0, 0)));
+    try ExpectColor(RED, try Trace(scene, RayAt(1.2, 0)));
+    try ExpectColor(RED, try Trace(scene, RayAt(-1.4, 1.2)));
+    try ExpectColor(DEFAULT_COLOR, try Trace(scene, RayAt(1.6, 0)));
+}
+
+test "a tapered box's band is along its edges, as wide measured up a leaning side as across a flat face" {
+    const shadings = [_]SurfShadingData{ ColorShading(RED), ColorShading(BLUE) };
+    const shapes = [_]TestShape{WithBand(MakeTaperedBox(.{ .x = 0, .y = 0, .z = 0 }, IDENTITY, TAPER_SMALL, TAPER_BIG, 1, 0, 0), 1, 0.1)};
+    const scene = TestScene{ .Shapes = &shapes, .Shadings = &shadings };
+    //the small face: its middle, then 0.05 in from its x edge
+    try ExpectColor(RED, try Trace(scene, RayAt(0, 0)));
+    try ExpectColor(BLUE, try Trace(scene, RayAt(0.45, 0)));
+    //the +x side: halfway down it, then near its top and bottom edges, 0.045 up the slope from each
+    try ExpectColor(RED, try Trace(scene, RayAt(1, 0)));
+    try ExpectColor(BLUE, try Trace(scene, RayAt(0.52, 0)));
+    try ExpectColor(BLUE, try Trace(scene, RayAt(1.48, 0)));
+}
+
+test "a solid's band is as many pixels wide far from the camera as near it, so wider in the world far away" {
+    //a long box off to the side, from 2 to 20 ahead of a camera at the origin, seen along its -x face at x = 2. A
+    //pixel is a hundredth of the distance across, so a band of 2 pixels is 0.07 wide 3.6 away and 0.36 18 away
+    const shadings = [_]SurfShadingData{ ColorShading(RED), ColorShading(BLUE) };
+    const shapes = [_]TestShape{WithBand(MakeBox(.{ .x = 3, .y = 0, .z = -11 }, IDENTITY, .{ .x = 1, .y = 1, .z = 9 }, 0, 0), 1, 2)};
+    const scene = TestScene{ .Shapes = &shapes, .Shadings = &shadings, .CameraPosition = .{ .x = 0, .y = 0, .z = 0 }, .PixelSpread = 0.01 };
+    const Toward = struct {
+        fn Point(x: f32, y: f32, z: f32) Ray {
+            return .{ .Origin = .{ .x = 0, .y = 0, .z = 0 }, .Dir = (Vec3(f32){ .x = x, .y = y, .z = z }).Dir() };
+        }
+    };
+    //0.2 short of its top edge: fill near, band far
+    try ExpectColor(RED, try Trace(scene, Toward.Point(2, 0.8, -3)));
+    try ExpectColor(BLUE, try Trace(scene, Toward.Point(2, 0.8, -18)));
+    //0.05 short of it: band at both
+    try ExpectColor(BLUE, try Trace(scene, Toward.Point(2, 0.95, -3)));
+    try ExpectColor(BLUE, try Trace(scene, Toward.Point(2, 0.95, -18)));
+}
+
+test "a see-through tapered box is drawn where the ray goes in and again where it comes out, however it's turned" {
+    const half_red = Vec4(f32){ .x = 1, .y = 0, .z = 0, .w = 0.5 };
+    const shadings = [_]SurfShadingData{ ColorShading(half_red), ColorShading(BLUE) };
+    const expected = Over(half_red, Over(half_red, BLUE));
+    const turned = Quat(f32).FromAxisAngle(.{ .x = 0, .y = 1, .z = 0 }, 0.5).MulQuat(Quat(f32).FromAxisAngle(.{ .x = 1, .y = 0, .z = 0 }, 0.35));
+    for ([_]Quat(f32){ IDENTITY, turned }) |rotation| {
+        const shapes = [_]TestShape{
+            MakeTaperedBox(.{ .x = 0, .y = 0, .z = 0 }, rotation, TAPER_SMALL, TAPER_BIG, 1, 0, TRANSPARENT),
+            MakeQuad(.{ .x = 0, .y = 0, .z = -3 }, IDENTITY, .{ .x = 2, .y = 2 }, 1, 0, NO_MASK),
+        };
+        try ExpectColor(expected, try Trace(.{ .Shapes = &shapes, .Shadings = &shadings }, RayAt(0.2, -0.1)));
+    }
 }
 
 //==================================cut off and gaps==================================
@@ -1700,6 +1776,18 @@ test "split into kernels, a ray in and out of see-through solids, or starting in
     const from_inside_box = Ray{ .Origin = .{ .x = 0, .y = 0, .z = 0.5 }, .Dir = .{ .x = 0, .y = 0, .z = -1 } };
     const from_inside_sphere = Ray{ .Origin = .{ .x = 4, .y = 0, .z = 0.5 }, .Dir = .{ .x = 0, .y = 0, .z = -1 } };
     try ExpectKernelsMatchTrace(.{ .Shapes = &shapes, .Shadings = &shadings }, &.{ RayAt(0, 0), RayAt(0.2, -0.1), RayAt(4.3, 0.2), from_inside_box, from_inside_sphere });
+}
+
+test "split into kernels, a ray through a see-through tapered box, or starting inside it, comes out as Trace gives it" {
+    const half_red = Vec4(f32){ .x = 1, .y = 0, .z = 0, .w = 0.5 };
+    const shadings = [_]SurfShadingData{ ColorShading(half_red), ColorShading(BLUE) };
+    const turned = Quat(f32).FromAxisAngle(.{ .x = 0, .y = 1, .z = 0 }, 0.5);
+    const shapes = [_]TestShape{
+        WithBand(MakeTaperedBox(.{ .x = 0, .y = 0, .z = 0 }, turned, TAPER_SMALL, TAPER_BIG, 1, 0, TRANSPARENT), 1, 0.1),
+        MakeQuad(.{ .x = 0, .y = 0, .z = -3 }, IDENTITY, .{ .x = 3, .y = 3 }, 1, 0, NO_MASK),
+    };
+    const from_inside = Ray{ .Origin = .{ .x = 0, .y = 0, .z = 0.3 }, .Dir = .{ .x = 0, .y = 0, .z = -1 } };
+    try ExpectKernelsMatchTrace(.{ .Shapes = &shapes, .Shadings = &shadings }, &.{ RayAt(0, 0), RayAt(1.1, 0.2), RayAt(0.5, 0), from_inside });
 }
 
 test "a see-through quad whose color turns out solid still hides what is behind it" {
