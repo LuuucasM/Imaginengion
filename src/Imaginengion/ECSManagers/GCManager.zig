@@ -12,6 +12,7 @@ const NameComponent = GCComponents.NameComponent;
 const UUIDComponent = GCComponents.UUIDComponent;
 const GCComponentsList = GCComponents.ComponentsList;
 const ECSCore = @import("Manager.zig").Core;
+const UUIDMap = @import("Manager.zig").UUIDMap;
 
 const EngineContext = @import("../Core/EngineContext.zig");
 
@@ -31,7 +32,7 @@ pub const empty: GCManager = .{
 mECSManager: ECSManagerT,
 mEventManager: EventManagerT,
 
-mUUIDToWorldID: std.AutoHashMapUnmanaged(u64, GameContext.Type),
+mUUIDToWorldID: UUIDMap(GameContext.Type),
 
 pub const CreateGameContext = Core.CreateObj;
 

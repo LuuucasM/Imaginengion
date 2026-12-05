@@ -8,6 +8,7 @@ const ComputeOutput = @import("../Renderer.zig").ComputeOutput;
 const StorageBufferBinding = @import("../RenderPlatform.zig").StorageBufferBinding;
 const PresentMode = @import("../RenderPlatform.zig").PresentMode;
 const Tracy = @import("../../Core/Tracy.zig");
+const ScreenFit = @import("../ScreenFit.zig");
 
 const sdl = @import("../../Core/CImports.zig").sdl;
 
@@ -156,8 +157,28 @@ pub fn EndFrame(self: *SDLPlatform) void {
     self.mFrameCmdBuffer = null;
 }
 
+/// Puts the picture in the window, centered and as big as fits at its own shape: the whole window when it is the
+/// window's shape, otherwise with black around it (a game's black bars, ScreenFit)
 pub fn Present(self: SDLPlatform, compute_texture: *ComputeOutput) void {
     const sdl_gpu_texture: *sdl.struct_SDL_GPUTexture = @ptrCast(compute_texture.GetTexture());
+    const width: f32 = @floatFromInt(compute_texture.GetWidth());
+    const height: f32 = @floatFromInt(compute_texture.GetHeight());
+    const swapchain_width: u32 = @intCast(self.mSwapchainWidth);
+    const swapchain_height: u32 = @intCast(self.mSwapchainHeight);
+    const placed = ScreenFit.Place(width, height, @floatFromInt(swapchain_width), @floatFromInt(swapchain_height));
+    var x: u32 = @min(swapchain_width, @as(u32, @intFromFloat(@round(placed.X))));
+    var y: u32 = @min(swapchain_height, @as(u32, @intFromFloat(@round(placed.Y))));
+    var w: u32 = @min(swapchain_width - x, @as(u32, @intFromFloat(@round(width * placed.Scale))));
+    var h: u32 = @min(swapchain_height - y, @as(u32, @intFromFloat(@round(height * placed.Scale))));
+    //a picture within a pixel of the window's shape (rounding, or the window mid resize) is stretched over all of it,
+    //rather than leaving a line of black at its edge
+    const covers = w + 1 >= swapchain_width and h + 1 >= swapchain_height;
+    if (covers) {
+        x = 0;
+        y = 0;
+        w = swapchain_width;
+        h = swapchain_height;
+    }
     const blit_info = sdl.SDL_GPUBlitInfo{
         .source = .{
             .texture = sdl_gpu_texture,
@@ -172,13 +193,14 @@ pub fn Present(self: SDLPlatform, compute_texture: *ComputeOutput) void {
             .texture = self.mSwapchainTexture.?,
             .mip_level = 0,
             .layer_or_depth_plane = 0,
-            .x = 0,
-            .y = 0,
-            .w = @intCast(self.mSwapchainWidth),
-            .h = @intCast(self.mSwapchainHeight),
+            .x = x,
+            .y = y,
+            .w = w,
+            .h = h,
         },
-        .load_op = sdl.SDL_GPU_LOADOP_DONT_CARE,
-        .clear_color = .{ .r = 0, .g = 0, .b = 0, .a = 0 },
+        //the clear is what the bars are
+        .load_op = if (covers) sdl.SDL_GPU_LOADOP_DONT_CARE else sdl.SDL_GPU_LOADOP_CLEAR,
+        .clear_color = .{ .r = 0, .g = 0, .b = 0, .a = 1 },
         .flip_mode = sdl.SDL_FLIP_NONE,
         .filter = sdl.SDL_GPU_FILTER_NEAREST,
         .cycle = false,

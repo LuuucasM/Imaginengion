@@ -23,8 +23,8 @@ pub fn OpenFile(self: *const FileDialogs, allocator: std.mem.Allocator, filter: 
     return self.mOpenFile(allocator, filter);
 }
 
-/// Where to save, in `allocator`, ending in `filter`'s extension. `default_folder` is where the dialog opens, null for
-/// the system's choice. Empty when cancelled
+/// Where to save, in `allocator`, ending in `filter`'s extension ("" for none: the name as typed, e.g. a new folder's).
+/// `default_folder` is where the dialog opens, null for the system's choice. Empty when cancelled
 pub fn SaveFile(self: *const FileDialogs, allocator: std.mem.Allocator, filter: [*c]const u8, default_folder: ?[]const u8) std.mem.Allocator.Error![]const u8 {
     return self.mSaveFile(allocator, filter, default_folder);
 }

@@ -197,11 +197,11 @@ pub fn GetEntity(self: Scene, entity_id: Entity.Type) Entity {
 
 pub fn GetEntityGroup(self: Scene, scratch_allocator: std.mem.Allocator, comptime query: GroupQuery) !std.ArrayList(Entity.Type) {
     var entity_list = try self.mManager.mEManager.GetGroup(scratch_allocator, query);
-    self.FilterEntityByScene(scratch_allocator, &entity_list);
+    self.FilterEntityByScene(&entity_list);
     return entity_list;
 }
 
-fn FilterEntityByScene(self: Scene, list_allocator: std.mem.Allocator, entity_result_list: *std.ArrayList(Entity.Type)) void {
+fn FilterEntityByScene(self: Scene, entity_result_list: *std.ArrayList(Entity.Type)) void {
     if (entity_result_list.items.len == 0) return;
 
     var end_index: usize = entity_result_list.items.len;
@@ -220,6 +220,7 @@ fn FilterEntityByScene(self: Scene, list_allocator: std.mem.Allocator, entity_re
         }
     }
 
-    entity_result_list.shrinkAndFree(list_allocator, end_index);
+    //scratch memory, thrown away with the list, so its capacity is kept
+    entity_result_list.items.len = end_index;
 }
 //======================for the entities in the scenes=====================================

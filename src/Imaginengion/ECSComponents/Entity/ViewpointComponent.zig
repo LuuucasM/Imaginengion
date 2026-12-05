@@ -31,8 +31,11 @@ mAspectRatio: f32 = DEFAULT_ASPECT,
 
 mProjection: Mat4(f32) = MathUtils.PerspectiveRHNO(DEFAULT_FOV_RAD, DEFAULT_ASPECT, DEFAULT_NEAR, DEFAULT_FAR),
 
-mIsFixedAspectRatio: bool = false,
+//what it takes in from top to bottom when what it is drawn into is the game's screen shape (Renderer/ScreenFit.zig)
 mPerspectiveFOVRad: f32 = DEFAULT_FOV_RAD,
+//how much wider than its FOV it looks to fit the game's shape in what it is drawn into: 1 for a camera that doesn't
+//fit, or is drawn into something the game's shape or wider (ScreenFit.Fitted.FovScale)
+mFovScale: f32 = 1,
 mPerspectiveNear: f32 = DEFAULT_NEAR,
 mPerspectiveFar: f32 = DEFAULT_FAR,
 mAreaRect: Vec4(f32) = .{ .x = 0.0, .y = 0.0, .z = 1.0, .w = 1.0 },
@@ -50,8 +53,11 @@ pub fn SetAreaRect(self: *ViewpointComponent, new_area: Vec4(f32)) void {
     self.mAreaRect = new_area;
 }
 
-pub fn SetViewportSize(self: *ViewpointComponent, width: usize, height: usize) void {
-    if (width == self.mViewportWidth and height == self.mViewportHeight) return;
+/// The size in pixels of what it draws, and how much wider than its FOV it looks there (ScreenFit.Fitted.FovScale, 1 for
+/// a camera that doesn't fit the game's shape)
+pub fn SetViewportSize(self: *ViewpointComponent, width: usize, height: usize, fov_scale: f32) void {
+    if (width == self.mViewportWidth and height == self.mViewportHeight and fov_scale == self.mFovScale) return;
+    self.mFovScale = fov_scale;
     self.mViewportWidth = width;
     self.mViewportHeight = height;
     if (height > 0) {
@@ -65,15 +71,19 @@ pub fn SetViewportSize(self: *ViewpointComponent, width: usize, height: usize) v
 /// The params that turn a pixel of this viewpoint's render target into a view space ray. Both
 /// the shaders and CPU picking go through these, so what gets clicked is what got drawn.
 pub fn GetRayParams(self: ViewpointComponent) CameraRay.RayParams {
-    return CameraRay.ComputeRayParams(self.mPerspectiveFOVRad, @floatFromInt(self.mViewportWidth), @floatFromInt(self.mViewportHeight));
+    return CameraRay.ComputeRayParamsTan(self.TanHalfFov(), @floatFromInt(self.mViewportWidth), @floatFromInt(self.mViewportHeight));
+}
+
+/// The tangent of half of what it takes in from top to bottom now: its FOV, widened to fit the game's shape
+pub fn TanHalfFov(self: ViewpointComponent) f32 {
+    return @tan(self.mPerspectiveFOVRad * 0.5) * self.mFovScale;
 }
 
 fn RecalculateProjection(self: *ViewpointComponent) void {
-    self.mProjection = MathUtils.PerspectiveRHNO(self.mPerspectiveFOVRad, self.mAspectRatio, self.mPerspectiveNear, self.mPerspectiveFar);
+    self.mProjection = MathUtils.PerspectiveRHNO(2 * std.math.atan(self.TanHalfFov()), self.mAspectRatio, self.mPerspectiveNear, self.mPerspectiveFar);
 }
 
 pub fn UIRender(self: *ViewpointComponent, ui: *Inspector.Builder) !void {
-    try ui.Bool(&self.mIsFixedAspectRatio, "Fixed Aspect Ratio", .{});
     try ui.Float(&self.mPerspectiveFOVRad, "FOV", .{ .Speed = 1, .Min = 1, .Max = 179, .Decimals = 1, .Convert = DEGREES, .OnChange = Reproject });
     try ui.Float(&self.mPerspectiveNear, "Near", .{ .Speed = 0.01, .Min = 0, .OnChange = Reproject });
     try ui.Float(&self.mPerspectiveFar, "Far", .{ .Speed = 1, .Min = 0, .OnChange = Reproject });
@@ -102,7 +112,6 @@ fn Reproject(component: *anyopaque) void {
 }
 
 const Json = JsonUtils.JsonFields(ViewpointComponent, .{
-    .IsFixedAspectRatio = "mIsFixedAspectRatio",
     .PerspectiveFOVRad = "mPerspectiveFOVRad",
     .PerspectiveNear = "mPerspectiveNear",
     .PerspectiveFar = "mPerspectiveFar",

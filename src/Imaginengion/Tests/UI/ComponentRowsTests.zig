@@ -156,7 +156,7 @@ test "a collider's shape decides its sizes, and a viewpoint's FOV is in degrees 
 
     _ = try entity.AddComponent(engine_context, ViewpointComponent{});
     const panel = try world.Render(entity, ViewpointComponent);
-    const fov = Part(panel, 1, 1);
+    const fov = Part(panel, 0, 1);
     fov.GetComponentMut(AttribComponent).?.mData.SetFromFloat(90);
     const projection_before = entity.GetComponent(ViewpointComponent).?.mProjection;
     try engine_context.mUIManager.SendToChain(engine_context, fov, .ValueChanged);

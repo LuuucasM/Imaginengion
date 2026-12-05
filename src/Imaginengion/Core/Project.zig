@@ -32,6 +32,7 @@ const SETTINGS_OWNERS = [_][]const u8{
     "mCollisionLayers",
     "mLightChannels",
     "mTargetPlatforms",
+    "mScreenFit",
 };
 
 const STRINGIFY_OPTIONS: std.json.Stringify.Options = .{ .whitespace = .indent_2 };

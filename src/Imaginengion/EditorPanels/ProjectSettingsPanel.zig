@@ -4,6 +4,8 @@
 //!     left (its TextSubmitted, OnUIEvent)
 //!   - the game window's icon, a PNG, with a Clear button to go back to none
 //!   - a row per project entry (Project.Entry: the scene, player and game context the game starts from)
+//!   - the game's screen (ScreenFit): the shape it is made for, as two whole numbers, and a dropdown for what fills a
+//!     window of another shape, more of the world or black bars, each with a line saying what it does
 //!   - the target platforms (TargetPlatforms), a row each: a button making it the target the editor checks the game's
 //!     memory against, its name, its CPU and video memory budgets in MB, and a Remove button; and an Add Platform button
 //! A file setting shows its file, or "Not set" while it has none, in a box a file from the Content Browser can be
@@ -20,6 +22,7 @@ const Widgets = @import("../UI/Widgets.zig");
 const WidgetActions = @import("../UI/WidgetActions.zig");
 const UIManager = @import("../UI/UIManager.zig");
 const TargetPlatforms = @import("../Core/TargetPlatforms.zig");
+const ScreenFit = @import("../Renderer/ScreenFit.zig");
 const PointerDroppedEvent = @import("../Events/PointerEventData.zig").PointerDroppedEvent;
 const EntityUIEvent = @import("../Events/UIEventData.zig").EntityEvent;
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
@@ -33,12 +36,21 @@ const ProjectSettingsPanel = @This();
 
 /// Where the window opens, from the middle of the editor UI, and how big it is
 const AT = Vec2(f32){ .x = -250, .y = 100 };
-const SIZE = Vec2(f32){ .x = 560, .y = 480 };
+const SIZE = Vec2(f32){ .x = 560, .y = 600 };
 /// How wide a platform's budget fields are, and its target button
 const BUDGET_WIDTH: f32 = 90;
 const TARGET_WIDTH: f32 = 110;
 /// How wide a row's setting name is
 const NAME_WIDTH: f32 = 110;
+/// How wide a side of the game's screen shape is
+const SHAPE_WIDTH: f32 = 60;
+/// The extra space dropdown's choices, in ScreenFit.ExtraSpace's order
+const EXTRA_SPACE_CHOICES = [_][]const u8{ "Show more of the world", "Black bars" };
+/// What a window of another shape shows with each choice, in the same order
+const EXTRA_SPACE_HELP = [_][]const u8{
+    "A window of another shape shows more of the world around your game. Good when seeing more doesn't matter, like an RPG on an ultrawide monitor.",
+    "A window of another shape shows black around your game, so every window shows exactly the same. Good when seeing more would be an advantage, like a competitive game.",
+};
 /// What a box says while its file isn't set
 const NOT_SET = "Not set";
 /// The kind of file a window icon has to be
@@ -87,6 +99,14 @@ mPlatforms: [TargetPlatforms.MAX_PLATFORMS]PlatformRow = @splat(.{}),
 mAddPlatform: Entity = .uninit,
 /// The platforms the rows were last given (TargetPlatforms.mVersion)
 mShownPlatforms: ?u32 = null,
+/// The game's screen shape's two text fields' texts, which TextSubmitted is sent from
+mShapeWidth: Entity = .uninit,
+mShapeHeight: Entity = .uninit,
+/// What fills a window of another shape, and the line saying what that does
+mExtraSpace: Entity = .uninit,
+mExtraSpaceHelp: Entity = .uninit,
+/// The screen settings the fields were last given (ScreenFit.mVersion)
+mShownScreen: ?u32 = null,
 
 /// Builds the window, closed, at the top of `scene`
 pub fn Build(engine_context: *EngineContext, scene: Scene) !ProjectSettingsPanel {
@@ -107,6 +127,20 @@ pub fn Build(engine_context: *EngineContext, scene: Scene) !ProjectSettingsPanel
     inline for (comptime std.enums.values(Project.Entry)) |entry| {
         self.mEntries.set(entry, try AddFile(engine_context, try NamedRow(engine_context, content, EntryName(entry)), comptime std.mem.span(entry.FileExtension())));
     }
+
+    _ = try Widgets.Separator(engine_context, .{ .Entity = content });
+    _ = try Widgets.Label(engine_context, .{ .Entity = content }, "Screen: everything inside the game's screen shape always shows, whatever shape the player's window is");
+    const shape_row = try NamedRow(engine_context, content, "Screen Shape");
+    const shape_width = try Widgets.TextField(engine_context, .{ .Entity = shape_row }, "");
+    shape_width.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = SHAPE_WIDTH };
+    _ = try Widgets.Label(engine_context, .{ .Entity = shape_row }, ":");
+    const shape_height = try Widgets.TextField(engine_context, .{ .Entity = shape_row }, "");
+    shape_height.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = SHAPE_WIDTH };
+    self.mShapeWidth = UIManager.LabelOf(shape_width).?;
+    self.mShapeHeight = UIManager.LabelOf(shape_height).?;
+    const extra_row = try NamedRow(engine_context, content, "Extra Space");
+    self.mExtraSpace = try Widgets.Dropdown(engine_context, .{ .Entity = extra_row }, &EXTRA_SPACE_CHOICES, null);
+    self.mExtraSpaceHelp = try Widgets.Label(engine_context, .{ .Entity = content }, "");
 
     _ = try Widgets.Separator(engine_context, .{ .Entity = content });
     _ = try Widgets.Label(engine_context, .{ .Entity = content }, "Target platforms: memory budgets in MB, the game's memory checked against the target's");
@@ -179,6 +213,7 @@ pub fn Update(self: *ProjectSettingsPanel, engine_context: *EngineContext) !void
     defer zone.Deinit();
     if (!self.IsOpen()) return;
     try self.ShowPlatforms(engine_context);
+    try self.ShowScreen(engine_context);
     const project = &engine_context.mProject;
     if (self.mShownVersion == project.mVersion) return;
     try WidgetActions.SetText(engine_context, self.mName, project.GetName());
@@ -203,6 +238,19 @@ fn ShowPlatforms(self: *ProjectSettingsPanel, engine_context: *EngineContext) !v
         try WidgetActions.SetText(engine_context, row.Video, try std.fmt.bufPrint(&number, "{d}", .{platform.mVideoMemoryMB}));
     }
     self.mShownPlatforms = platforms.mVersion;
+}
+
+/// The screen fields given the game's screen settings again if they have changed
+fn ShowScreen(self: *ProjectSettingsPanel, engine_context: *EngineContext) !void {
+    const fit = &engine_context.mScreenFit;
+    if (self.mShownScreen == fit.mVersion) return;
+    var number: [16]u8 = undefined;
+    try WidgetActions.SetText(engine_context, self.mShapeWidth, try std.fmt.bufPrint(&number, "{d}", .{fit.mShapeWidth}));
+    try WidgetActions.SetText(engine_context, self.mShapeHeight, try std.fmt.bufPrint(&number, "{d}", .{fit.mShapeHeight}));
+    const index = @intFromEnum(fit.mExtraSpace);
+    try WidgetActions.ShowChosen(engine_context, self.mExtraSpace, index);
+    try WidgetActions.SetText(engine_context, self.mExtraSpaceHelp, EXTRA_SPACE_HELP[index]);
+    self.mShownScreen = fit.mVersion;
 }
 
 /// Shows or hides a row, through its layout item
@@ -270,15 +318,23 @@ pub fn OnDrop(self: *const ProjectSettingsPanel, engine_context: *EngineContext,
     }
 }
 
-/// One of the frame's UI events: the name field's text kept renames the game
+/// One of the frame's UI events: the name field's text kept renames the game, a pick in the extra space dropdown sets it
 pub fn OnUIEvent(self: *ProjectSettingsPanel, engine_context: *EngineContext, event: EntityUIEvent) !void {
     const submitted = switch (event.mEvent) {
         .TextSubmitted => |e| e.mTarget,
+        .ValueChanged => {
+            //one event per entity in the chain: the dropdown's own
+            if (!event.mEntity.Eq(self.mExtraSpace)) return;
+            const index = WidgetActions.ChosenIndex(self.mExtraSpace) orelse return;
+            engine_context.mScreenFit.SetExtraSpace(@enumFromInt(index));
+            return;
+        },
         else => return,
     };
     //one event per entity in the chain: the field's own
     if (!event.mEntity.Eq(submitted)) return;
     if (try self.SubmitPlatform(engine_context, submitted)) return;
+    if (try self.SubmitShape(engine_context, submitted)) return;
     if (!submitted.Eq(self.mName)) return;
     const text = self.mName.GetComponent(TextComponent) orelse return;
     engine_context.mProject.SetName(engine_context, text.mText.items) catch |err| switch (err) {
@@ -309,6 +365,21 @@ fn SubmitPlatform(self: *ProjectSettingsPanel, engine_context: *EngineContext, f
         return true;
     }
     return false;
+}
+
+/// A screen shape field's text kept: the side set if it's a whole number. True if `field` was one of them. What was typed
+/// may not be what was kept, so the fields are shown the settings again
+fn SubmitShape(self: *ProjectSettingsPanel, engine_context: *EngineContext, field: Entity) !bool {
+    if (!field.Eq(self.mShapeWidth) and !field.Eq(self.mShapeHeight)) return false;
+    self.mShownScreen = null;
+    const text = (field.GetComponent(TextComponent) orelse return true).mText.items;
+    const side = std.fmt.parseUnsigned(u32, std.mem.trim(u8, text, " \t"), 10) catch {
+        std.log.warn("A side of the screen shape is a whole number, like 16 and 9 for 16:9, not {s}", .{text});
+        return true;
+    };
+    const fit = &engine_context.mScreenFit;
+    if (field.Eq(self.mShapeWidth)) fit.SetShape(side, fit.mShapeHeight) else fit.SetShape(fit.mShapeWidth, side);
+    return true;
 }
 
 /// Makes the file at abs_path the project's `entry`, or says why it can't be

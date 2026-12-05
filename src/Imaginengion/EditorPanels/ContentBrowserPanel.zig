@@ -4,7 +4,7 @@
 //! (.zig), audio, fonts (.ttf, .otf), themes (.imtheme, for a StyleComponent's Theme) and sprite animations (.flip). Double clicking a folder goes into it, Back goes up a folder, and an object file opens as a
 //! template. Every file's tile can be dragged, carrying the file (FileRefComponent), e.g. a script onto the Scripts
 //! panel. At the top of the project an EngineAssets tile goes into the engine's own assets (the white texture, the
-//! fonts...), browsed the same way, its files carried as engine files; Back from its top comes out to the project. Right clicking the pane offers New Scene Layer, New Script: a copy of one of the engine's script
+//! fonts...), browsed the same way, its files carried as engine files; Back from its top comes out to the project. Right clicking the pane offers New Folder, New Scene (a game or overlay scene), New Script: a copy of one of the engine's script
 //! templates, New Enum: an enum file with the enum named after the file, and Import Aseprite Sheet: a .flip file made
 //! from a .json Aseprite exported (Animation/AsepriteImport.zig), each named and put where the save dialog says (the
 //! folder being shown to start with). Every REFRESH_SECONDS, and straight away after going to another folder or
@@ -122,8 +122,11 @@ pub const Action = union(enum) {
     EnterEngineAssets,
     /// opens the object file of the tile at this place as a template
     Open: usize,
-    /// a new game scene, from the pane's right-click menu
-    NewScene,
+    /// a new folder, named and put where the save dialog says, from the pane's right-click menu
+    NewFolder,
+    /// a new game scene or overlay scene, from the pane's right-click menu's New Scene
+    NewGameScene,
+    NewOverlayScene,
     /// a new script, a copy of the script template at this place in SCRIPT_TEMPLATES, from the pane's right-click menu
     NewScript: usize,
     /// a new enum file, from the pane's right-click menu
@@ -150,8 +153,11 @@ const Tile = struct {
 mArea: Entity = .uninit,
 /// Why there is nothing to show, folded away when there is
 mMessage: Entity = .uninit,
-/// The New Scene Layer item of the pane's right-click menu
-mNewScene: Entity = .uninit,
+/// The New Folder item of the pane's right-click menu
+mNewFolder: Entity = .uninit,
+/// New Scene's items in the pane's right-click menu
+mNewGameScene: Entity = .uninit,
+mNewOverlayScene: Entity = .uninit,
 /// New Script's items, one per script template
 mNewScripts: [SCRIPT_TEMPLATES.len]Entity = @splat(.uninit),
 /// The New Enum item of the pane's right-click menu
@@ -187,9 +193,12 @@ pub fn Build(engine_context: *EngineContext, page: Entity, icons: Icons) !Conten
     var self: ContentBrowserPanel = .{
         .mArea = area,
         .mMessage = try Widgets.Label(engine_context, .{ .Entity = area }, ""),
-        .mNewScene = try Widgets.MenuItem(engine_context, menu, "New Scene Layer", .{}),
+        .mNewFolder = try Widgets.MenuItem(engine_context, menu, "New Folder", .{}),
         .mIcons = icons,
     };
+    const new_scene = try Widgets.Submenu(engine_context, menu, "New Scene");
+    self.mNewGameScene = try Widgets.MenuItem(engine_context, new_scene, "Game Scene", .{});
+    self.mNewOverlayScene = try Widgets.MenuItem(engine_context, new_scene, "Overlay Scene", .{});
     //New Script, an item per template
     const new_script = try Widgets.Submenu(engine_context, menu, "New Script");
     for (SCRIPT_TEMPLATES, 0..) |template, i| {
@@ -298,10 +307,12 @@ fn IsBuiltFrom(self: ContentBrowserPanel, listing: []const Listed) bool {
     return true;
 }
 
-/// What a click on `entity` does: a double click on a folder, Back, or an object file, or New Scene Layer, a New
-/// Script item, New Enum or Import Aseprite Sheet from the pane's menu. Null for anything else
+/// What a click on `entity` does: a double click on a folder, Back, or an object file, or New Folder, a New Scene
+/// item, a New Script item, New Enum or Import Aseprite Sheet from the pane's menu. Null for anything else
 pub fn ActionOf(self: *const ContentBrowserPanel, entity: Entity, clicks: u8) ?Action {
-    if (entity.Eq(self.mNewScene)) return .NewScene;
+    if (entity.Eq(self.mNewFolder)) return .NewFolder;
+    if (entity.Eq(self.mNewGameScene)) return .NewGameScene;
+    if (entity.Eq(self.mNewOverlayScene)) return .NewOverlayScene;
     for (self.mNewScripts, 0..) |item, i| {
         if (entity.Eq(item)) return .{ .NewScript = i };
     }
@@ -328,7 +339,8 @@ fn IsAny(extension: []const u8, options: []const []const u8) bool {
     return false;
 }
 
-/// Does what a click asked for, other than NewScene, which is the editor's (its menu bar's New Game Scene). A new
+/// Does what a click asked for, other than the new scenes, which are the editor's (its menu bar's New Game Scene and
+/// New Overlay Scene). A new
 /// folder's tiles are built the next frame, and so is a new script's tile
 pub fn Run(self: *ContentBrowserPanel, engine_context: *EngineContext, action: Action) !void {
     //another folder, or a file made in this one: listed next frame rather than at the next refresh
@@ -358,7 +370,16 @@ pub fn Run(self: *ContentBrowserPanel, engine_context: *EngineContext, action: A
             const tmpl = try engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = rel_path, .path_type = self.CurrentPathType() } });
             try engine_context.mEditorEventManager.Insert(engine_context.Keep(), .EndOfFrame, .{ .OpenTmplEvent = .{ .mTmpl = tmpl } });
         },
-        .NewScene => {},
+        .NewFolder => {
+            if (self.mPath.items.len == 0) return;
+            //no file type: the name typed is the folder's
+            const abs_path = try engine_context.mFileDialogs.SaveFile(engine_context.ProgramScratch(), "", self.mPath.items);
+            if (abs_path.len == 0) return;
+            std.Io.Dir.cwd().createDirPath(engine_context.Io(), abs_path) catch |err| {
+                std.log.err("Can't make the folder {s}: {s}", .{ abs_path, @errorName(err) });
+            };
+        },
+        .NewGameScene, .NewOverlayScene => {},
         .NewScript => |index| {
             if (self.mPath.items.len == 0) return;
             const abs_path = try engine_context.mFileDialogs.SaveFile(engine_context.ProgramScratch(), ".zig", self.mPath.items);

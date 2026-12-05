@@ -47,6 +47,7 @@ const PlatformUtils = @import("../PlatformUtils/PlatformUtils.zig");
 const FileTimeAndSize = PlatformUtils.FileTimeAndSize;
 
 const ECSCore = @import("Manager.zig").Core;
+const UUIDMap = @import("Manager.zig").UUIDMap;
 
 pub const EventType = enum {
     ECSRemove,
@@ -162,7 +163,7 @@ const Core = ECSCore(AManager);
 
 mECSManager: ECSManagerT,
 
-mUUIDToWorldID: std.AutoHashMapUnmanaged(u64, AssetHandle.Type),
+mUUIDToWorldID: UUIDMap(AssetHandle.Type),
 
 mEventManager: EventManagerT,
 

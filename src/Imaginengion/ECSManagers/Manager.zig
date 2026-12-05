@@ -51,6 +51,19 @@ const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 const EventManager = @import("../Events/EventManager.zig");
 const EventResult = EventManager.EventResult;
 
+/// A manager's map from a UUID to its object. The keys are already well spread (random UUIDs, or for assets an FNV-1a
+/// hash of the path), so the key is its own hash rather than going through Wyhash
+pub fn UUIDMap(comptime V: type) type {
+    return std.HashMapUnmanaged(u64, V, struct {
+        pub fn hash(_: @This(), key: u64) u64 {
+            return key;
+        }
+        pub fn eql(_: @This(), a: u64, b: u64) bool {
+            return a == b;
+        }
+    }, std.hash_map.default_max_load_percentage);
+}
+
 pub fn Core(comptime Self: type) type {
     return struct {
         comptime {
@@ -129,9 +142,8 @@ pub fn Core(comptime Self: type) type {
             else
                 @compileError(std.fmt.comptimePrint("DeleteObj is not implemented for {s} yet", .{@typeName(Self)}));
 
-            for (self.mEventManager.mEventsArray.getPtr(.EndOfFrame).items) |queued_event| {
-                if (std.meta.eql(queued_event, event)) return;
-            }
+            //not checked for one already queued: deleting the same one twice in a frame queues it twice, and the
+            //manager's handler skips the second, as the object is no longer active by then
             try self.mEventManager.Insert(self.mECSManager.Keep(), .EndOfFrame, event);
         }
 

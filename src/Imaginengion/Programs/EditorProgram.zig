@@ -38,6 +38,7 @@ const PlayerSlotComponent = EntityComponents.PlayerSlotComponent;
 const ViewportComponent = EntityComponents.ViewportComponent;
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
 const Viewports = @import("../Renderer/Viewports.zig");
+const ScreenFit = @import("../Renderer/ScreenFit.zig");
 const Widgets = @import("../UI/Widgets.zig");
 const OverlayCanvas = @import("../Math/OverlayCanvas.zig");
 const Layout = @import("../UI/Layout.zig");
@@ -821,7 +822,8 @@ pub fn OnPointerEvent(editor_program: *anyopaque, engine_context: *EngineContext
                 else => try self.mComponentsPanel.Run(engine_context, action),
             };
             if (self.mContentBrowserPanel.ActionOf(entity, click.mClicks)) |action| switch (action) {
-                .NewScene => try self.RunMenuAction(engine_context, .NewGameScene),
+                .NewGameScene => try self.RunMenuAction(engine_context, .NewGameScene),
+                .NewOverlayScene => try self.RunMenuAction(engine_context, .NewOverlayScene),
                 else => try self.mContentBrowserPanel.Run(engine_context, action),
             };
             if (self.mScenePanel.ActionOf(entity, click.mTarget)) |action| try self.mScenePanel.Run(engine_context, action, self.mActiveWorld, &self.mSelectedObj);
@@ -1552,9 +1554,11 @@ fn UpdateShell(self: *EditorProgram, engine_context: *EngineContext) !void {
     //preview shows the run player while stopped, and the game's players while playing
     const scratch_allocator = engine_context.ProgramScratch();
     var viewport_views: std.ArrayList(PlacedView) = .empty;
+    //the game's cameras keep the game's screen shape when it has black bars, as they will in the game's window
+    const bars_shape: ?f32 = if (engine_context.mScreenFit.mExtraSpace == .BlackBars) engine_context.mScreenFit.Aspect() else null;
     if (self.mEditorState == .Play and !self.mShowPlayPreview) {
         for ((try self.GetViewportViews(scratch_allocator, .ViewportPanel)).items) |view| {
-            try viewport_views.append(scratch_allocator, .{ .Player = view.mPlayer, .Area = view.mViewpoint.mAreaRect });
+            try viewport_views.append(scratch_allocator, .{ .Player = view.mPlayer, .Area = view.mViewpoint.mAreaRect, .Shape = bars_shape });
         }
     } else {
         try viewport_views.append(scratch_allocator, .{ .Player = self.mEditorViewportPlayer, .Area = self.mEditorViewportEntity.GetComponent(ViewpointComponent).?.mAreaRect });
@@ -1564,7 +1568,7 @@ fn UpdateShell(self: *EditorProgram, engine_context: *EngineContext) !void {
     var play_views: std.ArrayList(PlacedView) = .empty;
     if (self.mShowPlayPreview) {
         for ((try self.GetViewportViews(scratch_allocator, .PlayPanel)).items) |view| {
-            try play_views.append(scratch_allocator, .{ .Player = view.mPlayer, .Area = view.mViewpoint.mAreaRect });
+            try play_views.append(scratch_allocator, .{ .Player = view.mPlayer, .Area = view.mViewpoint.mAreaRect, .Shape = bars_shape });
         }
     }
     try SyncViewQuads(engine_context, self.mShell.mPlayArea, &self.mPlayQuads, play_views.items, self.mShowPlayPreview, "Play View");
@@ -1574,10 +1578,14 @@ fn UpdateShell(self: *EditorProgram, engine_context: *EngineContext) !void {
 pub const PlacedView = struct {
     Player: Player,
     Area: Vec4(f32),
+    /// A shape (width over height) to keep, centered in its part of the area as big as fits with the panel showing
+    /// around it: the game's screen shape for a game camera when the game has black bars (ScreenFit). Null fills its part
+    Shape: ?f32 = null,
 };
 
 /// `area` shown or hidden, and a viewport quad in it for each of `views` (made or deleted to match), each the share of
-/// the area it was last laid out at that its area rect asks for: split screen views side by side
+/// the area it was last laid out at that its area rect asks for, or the view's shape centered in it: split screen views
+/// side by side
 pub fn SyncViewQuads(engine_context: *EngineContext, area: Entity, quads: *std.ArrayList(Entity), views: []const PlacedView, shown: bool, name: []const u8) !void {
     const area_item = area.GetComponentMut(LayoutItemComponent).?;
     if (area_item.mCollapsed == shown) {
@@ -1601,10 +1609,21 @@ pub fn SyncViewQuads(engine_context: *EngineContext, area: Entity, quads: *std.A
 
     for (views, quads.items) |view, quad| {
         quad.GetComponentMut(ViewportComponent).?.mPlayer = view.Player;
+        var x = view.Area.x * area_width;
+        var y = view.Area.y * area_height;
+        var width = view.Area.z * area_width;
+        var height = view.Area.w * area_height;
+        if (view.Shape) |shape| {
+            const placed = ScreenFit.Place(shape, 1, width, height);
+            x += placed.X;
+            y += placed.Y;
+            width = shape * placed.Scale;
+            height = placed.Scale;
+        }
         try SetLayoutItem(engine_context, quad, .{
-            .mWidth = .{ .Fixed = view.Area.z * area_width },
-            .mHeight = .{ .Fixed = view.Area.w * area_height },
-            .mPlacement = .{ .Anchored = TopLeftAt(view.Area.x * area_width, view.Area.y * area_height) },
+            .mWidth = .{ .Fixed = width },
+            .mHeight = .{ .Fixed = height },
+            .mPlacement = .{ .Anchored = TopLeftAt(x, y) },
         });
     }
 }
@@ -1639,7 +1658,7 @@ fn RenderEditorUI(self: *EditorProgram, engine_context: *EngineContext) !void {
     const height = engine_context.mAppWindow.GetHeight();
     //a minimized window has nothing to draw into
     if (width < 1 or height < 1) return;
-    viewpoint_component.SetViewportSize(width, height);
+    viewpoint_component.SetViewportSize(width, height, 1);
     try render_component.mComputeTexture.Resize(engine_context, engine_context.WorldTag(self.mEditorUIPlayer.mManager), width, height);
     if (!render_component.mComputeTexture.IsCreated()) return;
 
@@ -1669,7 +1688,7 @@ fn RenderEditorTarget(self: *EditorProgram, engine_context: *EngineContext) !voi
     if (!self.mShowViewport) return;
     const quad = self.ViewportQuadOf(engine_context, self.mEditorViewportPlayer) orelse return;
     const ui_view = self.EditorUIView(engine_context, .{ .x = 0, .y = 0 }) orelse return;
-    try Viewports.FitPlayerToQuad(engine_context, quad, ui_view.CameraView);
+    try Viewports.FitPlayerToQuad(engine_context, quad, ui_view.CameraView, null);
     if (!render_component.mComputeTexture.IsCreated()) return;
     try engine_context.mRenderer.RenderWorld(
         self.mActiveWorld,
@@ -1700,7 +1719,8 @@ fn RenderWorldTarget(self: *EditorProgram, engine_context: *EngineContext, viewp
         if (viewport_type == .ViewportPanel and !self.mShowViewport) return;
         const quad = self.ViewportQuadOf(engine_context, view.mPlayer) orelse continue;
         const ui_view = self.EditorUIView(engine_context, .{ .x = 0, .y = 0 }) orelse continue;
-        try Viewports.FitPlayerToQuad(engine_context, quad, ui_view.CameraView);
+        //the game's cameras: the whole of the game's screen shape shows, as it will in the game's window
+        try Viewports.FitPlayerToQuad(engine_context, quad, ui_view.CameraView, engine_context.mScreenFit);
         if (!render_component.mComputeTexture.IsCreated()) continue;
         try engine_context.mRenderer.RenderWorld(
             self.mActiveWorld,

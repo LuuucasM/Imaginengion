@@ -16,6 +16,7 @@ const WorldManager = @import("../Core/WorldManager.zig");
 
 const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 const ECSCore = @import("Manager.zig").Core;
+const UUIDMap = @import("Manager.zig").UUIDMap;
 
 const SceneComponents = @import("../ECSComponents/SComponents.zig");
 const SceneComponentsList = SceneComponents.ComponentsList;
@@ -64,7 +65,7 @@ pub const empty: SManager = .{
 mECSManager: ECSManagerT,
 mEventManager: EventManagerT,
 
-mUUIDToWorldID: std.AutoHashMapUnmanaged(u64, Scene.Type),
+mUUIDToWorldID: UUIDMap(Scene.Type),
 
 mGameLayerInsertIndex: usize,
 mNumofLayers: usize,

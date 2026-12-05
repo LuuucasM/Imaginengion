@@ -56,6 +56,15 @@ test "a quad per view placed by its area rect, made and deleted as views come an
     try std.testing.expectEqual(@as(usize, 1), quads.items.len);
     try std.testing.expectEqual(@as(f32, 800), quads.items[0].GetComponent(LayoutItemComponent).?.mWidth.Fixed);
 
+    //a game with black bars: the view keeps the game's shape, centered in its part with the panel around it
+    try EditorProgram.SyncViewQuads(engine_context, area, &quads, &.{
+        .{ .Player = one, .Area = .{ .x = 0, .y = 0, .z = 1, .w = 1 }, .Shape = 1 },
+    }, true, "Play View");
+    const square = quads.items[0].GetComponent(LayoutItemComponent).?;
+    try std.testing.expectEqual(@as(f32, 400), square.mWidth.Fixed);
+    try std.testing.expectEqual(@as(f32, 400), square.mHeight.Fixed);
+    try std.testing.expectEqual(@as(f32, 200), square.mPlacement.Anchored.Offset.x);
+
     //the preview off: no views, and the area folded away
     try EditorProgram.SyncViewQuads(engine_context, area, &quads, &.{}, false, "Play View");
     try std.testing.expectEqual(@as(usize, 0), quads.items.len);

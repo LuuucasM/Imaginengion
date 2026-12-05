@@ -112,7 +112,9 @@ fn SaveFile(allocator: std.mem.Allocator, filter: [*c]const u8, default_folder: 
     if (folder) |path| std.mem.replaceScalar(u8, path, if (std.fs.path.sep == '/') '\\' else '/', std.fs.path.sep);
 
     var outPath: [*c]nfd.nfdchar_t = undefined;
-    const file_result = nfd.NFD_SaveDialog(&filter[1], if (folder) |path| path.ptr else null, &outPath);
+    //an empty filter is no file type: any name, kept as it is typed
+    const filter_list: [*c]const u8 = if (filter[0] == 0) null else &filter[1];
+    const file_result = nfd.NFD_SaveDialog(filter_list, if (folder) |path| path.ptr else null, &outPath);
 
     if (file_result != nfd.NFD_OKAY) {
         if (file_result == nfd.NFD_ERROR) {

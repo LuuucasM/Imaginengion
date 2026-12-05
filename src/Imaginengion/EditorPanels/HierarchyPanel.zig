@@ -238,8 +238,9 @@ pub fn HierarchyPanel(comptime T: type) type {
             defer zone.Deinit();
             const scratch_allocator = engine_context.ProgramScratch();
 
-            var objects: std.ArrayList(T) = .empty;
-            var shape: std.ArrayList(u64) = .empty;
+            //as many as last time, which is how many there are unless the tree changed
+            var objects: std.ArrayList(T) = try .initCapacity(scratch_allocator, self.mBuiltShape.items.len);
+            var shape: std.ArrayList(u64) = try .initCapacity(scratch_allocator, self.mBuiltShape.items.len);
             try Walk(scratch_allocator, world, &objects, &shape);
             try self.Sync(engine_context, world, objects.items, shape.items, selected);
             if (T == Entity) {

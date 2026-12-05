@@ -14,6 +14,7 @@ const NameComponent = EntityComponents.NameComponent;
 const UUIDComponent = EntityComponents.UUIDComponent;
 const TransformComponent = EntityComponents.TransformComponent;
 const ECSCore = @import("Manager.zig").Core;
+const UUIDMap = @import("Manager.zig").UUIDMap;
 
 const EngineContext = @import("../Core/EngineContext.zig");
 
@@ -33,7 +34,7 @@ pub const empty: EManager = .{
 mECSManager: ECSManagerT,
 mEventManager: EventManagerT,
 
-mUUIDToWorldID: std.AutoHashMapUnmanaged(u64, Entity.Type),
+mUUIDToWorldID: UUIDMap(Entity.Type),
 
 pub const Init = Core.Init;
 

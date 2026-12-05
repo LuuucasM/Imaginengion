@@ -217,7 +217,7 @@ pub const CameraView = struct {
     pub fn FromViewpoint(transform: *const TransformComponent, viewpoint: *const ViewpointComponent, display_scale: f32) CameraView {
         return .{
             .Pose = .{ .Position = transform.GetWorldPosition(), .Rotation = transform.GetWorldRotation() },
-            .TanHalfFov = @tan(viewpoint.mPerspectiveFOVRad * 0.5),
+            .TanHalfFov = viewpoint.TanHalfFov(),
             .TargetWidth = @floatFromInt(viewpoint.mViewportWidth),
             .TargetHeight = @floatFromInt(viewpoint.mViewportHeight),
             .FarDistance = viewpoint.mPerspectiveFar,

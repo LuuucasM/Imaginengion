@@ -15,6 +15,8 @@ const WorldManager = @import("../Core/WorldManager.zig");
 const WorldBVH = @import("../Core/WorldBVH.zig");
 const ScriptsProcessor = @import("../Scripts/ScriptsProcessor.zig");
 const Renderer = @import("../Renderer/Renderer.zig");
+const ScreenFit = @import("../Renderer/ScreenFit.zig");
+const Vec2 = @import("../Math/MathTypes.zig").Vec2;
 const RayCast = @import("../Physics/RayCast.zig");
 const PhysicsManager = @import("../Physics/PhysicsManager.zig");
 const TransformSystem = @import("../Physics/TransformSystem.zig");
@@ -474,18 +476,24 @@ fn ShownView(engine_context: *EngineContext) !?Player.RenderView {
     return null;
 }
 
-/// Where the mouse is and what it is over this frame: the shown view fills the window, so a window pixel is one of
-/// its pixels
+/// Where the mouse is and what it is over this frame. The shown view is centered in the window as big as fits
+/// (RenderGame), so the window pixel is moved and scaled into the view's pixels; over a black bar it is off the view's
+/// edge and over nothing, though a drag still follows it there
 fn PointerInput(engine_context: *EngineContext) !PointerSystem.Input {
     const mouse = engine_context.mInputManager.GetMousePosition();
     var input = PointerSystem.Input{ .Pixel = mouse };
     const view = try ShownView(engine_context) orelse return input;
 
+    const view_width: f32 = @floatFromInt(view.mViewpoint.mViewportWidth);
+    const view_height: f32 = @floatFromInt(view.mViewpoint.mViewportHeight);
+    const placed = ScreenFit.Place(view_width, view_height, @floatFromInt(engine_context.mAppWindow.GetWidth()), @floatFromInt(engine_context.mAppWindow.GetHeight()));
+    const pixel = Vec2(f32){ .x = (mouse.x - placed.X) / placed.Scale, .y = (mouse.y - placed.Y) / placed.Scale };
     const pointer_view = PointerSystem.View{
-        .Ray = Renderer.CameraView.PixelRay(view.mTransform, view.mViewpoint, mouse),
+        .Ray = Renderer.CameraView.PixelRay(view.mTransform, view.mViewpoint, pixel),
         .CameraView = Renderer.CameraView.FromViewpoint(view.mTransform, view.mViewpoint, engine_context.mAppWindow.GetDisplayScale()),
     };
     input.View = pointer_view;
+    if (pixel.x < 0 or pixel.y < 0 or pixel.x > view_width or pixel.y > view_height) return input;
     const overlays = try view.mPlayer.GetOverlayScenes(view.mPlayer.mManager.Scratch());
     if (try RayCast.CastRay(engine_context, &engine_context.mGameWorld, pointer_view.Ray, pointer_view.CameraView, .{ .Overlays = overlays.items }, .{})) |hit| {
         input.Target = hit.Entity;
@@ -494,7 +502,8 @@ fn PointerInput(engine_context: *EngineContext) !PointerSystem.Input {
     return input;
 }
 
-/// Draws the shown view at the window's size and puts it in the window
+/// Draws the shown view fitted to the window (engine_context.mScreenFit) and puts it in the window: the whole window, or
+/// with black bars the game's screen shape centered in it
 fn RenderGame(engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("GameProgram::RenderGame", @src());
     defer zone.Deinit();
@@ -504,8 +513,9 @@ fn RenderGame(engine_context: *EngineContext) !void {
     const height = engine_context.mAppWindow.GetHeight();
     //a minimized window has nothing to draw into
     if (width < 1 or height < 1) return;
-    view.mViewpoint.SetViewportSize(width, height);
-    try view.mRenderTarget.mComputeTexture.Resize(engine_context, engine_context.WorldTag(view.mPlayer.mManager), width, height);
+    const fitted = engine_context.mScreenFit.Fit(width, height);
+    view.mViewpoint.SetViewportSize(fitted.Width, fitted.Height, fitted.FovScale);
+    try view.mRenderTarget.mComputeTexture.Resize(engine_context, engine_context.WorldTag(view.mPlayer.mManager), fitted.Width, fitted.Height);
     if (!view.mRenderTarget.mComputeTexture.IsCreated()) return;
 
     const overlays = try view.mPlayer.GetOverlayScenes(view.mPlayer.mManager.Scratch());

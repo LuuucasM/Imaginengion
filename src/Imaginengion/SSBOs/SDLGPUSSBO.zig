@@ -65,17 +65,19 @@ pub fn SetData(self: *SDLSSBO, engine_context: *EngineContext, copy_pass: *anyop
     var resize: bool = false;
     const device: *sdl.SDL_GPUDevice = @ptrCast(@alignCast(engine_context.mRenderer.mPlatform.GetDevice()));
 
+    //mSize and mTransferSize are capacities: growing at least doubles them, so data that grows a little every render
+    //makes new buffers O(log n) times rather than every render
     if (size + offset > self.mSize) {
         if (self.mBuffer) |buf| engine_context.mGPUAllocator.ReleaseBuffer(engine_context, buf);
-        self.mSize = size + offset;
+        self.mSize = @max(size + offset, self.mSize * 2);
         self.mBuffer = CreateBuffer(engine_context, self.mName, self.mSize, self.mStage);
         resize = true;
     }
 
     if (size > self.mTransferSize) {
         if (self.mTransferBuff) |tb| engine_context.mGPUAllocator.ReleaseTransferBuffer(engine_context, tb);
-        self.mTransferSize = size;
-        self.mTransferBuff = CreateTransferBuffer(engine_context, self.mName, size);
+        self.mTransferSize = @max(size, self.mTransferSize * 2);
+        self.mTransferBuff = CreateTransferBuffer(engine_context, self.mName, self.mTransferSize);
     }
 
     const mapped = sdl.SDL_MapGPUTransferBuffer(device, self.mTransferBuff, true);

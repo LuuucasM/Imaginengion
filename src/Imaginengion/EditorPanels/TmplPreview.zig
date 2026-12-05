@@ -65,7 +65,7 @@ pub fn Build(engine_context: *EngineContext, camera_scene: Scene, pane: Entity) 
 pub fn Render(self: *TmplPreview, engine_context: *EngineContext, scene: Scene, ui_view: Renderer.CameraView) !void {
     const zone = Tracy.ZoneInit("TmplPreview::Render", @src());
     defer zone.Deinit();
-    try Viewports.FitPlayerToQuad(engine_context, self.mQuad, ui_view);
+    try Viewports.FitPlayerToQuad(engine_context, self.mQuad, ui_view, null);
     const render_view = self.mPlayer.GetRenderView() orelse return;
     //a quad with no size yet has nothing made to draw into
     if (!render_view.mRenderTarget.mComputeTexture.IsCreated()) return;

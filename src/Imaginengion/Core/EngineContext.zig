@@ -6,6 +6,7 @@ const AudioManager = @import("../AudioManager/AudioManager.zig");
 const CollisionLayers = @import("../Physics/CollisionLayers.zig").CollisionLayers;
 const LightComponent = @import("../ECSComponents/Entity/LightComponent.zig");
 const TargetPlatforms = @import("TargetPlatforms.zig");
+const ScreenFit = @import("../Renderer/ScreenFit.zig");
 const MemoryLimits = @import("MemoryLimits.zig");
 const InputManager = @import("../Inputs/Input.zig");
 const Renderer = @import("../Renderer/Renderer.zig");
@@ -126,6 +127,8 @@ mCollisionLayers: CollisionLayers = .{},
 mLightChannels: LightComponent.ChannelNames = .{},
 /// The platforms the game is made for and their memory budgets, kept per project
 mTargetPlatforms: TargetPlatforms = .{},
+/// The screen shape the game is made for and what fills a window of another shape, kept per project
+mScreenFit: ScreenFit = .{},
 mInputManager: InputManager = .empty,
 mRenderer: Renderer = .{},
 /// Every GPU texture, buffer and sampler the engine makes goes through here, labelled with its owner (GPUAllocator)

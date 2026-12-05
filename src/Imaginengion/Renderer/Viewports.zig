@@ -8,6 +8,7 @@ const Entity = @import("../ECSObjects/Entity.zig");
 const CameraView = @import("Renderer.zig").CameraView;
 const OverlayCanvas = @import("../Math/OverlayCanvas.zig");
 const ShapeGeometry = @import("ShapeGeometry.zig");
+const ScreenFit = @import("ScreenFit.zig");
 const Ray = @import("../Math/CameraRay.zig").Ray;
 const MathTypes = @import("../Math/MathTypes.zig");
 const Vec2 = MathTypes.Vec2;
@@ -92,14 +93,18 @@ pub fn QuadPixelOnRay(entity: Entity, ray: Ray, camera_view: CameraView, picture
 }
 
 /// Sizes a viewport quad's player to the pixels the quad covers when seen through `camera_view`: its render target and
-/// its viewpoint, which the ray math reads. Nothing happens for a quad with no size yet, which has nothing to show
-pub fn FitPlayerToQuad(engine_context: *EngineContext, entity: Entity, camera_view: CameraView) !void {
+/// its viewpoint, which the ray math reads. A game camera passes the game's `fit` (engine_context.mScreenFit), so the
+/// whole of the game's screen shape shows in the quad; the editor's own cameras pass null. Nothing happens for a quad
+/// with no size yet, which has nothing to show
+pub fn FitPlayerToQuad(engine_context: *EngineContext, entity: Entity, camera_view: CameraView, fit: ?ScreenFit) !void {
     const zone = Tracy.ZoneInit("Viewports::FitPlayerToQuad", @src());
     defer zone.Deinit();
     const viewport = entity.GetComponent(ViewportComponent) orelse return;
     const size = PixelSizeOf(entity, camera_view) orelse return;
     if (size.Width < 1 or size.Height < 1 or !viewport.mPlayer.IsActive()) return;
     const render_view = viewport.mPlayer.GetRenderView() orelse return;
-    render_view.mViewpoint.SetViewportSize(size.Width, size.Height);
-    try render_view.mRenderTarget.mComputeTexture.Resize(engine_context, engine_context.WorldTag(viewport.mPlayer.mManager), size.Width, size.Height);
+    //with black bars the quad is already the game's shape (EditorProgram.SyncViewQuads), so this only fits the FOV
+    const fitted = if (fit) |f| f.Fit(size.Width, size.Height) else ScreenFit.Fitted{ .Width = size.Width, .Height = size.Height, .FovScale = 1 };
+    render_view.mViewpoint.SetViewportSize(fitted.Width, fitted.Height, fitted.FovScale);
+    try render_view.mRenderTarget.mComputeTexture.Resize(engine_context, engine_context.WorldTag(viewport.mPlayer.mManager), fitted.Width, fitted.Height);
 }

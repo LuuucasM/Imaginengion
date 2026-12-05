@@ -184,7 +184,9 @@ test "double clicking a folder goes into it, Back comes up again, and a single c
     }));
 
     //the pane's menu
-    try std.testing.expect(browser.mPanel.ActionOf(browser.mPanel.mNewScene, 1).? == .NewScene);
+    try std.testing.expect(browser.mPanel.ActionOf(browser.mPanel.mNewFolder, 1).? == .NewFolder);
+    try std.testing.expect(browser.mPanel.ActionOf(browser.mPanel.mNewGameScene, 1).? == .NewGameScene);
+    try std.testing.expect(browser.mPanel.ActionOf(browser.mPanel.mNewOverlayScene, 1).? == .NewOverlayScene);
     for (browser.mPanel.mNewScripts, 0..) |item, i| {
         try std.testing.expectEqual(i, browser.mPanel.ActionOf(item, 1).?.NewScript);
     }

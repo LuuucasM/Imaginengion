@@ -21,7 +21,11 @@ pub const Ray = extern struct {
 
 /// CPU only. Perspective params with square pixels; aspect comes from width/height directly.
 pub fn ComputeRayParams(fov_rad: f32, width: f32, height: f32) RayParams {
-    const t = @tan(fov_rad / 2);
+    return ComputeRayParamsTan(@tan(fov_rad / 2), width, height);
+}
+
+/// ComputeRayParams from the tangent of half the vertical FOV
+pub fn ComputeRayParamsTan(t: f32, width: f32, height: f32) RayParams {
     return .{
         .Scale = .{ .x = 2 * t / height, .y = -2 * t / height },
         .Offset = .{ .x = -t * width / height, .y = t },

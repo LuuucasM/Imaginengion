@@ -14,6 +14,7 @@ const RenderComponent = PComponents.RenderTargetComponent;
 const PossessComponent = PComponents.PossessComponent;
 const PComponentsList = PComponents.ComponentsList;
 const ECSCore = @import("Manager.zig").Core;
+const UUIDMap = @import("Manager.zig").UUIDMap;
 
 const EngineContext = @import("../Core/EngineContext.zig");
 
@@ -33,7 +34,7 @@ pub const empty: PManager = .{
 mECSManager: ECSManagerT,
 mEventManager: EventManagerT,
 
-mUUIDToWorldID: std.AutoHashMapUnmanaged(u64, Player.Type),
+mUUIDToWorldID: UUIDMap(Player.Type),
 
 pub const CreatePlayer = Core.CreateObj;
 
