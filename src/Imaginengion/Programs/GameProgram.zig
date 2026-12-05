@@ -41,6 +41,10 @@ const PlayerOnInputPressedScript = @import("../ECSComponents/PComponents.zig").O
 const OnGameStartScript = @import("../ECSComponents/GCComponents.zig").OnGameStartScript;
 const GameContextOnUpdateScript = @import("../ECSComponents/GCComponents.zig").OnUpdateScript;
 const SceneOnUpdateScript = @import("../ECSComponents/SComponents.zig").OnUpdateScript;
+const OnLateUpdateScript = EntityComponents.OnLateUpdateScript;
+const PlayerOnLateUpdateScript = @import("../ECSComponents/PComponents.zig").OnLateUpdateScript;
+const GameContextOnLateUpdateScript = @import("../ECSComponents/GCComponents.zig").OnLateUpdateScript;
+const SceneOnLateUpdateScript = @import("../ECSComponents/SComponents.zig").OnLateUpdateScript;
 
 const WindowEventData = @import("../Events/WindowEventData.zig");
 const WindowEvent = WindowEventData.EventT;
@@ -161,6 +165,17 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
     const keep_allocator = engine_context.Keep();
     const game_world = &engine_context.mGameWorld;
 
+    //changes asked for last pass that can only be made between frames, before this pass takes its frame (BeginLoop)
+    var frame_start_callback = EngineContext.WindowEventCallback{ .mCtx = self, .mCallbackFn = OnSystemEvent };
+    callback_list.append(&frame_start_callback.mNode);
+    try engine_context.mSystemEventManager.ProcessCategory(.FrameStart, engine_context, callback_list);
+    engine_context.mSystemEventManager.ClearCategory(keep_allocator, .FrameStart, .ClearRetainingCapacity);
+    callback_list.first = null;
+    callback_list.last = null;
+
+    //what of the timed work runs this pass, asked by each part where it runs
+    engine_context.mScheduler.BeginLoop(engine_context, std.Io.Timestamp.now(engine_context.Io(), .awake).toNanoseconds(), &.{.Game});
+
     //----------------Start Build BVH------------------
     //before the inputs: picking (PointerSystem.Update) walks it. Right after last frame's commit, so what is in the
     //world can't change until the next one
@@ -205,20 +220,30 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
     }
     //---------------Inputs End-------------------
 
+    //-------------Game Logic Begin--------------
+    //before the physics step, so what the scripts do with this frame's input is simulated this frame
+    {
+        const game_logic_zone = Tracy.ZoneInit("Game Logic Section", @src());
+        defer game_logic_zone.Deinit();
+
+        //the game's rules first, then each player, each scene, and what is in them
+        _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnUpdateScript, .Game, engine_context, .{});
+        _ = try ScriptsProcessor.RunScript(Player, PlayerOnUpdateScript, .Game, engine_context, .{});
+        _ = try ScriptsProcessor.RunScript(Scene, SceneOnUpdateScript, .Game, engine_context, .{});
+        _ = try ScriptsProcessor.RunScript(Entity, OnUpdateScript, .Game, engine_context, .{});
+        //before the step, so what reacts is simulated this frame too
+        try ScriptsProcessor.ProcessGameEvents(engine_context, game_world, .AfterUpdate);
+    }
+    //-------------Game Logic End----------------
+
     //-------------Physics Begin-----------------
     {
         const physics_zone = Tracy.ZoneInit("Physics Section", @src());
         defer physics_zone.Deinit();
         try game_world.OnPhysicsUpdate(engine_context);
-    }
-    //-------------Physics End-------------------
 
-    //-------------Game Logic Begin--------------
-    {
-        const game_logic_zone = Tracy.ZoneInit("Game Logic Section", @src());
-        defer game_logic_zone.Deinit();
-
-        //what the physics step queued, before the update scripts so they see the result
+        //what the step queued. processed here and not inside the step, so whatever reacts is free to move or delete
+        //what it hit, and before the animations and late updates so they see the result
         var physics_event_callback = PhysicsManager.EventManagerT.EventCallback{ .mCtx = self, .mCallbackFn = ScriptsProcessor.OnPhysicsEvent };
         callback_list.append(&physics_event_callback.mNode);
         try game_world.ProcessEvents(PhysicsEventData, .PostPhysics, engine_context, &callback_list);
@@ -226,25 +251,29 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         callback_list.last = null;
         //the game events sent during the step and by what reacted to it
         try ScriptsProcessor.ProcessGameEvents(engine_context, game_world, .AfterPhysics);
-
-        //the game's rules first, then each player, each scene, and what is in them
-        _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnUpdateScript, .Game, engine_context, .{});
-        _ = try ScriptsProcessor.RunScript(Player, PlayerOnUpdateScript, .Game, engine_context, .{});
-        _ = try ScriptsProcessor.RunScript(Scene, SceneOnUpdateScript, .Game, engine_context, .{});
-        _ = try ScriptsProcessor.RunScript(Entity, OnUpdateScript, .Game, engine_context, .{});
-        //before layout and drawing, so what reacts shows this frame
-        try ScriptsProcessor.ProcessGameEvents(engine_context, game_world, .AfterUpdate);
     }
-    //-------------Game Logic End----------------
+    //-------------Physics End-------------------
 
     //-------------Animation Begin--------------
-    //after the scripts, which pick what plays
+    //after the scripts and collisions, which pick what plays
     {
         const animation_zone = Tracy.ZoneInit("Animation Section", @src());
         defer animation_zone.Deinit();
         try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{ game_world, engine_context.mDT });
     }
     //-------------Animation End----------------
+
+    //-------------Late Update Begin--------------
+    //everything is where physics and the animations left it: what follows something else (a camera) reads it here
+    {
+        const late_update_zone = Tracy.ZoneInit("Late Update Section", @src());
+        defer late_update_zone.Deinit();
+        _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnLateUpdateScript, .Game, engine_context, .{});
+        _ = try ScriptsProcessor.RunScript(Player, PlayerOnLateUpdateScript, .Game, engine_context, .{});
+        _ = try ScriptsProcessor.RunScript(Scene, SceneOnLateUpdateScript, .Game, engine_context, .{});
+        _ = try ScriptsProcessor.RunScript(Entity, OnLateUpdateScript, .Game, engine_context, .{});
+    }
+    //-------------Late Update End----------------
 
     //--------------Layout Update --------------
     {
@@ -333,7 +362,9 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         //after the deletes, so an element whose entity went this frame goes with it
         try engine_context.mUIManager.EndFrame(engine_context);
 
-        engine_context.mSystemEventManager.EventsReset(keep_allocator, .ClearRetainingCapacity);
+        //FrameStart's events are kept for the start of the next pass
+        engine_context.mSystemEventManager.ClearCategory(keep_allocator, .InputEvent, .ClearRetainingCapacity);
+        engine_context.mSystemEventManager.ClearCategory(keep_allocator, .WindowEvent, .ClearRetainingCapacity);
     }
     //-----------------End End of Frame-------------------
 }
@@ -372,6 +403,7 @@ fn OnSystemEvent(game_program: *anyopaque, engine_context: *EngineContext, event
     const self: *GameProgram = @ptrCast(@alignCast(game_program));
     switch (event.*) {
         .WindowClose => engine_context.mIsRunning = false,
+        .PresentMode => |e| _ = engine_context.mRenderer.SetPresentMode(engine_context, e._Mode),
         .KeyboardPressed => |e| {
             //the stats overlay's key is never the game's
             if (GameStats.enabled and GameStats.IsToggle(engine_context, e._InputCode, e._Repeat)) {

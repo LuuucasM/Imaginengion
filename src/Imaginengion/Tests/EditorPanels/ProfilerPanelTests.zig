@@ -10,6 +10,7 @@ const Entity = @import("../../ECSObjects/Entity.zig");
 const Scene = @import("../../ECSObjects/Scene.zig");
 const Profiler = @import("../../Core/Profiler.zig");
 const ProfilerPanel = @import("../../EditorPanels/ProfilerPanel.zig");
+const Scheduler = @import("../../Core/Scheduler.zig");
 const TextComponent = @import("../../ECSComponents/EComponents.zig").TextComponent;
 const GPUAllocator = @import("../../Core/GPUAllocator.zig");
 const EditorShell = @import("../../Programs/EditorShell.zig");
@@ -58,7 +59,8 @@ test "the profiler window shows a row per node under its parent's, with numbers 
     //every row starts folded, so the row under the top one has no numbers until the top one is opened
     try std.testing.expect(!std.mem.startsWith(u8, TextOf(panel.mMemoryRows.items[editor_row.?].Title), "Editor   "));
     try WidgetActions.Fold(engine_context, panel.mMemoryRows.items[0].Fold.Content.?, .uninit);
-    engine_context.mDT = ProfilerPanel.REFRESH_SECONDS;
+    engine_context.mDT = Scheduler.STATS_REFRESH_SECONDS;
+    engine_context.mScheduler.BeginLoop(engine_context, 0, &.{});
     try panel.Update(engine_context, &profiler);
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mMemoryRows.items[editor_row.?].Title), "Editor   "));
     //every row's own count is at or above nothing: what is taken through a node is freed through it (styles included)
@@ -79,7 +81,8 @@ test "the profiler window shows a row per node under its parent's, with numbers 
     try std.testing.expectEqualStrings("Up to 60 px   0 B in 0 slots   0 free in 0 pages of 8 x 8", TextOf(panel.mVideoRows.items[4].Title));
     //a group met since gets its owner's row and its own under what the engine made, on the next refresh
     try engine_context.mGPUAllocator.mGroups.append(engine_context.Keep(), .{ .Owner = GPUAllocator.ENGINE, .Name = try engine_context.Keep().dupe(u8, "Texture atlas"), .Kind = .Texture, .Bytes = 2048, .Peak = 4096, .Count = 1 });
-    engine_context.mDT = ProfilerPanel.REFRESH_SECONDS;
+    engine_context.mDT = Scheduler.STATS_REFRESH_SECONDS;
+    engine_context.mScheduler.BeginLoop(engine_context, 0, &.{});
     try panel.Update(engine_context, &profiler);
     try std.testing.expectEqual(@as(usize, 13), panel.mVideoRows.items.len);
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mVideoRows.items[2].Title), "Engine (shared)   "));
@@ -103,7 +106,9 @@ test "the profiler window shows a row per node under its parent's, with numbers 
     profiler.End();
     profiler.EndLoop();
 
-    engine_context.mDT = ProfilerPanel.REFRESH_SECONDS;
+    engine_context.mDT = Scheduler.STATS_REFRESH_SECONDS;
+
+    engine_context.mScheduler.BeginLoop(engine_context, 0, &.{});
     try panel.Update(engine_context, &profiler);
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mNote), "A pass of the loop, over the last 1:"));
     //the root's row and one for each node
@@ -176,7 +181,8 @@ test "above the sections, frames and passes of the loop a second; then each worl
         engine_context.mEngineStats.ResetStats();
         engine_context.mEngineStats.CountLoop(engine_context.mDT);
     }
-    engine_context.mDT = ProfilerPanel.REFRESH_SECONDS;
+    engine_context.mDT = Scheduler.STATS_REFRESH_SECONDS;
+    engine_context.mScheduler.BeginLoop(engine_context, 0, &.{});
     var profiler: Profiler = .{};
     try panel.Update(engine_context, &profiler);
     try std.testing.expectEqualStrings("32 FPS   64 passes of the loop a second", TextOf(panel.mRates));
@@ -237,7 +243,8 @@ test "ticking Measure turns conflict measuring on from fresh counts, and the sec
         entry.value_ptr.* = .{ .mBatches = 2, .mHooks = 4, .mConflicts = 1 };
         try entry.value_ptr.mTypes.put(allocator, try allocator.dupe(u8, "ECSComponents.Shared.TransformComponent"), 1);
     }
-    engine_context.mDT = ProfilerPanel.REFRESH_SECONDS;
+    engine_context.mDT = Scheduler.STATS_REFRESH_SECONDS;
+    engine_context.mScheduler.BeginLoop(engine_context, 0, &.{});
     try panel.Update(engine_context, &profiler);
     try std.testing.expectEqualStrings("1 of 4 hooks would conflict (25.0%), 0 would run on their own", TextOf(panel.mConflictTotal));
     try std.testing.expectEqualStrings("RunScript(Entity, OnUpdateScript, Game): 1 of 4 would conflict, 0 on their own, 2 runs, mostly on TransformComponent", TextOf(panel.mConflictLines[0]));

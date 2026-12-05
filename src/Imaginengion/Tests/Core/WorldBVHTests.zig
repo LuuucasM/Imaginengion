@@ -464,6 +464,7 @@ test "a physics step keeps a moving body's collider in the tree where its last s
 
     const bvh = try world.Build();
     const tree = &bvh.mGame;
+    engine_context.mScheduler.BeginLoop(engine_context, 0, &.{.Editor});
     try editor_world.OnPhysicsUpdate(engine_context);
     //the last substep's move, which the tree hasn't seen
     try engine_context.mSystems.RunSystem(TransformSystem, engine_context, .{editor_world});

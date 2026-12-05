@@ -31,9 +31,6 @@ mScene: ?Scene = null,
 mPanel: ProfilerPanel = .{},
 /// The child player showing it (Player.AddOverlay), null while hidden. Deleting it hides it again
 mShowing: ?Player = null,
-/// Off to build it without compiling the stock scripts, in a test
-/// Since the game's memory was last set against the target platform's budgets
-mSinceBudgetCheck: f32 = 0,
 /// The most the engine took beyond the game's parts over the run, written into the project at the end (Deinit)
 mPeakBaseline: TargetPlatforms.Baseline = .{},
 
@@ -80,9 +77,7 @@ pub fn Update(self: *GameStats, engine_context: *EngineContext, profiler: *const
     const zone = Tracy.ZoneInit("GameStats::Update", @src());
     defer zone.Deinit();
     //shown or not: going over a budget is worth a warning either way
-    self.mSinceBudgetCheck += engine_context.mDT;
-    if (self.mSinceBudgetCheck >= ProfilerPanel.REFRESH_SECONDS) {
-        self.mSinceBudgetCheck = 0;
+    if (engine_context.mScheduler.CanRun(.StatsRefresh)) {
         const usage = TargetPlatforms.GameUsage(engine_context, try GameMemory.MeasureParts(engine_context, &engine_context.mGameWorld));
         engine_context.mTargetPlatforms.Check(usage);
         self.mPeakBaseline.CPU = @max(self.mPeakBaseline.CPU, usage.Baseline.?.CPU);

@@ -397,8 +397,10 @@ pub const ShadingBuffers = struct {
 };
 
 mPlatform: RenderPlatform = .{},
-/// How frames reach the window: vsync until something switches it (SetPresentMode)
+/// How frames reach the window: vsync until something switches it (SetPresentMode, from a PresentMode event)
 mPresentMode: RenderPlatform.PresentMode = .VSync,
+/// Init is done, so there is a device to take frames from. Until then, and in a test with no GPU, no pass renders
+mReady: bool = false,
 /// The shader heatmap: which count of each pixel's work every pass draws instead of the picture, null for the picture.
 /// The editor's debug view (Editor > Shader Heatmap)
 mHeatmap: ?HeatMetric = null,
@@ -446,20 +448,28 @@ pub fn Init(self: *Renderer, engine_context: *EngineContext) !void {
     self.mR3D.Init();
 
     try self.mSDFShading.Init(engine_context);
+    self.mReady = true;
 }
 
-/// Switches vsync on or off, between frames only. A driver that can't turn it off leaves it on, and mPresentMode stays
-/// what the window really does
+/// Switches vsync on or off, between frames only: from a pass, send a PresentMode event, which the next pass makes at
+/// its start (WindowEventData.FrameStart). A driver that can't turn it off leaves it on, and mPresentMode stays what the
+/// window really does
 pub fn SetPresentMode(self: *Renderer, engine_context: *EngineContext, present_mode: RenderPlatform.PresentMode) bool {
     if (!self.mPlatform.SetPresentMode(&engine_context.mAppWindow, present_mode)) return false;
     self.mPresentMode = present_mode;
     return true;
 }
 
-/// False when the frame is skipped: the frame limit says it's too soon, or no window image is free to draw into yet
-pub fn BeginFrame(self: *Renderer, engine_context: *EngineContext) bool {
-    const now = std.Io.Timestamp.now(engine_context.Io(), .awake).toNanoseconds();
+/// Whether this pass renders, asked by the scheduler at the start of the pass (Scheduler.BeginLoop): the frame limit
+/// has to say it's time, the window can't be minimized, and a window image has to be free to draw into. A frame taken
+/// here holds its image and command buffer from now on, so the pass has to render it and EndFrame. False with no
+/// renderer (before Init, or in a test).
+/// Taking the image is the only way to know: SDL has no call that says whether it would hand one out. Checking GPU
+/// fences instead was tried and measured worse (2026-12-02, see SDLPlatform.BeginFrame)
+pub fn AcquireFrame(self: *Renderer, engine_context: *EngineContext, now: i96) bool {
+    if (!self.mReady) return false;
     if (!self.mFrameLimiter.IsDue(now)) return false;
+    if (engine_context.mAppWindow.IsMinimized()) return false;
 
     const began = self.mPlatform.BeginFrame(&engine_context.mAppWindow);
     if (began) {
@@ -470,6 +480,11 @@ pub fn BeginFrame(self: *Renderer, engine_context: *EngineContext) bool {
     return began;
 }
 
+/// Whether this pass renders: it took a frame at its start (AcquireFrame), which it then has to render and EndFrame
+pub fn BeginFrame(_: *Renderer, engine_context: *EngineContext) bool {
+    return engine_context.mScheduler.CanRun(.Render);
+}
+
 pub fn EndFrame(self: *Renderer, engine_context: *EngineContext) !void {
     self.mPlatform.EndFrame();
     //the frame is submitted, so what it used can go
@@ -477,6 +492,7 @@ pub fn EndFrame(self: *Renderer, engine_context: *EngineContext) !void {
 }
 
 pub fn Deinit(self: *Renderer, engine_context: *EngineContext) void {
+    self.mReady = false;
     self.mShownCopies.deinit(engine_context.Keep());
     self.mSDFShading.Deinit(engine_context);
     self.mTextureManager.Deinit(engine_context);

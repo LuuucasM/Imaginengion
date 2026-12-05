@@ -21,6 +21,15 @@ pub const EntityOnUpdateScript = struct {
     pub fn Deinit(_: *EntityOnUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
+/// Runs once a frame after the physics step, its collision scripts and the animations, so it sees where everything
+/// ended up this frame: the place for what follows something else, like a camera. After the scenes' late updates
+pub const EntityOnLateUpdateScript = struct {
+    pub const Editable: bool = false;
+    pub const Name: []const u8 = "EntityOnLateUpdateScript";
+    pub const Hook: ScriptHook = .OnLateUpdate;
+    pub fn Deinit(_: *EntityOnLateUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
+};
+
 /// Runs once when the owner's collider starts touching another one (see CollisionBeginEvent), whatever
 /// it touched: like a key pressed script being handed every key, the script itself checks what it hit.
 /// Handed the entity it hit and the contact as the owner sees it
@@ -118,6 +127,14 @@ pub const SceneOnUpdateScript = struct {
     pub fn Deinit(_: *SceneOnUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
+/// EntityOnLateUpdateScript for a scene: after the players' late updates and before the entities'
+pub const SceneOnLateUpdateScript = struct {
+    pub const Editable: bool = false;
+    pub const Name: []const u8 = "SceneOnLateUpdateScript";
+    pub const Hook: ScriptHook = .OnLateUpdate;
+    pub fn Deinit(_: *SceneOnLateUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
+};
+
 /// EntityOnPhysicsUpdateScript for a scene, e.g. a rule that pushes on every body in it. A scene's run before its
 /// entities' on each step
 pub const SceneOnPhysicsUpdateScript = struct {
@@ -134,6 +151,14 @@ pub const PlayerOnUpdateScript = struct {
     pub const Name: []const u8 = "PlayerOnUpdateScript";
     pub const Hook: ScriptHook = .OnUpdate;
     pub fn Deinit(_: *PlayerOnUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
+};
+
+/// EntityOnLateUpdateScript for a player: after the game context's late updates and before the scenes'
+pub const PlayerOnLateUpdateScript = struct {
+    pub const Editable: bool = false;
+    pub const Name: []const u8 = "PlayerOnLateUpdateScript";
+    pub const Hook: ScriptHook = .OnLateUpdate;
+    pub fn Deinit(_: *PlayerOnLateUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
 /// OnKeyPressedScript for a player: handed every key, like the entities' ones, and checks which it got. Hears what the
@@ -162,4 +187,12 @@ pub const GameContextOnUpdateScript = struct {
     pub const Name: []const u8 = "GameContextOnUpdateScript";
     pub const Hook: ScriptHook = .OnUpdate;
     pub fn Deinit(_: *GameContextOnUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
+};
+
+/// EntityOnLateUpdateScript for the game context, first of all the late updates
+pub const GameContextOnLateUpdateScript = struct {
+    pub const Editable: bool = false;
+    pub const Name: []const u8 = "GameContextOnLateUpdateScript";
+    pub const Hook: ScriptHook = .OnLateUpdate;
+    pub fn Deinit(_: *GameContextOnLateUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };

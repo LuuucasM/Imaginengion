@@ -83,28 +83,31 @@ pub fn Reset(self: *PhysicsManager, keep_allocator: std.mem.Allocator) void {
     self.mEventManager.EventsReset(keep_allocator, .ClearRetainingCapacity);
 }
 
-/// world_manager is the world that owns this PhysicsManager, see WorldManager.OnPhysicsUpdate
+/// How many fixed steps are due once `dt` more seconds have passed, taken off the leftover time. Asked by the scheduler
+/// at the start of a pass of the loop (Scheduler.BeginLoop). A paused world builds no time up to catch up on later
+pub fn TakeDueSteps(self: *PhysicsManager, dt: f32) u32 {
+    if (self.mPaused) return 0;
+    self._InternalData.Accumulator += dt;
+    var steps: u32 = 0;
+    while (self._InternalData.Accumulator >= PHYSICS_DT) : (self._InternalData.Accumulator -= PHYSICS_DT) steps += 1;
+    return steps;
+}
+
+/// Runs the steps the scheduler gave this world for this pass (Scheduler.HowMany). world_manager is the world that
+/// owns this PhysicsManager, see WorldManager.OnPhysicsUpdate
 pub fn OnUpdate(self: *PhysicsManager, engine_context: *EngineContext, world_manager: *WorldManager) !void {
     const zone = Tracy.ZoneInit("PhysicsManager::OnUpdate", @src());
     defer zone.Deinit();
 
-    //before the time is added, so a paused world builds none up to catch up on later
+    //paused since the pass started (a script in OnUpdate): its steps are dropped, not kept for later
     if (self.mPaused) return;
-
-    self._InternalData.Accumulator += engine_context.mDT;
+    const world_type = engine_context.TypeOfWorld(world_manager) orelse return;
 
     //fixed steps run this frame: normally 0 or 1, and climbing means physics is falling behind real time
-    var steps: usize = 0;
-    defer Tracy.Plot("Physics/Steps Per Frame", .{ .color = 0xF44336 }, steps);
+    const steps = engine_context.mScheduler.HowMany(.Physics, world_type);
+    Tracy.Plot("Physics/Steps Per Frame", .{ .color = 0xF44336 }, steps);
 
-    //the same condition the step loop below runs on, so a frame that will not step skips the group
-    //queries too instead of building lists nothing reads
-    if (self._InternalData.Accumulator < PHYSICS_DT) return;
-
-    while (self._InternalData.Accumulator >= PHYSICS_DT) : (self._InternalData.Accumulator -= PHYSICS_DT) {
-        steps += 1;
-        try self.Step(engine_context, world_manager);
-    }
+    for (0..steps) |_| try self.Step(engine_context, world_manager);
 }
 
 /// One fixed step of PHYSICS_DT. Whatever acts at the physics' own rate does so first (StepBeginEvent, which

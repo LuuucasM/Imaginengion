@@ -89,6 +89,10 @@ const PlayerOnInputPressedScript = @import("../ECSComponents/PComponents.zig").O
 const OnGameStartScript = @import("../ECSComponents/GCComponents.zig").OnGameStartScript;
 const GameContextOnUpdateScript = @import("../ECSComponents/GCComponents.zig").OnUpdateScript;
 const SceneOnUpdateScript = @import("../ECSComponents/SComponents.zig").OnUpdateScript;
+const OnLateUpdateScript = EntityComponents.OnLateUpdateScript;
+const PlayerOnLateUpdateScript = @import("../ECSComponents/PComponents.zig").OnLateUpdateScript;
+const GameContextOnLateUpdateScript = @import("../ECSComponents/GCComponents.zig").OnLateUpdateScript;
+const SceneOnLateUpdateScript = @import("../ECSComponents/SComponents.zig").OnLateUpdateScript;
 
 const PlayerComponents = @import("../ECSComponents/PComponents.zig");
 const PossessComponent = PlayerComponents.PossessComponent;
@@ -395,6 +399,18 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
 
     const keep_allocator = engine_context.Keep();
 
+    //changes asked for last pass that can only be made between frames, before this pass takes its frame (BeginLoop)
+    var frame_start_callback = EngineContext.WindowEventCallback{ .mCtx = self, .mCallbackFn = OnSystemEvent };
+    callback_list.append(&frame_start_callback.mNode);
+    try engine_context.mSystemEventManager.ProcessCategory(.FrameStart, engine_context, callback_list);
+    engine_context.mSystemEventManager.ClearCategory(keep_allocator, .FrameStart, .ClearRetainingCapacity);
+    callback_list.first = null;
+    callback_list.last = null;
+
+    //what of the timed work runs this pass, asked by each part where it runs. Only the played world has physics
+    const physics_worlds: []const EngineContext.WorldType = if (self.mEditorState == .Play) &.{.Simulate} else &.{};
+    engine_context.mScheduler.BeginLoop(engine_context, std.Io.Timestamp.now(engine_context.Io(), .awake).toNanoseconds(), physics_worlds);
+
     //--------------Incoming network packets
     {
         const incoming_zone = Tracy.ZoneInit("Incoming Network Section", @src());
@@ -460,40 +476,21 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
     }
     //---------------Inputs End-------------------
 
-    //-------------Physics Begin-----------------
-    {
-        const physics_zone = Tracy.ZoneInit("Physics Section", @src());
-        defer physics_zone.Deinit();
-        if (self.mEditorState == .Play) {
-            try engine_context.mSimulateWorld.OnPhysicsUpdate(engine_context);
-        }
-    }
-    //-------------Physics End-------------------
-
     //-------------Game Logic Begin--------------
+    //before the physics step, so what the scripts do with this frame's input is simulated this frame
     {
         const game_logic_zone = Tracy.ZoneInit("Game Logic Section", @src());
         defer game_logic_zone.Deinit();
 
         if (self.mEditorState == .Play) {
-            //what the physics step queued. processed here and not inside the step, so whatever reacts is free
-            //to move or delete what it hit, and before the update scripts so they see the result
-            var physics_event_callback = PhysicsManager.EventManagerT.EventCallback{ .mCtx = self, .mCallbackFn = ScriptsProcessor.OnPhysicsEvent };
-            callback_list.append(&physics_event_callback.mNode);
-            try engine_context.mSimulateWorld.ProcessEvents(PhysicsEventData, .PostPhysics, engine_context, &callback_list);
-            callback_list.first = null;
-            callback_list.last = null;
-            //the game events sent during the step and by what reacted to it
-            try ScriptsProcessor.ProcessGameEvents(engine_context, &engine_context.mSimulateWorld, .AfterPhysics);
-
             //the game's rules first, then each player, each scene, and what is in them
             _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnUpdateScript, .Simulate, engine_context, .{});
             _ = try ScriptsProcessor.RunScript(Player, PlayerOnUpdateScript, .Simulate, engine_context, .{});
             _ = try ScriptsProcessor.RunScript(Scene, SceneOnUpdateScript, .Simulate, engine_context, .{});
             _ = try ScriptsProcessor.RunScript(Entity, OnUpdateScript, .Simulate, engine_context, .{});
+            //before the step, so what reacts is simulated this frame too
             try ScriptsProcessor.ProcessGameEvents(engine_context, &engine_context.mSimulateWorld, .AfterUpdate);
         }
-        try ScriptsProcessor.ProcessGameEvents(engine_context, &engine_context.mEditorWorld, .AfterPhysics);
         _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnUpdateScript, .Editor, engine_context, .{});
         _ = try ScriptsProcessor.RunScript(Player, PlayerOnUpdateScript, .Editor, engine_context, .{});
         _ = try ScriptsProcessor.RunScript(Scene, SceneOnUpdateScript, .Editor, engine_context, .{});
@@ -502,7 +499,30 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
     }
     //-------------Game Logic End----------------
 
+    //-------------Physics Begin-----------------
+    {
+        const physics_zone = Tracy.ZoneInit("Physics Section", @src());
+        defer physics_zone.Deinit();
+        if (self.mEditorState == .Play) {
+            try engine_context.mSimulateWorld.OnPhysicsUpdate(engine_context);
+
+            //what the step queued. processed here and not inside the step, so whatever reacts is free to move or
+            //delete what it hit, and before the animations and late updates so they see the result
+            var physics_event_callback = PhysicsManager.EventManagerT.EventCallback{ .mCtx = self, .mCallbackFn = ScriptsProcessor.OnPhysicsEvent };
+            callback_list.append(&physics_event_callback.mNode);
+            try engine_context.mSimulateWorld.ProcessEvents(PhysicsEventData, .PostPhysics, engine_context, &callback_list);
+            callback_list.first = null;
+            callback_list.last = null;
+            //the game events sent during the step and by what reacted to it
+            try ScriptsProcessor.ProcessGameEvents(engine_context, &engine_context.mSimulateWorld, .AfterPhysics);
+        }
+        //the editor world has no step, but its scripts can still send events for this phase
+        try ScriptsProcessor.ProcessGameEvents(engine_context, &engine_context.mEditorWorld, .AfterPhysics);
+    }
+    //-------------Physics End-------------------
+
     //-------------Animation Begin--------------
+    //after the scripts and collisions, which pick what plays
     {
         const animation_zone = Tracy.ZoneInit("Animation Section", @src());
         defer animation_zone.Deinit();
@@ -514,6 +534,24 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         }
     }
     //-------------Animation End----------------
+
+    //-------------Late Update Begin--------------
+    //everything is where physics and the animations left it: what follows something else (a camera) reads it here
+    {
+        const late_update_zone = Tracy.ZoneInit("Late Update Section", @src());
+        defer late_update_zone.Deinit();
+        if (self.mEditorState == .Play) {
+            _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnLateUpdateScript, .Simulate, engine_context, .{});
+            _ = try ScriptsProcessor.RunScript(Player, PlayerOnLateUpdateScript, .Simulate, engine_context, .{});
+            _ = try ScriptsProcessor.RunScript(Scene, SceneOnLateUpdateScript, .Simulate, engine_context, .{});
+            _ = try ScriptsProcessor.RunScript(Entity, OnLateUpdateScript, .Simulate, engine_context, .{});
+        }
+        _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnLateUpdateScript, .Editor, engine_context, .{});
+        _ = try ScriptsProcessor.RunScript(Player, PlayerOnLateUpdateScript, .Editor, engine_context, .{});
+        _ = try ScriptsProcessor.RunScript(Scene, SceneOnLateUpdateScript, .Editor, engine_context, .{});
+        _ = try ScriptsProcessor.RunScript(Entity, OnLateUpdateScript, .Editor, engine_context, .{});
+    }
+    //-------------Late Update End----------------
 
     //-------------Assets update Begin---------------
     {
@@ -669,8 +707,9 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
             if (!alive) self.mSelectedObj = null;
         }
 
-        //end of frame resets
-        engine_context.mSystemEventManager.EventsReset(keep_allocator, .ClearRetainingCapacity);
+        //end of frame resets. FrameStart's events are kept for the start of the next pass
+        engine_context.mSystemEventManager.ClearCategory(keep_allocator, .InputEvent, .ClearRetainingCapacity);
+        engine_context.mSystemEventManager.ClearCategory(keep_allocator, .WindowEvent, .ClearRetainingCapacity);
         engine_context.mEditorEventManager.EventsReset(keep_allocator, .ClearRetainingCapacity);
     }
     //-----------------End Frame Cleanup-------------------
@@ -742,6 +781,7 @@ pub fn OnSystemEvent(editor_program: *anyopaque, engine_context: *EngineContext,
     const self: *EditorProgram = @ptrCast(@alignCast(editor_program));
     switch (event.*) {
         .WindowClose => _ = self.OnWindowClose(engine_context),
+        .PresentMode => |e| _ = engine_context.mRenderer.SetPresentMode(engine_context, e._Mode),
         .KeyboardPressed => |e| _ = try self.OnKeyboardPressedEvent(engine_context, e),
         .MousePressed => |e| try engine_context.mPointerSystem.OnPressed(engine_context, e._ButtonCode),
         .MouseReleased => |e| try engine_context.mPointerSystem.OnReleased(engine_context, e._ButtonCode),
@@ -863,7 +903,9 @@ fn PointerInput(self: *EditorProgram, engine_context: *EngineContext) !PointerSy
     }
 
     if (self.mEditorState == .Play) {
-        const game_view = if (try self.ViewUnder(engine_context, mouse)) |view| (if (self.IsEditorCamera(view.Camera)) null else view) else null;
+        const under = try self.UIUnder(engine_context, mouse);
+        const view_under = if (under) |ui| ui.View else null;
+        const game_view = if (view_under) |view| (if (self.IsEditorCamera(view.Camera)) null else view) else null;
         if (game_view) |view| {
             self.mPointerCamera = view.Camera;
             if (self.PointerViewOf(engine_context, view.Camera, view.Pixel)) |pointer_view| {
@@ -881,6 +923,9 @@ fn PointerInput(self: *EditorProgram, engine_context: *EngineContext) !PointerSy
             }
         }
         if (game_view != null or pointer.IsHolding()) return input;
+        //over the editor's own UI: looking for a view already cast the ray into it
+        if (under) |ui| self.PointAtUIHit(&input, ui.UIView, ui.Hit);
+        return input;
     }
 
     try self.PointAtEditorUI(engine_context, &input);
@@ -892,11 +937,16 @@ fn PointAtEditorUI(self: *EditorProgram, engine_context: *EngineContext, input: 
     const zone = Tracy.ZoneInit("EditorProgram::PointAtEditorUI", @src());
     defer zone.Deinit();
     const pointer_view = self.EditorUIView(engine_context, input.Pixel) orelse return;
+    self.PointAtUIHit(input, pointer_view, try self.CastEditorUI(engine_context, pointer_view));
+}
+
+/// Points `input` at `hit`, what the ray `pointer_view` into the editor's own UI hit
+fn PointAtUIHit(self: *EditorProgram, input: *PointerSystem.Input, pointer_view: PointerSystem.View, hit: ?RayCast.RayHit) void {
     input.View = pointer_view;
     self.mPointerCamera = self.mEditorUIPlayer;
-    if (try self.CastEditorUI(engine_context, pointer_view)) |hit| {
-        input.Target = hit.Entity;
-        input.Position = hit.Position;
+    if (hit) |ui_hit| {
+        input.Target = ui_hit.Entity;
+        input.Position = ui_hit.Position;
     }
 }
 
@@ -930,10 +980,28 @@ pub const ViewUnderMouse = struct {
 /// The view under `window_pixel`: a viewport quad in the editor's UI, with nothing of the editor UI over it. Every view
 /// in the editor shows the active world
 pub fn ViewUnder(self: *const EditorProgram, engine_context: *EngineContext, window_pixel: Vec2(f32)) !?ViewUnderMouse {
+    const under = try self.UIUnder(engine_context, window_pixel) orelse return null;
+    return under.View;
+}
+
+/// The ray through a window pixel into the editor's own UI, what it hit there, and the view under it (ViewUnder)
+const UIUnderMouse = struct {
+    UIView: PointerSystem.View,
+    Hit: ?RayCast.RayHit,
+    View: ?ViewUnderMouse,
+};
+
+/// What is under `window_pixel` in the editor's own UI, null if the editor UI has no camera to cast with
+fn UIUnder(self: *const EditorProgram, engine_context: *EngineContext, window_pixel: Vec2(f32)) !?UIUnderMouse {
     const zone = Tracy.ZoneInit("EditorProgram::ViewUnder", @src());
     defer zone.Deinit();
     const ui_view = self.EditorUIView(engine_context, window_pixel) orelse return null;
-    const hit = try self.CastEditorUI(engine_context, ui_view) orelse return null;
+    const hit = try self.CastEditorUI(engine_context, ui_view);
+    return .{ .UIView = ui_view, .Hit = hit, .View = if (hit) |ui_hit| self.ViewOfHit(ui_hit, ui_view) else null };
+}
+
+/// The view a ray into the editor's own UI hit, if what it hit is a viewport quad showing the world being edited
+fn ViewOfHit(self: *const EditorProgram, hit: RayCast.RayHit, ui_view: PointerSystem.View) ?ViewUnderMouse {
     const viewport = hit.Entity.GetComponent(ViewportComponent) orelse return null;
     //only a view into the world being edited, or the editor camera's: a template preview's camera sees another world
     if (viewport.mPlayer.mManager != self.mActiveWorld and !self.IsEditorCamera(viewport.mPlayer)) return null;
@@ -1417,8 +1485,10 @@ fn RunMenuAction(self: *EditorProgram, engine_context: *EngineContext, action: E
         .PickTheme => try self.PickTheme(engine_context),
         .PlayStop => try self.OnChangeEditorStateEvent(engine_context),
         .TogglePlayPreview => self.mShowPlayPreview = !self.mShowPlayPreview,
-        //menu actions run before this pass of the loop renders, so no frame has its window image yet
-        .ToggleVSync => _ = engine_context.mRenderer.SetPresentMode(engine_context, if (engine_context.mRenderer.mPresentMode == .VSync) .Off else .VSync),
+        //made at the start of the next pass, between frames, wherever in this one it was asked for
+        .ToggleVSync => try engine_context.mSystemEventManager.Insert(keep_allocator, .FrameStart, .{
+            .PresentMode = .{ ._Mode = if (engine_context.mRenderer.mPresentMode == .VSync) .Off else .VSync },
+        }),
         .SetHeatmap => |metric| engine_context.mRenderer.mHeatmap = metric,
         .ToggleShowColliders => engine_context.mRenderer.mShowColliders = !engine_context.mRenderer.mShowColliders,
         .FollowPlayer => |player| {

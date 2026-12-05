@@ -58,6 +58,7 @@ pub const MainObjectComponent = @import("../ECS/Components.zig").MainObjectCompo
 const ScriptTags = @import("Shared/ScriptTags.zig");
 pub const OnKeyPressedScript = ScriptTags.OnKeyPressedScript;
 pub const OnUpdateScript = ScriptTags.EntityOnUpdateScript;
+pub const OnLateUpdateScript = ScriptTags.EntityOnLateUpdateScript;
 pub const OnCollisionBeginScript = ScriptTags.OnCollisionBeginScript;
 pub const OnPointerEventScript = ScriptTags.OnPointerEventScript;
 pub const OnUIEventScript = ScriptTags.OnUIEventScript;
@@ -125,6 +126,7 @@ pub const ComponentsList = [_]type{
     ScriptComponent,
     OnKeyPressedScript,
     OnUpdateScript,
+    OnLateUpdateScript,
     OnCollisionBeginScript,
     OnPointerEventScript,
     OnUIEventScript,
@@ -221,6 +223,7 @@ pub const ComponentPanelList = [_]type{
 pub const ScriptsList = [_]type{
     OnKeyPressedScript,
     OnUpdateScript,
+    OnLateUpdateScript,
     OnCollisionBeginScript,
     OnPointerEventScript,
     OnUIEventScript,
@@ -256,6 +259,7 @@ pub const EComponents = enum(u16) {
     ScriptComponent = ListInd(&ComponentsList, ScriptComponent),
     OnInputPressedScript = ListInd(&ComponentsList, OnKeyPressedScript),
     OnUpdateScript = ListInd(&ComponentsList, OnUpdateScript),
+    OnLateUpdateScript = ListInd(&ComponentsList, OnLateUpdateScript),
     OnCollisionBeginScript = ListInd(&ComponentsList, OnCollisionBeginScript),
     OnPointerEventScript = ListInd(&ComponentsList, OnPointerEventScript),
     OnUIEventScript = ListInd(&ComponentsList, OnUIEventScript),

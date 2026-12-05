@@ -16,6 +16,8 @@ _Title: []const u8 = "Imaginengion\x00",
 _Width: usize = 1600,
 _Height: usize = 900,
 _Window: ?*sdl.SDL_Window = null,
+/// Set and cleared by SDL's minimize and restore events (PollInputEvents). While true nothing can be drawn into the
+/// window, so no pass renders (Renderer.AcquireFrame)
 mIsMinimized: bool = false,
 
 pub fn Init(self: *SDLWindow, engine_context: *EngineContext) void {
@@ -141,8 +143,11 @@ pub fn PollInputEvents(self: *SDLWindow, engine_context: *EngineContext) !void {
                 );
                 self._Width = @intCast(event.window.data1);
                 self._Height = @intCast(event.window.data2);
-                if (self._Height < 1 or self._Width < 1) self.mIsMinimized = true else self.mIsMinimized = false;
             },
+            //a minimized window doesn't come as a resize to nothing, it has events of its own. Coming back from it can
+            //be either a restore or, for a window that was maximized, a maximize
+            sdl.SDL_EVENT_WINDOW_MINIMIZED => self.mIsMinimized = true,
+            sdl.SDL_EVENT_WINDOW_RESTORED, sdl.SDL_EVENT_WINDOW_MAXIMIZED => self.mIsMinimized = false,
             sdl.SDL_EVENT_KEY_DOWN => {
                 input_manager.SetKeyPressed(@enumFromInt(event.key.scancode));
                 if (event.key.repeat) {

@@ -80,6 +80,7 @@ test {
     _ = @import("Tests/Core/WorldCopyTests.zig");
     _ = @import("Tests/Core/WorldBVHTests.zig");
     _ = @import("Tests/Core/EngineStatsTests.zig");
+    _ = @import("Tests/Core/SchedulerTests.zig");
     _ = @import("Tests/Core/ProfilerTests.zig");
     _ = @import("Tests/Core/AllocatorCountsTests.zig");
     _ = @import("Tests/Core/TargetPlatformsTests.zig");

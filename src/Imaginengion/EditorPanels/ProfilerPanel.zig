@@ -3,7 +3,8 @@
 //! a node per zone per place it was called from, each titled with how long it takes a pass of the loop over the passes
 //! the profiler remembers: on average, the 99th percentile, the worst, its own time without the zones inside it, and how
 //! many times it runs. Nodes are added as the profiler meets them and are never removed. Only the rows that can be seen
-//! (every node above them open) are refreshed, every REFRESH_SECONDS: letters are shapes the renderer has to draw, so a
+//! (every node above them open) are refreshed, when the scheduler says the stats are due (Scheduler.STATS_REFRESH_SECONDS):
+//! a line that changes is laid out and drawn again, and letters are shapes the renderer has to draw, so a
 //! folded part of the tree costs nothing. A node that starts a world's part of the tree (Profiler.StartsWorld) has the
 //! world's name in front, and the line above the tree adds up each world's time.
 //!
@@ -48,10 +49,6 @@ const ProfilerPanel = @This();
 /// Where the window opens, from the middle of the editor UI, and how big it is
 const AT = Vec2(f32){ .x = 0, .y = 50 };
 const SIZE = Vec2(f32){ .x = 900, .y = 620 };
-
-/// How often the rows are refreshed. A line that changes is laid out and drawn again, so refreshing every pass of the
-/// loop would cost more than most of what it shows
-pub const REFRESH_SECONDS: f32 = 0.25;
 
 /// How many systems the Conflicts section shows, those with the most hooks
 const CONFLICT_LINES = 8;
@@ -166,8 +163,8 @@ mSimulate: ?WorldLines = null,
 mMeasureBox: Entity = .uninit,
 mConflictTotal: Entity = .uninit,
 mConflictLines: [CONFLICT_LINES]Entity = undefined,
-/// Since the rows were last refreshed. Starts due, so they show as soon as it opens
-mSinceRefresh: f32 = REFRESH_SECONDS,
+/// Refreshed on the next Update whether or not the stats are due (Scheduler), so the rows show as soon as it opens
+mRefreshNow: bool = true,
 
 /// Builds the window, closed and empty, at the top of `scene`
 pub fn Build(engine_context: *EngineContext, scene: Scene, shows: Shows) !ProfilerPanel {
@@ -219,19 +216,18 @@ pub fn Toggle(self: ProfilerPanel, engine_context: *EngineContext) !void {
     try WidgetActions.ToggleWindow(engine_context, self.mWindow);
 }
 
-/// Once a frame, before layout, while it is open: every REFRESH_SECONDS, rows for the nodes `profiler` has met since,
-/// and the numbers on every row that can be seen
+/// Once a frame, before layout, while it is open: when the scheduler says the stats are due, rows for the nodes
+/// `profiler` has met since, and the numbers on every row that can be seen
 pub fn Update(self: *ProfilerPanel, engine_context: *EngineContext, profiler: *const Profiler) !void {
     const zone = Tracy.ZoneInit("ProfilerPanel::Update", @src());
     defer zone.Deinit();
     if (!self.IsOpen()) {
-        self.mSinceRefresh = REFRESH_SECONDS;
+        self.mRefreshNow = true;
         return;
     }
     try self.SyncMeasuring(engine_context);
-    self.mSinceRefresh += engine_context.mDT;
-    if (self.mSinceRefresh < REFRESH_SECONDS) return;
-    self.mSinceRefresh = 0;
+    if (!self.mRefreshNow and !engine_context.mScheduler.CanRun(.StatsRefresh)) return;
+    self.mRefreshNow = false;
 
     //a pass of the loop can skip rendering when the GPU is behind, so frames drawn are counted apart from it
     const stats = &engine_context.mEngineStats;

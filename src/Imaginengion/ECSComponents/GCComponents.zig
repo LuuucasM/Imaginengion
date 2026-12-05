@@ -11,6 +11,7 @@ const This = @This();
 const ScriptTags = @import("Shared/ScriptTags.zig");
 pub const OnGameStartScript = ScriptTags.OnGameStartScript;
 pub const OnUpdateScript = ScriptTags.GameContextOnUpdateScript;
+pub const OnLateUpdateScript = ScriptTags.GameContextOnLateUpdateScript;
 pub const UntypedScriptTag = ScriptTags.UntypedScriptTag;
 pub const GameEventScript = ScriptTags.GameEventScript;
 
@@ -26,6 +27,7 @@ pub const ComponentsList = [_]type{
     //Scripts
     OnGameStartScript,
     OnUpdateScript,
+    OnLateUpdateScript,
     UntypedScriptTag,
     GameEventScript,
 };
@@ -60,6 +62,7 @@ pub const ShellList = [_]type{
 pub const ScriptsList = [_]type{
     OnGameStartScript,
     OnUpdateScript,
+    OnLateUpdateScript,
 };
 
 pub const EComponents = enum(u16) {
@@ -72,6 +75,7 @@ pub const EComponents = enum(u16) {
     ScriptComponent = ListInd(&ComponentsList, ScriptComponent),
     OnGameStartScript = ListInd(&ComponentsList, OnGameStartScript),
     OnUpdateScript = ListInd(&ComponentsList, OnUpdateScript),
+    OnLateUpdateScript = ListInd(&ComponentsList, OnLateUpdateScript),
     UntypedScriptTag = ListInd(&ComponentsList, UntypedScriptTag),
     GameEventScript = ListInd(&ComponentsList, GameEventScript),
 };

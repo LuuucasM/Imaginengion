@@ -63,8 +63,10 @@ pub const OwnerKind = enum(u8) {
 /// The functions a script can have, each run by the engine at its own time. A script has any of them its owner type
 /// takes (see Takes): the name is what says when it runs
 pub const Hook = enum(u8) {
-    /// once a frame
+    /// once a frame, before the physics step
     OnUpdate,
+    /// once a frame, after the physics step and the animations: where everything is this frame
+    OnLateUpdate,
     /// every key pressed, the script checks which
     OnKeyPressed,
     /// the owner's collider started touching another
@@ -88,19 +90,19 @@ pub const Hook = enum(u8) {
     pub fn Takes(self: Hook, owner: OwnerKind) bool {
         return switch (owner) {
             .Entity => switch (self) {
-                .OnUpdate, .OnKeyPressed, .OnCollisionBegin, .OnCollisionEnd, .OnPreSolve, .OnPhysicsUpdate, .OnPointerEvent, .OnUIEvent => true,
+                .OnUpdate, .OnLateUpdate, .OnKeyPressed, .OnCollisionBegin, .OnCollisionEnd, .OnPreSolve, .OnPhysicsUpdate, .OnPointerEvent, .OnUIEvent => true,
                 else => false,
             },
             .Scene => switch (self) {
-                .OnUpdate, .OnSceneStart, .OnPhysicsUpdate => true,
+                .OnUpdate, .OnLateUpdate, .OnSceneStart, .OnPhysicsUpdate => true,
                 else => false,
             },
             .Player => switch (self) {
-                .OnUpdate, .OnKeyPressed => true,
+                .OnUpdate, .OnLateUpdate, .OnKeyPressed => true,
                 else => false,
             },
             .GameContext => switch (self) {
-                .OnUpdate, .OnGameStart => true,
+                .OnUpdate, .OnLateUpdate, .OnGameStart => true,
                 else => false,
             },
         };
@@ -109,7 +111,7 @@ pub const Hook = enum(u8) {
     /// What the hook is handed after (self, engine context, owner), as the script writes it
     pub fn Params(comptime self: Hook) []const type {
         return switch (self) {
-            .OnUpdate, .OnSceneStart, .OnGameStart => &.{},
+            .OnUpdate, .OnLateUpdate, .OnSceneStart, .OnGameStart => &.{},
             .OnKeyPressed => &.{*const KeyboardPressedEvent},
             //the other entity, and the contact as the owner sees it
             .OnCollisionBegin, .OnCollisionEnd => &.{ Entity, *const CollisionInfo },

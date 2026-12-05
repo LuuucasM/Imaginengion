@@ -14,8 +14,14 @@ pub fn OnSceneStart(self: *Script, engine_context: *IM.EngineContext, owner: IM.
     return .Continue;
 }
 
-//every frame
+//every frame, before the physics step
 //pub fn OnUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.SceneLayer) !IM.ScriptResult {
+//    _ = .{ self, engine_context, owner };
+//    return .Continue;
+//}
+
+//every frame, after the physics step and the animations, before the scene's entities'
+//pub fn OnLateUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.SceneLayer) !IM.ScriptResult {
 //    _ = .{ self, engine_context, owner };
 //    return .Continue;
 //}

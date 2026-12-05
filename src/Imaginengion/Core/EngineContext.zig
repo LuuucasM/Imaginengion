@@ -20,6 +20,7 @@ const EngineStats = @import("EngineStats.zig");
 const Serializer = @import("../Serializer/Serializer.zig");
 const Systems = @import("../ECS/Systems.zig");
 const Transactions = @import("../ECS/Transactions.zig");
+const Scheduler = @import("Scheduler.zig");
 
 const WindowEventData = @import("../Events/WindowEventData.zig");
 const WindowEventManager = @import("../Events/EventManager.zig").EventManager(WindowEventData);
@@ -102,6 +103,10 @@ mSystems: Systems = .empty,
 /// The transactions layer: runs code so its changes to the ECSs can be kept or dropped as one, and batches of hooks the
 /// way Aria does (see ECS/Transactions.zig). Registered ECSs point into it too, so it stays here
 mTransactions: Transactions = .empty,
+
+/// Decides at the start of each pass of the loop which of its timed work runs this pass (physics steps, rendering,
+/// audio, stats), and the loop's parts ask it (see Core/Scheduler.zig)
+mScheduler: Scheduler = .{},
 
 /// The thread pool the engine's groups run on, and how many workers it has (JobGroup.ParallelFor). Empty until Init,
 /// which runs everything on the calling thread
@@ -304,6 +309,22 @@ pub fn EndScratchPass(self: *EngineContext) void {
 /// Every world, each with allocators of its own
 pub fn Worlds(self: *EngineContext) [5]*WorldManager {
     return .{ &self.mGameWorld, &self.mSimulateWorld, &self.mEditorWorld, &self.mAssetWorld, &self.mTmplEditWorld };
+}
+
+pub fn World(self: *EngineContext, world_type: WorldType) *WorldManager {
+    return switch (world_type) {
+        .Game => &self.mGameWorld,
+        .Editor => &self.mEditorWorld,
+        .Simulate => &self.mSimulateWorld,
+    };
+}
+
+/// Which of the WorldTypes `world` is, null for a world that isn't one (the asset and template editing worlds)
+pub fn TypeOfWorld(self: *EngineContext, world: *const WorldManager) ?WorldType {
+    for (std.enums.values(WorldType)) |world_type| {
+        if (self.World(world_type) == world) return world_type;
+    }
+    return null;
 }
 
 /// What each world is called where it is shown (the Profiler and Stats panels), in Worlds' order

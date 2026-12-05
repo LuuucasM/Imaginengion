@@ -18,6 +18,7 @@ pub const OverlayLayerTag = @import("Shared/TagComponents.zig").OverlayLayerTag;
 const ScriptTags = @import("Shared/ScriptTags.zig");
 pub const OnSceneStartScript = ScriptTags.OnSceneStartScript;
 pub const OnUpdateScript = ScriptTags.SceneOnUpdateScript;
+pub const OnLateUpdateScript = ScriptTags.SceneOnLateUpdateScript;
 pub const OnPhysicsUpdateScript = ScriptTags.SceneOnPhysicsUpdateScript;
 pub const UntypedScriptTag = ScriptTags.UntypedScriptTag;
 pub const GameEventScript = ScriptTags.GameEventScript;
@@ -41,6 +42,7 @@ pub const ComponentsList = [_]type{
     ScriptComponent,
     OnSceneStartScript,
     OnUpdateScript,
+    OnLateUpdateScript,
     OnPhysicsUpdateScript,
     UntypedScriptTag,
     GameEventScript,
@@ -89,6 +91,7 @@ pub const ShellList = [_]type{
 pub const ScriptsList = [_]type{
     OnSceneStartScript,
     OnUpdateScript,
+    OnLateUpdateScript,
     OnPhysicsUpdateScript,
 };
 
@@ -109,6 +112,7 @@ pub const EComponents = enum(u16) {
 
     OnSceneStartScript = ListInd(&ComponentsList, OnSceneStartScript),
     OnUpdateScript = ListInd(&ComponentsList, OnUpdateScript),
+    OnLateUpdateScript = ListInd(&ComponentsList, OnLateUpdateScript),
     OnPhysicsUpdateScript = ListInd(&ComponentsList, OnPhysicsUpdateScript),
     UntypedScriptTag = ListInd(&ComponentsList, UntypedScriptTag),
     GameEventScript = ListInd(&ComponentsList, GameEventScript),

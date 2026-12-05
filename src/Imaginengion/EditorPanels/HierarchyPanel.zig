@@ -7,7 +7,7 @@
 //! of its type. Entities and scenes also offer ready-made UI entities (a panel, text, a button, ...), each made by its
 //! widget builder (Widgets): the panel's menu puts one in the selected scene, an entity's row under that entity, a
 //! scene's row at the top of that scene. An object file of its type dragged from the Content Browser onto the panel is loaded into the world (an
-//! entity into the selected scene) and selected. Every frame the world's objects are walked and checked against the shape of the tree that was built
+//! entity into the selected scene) and selected. Every frame its tab is shown the world's objects are walked and checked against the shape of the tree that was built
 //! (which objects, under which), and it is built again when that changed, keeping which nodes were open; a rename only
 //! changes the row's text. Built with BuildForRoots it shows only the objects it is handed each frame and what is under
 //! them instead of a whole world, with no menu of its own and no Delete on those top rows: a template's tree, in a
@@ -133,6 +133,8 @@ pub fn HierarchyPanel(comptime T: type) type {
         /// A whole world's objects, or only what it is handed (BuildForRoots)
         const Mode = enum { World, Roots };
 
+        /// The tab's page (or pane) it is built into, folded away while another tab is picked
+        mPage: Entity = .uninit,
         mArea: Entity = .uninit,
         /// The tree, null while none is built
         mTree: ?Entity = null,
@@ -167,7 +169,7 @@ pub fn HierarchyPanel(comptime T: type) type {
         fn Make(engine_context: *EngineContext, page: Entity, mode: Mode) !Self {
             const zone = Tracy.ZoneInit("HierarchyPanel::Build", @src());
             defer zone.Deinit();
-            var self = Self{ .mMode = mode };
+            var self = Self{ .mMode = mode, .mPage = page };
             self.mArea = try Widgets.ScrollArea(engine_context, .{ .Entity = page });
             //a background, so a right click on the empty part of the panel opens its menu
             _ = try self.mArea.AddComponent(engine_context, SurfaceComponent{});
@@ -221,10 +223,17 @@ pub fn HierarchyPanel(comptime T: type) type {
             self.mAreaItems.deinit(keep_allocator);
         }
 
-        /// Once a frame, before layout: `world`'s tree built again if its shape changed, each row named after its
+        /// Whether its page is shown: a hierarchy tab's page is folded away while another tab is picked
+        pub fn IsOpen(self: Self) bool {
+            const item = self.mPage.GetComponent(LayoutItemComponent) orelse return true;
+            return !item.mCollapsed;
+        }
+
+        /// Once a frame, before layout, while its page is shown: `world`'s tree built again if its shape changed, each row named after its
         /// object, the selected object's row highlighted, and the panel's menu's items greyed out when they can't be
         /// done (New Entity and the New UI Entity ones need a scene selected)
         pub fn Update(self: *Self, engine_context: *EngineContext, world: *WorldManager, selected: ?SelectedObject) !void {
+            if (!self.IsOpen()) return;
             const zone = Tracy.ZoneInit("HierarchyPanel::Update", @src());
             defer zone.Deinit();
             const scratch_allocator = engine_context.ProgramScratch();
@@ -239,9 +248,10 @@ pub fn HierarchyPanel(comptime T: type) type {
             }
         }
 
-        /// Once a frame, for a tree built with BuildForRoots: `roots` and what is under them, in that order, the tree built
+        /// Once a frame, while its page is shown, for a tree built with BuildForRoots: `roots` and what is under them, in that order, the tree built
         /// again if that changed, and the selected object's row highlighted
         pub fn UpdateRoots(self: *Self, engine_context: *EngineContext, roots: []const T, selected: ?SelectedObject) !void {
+            if (!self.IsOpen()) return;
             const zone = Tracy.ZoneInit("HierarchyPanel::UpdateRoots", @src());
             defer zone.Deinit();
             const scratch_allocator = engine_context.ProgramScratch();

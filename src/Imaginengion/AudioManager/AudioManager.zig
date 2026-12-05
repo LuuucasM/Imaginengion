@@ -411,7 +411,15 @@ pub fn OnUpdate(self: *AudioManager, engine_context: *EngineContext) !void {
     Tracy.Plot("Audio/Underruns", .{ .color = 0xF44336 }, self.mAudioContext.GetUnderrunCount());
     Tracy.Plot("Audio/Voices", .{ .color = 0x03A9F4 }, self.mECSManager.NumWithComponent(VoiceComponent));
 
+    //decided at the start of the pass (NeedsMix). The device only takes from the buffer meanwhile, so it is still below
+    if (!engine_context.mScheduler.CanRun(.AudioMix)) return;
     try engine_context.mSystems.RunSystem(Mix, engine_context, .{self});
+}
+
+/// Whether the output buffer is below TARGET_FRAMES, so a mix would top it up. Asked by the scheduler at the start of a
+/// pass of the loop (Scheduler.BeginLoop)
+pub fn NeedsMix(self: *AudioManager) bool {
+    return self.mOutputBuffer.AvailableRead() / AUDIO_CHANNELS < TARGET_FRAMES;
 }
 
 /// The mix itself (OnUpdate), as a system

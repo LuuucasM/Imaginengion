@@ -52,6 +52,7 @@ test "Kin.MoveTo moves a kinematic body in the next step" {
 
     PhysicsUtils.Kin.MoveTo(body, .{ .x = 1, .y = 0, .z = 0 });
     try engine_context.mEditorWorld.BuildBVH(engine_context);
+    engine_context.mScheduler.BeginLoop(engine_context, 0, &.{.Editor});
     try engine_context.mEditorWorld.OnPhysicsUpdate(engine_context);
     try std.testing.expectApproxEqAbs(@as(f32, 1), body.GetComponent(TransformComponent).?.GetTranslation().x, eps);
 }

@@ -60,6 +60,7 @@ test "a paused world's bodies stand still, and carry on without catching up on t
 
     //6 units a second is 0.1 a step, and every frame here is one step long
     const body = try MakeMovingBody(engine_context, scene, 6);
+    engine_context.mScheduler.BeginLoop(engine_context, 0, &.{.Editor});
     try engine_context.mEditorWorld.OnPhysicsUpdate(engine_context);
     try std.testing.expectApproxEqAbs(@as(f32, 0.1), PositionOf(body).x, eps);
     const before = PositionOf(body);
@@ -67,13 +68,17 @@ test "a paused world's bodies stand still, and carry on without catching up on t
 
     physics.SetPaused(true);
     try std.testing.expect(physics.IsPaused());
-    for (0..30) |_| try engine_context.mEditorWorld.OnPhysicsUpdate(engine_context);
+    for (0..30) |_| {
+        engine_context.mScheduler.BeginLoop(engine_context, 0, &.{.Editor});
+        try engine_context.mEditorWorld.OnPhysicsUpdate(engine_context);
+    }
     //not moved, and not even pulled on by gravity
     try std.testing.expectEqual(before, PositionOf(body));
     try std.testing.expectEqual(velocity_before, body.GetComponent(RigidBodyComponent).?.GetVelocity());
 
     //one frame after carrying on is one step, not the 30 paused ones as well
     physics.SetPaused(false);
+    engine_context.mScheduler.BeginLoop(engine_context, 0, &.{.Editor});
     try engine_context.mEditorWorld.OnPhysicsUpdate(engine_context);
     try std.testing.expectApproxEqAbs(@as(f32, 0.2), PositionOf(body).x, eps);
 }

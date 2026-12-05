@@ -9,11 +9,17 @@ const Script = @This();
 
 //Hooks: take the // off any you want. Return .Continue to let the next script have its turn, .Handled to stop it here, .Failed when what it was for couldn't happen. An error (try) is logged and hands back .Error. After .Failed or .Error, what the hook changed is dropped
 
-//every frame
+//every frame, before the physics step
 pub fn OnUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult {
     _ = .{ self, engine_context, owner };
     return .Continue;
 }
+
+//every frame, after the physics step and the animations: follow something here, like a camera
+//pub fn OnLateUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult {
+//    _ = .{ self, engine_context, owner };
+//    return .Continue;
+//}
 
 //every key pressed
 //pub fn OnKeyPressed(self: *Script, engine_context: *IM.EngineContext, owner: IM.Entity, event: *const IM.KeyboardPressedEvent) !IM.ScriptResult {

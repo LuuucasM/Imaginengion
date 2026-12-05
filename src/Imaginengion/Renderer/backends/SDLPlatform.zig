@@ -72,8 +72,11 @@ pub fn Init(self: *SDLPlatform, engine_context: *EngineContext) void {
 
 pub fn Deinit(self: *SDLPlatform, window: *Window) void {
     const sdl_window: ?*sdl.SDL_Window = @ptrCast(window.GetNativeWindow());
+    //a frame still held (a pass that failed after taking it at its start) has its window image, which only a submit
+    //gives back: SDL can't cancel a command buffer once it has one
+    _ = if (self.mFrameCmdBuffer) |cmd| sdl.SDL_SubmitGPUCommandBuffer(cmd);
+    self.mFrameCmdBuffer = null;
     _ = sdl.SDL_WaitForGPUIdle(self.mDevice);
-    _ = if (self.mFrameCmdBuffer) |cmd| sdl.SDL_CancelGPUCommandBuffer(cmd);
     sdl.SDL_ReleaseWindowFromGPUDevice(self.mDevice, sdl_window);
     sdl.SDL_DestroyGPUDevice(self.mDevice);
 }
@@ -124,6 +127,9 @@ pub fn BeginFrame(self: *SDLPlatform, window: *Window) bool {
     self.mSwapchainWidth = width;
     self.mSwapchainHeight = height;
 
+    //too many frames still on the GPU. The empty command buffer is submitted, not dropped, and that matters: a submit is
+    //where SDL frees what finished frames used, so this pass after pass keeps a frame's buffers free for the next. Checking
+    //GPU fences instead (2026-12-02) left that to the frame's own submit and made every frame ~3x slower to record
     if (self.mSwapchainTexture == null) {
         self.EndFrame();
         return false;

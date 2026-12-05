@@ -188,7 +188,7 @@ fn ScriptLoop(comptime ObjectType: type, comptime script_type: type, comptime wo
 /// step, in no order anything relies on. The rest (keys, pointer, UI, collisions, game events, starts) run one after
 /// another, since they rely on .Handled stopping the line and on order. In a batch .Handled stops nothing
 fn IsBatched(comptime script_type: type) bool {
-    return script_type.Hook == .OnUpdate or script_type.Hook == .OnPhysicsUpdate;
+    return script_type.Hook == .OnUpdate or script_type.Hook == .OnLateUpdate or script_type.Hook == .OnPhysicsUpdate;
 }
 
 /// A loop over one object's own script children of one type, until one hands back .Handled: what it reads is their

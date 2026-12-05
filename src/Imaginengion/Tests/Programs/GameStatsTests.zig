@@ -8,6 +8,7 @@ const EngineContext = @import("../../Core/EngineContext.zig");
 const Profiler = @import("../../Core/Profiler.zig");
 const GameStats = @import("../../Programs/GameStats.zig");
 const ProfilerPanel = @import("../../EditorPanels/ProfilerPanel.zig");
+const Scheduler = @import("../../Core/Scheduler.zig");
 const Scene = @import("../../ECSObjects/Scene.zig");
 const Player = @import("../../ECSObjects/Player.zig");
 const WidgetActions = @import("../../UI/WidgetActions.zig");
@@ -67,7 +68,8 @@ test "Ctrl+Shift+F12 shows the profiler window over the game, kept over the game
     try std.testing.expect(stats.IsShown());
     try std.testing.expect(try IsOverlayOf(player, stats.mScene.?));
     try std.testing.expect(stats.mPanel.IsOpen());
-    engine_context.mDT = ProfilerPanel.REFRESH_SECONDS;
+    engine_context.mDT = Scheduler.STATS_REFRESH_SECONDS;
+    engine_context.mScheduler.BeginLoop(engine_context, 0, &.{});
     try stats.Update(engine_context, &profiler);
     try std.testing.expectEqual(@as(usize, 3), stats.mPanel.mRows.items.len);
     const loop_row = stats.mPanel.mRows.items[1].Title.GetComponent(TextComponent).?.mText.items;

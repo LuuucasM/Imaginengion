@@ -88,6 +88,7 @@ const SUBSTEP_DT: f32 = 1.0 / 120.0;
 /// then the world's physics step
 fn PhysicsFrame(engine_context: *EngineContext) !void {
     try engine_context.mEditorWorld.BuildBVH(engine_context);
+    engine_context.mScheduler.BeginLoop(engine_context, 0, &.{.Editor});
     try engine_context.mEditorWorld.OnPhysicsUpdate(engine_context);
 }
 

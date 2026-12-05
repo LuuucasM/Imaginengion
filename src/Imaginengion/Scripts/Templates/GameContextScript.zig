@@ -14,8 +14,14 @@ pub fn OnGameStart(self: *Script, engine_context: *IM.EngineContext, owner: IM.G
     return .Continue;
 }
 
-//every frame, before every other OnUpdate
+//every frame, before every other OnUpdate and the physics step
 //pub fn OnUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.GameContext) !IM.ScriptResult {
+//    _ = .{ self, engine_context, owner };
+//    return .Continue;
+//}
+
+//every frame, after the physics step and the animations, before every other OnLateUpdate
+//pub fn OnLateUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.GameContext) !IM.ScriptResult {
 //    _ = .{ self, engine_context, owner };
 //    return .Continue;
 //}

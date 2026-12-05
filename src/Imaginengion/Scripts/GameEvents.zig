@@ -17,9 +17,9 @@ const GameContext = @import("../ECSObjects/GameContext.zig");
 
 /// When a world's game events are handled in the frame
 pub const GamePhase = enum {
-    /// right after the physics step's own events, before any OnUpdate
+    /// right after the physics step's own events, before the animations and every OnLateUpdate
     AfterPhysics,
-    /// after every OnUpdate, before layout and drawing, so what reacts shows the same frame
+    /// after every OnUpdate, before the physics step, so what reacts is simulated and shown the same frame
     AfterUpdate,
 };
 

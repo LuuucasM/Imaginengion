@@ -3,10 +3,14 @@ const ScanCodes = InputEnums.ScanCodes;
 const MouseCodes = InputEnums.MouseCodes;
 const MouseWheelDir = InputEnums.MouseWheelDir;
 const Window = @import("../Windows/Window.zig");
+const PresentMode = @import("../Renderer/RenderPlatform.zig").PresentMode;
 
 pub const EventCategories = enum {
     InputEvent,
     WindowEvent,
+    /// processed at the very start of the next pass of the loop, before it takes its frame's window image: for changes
+    /// that can only be made between frames
+    FrameStart,
 };
 
 pub const EventT = union(enum) {
@@ -21,6 +25,13 @@ pub const EventT = union(enum) {
     MouseMoved: MouseMovedEvent,
     MouseScrolled: MouseScrolledEvent,
     TextTyped: TextTypedEvent,
+    PresentMode: PresentModeEvent,
+};
+
+/// Switches vsync on or off (Renderer.SetPresentMode). A FrameStart event: the switch can only be made between frames,
+/// which the start of a pass always is
+pub const PresentModeEvent = struct {
+    _Mode: PresentMode,
 };
 
 pub const DefaultEvent = struct {};
