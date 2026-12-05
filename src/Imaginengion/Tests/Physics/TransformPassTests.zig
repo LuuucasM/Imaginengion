@@ -207,3 +207,34 @@ test "a hit shape's main object is its nearest main object ancestor, or the root
     try std.testing.expectEqual(button.mID, button.GetMainObject().mID);
     try std.testing.expectEqual(root.mID, root.GetMainObject().mID);
 }
+
+test "WorldMoveToLocal moves a child of a turned, scaled parent by the world move, past an ancestor with no transform" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+
+    const scene = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const parent = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
+    try parent.SetTransform(engine_context, .{ .x = 1, .y = 2, .z = 3 }, Quat(f32).FromAxisAngle(.{ .x = 0, .y = 0, .z = 1 }, std.math.pi / 2.0), .{ .x = 2, .y = 2, .z = 2 });
+    //a convenience entity in between, which a child's translation isn't measured in
+    const bundle = try parent.CreateChild(engine_context, .Entity, .{ .bAddUUID = true, .bAddName = true, .bAddTransform = false });
+    const child = try bundle.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
+    try child.SetTranslation(engine_context, .{ .x = 1, .y = 0, .z = 0 });
+    try engine_context.mSystems.RunSystem(TransformSystem, engine_context, .{&engine_context.mEditorWorld});
+
+    const before = child.GetComponent(TransformComponent).?.GetWorldPosition();
+    const world_move = Vec3(f32){ .x = 0.5, .y = 3, .z = -1 };
+    const local_move = child.WorldMoveToLocal(world_move);
+    try child.SetTranslation(engine_context, child.GetComponent(TransformComponent).?.GetTranslation().AddVec(local_move));
+    try engine_context.mSystems.RunSystem(TransformSystem, engine_context, .{&engine_context.mEditorWorld});
+
+    const after = child.GetComponent(TransformComponent).?.GetWorldPosition();
+    try std.testing.expectApproxEqAbs(world_move.x, after.x - before.x, 0.0001);
+    try std.testing.expectApproxEqAbs(world_move.y, after.y - before.y, 0.0001);
+    try std.testing.expectApproxEqAbs(world_move.z, after.z - before.z, 0.0001);
+
+    //with nothing above it, local is world
+    const loose = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
+    const same = loose.WorldMoveToLocal(world_move);
+    try std.testing.expectEqual(world_move.y, same.y);
+}

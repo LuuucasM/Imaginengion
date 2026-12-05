@@ -68,6 +68,8 @@ const LayoutSystem = @import("../UI/LayoutSystem.zig");
 
 const SDFPipeline = @import("backends/SDFPipeline.zig").SDFPipeline;
 const SDFPipelineKernel = @import("backends/SDFPipeline.zig").Kernel;
+const HandlesPipeline = @import("backends/HandlesPipeline.zig");
+pub const TransformHandles = @import("TransformHandles.zig");
 const SDFRayQueue = @import("backends/SDFRayQueue.zig");
 const RayQueue = @import("SDFRayMarcher.zig").RayQueue;
 
@@ -434,6 +436,8 @@ mFrameLimiter: FrameLimiter = .Init(FRAME_LIMIT),
 mTextureManager: TextureManager = .{},
 mOverlayPipeline: SDFPipeline(.Overlay) = .empty,
 mGamePipeline: SDFPipeline(.Game) = .empty,
+/// the editor's move handles pass (DrawTransformHandles), made only by the editor (HandlesPipeline.Init)
+mHandlesPipeline: HandlesPipeline = .{},
 /// what the passes' kernels hand rays on through, shared by both layers and every render (RayQueue)
 mRayQueue: SDFRayQueue = .{},
 mSDFPushConstants: PushConstants = undefined,
@@ -516,10 +520,22 @@ pub fn Deinit(self: *Renderer, engine_context: *EngineContext) void {
     self.mTextureManager.Deinit(engine_context);
     self.mGamePipeline.Deinit(engine_context);
     self.mOverlayPipeline.Deinit(engine_context);
+    self.mHandlesPipeline.Deinit(engine_context);
     self.mRayQueue.Deinit(engine_context);
     self.mR2D.Deinit(engine_context);
     self.mR3D.Deinit(engine_context.Keep());
     self.mPlatform.Deinit(&engine_context.mAppWindow);
+}
+
+/// Paints the editor's move handles (TransformHandles) over what a render already drew into `compute_texture`, after
+/// it in the frame: the last pass of the editor camera's render while an entity is selected
+pub fn DrawTransformHandles(self: *Renderer, engine_context: *EngineContext, compute_texture: *ComputeOutput, uniform: *const TransformHandles.Uniform) void {
+    const zone = Tracy.ZoneInit("Renderer::DrawTransformHandles", @src());
+    defer zone.Deinit();
+    if (!compute_texture.IsCreated()) return;
+    self.mPlatform.PushDebugGroup("Draw - Transform Handles");
+    defer self.mPlatform.PopDebugGroup();
+    self.mHandlesPipeline.Draw(engine_context, compute_texture, uniform);
 }
 
 /// The per view uniforms every render hands the renderer, from the camera's transform and viewpoint. The viewpoint's

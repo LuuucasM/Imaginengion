@@ -95,3 +95,25 @@ test "ray directions are normalized" {
         try std.testing.expectApproxEqAbs(@as(f32, 1.0), CameraRay.PixelToViewDir(params, pixel).Len(), eps);
     }
 }
+
+//==================================PointToPixel==================================
+
+test "PointToPixel finds the pixel whose ray goes through a point, for a turned camera off the origin" {
+    const params = CameraRay.ComputeRayParams(FOV, WIDTH, HEIGHT);
+    const pose = CameraRay.Pose{ .Position = .{ .x = 3, .y = -1, .z = 7 }, .Rotation = Quat(f32).FromAxisAngle((Vec3(f32){ .x = 0.2, .y = 1, .z = 0.1 }).Dir(), 0.7) };
+    const pixels = [_]Vec2(f32){ .{ .x = WIDTH / 2, .y = HEIGHT / 2 }, .{ .x = 10.5, .y = 20.25 }, .{ .x = 1500, .y = 880 }, .{ .x = -40, .y = 1000 } };
+    for (pixels) |pixel| {
+        const ray = CameraRay.MakeRay(pose, params, pixel);
+        const point = ray.Origin.AddVec(ray.Dir.MulScalar(7.5));
+        const found = CameraRay.PointToPixel(pose, params, point).?;
+        try std.testing.expectApproxEqAbs(pixel.x, found.x, 0.01);
+        try std.testing.expectApproxEqAbs(pixel.y, found.y, 0.01);
+    }
+}
+
+test "PointToPixel has no pixel for a point beside or behind the camera" {
+    const params = CameraRay.ComputeRayParams(FOV, WIDTH, HEIGHT);
+    const pose = CameraRay.Pose{ .Position = .{ .x = 0, .y = 0, .z = 0 }, .Rotation = IDENTITY };
+    try std.testing.expect(CameraRay.PointToPixel(pose, params, .{ .x = 0, .y = 0, .z = 5 }) == null);
+    try std.testing.expect(CameraRay.PointToPixel(pose, params, .{ .x = 4, .y = 0, .z = 0 }) == null);
+}

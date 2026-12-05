@@ -3,6 +3,21 @@ const math = std.math;
 const MathTypes = @import("MathTypes.zig");
 const Mat4 = MathTypes.Mat4;
 const Vec4 = MathTypes.Vec4;
+const Vec3 = MathTypes.Vec3;
+const Quat = MathTypes.Quat;
+
+/// A move in world space as the move of a child's local translation that makes it, under a parent with this world
+/// rotation and scale: a child's world position is the parent's plus its translation scaled and then turned by the
+/// parent (Entity._CalculateWorldTransform), so this turns back and then unscales. A parent scaled to 0 on an axis
+/// squashes everything along it flat, so no move of the child shows there: that part of the move is dropped
+pub fn WorldMoveToLocal(world_move: Vec3(f32), parent_rotation: Quat(f32), parent_scale: Vec3(f32)) Vec3(f32) {
+    const turned = world_move.InvQuatRotate(parent_rotation);
+    return .{
+        .x = if (parent_scale.x == 0) 0 else turned.x / parent_scale.x,
+        .y = if (parent_scale.y == 0) 0 else turned.y / parent_scale.y,
+        .z = if (parent_scale.z == 0) 0 else turned.z / parent_scale.z,
+    };
+}
 
 pub fn Mat4Identity(comptime number_type: type) Mat4(number_type) {
     _ValidateNumberType(number_type);

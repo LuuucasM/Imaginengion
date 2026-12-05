@@ -652,3 +652,150 @@ test "RayRoundedBox2D agrees with sphere tracing" {
     try std.testing.expect(side_hits > 50);
     try std.testing.expect(gap_starts > 20);
 }
+
+//==================================RayCappedCone==================================
+
+const UP = Vec3(f32){ .x = 0, .y = 1, .z = 0 };
+//a cylinder and a cone, each from the origin up to y = 2: the cone 1 wide at the bottom, coming to a point at the top
+const TOP = Vec3(f32){ .x = 0, .y = 2, .z = 0 };
+
+test "RayCappedCone hits a cylinder's side from beside it" {
+    const hit = RayIntersect.RayCappedCone(MakeRay(.{ .x = 5, .y = 1, .z = 0 }, .{ .x = -1, .y = 0, .z = 0 }), ORIGIN, TOP, 0.5, 0.5);
+    try std.testing.expect(hit.IsHit() and !hit.StartedInside);
+    try std.testing.expectApproxEqAbs(@as(f32, 4.5), hit.T, eps);
+    try std.testing.expectApproxEqAbs(@as(f32, 5.5), hit.TExit, eps);
+    try ExpectVec3(.{ .x = 1, .y = 0, .z = 0 }, hit.Normal);
+}
+
+test "RayCappedCone hits a cylinder's end disc seen end on, off its axis and straight down it" {
+    //off the axis
+    const off = RayIntersect.RayCappedCone(MakeRay(.{ .x = 0.1, .y = 5, .z = 0 }, UP.Neg()), ORIGIN, TOP, 0.5, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 3), off.T, eps);
+    try std.testing.expectApproxEqAbs(@as(f32, 5), off.TExit, eps);
+    try ExpectVec3(UP, off.Normal);
+    //straight down it, where the side's equation has no t^2 or t: only the discs are crossed
+    const along = RayIntersect.RayCappedCone(MakeRay(.{ .x = 0, .y = 5, .z = 0 }, UP.Neg()), ORIGIN, TOP, 0.5, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 3), along.T, eps);
+    try ExpectVec3(UP, along.Normal);
+    //from below, the other disc
+    const below = RayIntersect.RayCappedCone(MakeRay(.{ .x = 0.2, .y = -4, .z = 0 }, UP), ORIGIN, TOP, 0.5, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 4), below.T, eps);
+    try ExpectVec3(UP.Neg(), below.Normal);
+}
+
+test "RayCappedCone misses beside, past the ends, behind and along a cylinder" {
+    const cases = [_]Ray{
+        MakeRay(.{ .x = 5, .y = 1, .z = 0.6 }, .{ .x = -1, .y = 0, .z = 0 }),
+        MakeRay(.{ .x = 5, .y = 2.1, .z = 0 }, .{ .x = -1, .y = 0, .z = 0 }),
+        MakeRay(.{ .x = 5, .y = 1, .z = 0 }, .{ .x = 1, .y = 0, .z = 0 }),
+        MakeRay(.{ .x = 0.6, .y = 5, .z = 0 }, UP.Neg()),
+    };
+    for (cases) |ray| try std.testing.expect(!RayIntersect.RayCappedCone(ray, ORIGIN, TOP, 0.5, 0.5).IsHit());
+}
+
+test "RayCappedCone hits a cone's sloped side, with the side's normal" {
+    //at y = 0.5 the cone is 0.75 wide. The side is x + y/2 = 1, so its normal is (2, 1) over root 5
+    const hit = RayIntersect.RayCappedCone(MakeRay(.{ .x = 5, .y = 0.5, .z = 0 }, .{ .x = -1, .y = 0, .z = 0 }), ORIGIN, TOP, 1, 0);
+    try std.testing.expectApproxEqAbs(@as(f32, 4.25), hit.T, eps);
+    try ExpectVec3((Vec3(f32){ .x = 2, .y = 1, .z = 0 }).Dir(), hit.Normal);
+}
+
+test "RayCappedCone hits a cone seen tip on, from inside the mirrored cone past its point" {
+    //at y = 10 the mirrored cone above the point is 4 wide, so the ray starts inside it: the nearer root of the side is
+    //where it leaves that one, and the hit is the farther, where x = 0.05 is the cone's width, y = 1.9
+    const hit = RayIntersect.RayCappedCone(MakeRay(.{ .x = 0.05, .y = 10, .z = 0 }, UP.Neg()), ORIGIN, TOP, 1, 0);
+    try std.testing.expect(hit.IsHit() and !hit.StartedInside);
+    try std.testing.expectApproxEqAbs(@as(f32, 8.1), hit.T, eps);
+    //this close to the point the side's terms nearly cancel, so the normal is a little less exact than elsewhere
+    const normal = (Vec3(f32){ .x = 2, .y = 1, .z = 0 }).Dir();
+    try std.testing.expect(hit.Normal.Dot(normal) > 0.99999);
+    try std.testing.expectApproxEqAbs(@as(f32, 10), hit.TExit, eps);
+}
+
+test "RayCappedCone from inside hits at 0 and leaves where the surface is" {
+    const hit = RayIntersect.RayCappedCone(MakeRay(.{ .x = 0, .y = 0.5, .z = 0 }, .{ .x = 1, .y = 0, .z = 0 }), ORIGIN, TOP, 1, 0);
+    try std.testing.expect(hit.StartedInside);
+    try std.testing.expectEqual(@as(f32, 0), hit.T);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.75), hit.TExit, eps);
+}
+
+//iq's sdCappedCone, the distance to the same shape, to check RayCappedCone against
+fn sdCappedCone(p: Vec3(f32), a: Vec3(f32), b: Vec3(f32), ra: f32, rb: f32) f32 {
+    const rba = rb - ra;
+    const baba = b.SubVec(a).Dot(b.SubVec(a));
+    const papa = p.SubVec(a).Dot(p.SubVec(a));
+    const paba = p.SubVec(a).Dot(b.SubVec(a)) / baba;
+    const x = @sqrt(@max(papa - paba * paba * baba, 0));
+    const cax = @max(0.0, x - (if (paba < 0.5) ra else rb));
+    const cay = @abs(paba - 0.5) - 0.5;
+    const k = rba * rba + baba;
+    const f = std.math.clamp((rba * (x - ra) + paba * baba) / k, 0.0, 1.0);
+    const cbx = x - ra - f * rba;
+    const cby = paba - f;
+    const s: f32 = if (cbx < 0.0 and cay < 0.0) -1.0 else 1.0;
+    return s * @sqrt(@min(cax * cax + cay * cay * baba, cbx * cbx + cby * cby * baba));
+}
+
+test "RayCappedCone agrees with the cone's distance function on random rays and shapes" {
+    var prng = std.Random.DefaultPrng.init(0x6A2F);
+    const random = prng.random();
+    const Rand = struct {
+        fn Vec(r: std.Random, spread: f32) Vec3(f32) {
+            return .{ .x = (r.float(f32) * 2 - 1) * spread, .y = (r.float(f32) * 2 - 1) * spread, .z = (r.float(f32) * 2 - 1) * spread };
+        }
+    };
+    var hits: u32 = 0;
+    for (0..2000) |_| {
+        const a = Rand.Vec(random, 1);
+        const b = a.AddVec(Rand.Vec(random, 2));
+        const ra = 0.1 + random.float(f32);
+        //a third of them cylinders, a third cones to a point, the rest anything between
+        const rb = switch (random.uintLessThan(u8, 3)) {
+            0 => ra,
+            1 => 0,
+            else => random.float(f32),
+        };
+        const origin = Rand.Vec(random, 6);
+        //aimed near the shape, so about half of them hit
+        const ray = MakeRay(origin, a.Lerp(b, random.float(f32)).AddVec(Rand.Vec(random, 1)).SubVec(origin));
+        if (sdCappedCone(origin, a, b, ra, rb) <= 0.001) continue;
+        const hit = RayIntersect.RayCappedCone(ray, a, b, ra, rb);
+
+        //nothing before the hit, or anywhere along a miss, is inside the shape
+        const end: f32 = if (hit.IsHit()) hit.T else 20;
+        for (0..400) |step| {
+            const t = end * @as(f32, @floatFromInt(step)) / 400;
+            try std.testing.expect(sdCappedCone(ray.Origin.AddVec(ray.Dir.MulScalar(t)), a, b, ra, rb) > -0.001);
+        }
+        if (!hit.IsHit()) continue;
+        hits += 1;
+        //and the hit is on its surface, with the surface's normal: a step along it goes out, a step back goes in
+        const point = ray.Origin.AddVec(ray.Dir.MulScalar(hit.T));
+        try std.testing.expectApproxEqAbs(@as(f32, 0), sdCappedCone(point, a, b, ra, rb), 0.001);
+        try std.testing.expect(sdCappedCone(point.AddVec(hit.Normal.MulScalar(0.01)), a, b, ra, rb) > 0.005);
+        try std.testing.expect(hit.TExit >= hit.T);
+    }
+    //enough of both to mean something
+    try std.testing.expect(hits > 400 and hits < 1600);
+}
+
+//==================================AxisNearRay==================================
+
+const X_AXIS = Vec3(f32){ .x = 1, .y = 0, .z = 0 };
+
+test "AxisNearRay finds the axis point a ray passes through or nearest" {
+    //straight through the axis at x = 3
+    try std.testing.expectApproxEqAbs(@as(f32, 3), RayIntersect.AxisNearRay(ORIGIN, X_AXIS, MakeRay(.{ .x = 3, .y = 0, .z = 5 }, .{ .x = 0, .y = 0, .z = -1 })).?, eps);
+    //passing above it at x = 2, at an angle in y and z
+    try std.testing.expectApproxEqAbs(@as(f32, 2), RayIntersect.AxisNearRay(ORIGIN, X_AXIS, MakeRay(.{ .x = 2, .y = 1, .z = 10 }, .{ .x = 0, .y = -0.05, .z = -1 })).?, eps);
+    //an axis that doesn't start at the origin counts from its own start
+    try std.testing.expectApproxEqAbs(@as(f32, 1), RayIntersect.AxisNearRay(.{ .x = 2, .y = 0, .z = 0 }, X_AXIS, MakeRay(.{ .x = 3, .y = 0, .z = 5 }, .{ .x = 0, .y = 0, .z = -1 })).?, eps);
+    //and at a slant to the ray, which looks down at it from above and to the side
+    const slanted = RayIntersect.AxisNearRay(ORIGIN, X_AXIS, MakeRay(.{ .x = -3, .y = 4, .z = 4 }, (Vec3(f32){ .x = 5, .y = -4, .z = -4 }))).?;
+    try std.testing.expectApproxEqAbs(@as(f32, 2), slanted, eps);
+}
+
+test "AxisNearRay gives up on a ray along the axis and one whose nearest point is behind it" {
+    try std.testing.expect(RayIntersect.AxisNearRay(ORIGIN, X_AXIS, MakeRay(.{ .x = 0, .y = 1, .z = 5 }, X_AXIS)) == null);
+    try std.testing.expect(RayIntersect.AxisNearRay(ORIGIN, X_AXIS, MakeRay(.{ .x = 0, .y = 0, .z = 5 }, .{ .x = 0, .y = 0, .z = 1 })) == null);
+}

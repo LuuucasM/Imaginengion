@@ -8,11 +8,13 @@ test {
     _ = @import("Tests/Core/BVHTests.zig");
     _ = @import("Tests/Math/AudioTests.zig");
     _ = @import("Tests/Math/MathTypesTests.zig");
+    _ = @import("Tests/Math/MathUtilsTests.zig");
     _ = @import("Tests/Math/CameraRayTests.zig");
     _ = @import("Tests/Math/RayIntersectTests.zig");
     _ = @import("Tests/Math/AabbTests.zig");
     _ = @import("Tests/Math/ScreenRectTests.zig");
     _ = @import("Tests/Math/OverlayCanvasTests.zig");
+    _ = @import("Tests/EditorPanels/TransformGizmoTests.zig");
     _ = @import("Tests/Renderer/TextLayoutTests.zig");
     _ = @import("Tests/Renderer/ShapeSortTests.zig");
     _ = @import("Tests/Renderer/BVHReplayTests.zig");

@@ -7,6 +7,7 @@ const sdl = @import("../Core/CImports.zig").sdl;
 const stb = @import("../Core/CImports.zig").stb;
 
 const Tracy = @import("../Core/Tracy.zig");
+const Vec2 = @import("../Math/MathTypes.zig").Vec2;
 
 const EngineContext = @import("../Core/EngineContext.zig");
 
@@ -19,6 +20,9 @@ _Window: ?*sdl.SDL_Window = null,
 /// Set and cleared by SDL's minimize and restore events (PollInputEvents). While true nothing can be drawn into the
 /// window, so no pass renders (Renderer.AcquireFrame)
 mIsMinimized: bool = false,
+/// While the mouse is relative (InputManager.RequestRelativeMouse): where the cursor was when it started, which is
+/// where it is put back when it ends. Null while it isn't
+mRelativeStart: ?Vec2(f32) = null,
 
 pub fn Init(self: *SDLWindow, engine_context: *EngineContext) void {
     self._Window = sdl.SDL_CreateWindow(self._Title.ptr, @intCast(self._Width), @intCast(self._Height), sdl.SDL_WINDOW_RESIZABLE);
@@ -114,16 +118,44 @@ pub fn SetClipboardText(_: SDLWindow, allocator: std.mem.Allocator, text: []cons
     if (!sdl.SDL_SetClipboardText(terminated.ptr)) return error.SetClipboardFailed;
 }
 
+/// Turns relative mouse on or off. On: SDL hides the cursor, keeps it in the window, and on Windows reads raw input, so
+/// motion keeps coming past the edge of the screen. Off: the cursor comes back where it was when it went relative.
+/// Does nothing if there is no window (tests)
+fn ApplyRelativeMouse(self: *SDLWindow, want: bool, mouse_position: Vec2(f32)) void {
+    const window = self._Window orelse return;
+    if (want and self.mRelativeStart == null) {
+        if (sdl.SDL_SetWindowRelativeMouseMode(window, true)) self.mRelativeStart = mouse_position;
+    } else if (!want) {
+        const start = self.mRelativeStart orelse return;
+        //while still relative a warp only moves where SDL thinks the cursor is, without a motion event; turning it
+        //off then puts the real cursor there
+        sdl.SDL_WarpMouseInWindow(window, start.x, start.y);
+        _ = sdl.SDL_SetWindowRelativeMouseMode(window, false);
+        self.mRelativeStart = null;
+    }
+}
+
 pub fn PollInputEvents(self: *SDLWindow, engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("Window::PollInputEvents", @src());
     defer zone.Deinit();
     const input_manager = &engine_context.mInputManager;
 
+    //asked for during the last frame, so before this frame's motion is read
+    self.ApplyRelativeMouse(input_manager.mRelativeMouseRequested, input_manager.GetMousePosition());
+    input_manager.mRelativeMouseRequested = false;
+
     //the input manager is the polled state scripts read each frame, so it is kept in step with
-    //the events here. mouse position and scroll are committed once after the loop so their
-    //deltas cover the whole frame, and fall to zero on a frame with no motion.
+    //the events here. mouse motion and scroll are committed once after the loop: the position is
+    //the last one, the delta and the scroll are every event's amount added up, zero on a frame
+    //without any. The delta is SDL's own per-move amount rather than the change in position, so it
+    //keeps counting while the mouse is relative and the position stays put.
+    //Motion is not sent as events: nothing needs each move, the pointer system works from the final
+    //position once a pass. Windows already folds mouse moves into one per read of the message queue
+    //(WM_MOUSEMOVE), so there is at most about one motion event a pass anyway; relative mode reads
+    //raw input, which is every move the mouse reports
     var final_mouse_pos = input_manager.GetMousePosition();
-    var final_mouse_scroll = input_manager.GetMouseScrolled();
+    var frame_mouse_delta = Vec2(f32){ .x = 0.0, .y = 0.0 };
+    var frame_mouse_scroll = Vec2(f32){ .x = 0.0, .y = 0.0 };
 
     var event: sdl.SDL_Event = undefined;
     while (sdl.SDL_PollEvent(&event)) {
@@ -207,12 +239,10 @@ pub fn PollInputEvents(self: *SDLWindow, engine_context: *EngineContext) !void {
                 }
             },
             sdl.SDL_EVENT_MOUSE_MOTION => {
-                final_mouse_pos = .{ .x = event.motion.x, .y = event.motion.y };
-                try engine_context.mSystemEventManager.Insert(
-                    engine_context.Keep(),
-                    .InputEvent,
-                    .{ .MouseMoved = .{ ._MouseX = event.motion.x, ._MouseY = event.motion.y } },
-                );
+                //while relative the cursor is hidden and held where it was: SDL's position drifts with the moves
+                if (self.mRelativeStart == null) final_mouse_pos = .{ .x = event.motion.x, .y = event.motion.y };
+                frame_mouse_delta.x += event.motion.xrel;
+                frame_mouse_delta.y += event.motion.yrel;
             },
             sdl.SDL_EVENT_TEXT_INPUT => {
                 //SDL's text is only good until the next poll, so it is copied into events, in pieces that end
@@ -229,7 +259,8 @@ pub fn PollInputEvents(self: *SDLWindow, engine_context: *EngineContext) !void {
                 }
             },
             sdl.SDL_EVENT_MOUSE_WHEEL => {
-                final_mouse_scroll = .{ .x = event.wheel.x, .y = event.wheel.y };
+                frame_mouse_scroll.x += event.wheel.x;
+                frame_mouse_scroll.y += event.wheel.y;
                 try engine_context.mSystemEventManager.Insert(
                     engine_context.Keep(),
                     .InputEvent,
@@ -240,6 +271,6 @@ pub fn PollInputEvents(self: *SDLWindow, engine_context: *EngineContext) !void {
         }
     }
 
-    input_manager.SetMousePosition(final_mouse_pos);
-    input_manager.SetMouseScrolled(final_mouse_scroll);
+    input_manager.SetMouseMotion(final_mouse_pos, frame_mouse_delta);
+    input_manager.SetMouseScrolled(frame_mouse_scroll);
 }

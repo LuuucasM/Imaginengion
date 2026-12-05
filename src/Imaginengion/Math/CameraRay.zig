@@ -45,3 +45,15 @@ pub fn MakeRay(pose: Pose, params: RayParams, pixel: Vec2(f32)) Ray {
         .Dir = PixelToViewDir(params, pixel).QuatRotate(pose.Rotation),
     };
 }
+
+/// The pixel `point` is seen at, the one whose ray (MakeRay) goes through it: the other way from MakeRay. A continuous
+/// coordinate, the way MakeRay takes it, and it may be off the view's edges. Null for a point level with the camera or
+/// behind it, which no ray reaches
+pub fn PointToPixel(pose: Pose, params: RayParams, point: Vec3(f32)) ?Vec2(f32) {
+    const view = point.SubVec(pose.Position).InvQuatRotate(pose.Rotation);
+    //the camera looks down -z, so in front of it is a negative z
+    if (!(view.z < 0)) return null;
+    //where the ray meets the view plane at z = -1, which PixelToViewDir maps pixels onto
+    const plane_point = Vec2(f32){ .x = view.x / -view.z, .y = view.y / -view.z };
+    return plane_point.SubVec(params.Offset).DivVec(params.Scale);
+}

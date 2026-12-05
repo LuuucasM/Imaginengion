@@ -38,6 +38,8 @@ const PlayerSlotComponent = EntityComponents.PlayerSlotComponent;
 const ViewportComponent = EntityComponents.ViewportComponent;
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
 const Viewports = @import("../Renderer/Viewports.zig");
+const TransformGizmo = @import("../EditorPanels/TransformGizmo.zig");
+const CameraRay = @import("../Math/CameraRay.zig");
 const ScreenFit = @import("../Renderer/ScreenFit.zig");
 const Widgets = @import("../UI/Widgets.zig");
 const OverlayCanvas = @import("../Math/OverlayCanvas.zig");
@@ -182,6 +184,13 @@ pub const ViewportType = enum {
     PlayPanel,
 };
 
+/// A move handle dragged: the drag along its axis, the entity it moves, and that entity's own translation when grabbed
+const HandleDrag = struct {
+    Drag: TransformGizmo.Drag,
+    Entity: Entity,
+    StartLocal: Vec3(f32),
+};
+
 pub const EditorState = enum(u2) {
     Play = 0,
     Stop = 1,
@@ -229,6 +238,13 @@ mPlayerPanel: HierarchyPanel(Player) = .{},
 mGameContextPanel: HierarchyPanel(GameContext) = .{},
 
 mSelectedObj: ?SelectedObject = null,
+
+/// The move handle being dragged (TransformGizmo), from a left press on it to the release
+mHandleDrag: ?HandleDrag = null,
+/// The move handle's arrow under the mouse, drawn lightened
+mHoveredAxis: ?TransformGizmo.Axis = null,
+/// The last left press landed on a move handle, so its click doesn't also select what is behind it
+mPressOnHandle: bool = false,
 
 mEditorState: EditorState = .Stop,
 /// Since the game's memory was last set against the target platform's budgets (TargetPlatforms.Check)
@@ -325,6 +341,8 @@ pub fn Init(self: *EditorProgram, engine_context: *EngineContext, _: std.process
     self.mUIElementPanel = try UIElementPanel.Build(engine_context, self.mEditorUIScene);
     self.mUVEditorPanel = try UVEditorPanel.Build(engine_context, self.mEditorUIScene);
     self.mPickingDebugPanel = try PickingDebugPanel.Build(engine_context, self.mEditorUIScene);
+    //the move handles' pass, which only the editor draws
+    try engine_context.mRenderer.mHandlesPipeline.Init(engine_context);
     self.mScriptsPanel = try ScriptsPanel.Build(engine_context, self.mShell.mScriptsPage);
     self.mComponentsPanel = try ComponentsPanel.Build(engine_context, self.mShell.mComponentsPage);
     self.mScenePanel = try HierarchyPanel(Scene).Build(engine_context, self.mShell.mScenesPage);
@@ -464,6 +482,9 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         engine_context.mPointerEventManager.ClearCategory(keep_allocator, .Pointer, .ClearRetainingCapacity);
         callback_list.first = null;
         callback_list.last = null;
+
+        //the move handles: the one dragged follows the mouse, or the one under it lights up
+        try self.UpdateTransformHandles(engine_context);
 
         //and what the UI did with it: typing, popups
         var ui_event_callback = EngineContext.UIEventCallback{ .mCtx = self, .mCallbackFn = OnUIEvent };
@@ -784,12 +805,18 @@ pub fn OnSystemEvent(editor_program: *anyopaque, engine_context: *EngineContext,
         .WindowClose => _ = self.OnWindowClose(engine_context),
         .PresentMode => |e| _ = engine_context.mRenderer.SetPresentMode(engine_context, e._Mode),
         .KeyboardPressed => |e| _ = try self.OnKeyboardPressedEvent(engine_context, e),
-        .MousePressed => |e| try engine_context.mPointerSystem.OnPressed(engine_context, e._ButtonCode),
-        .MouseReleased => |e| try engine_context.mPointerSystem.OnReleased(engine_context, e._ButtonCode),
+        .MousePressed => |e| {
+            if (e._ButtonCode == .BUTTON_LEFT) try self.OnHandlePress(engine_context);
+            try engine_context.mPointerSystem.OnPressed(engine_context, e._ButtonCode);
+        },
+        .MouseReleased => |e| {
+            if (e._ButtonCode == .BUTTON_LEFT) self.mHandleDrag = null;
+            try engine_context.mPointerSystem.OnReleased(engine_context, e._ButtonCode);
+        },
         .MouseClicked => |e| {
             try engine_context.mPointerSystem.OnClicked(engine_context, e._ButtonCode, e._Clicks);
-            //a click, not a press: a left drag rotates the editor camera instead
-            if (e._ButtonCode == .BUTTON_LEFT) try self.OnViewportClick(engine_context, .{ .x = e._MouseX, .y = e._MouseY });
+            //a click, not a press: a left drag rotates the editor camera instead. One on a move handle grabbed it
+            if (e._ButtonCode == .BUTTON_LEFT and !self.mPressOnHandle) try self.OnViewportClick(engine_context, .{ .x = e._MouseX, .y = e._MouseY });
         },
         else => {},
     }
@@ -1702,6 +1729,113 @@ fn RenderEditorTarget(self: *EditorProgram, engine_context: *EngineContext) !voi
         &render_component.mComputeTexture,
         .OverlayGame,
     );
+    if (self.HandlesEntity()) |entity| {
+        if (self.HandlesOf(engine_context, entity)) |handles| {
+            engine_context.mRenderer.DrawTransformHandles(engine_context, &render_component.mComputeTexture, &handles.Uniform);
+        }
+    }
+}
+
+/// The editor camera's view as the move handles are placed in it (TransformGizmo.View), sized for this frame
+fn HandlesView(self: *const EditorProgram, engine_context: *EngineContext) TransformGizmo.View {
+    const transform = self.mEditorViewportEntity.GetComponent(TransformComponent).?;
+    const viewpoint = self.mEditorViewportEntity.GetComponent(ViewpointComponent).?;
+    return .{
+        .Pose = .{ .Position = transform.GetWorldPosition(), .Rotation = transform.GetWorldRotation() },
+        .Params = viewpoint.GetRayParams(),
+        .Width = @floatFromInt(viewpoint.mViewportWidth),
+        .Height = @floatFromInt(viewpoint.mViewportHeight),
+        .DisplayScale = engine_context.mAppWindow.GetDisplayScale(),
+    };
+}
+
+/// The entity the move handles are over, null when there are none: nothing selected or not an entity, in Play, one with
+/// no transform, or one in an overlay scene, whose place is in screen units rather than the world's (not handled yet)
+fn HandlesEntity(self: *const EditorProgram) ?Entity {
+    if (self.mEditorState != .Stop) return null;
+    const selected = self.mSelectedObj orelse return null;
+    const entity = switch (selected) {
+        .entity => |e| e,
+        else => return null,
+    };
+    if (entity.mManager != self.mActiveWorld or !entity.IsActive()) return null;
+    if (entity.GetLayer() != .GameLayer) return null;
+    if (!entity.HasComponent(TransformComponent)) return null;
+    return entity;
+}
+
+/// The move handles over `entity` (HandlesEntity) in the editor camera's view as it is now: the arrow dragged or under
+/// the mouse lightened, and only z's for one layout places, which puts its x and y back
+fn HandlesOf(self: *const EditorProgram, engine_context: *EngineContext, entity: Entity) ?TransformGizmo.Handles {
+    const transform = entity.GetComponent(TransformComponent).?;
+    var options = TransformGizmo.Options{ .Highlight = if (self.mHandleDrag) |drag| drag.Drag.Axis else self.mHoveredAxis };
+    if (LayoutSystem.IsPlacedByLayout(entity)) options.Axes = .initOne(.Z);
+    return TransformGizmo.HandlesFor(transform.GetWorldPosition(), self.HandlesView(engine_context), options);
+}
+
+/// The editor camera's ray through a window point: only where its viewport shows, with nothing of the editor UI over it
+/// (.OnView), or anywhere, off the viewport's edges too (.Unbounded), for a drag that has left it
+fn EditorCameraRayAt(self: *EditorProgram, engine_context: *EngineContext, window_pixel: Vec2(f32), bounds: enum { OnView, Unbounded }) !?CameraRay.Ray {
+    const pixel = switch (bounds) {
+        .OnView => blk: {
+            const view = try self.ViewUnder(engine_context, window_pixel) orelse return null;
+            if (!self.IsEditorCamera(view.Camera)) return null;
+            break :blk view.Pixel;
+        },
+        .Unbounded => self.PixelOffViewOf(engine_context, self.mEditorViewportPlayer, window_pixel) orelse return null,
+    };
+    const pointer_view = self.PointerViewOf(engine_context, self.mEditorViewportPlayer, pixel) orelse return null;
+    return pointer_view.Ray;
+}
+
+/// A left press: on one of the move handles' arrows it grabs that arrow, and the click it may become selects nothing.
+/// Alt held is the editor camera turning, not a grab
+fn OnHandlePress(self: *EditorProgram, engine_context: *EngineContext) !void {
+    self.mPressOnHandle = false;
+    self.mHandleDrag = null;
+    if (engine_context.mInputManager.IsKeyPressed(.LALT)) return;
+    const entity = self.HandlesEntity() orelse return;
+    const handles = self.HandlesOf(engine_context, entity) orelse return;
+    const ray = try self.EditorCameraRayAt(engine_context, engine_context.mInputManager.GetMousePosition(), .OnView) orelse return;
+    const axis = handles.AxisAt(ray) orelse return;
+    self.mPressOnHandle = true;
+    const transform = entity.GetComponent(TransformComponent).?;
+    //an arrow pointing almost straight at the camera is still pressed on, but can't be dragged along
+    const drag = TransformGizmo.Drag.Start(axis, transform.GetWorldPosition(), ray) orelse return;
+    self.mHandleDrag = .{ .Drag = drag, .Entity = entity, .StartLocal = transform.GetTranslation() };
+}
+
+/// Once a frame, after the input events: the arrow being dragged moves its entity along its axis to follow the mouse,
+/// turned into the entity's own translation (Entity.WorldMoveToLocal). Otherwise the arrow under the mouse is found,
+/// to draw it lightened
+fn UpdateTransformHandles(self: *EditorProgram, engine_context: *EngineContext) !void {
+    const zone = Tracy.ZoneInit("EditorProgram::UpdateTransformHandles", @src());
+    defer zone.Deinit();
+    const mouse = engine_context.mInputManager.GetMousePosition();
+
+    if (self.mHandleDrag) |drag| {
+        //the selection changed, Play started, or the entity is gone: the drag is over
+        const entity = self.HandlesEntity() orelse {
+            self.mHandleDrag = null;
+            return;
+        };
+        if (!entity.Eq(drag.Entity)) {
+            self.mHandleDrag = null;
+            return;
+        }
+        const ray = try self.EditorCameraRayAt(engine_context, mouse, .Unbounded) orelse return;
+        const world_move = drag.Drag.WorldMove(ray) orelse return;
+        const local = drag.StartLocal.AddVec(entity.WorldMoveToLocal(world_move));
+        const transform = entity.GetComponent(TransformComponent).?;
+        if (!std.meta.eql(transform.GetTranslation(), local)) try entity.SetTranslation(engine_context, local);
+        return;
+    }
+
+    self.mHoveredAxis = null;
+    const entity = self.HandlesEntity() orelse return;
+    const handles = self.HandlesOf(engine_context, entity) orelse return;
+    const ray = try self.EditorCameraRayAt(engine_context, mouse, .OnView) orelse return;
+    self.mHoveredAxis = handles.AxisAt(ray);
 }
 
 fn RenderWorldTarget(self: *EditorProgram, engine_context: *EngineContext, viewport_type: ViewportType) !void {

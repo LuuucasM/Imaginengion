@@ -23,6 +23,11 @@ pub fn OnUpdate(_: *EditorCameraInput, engine_context: *EngineContext, owner: En
 
         const mouse_delta = input_context.GetMousePositionDelta();
 
+        //relative while dragging the camera: the cursor hides and stays put, and the drag doesn't stop at the
+        //screen's edge
+        if (input_context.IsMousePressed(.BUTTON_MIDDLE) or input_context.IsMousePressed(.BUTTON_LEFT) or
+            input_context.IsMousePressed(.BUTTON_RIGHT)) input_context.RequestRelativeMouse();
+
         const transform_component = owner.GetComponent(TransformComponent).?;
         var translation = transform_component.GetTranslation();
         var rotation = transform_component.GetRotation();

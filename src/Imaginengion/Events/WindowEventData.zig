@@ -22,7 +22,6 @@ pub const EventT = union(enum) {
     MousePressed: MousePressedEvent,
     MouseReleased: MouseReleasedEvent,
     MouseClicked: MouseClickedEvent,
-    MouseMoved: MouseMovedEvent,
     MouseScrolled: MouseScrolledEvent,
     TextTyped: TextTypedEvent,
     PresentMode: PresentModeEvent,
@@ -68,11 +67,6 @@ pub const TextTypedEvent = struct {
     pub fn Text(self: *const TextTypedEvent) []const u8 {
         return self._Bytes[0..self._Len];
     }
-};
-
-pub const MouseMovedEvent = struct {
-    _MouseX: f32,
-    _MouseY: f32,
 };
 
 pub const MouseScrolledEvent = struct {

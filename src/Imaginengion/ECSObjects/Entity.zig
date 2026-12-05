@@ -33,6 +33,7 @@ const WorldManager = @import("../Core/WorldManager.zig");
 const AssetHandle = @import("AssetHandle.zig");
 const ECSCore = @import("ECSObject.zig").Core;
 const MathTypes = @import("../Math/MathTypes.zig");
+const MathUtils = @import("../Math/MathUtils.zig");
 const Vec3 = MathTypes.Vec3;
 const Quat = MathTypes.Quat;
 
@@ -198,6 +199,21 @@ pub fn SetTransform(self: Entity, engine_context: *EngineContext, translation: V
     transform._SetLocalUntagged(translation, rotation, scale);
     try self.MarkTransformDirty(engine_context);
     try self._SnapBackIfPlacedByLayout(engine_context);
+}
+
+/// The change to this entity's local translation (SetTranslation) that moves it by `world_move` in the world: undone
+/// by the nearest ancestor with a transform, the one its translation is measured in (_CalculateWorldTransform skips
+/// the others too). With none, local is world. Reads that ancestor's world transform from the last transform pass
+pub fn WorldMoveToLocal(self: Entity, world_move: Vec3(f32)) Vec3(f32) {
+    var child_component = self.GetComponent(EntityChildComponent);
+    while (child_component) |child| {
+        const parent = Entity{ .mID = child.mParent, .mManager = self.mManager };
+        if (parent.GetComponent(TransformComponent)) |parent_transform| {
+            return MathUtils.WorldMoveToLocal(world_move, parent_transform.GetWorldRotation(), parent_transform.GetWorldScale());
+        }
+        child_component = parent.GetComponent(EntityChildComponent);
+    }
+    return world_move;
 }
 
 /// Layout owns the x and y of what it places, so a translation set by hand on one is put back by the next layout

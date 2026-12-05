@@ -23,6 +23,12 @@ const shaders = .{
     .{ "SDFComputeOverlay", "src/Imaginengion/EngineAssets/shaders/SDFComputeOverlay.zig", "compute_overlay" },
 };
 
+/// Small shaders compiled once each, with no variants: name, path, the step that builds only it
+const single_shaders = .{
+    //the editor's move handles, painted over the editor camera's image (Renderer/TransformHandles.zig)
+    .{ "TransformHandles", "src/Imaginengion/EngineAssets/shaders/TransformHandles.zig", "transform_handles" },
+};
+
 pub fn BuildShader(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, engine_module_eng: *std.Build.Module) void {
     const shaders_step = b.step("shaders", "Build all SPIR-V shaders");
 
@@ -72,5 +78,26 @@ pub fn BuildShader(b: *std.Build, module: *std.Build.Module, target: std.Build.R
             shaders_step.dependOn(&install.step);
             single_step.dependOn(&install.step);
         }
+    }
+
+    inline for (single_shaders) |s| {
+        const single_step = b.step(s[2], "Build " ++ s[0] ++ " only");
+        const obj = b.addExecutable(.{
+            .name = s[0],
+            .root_module = b.createModule(.{
+                .root_source_file = b.path(s[1]),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{
+                    .{ .name = "SDFSharedData", .module = base_module },
+                    .{ .name = "IM", .module = module },
+                },
+            }),
+            .use_llvm = false,
+        });
+        engine_module_eng.addAnonymousImport(s[0], .{ .root_source_file = obj.getEmittedBin() });
+        const install = b.addInstallFile(obj.getEmittedBin(), "../src/Imaginengion/EngineAssets/shaders/" ++ s[0] ++ ".spv");
+        shaders_step.dependOn(&install.step);
+        single_step.dependOn(&install.step);
     }
 }

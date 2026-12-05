@@ -495,6 +495,111 @@ fn NormalRoundedBox2DLocal(point: Vec2(f32), half: Vec2(f32), radii: Vec4(f32)) 
     };
 }
 
+/// Ray against a capped cone running from `a`, `radius_a` wide there, to `b`, `radius_b` wide there, with a flat disc
+/// over each end: equal radii make a cylinder, a `radius_b` of 0 a cone coming to a point at `b`. The side is iq's
+/// (iCappedCone), but where his takes one root, this keeps every place the line crosses the surface, both discs and
+/// both roots of the side, and the first of them is where it comes in, the last where it goes out: a cone's surface is
+/// crossed at most twice, since it's convex. The endless cone the side is part of has a mirror image past its point,
+/// and seen tip-on the ray starts inside that and crosses it first, so which root is the hit depends on the ray; this
+/// way no root has to be picked. A ray that starts inside hits at T = 0, the same as RayBox. Ray.Dir must be normalized
+pub fn RayCappedCone(ray: Ray, a: Vec3(f32), b: Vec3(f32), radius_a: f32, radius_b: f32) HitInfo {
+    const ba = b.SubVec(a);
+    const oa = ray.Origin.SubVec(a);
+    //m0 is the length squared; the others are dot products with ba, so heights along it come out times its length
+    const m0 = ba.Dot(ba);
+    if (m0 == 0) return .miss;
+    const m1 = oa.Dot(ba);
+    const m2 = ray.Dir.Dot(ba);
+    const m3 = ray.Dir.Dot(oa);
+    const m5 = oa.Dot(oa);
+    const axis = ba.DivScalar(@sqrt(m0));
+
+    var crossings: Crossings = .{};
+
+    //the discs: where the line meets each end's plane, if that's inside the disc. Along the planes it meets neither
+    if (m2 != 0) {
+        const t_a = -m1 / m2;
+        const on_a = oa.AddVec(ray.Dir.MulScalar(t_a));
+        if (on_a.Dot(on_a) <= radius_a * radius_a) crossings.Add(t_a, axis.Neg());
+
+        const t_b = (m0 - m1) / m2;
+        const on_b = oa.AddVec(ray.Dir.MulScalar(t_b)).SubVec(ba);
+        if (on_b.Dot(on_b) <= radius_b * radius_b) crossings.Add(t_b, axis);
+    }
+
+    //the side: the endless cone through both rims is k2 t^2 + 2 k1 t + k0 = 0, and a root counts only between the ends.
+    //k2 is 0 when the line runs at the side's own slope, a cylinder's along its axis: then there is at most one root
+    const rr = radius_a - radius_b;
+    const hy = m0 + rr * rr;
+    const k2 = m0 * m0 - m2 * m2 * hy;
+    const k1 = m0 * m0 * m3 - m1 * m2 * hy + m0 * radius_a * rr * m2;
+    const k0 = m0 * m0 * m5 - m1 * m1 * hy + m0 * radius_a * (2.0 * rr * m1 - m0 * radius_a);
+    if (k2 != 0) {
+        const h = k1 * k1 - k0 * k2;
+        if (h >= 0) {
+            const root = @sqrt(h);
+            AddConeSide(&crossings, (-k1 - root) / k2, oa, ray.Dir, ba, m0, m1, m2, rr, hy, radius_a);
+            AddConeSide(&crossings, (-k1 + root) / k2, oa, ray.Dir, ba, m0, m1, m2, rr, hy, radius_a);
+        }
+    } else if (k1 != 0) {
+        AddConeSide(&crossings, -k0 / (2.0 * k1), oa, ray.Dir, ba, m0, m1, m2, rr, hy, radius_a);
+    }
+
+    //nothing crossed, or all of it behind the origin
+    if (crossings.Last < 0 or crossings.First == inf) return .miss;
+    if (crossings.First < 0) {
+        return .{ .T = 0, .TExit = crossings.Last, .Normal = ray.Dir.Neg(), .StartedInside = true };
+    }
+    return .{ .T = crossings.First, .TExit = crossings.Last, .Normal = crossings.FirstNormal, .StartedInside = false };
+}
+
+/// Every place a line crosses a convex shape's surface, behind its origin too: the first, with the surface's normal
+/// there, and the last
+const Crossings = struct {
+    First: f32 = inf,
+    FirstNormal: Vec3(f32) = .{ .x = 0, .y = 0, .z = 0 },
+    Last: f32 = -inf,
+
+    fn Add(self: *Crossings, t: f32, normal: Vec3(f32)) void {
+        if (t < self.First) {
+            self.First = t;
+            self.FirstNormal = normal;
+        }
+        if (t > self.Last) self.Last = t;
+    }
+};
+
+/// A root of RayCappedCone's side, if it's between the two ends, with iq's normal there. A NaN root counts as outside
+fn AddConeSide(crossings: *Crossings, t: f32, oa: Vec3(f32), dir: Vec3(f32), ba: Vec3(f32), m0: f32, m1: f32, m2: f32, rr: f32, hy: f32, radius_a: f32) void {
+    const y = m1 + t * m2;
+    if (!(y >= 0 and y <= m0)) return;
+    const on_side = oa.AddVec(dir.MulScalar(t));
+    const normal = on_side.MulScalar(m0).AddVec(ba.MulScalar(rr * radius_a)).MulScalar(m0).SubVec(ba.MulScalar(hy * y));
+    crossings.Add(t, normal.Dir());
+}
+
+/// How far along an axis line, from `axis_origin` along the unit `axis_dir`, the point is that comes nearest to `ray`'s
+/// line: what dragging along that axis follows. Null when the two run so nearly the same way that a small move of the
+/// ray would send the point far off, and when the nearest point of the ray is behind its origin, which is where a ray
+/// aimed past the axis's vanishing point lands. Both directions have to be normalized
+pub fn AxisNearRay(axis_origin: Vec3(f32), axis_dir: Vec3(f32), ray: Ray) ?f32 {
+    //the nearest points of two lines, with both directions unit length: b is the cosine between them, and 1 - b^2 the
+    //sine squared, 0 for parallel lines
+    const w = axis_origin.SubVec(ray.Origin);
+    const b = axis_dir.Dot(ray.Dir);
+    const d = axis_dir.Dot(w);
+    const e = ray.Dir.Dot(w);
+    const sin_squared = 1.0 - b * b;
+    if (sin_squared < AXIS_PARALLEL_SIN_SQUARED) return null;
+    const along_ray = (e - b * d) / sin_squared;
+    if (along_ray < 0) return null;
+    return (b * e - d) / sin_squared;
+}
+
+/// How nearly parallel an axis and a ray can be, as the sine squared of the angle between them, before AxisNearRay gives
+/// up: about half a degree
+pub const AXIS_PARALLEL_SIN_SQUARED: f32 = 0.0001;
+
 /// Ray against a sphere. Ray.Dir must be normalized, which CameraRay.MakeRay guarantees.
 pub fn RaySphere(ray: Ray, center: Vec3(f32), radius: f32) HitInfo {
     if (radius <= 0) return .miss;

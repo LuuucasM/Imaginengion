@@ -24,13 +24,16 @@ _MouseRepeatedSet: MouseSet,
 _MousePosition: Vec2(f32),
 _MouseScrolled: Vec2(f32),
 _MousePositionDelta: Vec2(f32),
-_MouseScrolledDelta: Vec2(f32),
 //where each button went down, while it is held. Null when it isn't, or once its release was handled
 _MouseDownPositions: std.EnumArray(InputEnums.MouseCodes, ?Vec2(f32)),
 /// Set while a text input has the keyboard (see FocusSystem): the keys are being typed into it, so IsKeyPressed and
 /// IsKeyRepeated read false for everything else, the way a script in a scene under the text field never hears its
 /// key events
 mKeyboardTaken: bool,
+/// Set by RequestRelativeMouse while something wants the mouse relative, read and cleared by the window at the start of
+/// the next frame (Window.PollInputEvents). Asked for again every frame, so it can never be left on by something that
+/// stopped asking
+mRelativeMouseRequested: bool,
 
 pub const empty: InputManager = .{
     ._KeyPressedSet = .empty,
@@ -40,9 +43,9 @@ pub const empty: InputManager = .{
     ._MousePosition = .{ .x = 0.0, .y = 0.0 },
     ._MouseScrolled = .{ .x = 0.0, .y = 0.0 },
     ._MousePositionDelta = .{ .x = 0.0, .y = 0.0 },
-    ._MouseScrolledDelta = .{ .x = 0.0, .y = 0.0 },
     ._MouseDownPositions = .initFill(null),
     .mKeyboardTaken = false,
+    .mRelativeMouseRequested = false,
 };
 
 pub fn IsKeyPressed(self: *const InputManager, key: InputEnums.ScanCodes) bool {
@@ -67,14 +70,14 @@ pub fn IsMouseRepeated(self: *const InputManager, button: InputEnums.MouseCodes)
 pub fn GetMousePosition(self: *const InputManager) Vec2(f32) {
     return self._MousePosition;
 }
+/// How far the mouse moved this frame, in window coordinates. Keeps counting past the edge of the window and screen
+/// while the mouse is relative (RequestRelativeMouse)
 pub fn GetMousePositionDelta(self: *const InputManager) Vec2(f32) {
     return self._MousePositionDelta;
 }
+/// How far the wheel turned this frame: every wheel event's amount added up, zero on a frame without any
 pub fn GetMouseScrolled(self: *const InputManager) Vec2(f32) {
     return self._MouseScrolled;
-}
-pub fn GetMouseScrolledDelta(self: *const InputManager) Vec2(f32) {
-    return self._MouseScrolledDelta;
 }
 
 pub fn SetKeyPressed(self: *InputManager, key: InputEnums.ScanCodes) void {
@@ -110,12 +113,20 @@ pub fn SetMouseReleased(self: *InputManager, button: InputEnums.MouseCodes, posi
     return down_position.Distance(position) < CLICK_DRAG_THRESHOLD;
 }
 
-pub fn SetMousePosition(self: *InputManager, new_pos: Vec2(f32)) void {
-    self._MousePositionDelta = new_pos.SubVec(self._MousePosition);
-    self._MousePosition = new_pos;
+/// Makes the mouse relative for the next frame: the cursor is hidden and held in place, and GetMousePositionDelta keeps
+/// counting however far it goes, for turning a camera by dragging or a game's mouse look. Call it every frame it is
+/// wanted; the frame after the last call the cursor comes back where it was
+pub fn RequestRelativeMouse(self: *InputManager) void {
+    self.mRelativeMouseRequested = true;
 }
 
-pub fn SetMouseScrolled(self: *InputManager, new_scrolled: Vec2(f32)) void {
-    self._MouseScrolledDelta = new_scrolled.SubVec(self._MouseScrolled);
-    self._MouseScrolled = new_scrolled;
+/// `position` is where the mouse is, `delta` how far it moved this frame: the two differ while the mouse is relative,
+/// when the position stays put
+pub fn SetMouseMotion(self: *InputManager, position: Vec2(f32), delta: Vec2(f32)) void {
+    self._MousePosition = position;
+    self._MousePositionDelta = delta;
+}
+
+pub fn SetMouseScrolled(self: *InputManager, frame_scrolled: Vec2(f32)) void {
+    self._MouseScrolled = frame_scrolled;
 }
