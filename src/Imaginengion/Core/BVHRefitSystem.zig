@@ -89,5 +89,6 @@ fn ItemBounds(engine_context: *EngineContext, world: *WorldManager, item: WorldB
         },
         .Merge => return WorldBVH.MergeBounds(engine_context.Scratch(), entity) catch null,
         .Collider => return WorldBVH.ColliderBounds(entity),
+        .Area => return WorldBVH.AreaBounds(engine_context, entity, item.Index),
     }
 }

@@ -258,6 +258,8 @@ const TreeWalk = struct {
                 //colliders aren't cut by masks, the same as when they are drawn
                 try self.Consider(entity, .Collider, hit, false);
             },
+            //drawn only: never in a cast's mask
+            .Area => {},
             //drawn, never clicked: the whole text's item is
         }
     }

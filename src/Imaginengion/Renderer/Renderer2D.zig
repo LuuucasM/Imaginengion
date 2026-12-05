@@ -38,6 +38,8 @@ const ShapeComponent = EntityComponents.ShapeComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const TextComponent = EntityComponents.TextComponent;
 const ColliderComponent = EntityComponents.ColliderComponent;
+const AreaVisComponent = EntityComponents.AreaVisComponent;
+const ViewpointComponent = EntityComponents.ViewpointComponent;
 
 const StorageBufferBinding = @import("RenderPlatform.zig").StorageBufferBinding;
 const TextLayout = @import("TextLayout.zig");
@@ -617,10 +619,22 @@ pub const AreaLook = struct {
     EdgePixels: f32 = 2.0,
 };
 
-/// How colliders look when the editor shows them (Renderer.mShowColliders). One look for every collider for now
-pub const COLLIDER_LOOK = AreaLook{
-    .Fill = .{ .x = 0.2, .y = 1.0, .z = 0.4, .w = 0.15 },
-    .Edge = .{ .x = 0.2, .y = 1.0, .z = 0.4, .w = 0.9 },
+/// The area visualizer every collider is drawn as while the editor shows colliders (Renderer.mShowColliders): one
+/// following its collider, green. Never put on the entity, so nothing is saved, shown in the inspector or found by a
+/// query, and a collider made while colliders are shown is drawn straight away
+pub const COLLIDER_STAND_IN = AreaVisComponent{
+    .mSource = .Collider,
+    .mFillColor = .{ .x = 0.2, .y = 1.0, .z = 0.4, .w = 0.15 },
+    .mEdgeColor = .{ .x = 0.2, .y = 1.0, .z = 0.4, .w = 0.9 },
+};
+
+/// The area visualizer every camera of the project is drawn as while the editor shows camera views
+/// (Renderer.mShowCameraViews): one following its view, blue, its fill fainter than a collider's since an editor camera
+/// is often inside it. Never put on the entity, the same as COLLIDER_STAND_IN
+pub const CAMERA_STAND_IN = AreaVisComponent{
+    .mSource = .CameraView,
+    .mFillColor = .{ .x = 0.3, .y = 0.6, .z = 1.0, .w = 0.06 },
+    .mEdgeColor = .{ .x = 0.3, .y = 0.6, .z = 1.0, .w = 0.9 },
 };
 
 /// One look's shadings and band width, added once for every area of it a render draws
@@ -705,6 +719,81 @@ pub fn ColliderArea(transform_component: *const EntityTransformComponent, collid
             break :blk .{ .Center = sphere.Center, .Shape = .{ .Sphere = sphere.Radius } };
         },
     };
+}
+
+/// What an area visualizer can follow on its entity (AreaVisComponent.mSource), each null when the entity has none
+pub const AreaSources = struct {
+    Collider: ?*const ColliderComponent = null,
+    Viewpoint: ?*const ViewpointComponent = null,
+    /// the game's screen shape, width over height (ScreenFit.Aspect): how wide a camera's view is for its height
+    ScreenAspect: f32 = 1,
+};
+
+/// An area visualizer's area (AreaVisComponent): its own shape, placed, turned and grown by the entity's transform the
+/// way a collider is, or what it follows of `sources`. Null when it follows something the entity doesn't have
+pub fn VisArea(transform_component: *const EntityTransformComponent, vis: *const AreaVisComponent, sources: AreaSources, canvas: ?CanvasTransform) ?Area {
+    var area = switch (vis.mSource) {
+        .Collider => return ColliderArea(transform_component, sources.Collider orelse return null, canvas),
+        .CameraView => CameraViewArea(transform_component, sources.Viewpoint orelse return null, sources.ScreenAspect) orelse return null,
+        .Own => OwnArea(transform_component, vis),
+    };
+    if (canvas) |c| {
+        area.Center = c.ToWorldPoint(area.Center);
+        area.Rotation = c.ToWorldRotation(area.Rotation);
+        area.Shape = switch (area.Shape) {
+            .Box => |half| .{ .Box = half.MulScalar(c.Scale) },
+            .Sphere => |radius| .{ .Sphere = radius * c.Scale },
+            .TaperedBox => |tapered| .{ .TaperedBox = .{ .Front = tapered.Front.MulScalar(c.Scale), .Back = tapered.Back.MulScalar(c.Scale), .HalfDepth = tapered.HalfDepth * c.Scale } },
+        };
+    }
+    return area;
+}
+
+/// An area visualizer's own shape, placed, turned and grown by the entity's transform: each axis for a box, the largest
+/// for a sphere (which can only grow evenly, the same as a sphere collider), across for a tapered box's faces and along
+/// z for its depth
+fn OwnArea(transform_component: *const EntityTransformComponent, vis: *const AreaVisComponent) Area {
+    const grow = transform_component.GetWorldScale();
+    return .{
+        .Center = transform_component.GetWorldPosition(),
+        .Rotation = transform_component.GetWorldRotation(),
+        .Shape = switch (vis.mShape) {
+            .Box => .{ .Box = vis.mBoxSize.MulVec(grow).MulScalar(0.5) },
+            .Sphere => .{ .Sphere = vis.mRadius * @max(grow.x, @max(grow.y, grow.z)) },
+            .TaperedBox => .{ .TaperedBox = .{
+                .Front = .{ .x = vis.mFrontSize.x * grow.x * 0.5, .y = vis.mFrontSize.y * grow.y * 0.5 },
+                .Back = .{ .x = vis.mBackSize.x * grow.x * 0.5, .y = vis.mBackSize.y * grow.y * 0.5 },
+                .HalfDepth = vis.mDepth * grow.z * 0.5,
+            } },
+        },
+    };
+}
+
+/// What a camera sees, from its near distance to its far one along its -z: a tapered box, the near face at the front.
+/// As tall as its FOV and as wide as the game's screen shape (`screen_aspect`, ScreenFit.Aspect) makes that, not as wide
+/// as whatever it is drawn into right now. Placed and turned by its transform, never grown by its scale, the same as
+/// the camera's own rays. Null when it sees nothing (far not past near)
+pub fn CameraViewArea(transform_component: *const EntityTransformComponent, viewpoint: *const ViewpointComponent, screen_aspect: f32) ?Area {
+    const near = @max(viewpoint.mPerspectiveNear, 0);
+    const far = viewpoint.mPerspectiveFar;
+    if (far <= near) return null;
+    const tan_half = @tan(viewpoint.mPerspectiveFOVRad * 0.5);
+    const rotation = transform_component.GetWorldRotation();
+    const middle = Vec3(f32){ .x = 0, .y = 0, .z = -(near + far) * 0.5 };
+    return .{
+        .Center = transform_component.GetWorldPosition().AddVec(middle.QuatRotate(rotation)),
+        .Rotation = rotation,
+        .Shape = .{ .TaperedBox = .{
+            .Front = .{ .x = near * tan_half * screen_aspect, .y = near * tan_half },
+            .Back = .{ .x = far * tan_half * screen_aspect, .y = far * tan_half },
+            .HalfDepth = (far - near) * 0.5,
+        } },
+    };
+}
+
+/// An area visualizer's look (AreaVisComponent), for AddAreaShadings
+pub fn VisLook(vis: *const AreaVisComponent) AreaLook {
+    return .{ .Fill = vis.mFillColor, .Edge = vis.mEdgeColor, .EdgePixels = vis.mEdgePixels };
 }
 
 /// A plain white surface's shading, for a merge's parts that nothing paints

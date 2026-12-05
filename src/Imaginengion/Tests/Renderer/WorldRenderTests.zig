@@ -6,6 +6,7 @@ const std = @import("std");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const WorldBVH = @import("../../Core/WorldBVH.zig");
+const WorldManager = @import("../../Core/WorldManager.zig");
 const BVH = @import("../../Core/BVH.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
 const Scene = @import("../../ECSObjects/Scene.zig");
@@ -29,6 +30,8 @@ const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const ShapeComponent = EntityComponents.ShapeComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const ColliderComponent = EntityComponents.ColliderComponent;
+const AreaVisComponent = EntityComponents.AreaVisComponent;
+const ViewpointComponent = EntityComponents.ViewpointComponent;
 const MaskComponent = EntityComponents.MaskComponent;
 const MergeComponent = EntityComponents.MergeComponent;
 const LayoutHiddenTag = EntityComponents.LayoutHiddenTag;
@@ -187,8 +190,11 @@ const Covered = struct {
 };
 
 /// Fills a renderer each way for `view_scenes` and traces `pixels` random pixels through both passes of each: every
-/// one has to come out the same color. How many pixels hit something in each layer, so a test can be sure it saw some
+/// one has to come out the same color. How many pixels hit something in each layer, so a test can be sure it saw some.
+/// The tree has to have been built with colliders shown the same way (engine_context.mRenderer.mShowColliders), since
+/// that is what puts their stand-ins in it
 fn ExpectSamePictures(engine_context: *EngineContext, random: std.Random, view_scenes: Renderer.ViewScenes, show_colliders: bool, pixels: usize) !Covered {
+    try std.testing.expectEqual(show_colliders, engine_context.mRenderer.mShowColliders);
     const world = &engine_context.mEditorWorld;
     const keep_allocator = engine_context.Keep();
     var stats: RenderStats = .{};
@@ -285,6 +291,7 @@ fn BuildScenes(engine_context: *EngineContext, random: std.Random) !TestScenes {
                 const body = try level.CreateEntity(engine_context, Entity.DefaultConfig);
                 try body.SetTranslation(engine_context, position);
                 _ = try body.AddComponent(engine_context, ColliderComponent{ .mShape = if (random.boolean()) .Box else .Sphere });
+                if (random.boolean()) _ = try body.AddComponent(engine_context, AreaVisComponent{ .mSource = .Collider });
             } else {
                 try RandomQuad(engine_context, random, try level.CreateEntity(engine_context, Entity.DefaultConfig), position, 1);
             }
@@ -294,6 +301,17 @@ fn BuildScenes(engine_context: *EngineContext, random: std.Random) !TestScenes {
         try RandomQuad(engine_context, random, region, .{ .x = 0, .y = 0, .z = -7 }, 2.5);
         _ = try region.AddComponent(engine_context, MaskComponent{});
         for (0..6) |_| try RandomQuad(engine_context, random, try region.CreateChild(engine_context, .Entity, Entity.DefaultConfig), .{ .x = RandomIn(random, -2, 2), .y = RandomIn(random, -1.5, 1.5), .z = 0.05 }, 0.8);
+        //areas of their own, turned and stretched, and one following a collider its entity doesn't have
+        for (0..4) |_| {
+            const area = try level.CreateEntity(engine_context, Entity.DefaultConfig);
+            try area.SetTranslation(engine_context, .{ .x = RandomIn(random, -4, 4), .y = RandomIn(random, -2, 2), .z = RandomIn(random, -15, -5) });
+            try area.SetRotation(engine_context, Quat(f32).FromAxisAngle((Vec3(f32){ .x = RandomIn(random, -1, 1), .y = 1, .z = RandomIn(random, -1, 1) }).Dir(), RandomIn(random, -1, 1)));
+            try area.SetScale(engine_context, .{ .x = RandomIn(random, 0.5, 2), .y = RandomIn(random, 0.5, 2), .z = RandomIn(random, 0.5, 2) });
+            _ = try area.AddComponent(engine_context, RandomArea(random));
+        }
+        const orphan = try level.CreateEntity(engine_context, Entity.DefaultConfig);
+        try orphan.SetTranslation(engine_context, .{ .x = 0, .y = 0, .z = -6 });
+        _ = try orphan.AddComponent(engine_context, AreaVisComponent{ .mSource = .Collider });
         //a merge of two quads
         const merge = try level.CreateEntity(engine_context, Entity.DefaultConfig);
         try merge.SetTranslation(engine_context, .{ .x = RandomIn(random, -3, 3), .y = RandomIn(random, -2, 2), .z = -10 });
@@ -326,9 +344,28 @@ fn BuildScenes(engine_context: *EngineContext, random: std.Random) !TestScenes {
             const row_depth = @as(f32, @floatFromInt(row + 1)) * 0.01;
             try RandomQuad(engine_context, random, try list.CreateChild(engine_context, .Entity, Entity.DefaultConfig), .{ .x = 0, .y = 150 - @as(f32, @floatFromInt(row)) * 45, .z = row_depth }, 60);
         }
+        //an area in canvas units
+        depth += 0.01;
+        const area = try hud.CreateEntity(engine_context, Entity.DefaultConfig);
+        try area.SetTranslation(engine_context, .{ .x = RandomIn(random, -300, 300), .y = RandomIn(random, -200, 200), .z = depth });
+        try area.SetScale(engine_context, .{ .x = 200, .y = 200, .z = 200 });
+        _ = try area.AddComponent(engine_context, RandomArea(random));
         depth += 0.1;
     }
     return scenes;
+}
+
+/// An area visualizer of its own shape, any of them, with sizes around 1
+fn RandomArea(random: std.Random) AreaVisComponent {
+    return .{
+        .mShape = random.enumValue(AreaVisComponent.Shapes),
+        .mBoxSize = .{ .x = RandomIn(random, 0.5, 2), .y = RandomIn(random, 0.5, 2), .z = RandomIn(random, 0.5, 2) },
+        .mRadius = RandomIn(random, 0.3, 1),
+        .mFrontSize = .{ .x = RandomIn(random, 0.1, 1), .y = RandomIn(random, 0.1, 1) },
+        .mBackSize = .{ .x = RandomIn(random, 1, 3), .y = RandomIn(random, 1, 3) },
+        .mDepth = RandomIn(random, 0.5, 3),
+        .mFillColor = .{ .x = random.float(f32), .y = random.float(f32), .z = random.float(f32), .w = 0.3 },
+    };
 }
 
 //==================================tests==================================
@@ -351,7 +388,9 @@ test "the passes made from the world's trees draw what one view's gathered shape
     try std.testing.expect(some.Overlay > 40);
     try std.testing.expect(some.Game > 20);
     _ = try ExpectSamePictures(engine_context, random, .{ .Game = .None, .Overlays = &.{scenes.Huds[1].mID} }, false, 200);
-    //and with the colliders shown
+    //and with the colliders shown, which puts their stand-ins in the tree
+    engine_context.mRenderer.mShowColliders = true;
+    try engine_context.mEditorWorld.BuildBVH(engine_context);
     const shown = try ExpectSamePictures(engine_context, random, .{ .Overlays = &.{} }, true, 400);
     try std.testing.expect(shown.Game > 50);
 }
@@ -444,19 +483,103 @@ test "a collider with nothing drawn near it is still drawn while colliders are s
     try wall.SetTranslation(engine_context, .{ .x = 0, .y = 0, .z = -6 });
     _ = try wall.AddComponent(engine_context, ColliderComponent{ .mShape = .Box, .mBoxSize = .{ .x = 2, .y = 2, .z = 2 } });
 
-    //the middle of the screen, from the tree, with the colliders hidden then shown
-    var middle: [2]Vec4(f32) = undefined;
-    for ([_]bool{ false, true }, &middle) |show, *color| {
-        engine_context.mRenderer.mShowColliders = show;
-        try engine_context.mEditorWorld.BuildBVH(engine_context);
-        var stats: RenderStats = .{};
-        var renderer: Renderer = .{};
-        defer FreeCPU(&renderer, engine_context.Keep());
-        renderer.mShowColliders = show;
-        try engine_context.mSystems.RunSystem(Renderer.Fill, engine_context, .{ &renderer, &engine_context.mEditorWorld, Renderer.ViewScenes{ .Overlays = &.{} }, VIEW, &stats });
-        color.* = TracePass(&renderer, &renderer.mR2D.mGameData, ViewPushConstants(), GAME_BACKGROUND, .{ .x = WIDTH / 2, .y = HEIGHT / 2 }, .BVH);
+    try std.testing.expect(!Same(try MiddleOfScreen(engine_context, false), try MiddleOfScreen(engine_context, true)));
+}
+
+/// The color at the middle of the screen, from a tree built now with colliders shown or not
+fn MiddleOfScreen(engine_context: *EngineContext, show_colliders: bool) !Vec4(f32) {
+    engine_context.mRenderer.mShowColliders = show_colliders;
+    try engine_context.mEditorWorld.BuildBVH(engine_context);
+    var stats: RenderStats = .{};
+    var renderer: Renderer = .{};
+    defer FreeCPU(&renderer, engine_context.Keep());
+    renderer.mShowColliders = show_colliders;
+    try engine_context.mSystems.RunSystem(Renderer.Fill, engine_context, .{ &renderer, &engine_context.mEditorWorld, Renderer.ViewScenes{ .Overlays = &.{} }, VIEW, &stats });
+    return TracePass(&renderer, &renderer.mR2D.mGameData, ViewPushConstants(), GAME_BACKGROUND, .{ .x = WIDTH / 2, .y = HEIGHT / 2 }, .BVH);
+}
+
+test "an area following a collider its entity doesn't have draws nothing, and draws once the collider is added" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const level = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const guard = try level.CreateEntity(engine_context, Entity.DefaultConfig);
+    try guard.SetTranslation(engine_context, .{ .x = 0, .y = 0, .z = -6 });
+
+    //the same entity with nothing at all, for what nothing drawn looks like
+    const nothing = try MiddleOfScreen(engine_context, false);
+    const area = try guard.AddComponent(engine_context, AreaVisComponent{ .mSource = .Collider });
+    try std.testing.expect(Same(nothing, try MiddleOfScreen(engine_context, false)));
+    //its own shape instead, the size the collider will be
+    area.mSource = .Own;
+    area.mBoxSize = .{ .x = 2, .y = 2, .z = 2 };
+    const own = try MiddleOfScreen(engine_context, false);
+    try std.testing.expect(!Same(nothing, own));
+    //following the collider once there is one: the same box, so the same color
+    _ = try guard.AddComponent(engine_context, ColliderComponent{ .mShape = .Box, .mBoxSize = .{ .x = 2, .y = 2, .z = 2 } });
+    guard.GetComponentMut(AreaVisComponent).?.mSource = .Collider;
+    try std.testing.expect(Same(own, try MiddleOfScreen(engine_context, false)));
+}
+
+test "colliders shown are drawn by stand-ins, which put nothing on the entity" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const level = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const wall = try level.CreateEntity(engine_context, Entity.DefaultConfig);
+    _ = try wall.AddComponent(engine_context, ColliderComponent{ .mShape = .Box });
+
+    engine_context.mRenderer.mShowColliders = true;
+    try engine_context.mEditorWorld.BuildBVH(engine_context);
+    try std.testing.expect(!wall.HasComponent(AreaVisComponent));
+    //one area item, the collider's stand-in, beside the collider's own physics item
+    const tree = engine_context.mEditorWorld.mBVH.Tree(.GameLayer);
+    var areas: usize = 0;
+    for (tree.mItems.items, tree.mBVHItems.items) |item, bvh_item| {
+        if (item.Kind != .Area) continue;
+        areas += 1;
+        try std.testing.expectEqual(@intFromEnum(WorldBVH.AreaFrom.ColliderStandIn), item.Index);
+        try std.testing.expectEqual(BVH.Mask.RENDER, bvh_item.Mask);
     }
-    try std.testing.expect(!Same(middle[0], middle[1]));
+    try std.testing.expectEqual(1, areas);
+    //and none once they're hidden
+    engine_context.mRenderer.mShowColliders = false;
+    try engine_context.mEditorWorld.BuildBVH(engine_context);
+    for (engine_context.mEditorWorld.mBVH.Tree(.GameLayer).mItems.items) |item| try std.testing.expect(item.Kind != .Area);
+}
+
+/// How many of a world's game layer Area items are camera stand-ins
+fn CameraStandIns(world: *WorldManager) usize {
+    var count: usize = 0;
+    for (world.mBVH.Tree(.GameLayer).mItems.items) |item| {
+        if (item.Kind == .Area and item.Index == @intFromEnum(WorldBVH.AreaFrom.CameraStandIn)) count += 1;
+    }
+    return count;
+}
+
+test "camera views are drawn only for the project's world as it is edited, never the editor's own cameras" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    try engine_context.mGameWorld.Init(engine_context);
+    defer engine_context.mGameWorld.Deinit(engine_context);
+
+    //a camera in each: the project's, and one of the editor's own
+    for ([_]*WorldManager{ &engine_context.mGameWorld, &engine_context.mEditorWorld }) |each| {
+        const level = try each.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+        const camera = try level.CreateEntity(engine_context, Entity.DefaultConfig);
+        _ = try camera.AddComponent(engine_context, ViewpointComponent{});
+    }
+
+    engine_context.mRenderer.mShowCameraViews = true;
+    try engine_context.mGameWorld.BuildBVH(engine_context);
+    try engine_context.mEditorWorld.BuildBVH(engine_context);
+    try std.testing.expectEqual(1, CameraStandIns(&engine_context.mGameWorld));
+    try std.testing.expectEqual(0, CameraStandIns(&engine_context.mEditorWorld));
+
+    engine_context.mRenderer.mShowCameraViews = false;
+    try engine_context.mGameWorld.BuildBVH(engine_context);
+    try std.testing.expectEqual(0, CameraStandIns(&engine_context.mGameWorld));
 }
 
 test "a tree item's surface is put at its place before the build, so a tie at the same depth goes the same way however the tree is built" {

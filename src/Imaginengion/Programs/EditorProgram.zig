@@ -1336,6 +1336,7 @@ fn UpdateMenuBar(self: *EditorProgram, engine_context: *EngineContext) !void {
         .VSync = engine_context.mRenderer.mPresentMode == .VSync,
         .Heatmap = engine_context.mRenderer.mHeatmap,
         .ShowColliders = engine_context.mRenderer.mShowColliders,
+        .ShowCameraViews = engine_context.mRenderer.mShowCameraViews,
         .Players = players.items,
         .Following = self.mRunPlayer,
     });
@@ -1493,6 +1494,7 @@ fn RunMenuAction(self: *EditorProgram, engine_context: *EngineContext, action: E
         }),
         .SetHeatmap => |metric| engine_context.mRenderer.mHeatmap = metric,
         .ToggleShowColliders => engine_context.mRenderer.mShowColliders = !engine_context.mRenderer.mShowColliders,
+        .ToggleShowCameraViews => engine_context.mRenderer.mShowCameraViews = !engine_context.mRenderer.mShowCameraViews,
         .FollowPlayer => |player| {
             const already = if (self.mRunPlayer) |run_player| run_player.mID == player.mID else false;
             self.mRunPlayer = if (already) null else player;

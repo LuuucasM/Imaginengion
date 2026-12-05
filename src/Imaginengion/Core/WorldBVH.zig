@@ -13,6 +13,8 @@
 const std = @import("std");
 const Tracy = @import("Tracy.zig");
 const WorldManager = @import("WorldManager.zig");
+const EngineContext = @import("EngineContext.zig");
+const OverlayCanvas = @import("../Math/OverlayCanvas.zig");
 const BVH = @import("BVH.zig");
 const Aabb = @import("../Math/Aabb.zig");
 const SDFFunctions = @import("../Math/SDFFunctions.zig");
@@ -22,6 +24,7 @@ const Vec3 = MathTypes.Vec3;
 const ShapeGeometry = @import("../Renderer/ShapeGeometry.zig");
 const TextLayout = @import("../Renderer/TextLayout.zig");
 const SDFCompiler = @import("../Renderer/SDFCompiler.zig");
+const Renderer2D = @import("../Renderer/Renderer2D.zig");
 const CollisionManager = @import("../Physics/CollisionManager.zig");
 
 const Entity = @import("../ECSObjects/Entity.zig");
@@ -30,6 +33,8 @@ const LayerType = @import("../ECSComponents/Scene/SceneComponent.zig").LayerType
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const TransformComponent = EntityComponents.TransformComponent;
 const ColliderComponent = EntityComponents.ColliderComponent;
+const AreaVisComponent = EntityComponents.AreaVisComponent;
+const ViewpointComponent = EntityComponents.ViewpointComponent;
 const TextComponent = EntityComponents.TextComponent;
 
 const WorldBVH = @This();
@@ -46,6 +51,9 @@ pub const ItemKind = enum(u8) {
     /// a merge's root, standing for every part of it
     Merge,
     Collider,
+    /// an area visualizer: drawn only, never clicked or collided with. The entity's own AreaVisComponent, or a collider's
+    /// stand-in while colliders are shown, which its Index says (AreaFrom)
+    Area,
 };
 
 /// What one item of a tree stands for
@@ -54,7 +62,8 @@ pub const WorldItem = struct {
     Kind: ItemKind,
     /// the item's scene, as its place in mScenes
     SceneSlot: u8,
-    /// a text's TextEntry in mTexts, which a refit places again without laying the text out again. 0 for the rest
+    /// a text's TextEntry in mTexts, which a refit places again without laying the text out again. An area's AreaFrom.
+    /// 0 for the rest
     Index: u32 = 0,
     /// where it was added in its layer, before the build reordered them: the order entities come in, which doesn't
     /// change as they move. What the renderer breaks a tie between two shapes at exactly the same depth by, so the tie
@@ -236,6 +245,45 @@ pub fn ColliderBounds(entity: Entity) ?Aabb {
         },
     };
     return shape.Grow(CollisionManager.SubstepReach(entity));
+}
+
+/// Which area visualizer an Area item draws, kept in its Index
+pub const AreaFrom = enum(u32) {
+    /// the entity's own AreaVisComponent
+    Component,
+    /// its collider's stand-in (Renderer2D.COLLIDER_STAND_IN), while colliders are shown
+    ColliderStandIn,
+    /// its camera's stand-in (Renderer2D.CAMERA_STAND_IN), while camera views are shown
+    CameraStandIn,
+};
+
+/// The area visualizer an Area item of `entity` draws (`index`, its WorldItem.Index, is an AreaFrom), or null if the
+/// entity no longer has its own
+pub fn AreaVisOf(entity: Entity, index: u32) ?*const AreaVisComponent {
+    return switch (@as(AreaFrom, @enumFromInt(index))) {
+        .Component => entity.GetComponent(AreaVisComponent),
+        .ColliderStandIn => &Renderer2D.COLLIDER_STAND_IN,
+        .CameraStandIn => &Renderer2D.CAMERA_STAND_IN,
+    };
+}
+
+/// The area an Area item of `entity` draws (`index` as AreaVisOf), placed by `canvas` for an overlay entity drawn in
+/// world space, or null when there is nothing to draw
+pub fn ItemArea(engine_context: *EngineContext, entity: Entity, index: u32, canvas: ?OverlayCanvas.CanvasTransform) ?Renderer2D.Area {
+    const transform = entity.GetComponent(TransformComponent) orelse return null;
+    const vis = AreaVisOf(entity, index) orelse return null;
+    return Renderer2D.VisArea(transform, vis, .{
+        .Collider = entity.GetComponent(ColliderComponent),
+        .Viewpoint = entity.GetComponent(ViewpointComponent),
+        .ScreenAspect = engine_context.mScreenFit.Aspect(),
+    }, canvas);
+}
+
+/// An Area item's box (ItemArea): its shape's own bounds (SDFFunctions.aabbIMShape), the same shape the renderer
+/// draws, or null when there is nothing to draw
+pub fn AreaBounds(engine_context: *EngineContext, entity: Entity, index: u32) ?Aabb {
+    const area = ItemArea(engine_context, entity, index, null) orelse return null;
+    return SDFFunctions.aabbIMShape(Renderer2D.AreaShapeData(area));
 }
 
 /// A merge's box, compiled the way the renderer and picking compile it, or null when it has no parts

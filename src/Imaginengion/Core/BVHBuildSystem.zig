@@ -31,6 +31,8 @@ const TransformComponent = EntityComponents.TransformComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const TextComponent = EntityComponents.TextComponent;
 const ColliderComponent = EntityComponents.ColliderComponent;
+const AreaVisComponent = EntityComponents.AreaVisComponent;
+const ViewpointComponent = EntityComponents.ViewpointComponent;
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
 const MaskComponent = EntityComponents.MaskComponent;
 const MergeComponent = EntityComponents.MergeComponent;
@@ -70,7 +72,11 @@ pub fn Run(engine_context: *EngineContext, world: *WorldManager, fonts: anytype)
     };
 
     try builder.AddVisuals(world, fonts);
-    try builder.AddColliders(world, engine_context.mRenderer.mShowColliders);
+    try builder.AddColliders(world);
+    //camera views only in the project's world as it is edited: never the editor's own cameras (mEditorWorld), and not
+    //in Play's copy (mSimulateWorld), where the picture is seen through those cameras
+    const show_camera_views = engine_context.mRenderer.mShowCameraViews and world == &engine_context.mGameWorld;
+    try builder.AddAreas(engine_context, world, engine_context.mRenderer.mShowColliders, show_camera_views);
 
     try bvh.mGame.Build(keep_allocator, scratch_allocator);
     try bvh.mOverlay.Build(keep_allocator, scratch_allocator);
@@ -169,19 +175,39 @@ const Builder = struct {
         return room;
     }
 
-    /// What physics collides: every collider, the same as its own query (CollisionManager.QueryColliderGroups). Drawn
-    /// too while colliders are `shown` (Renderer.mShowColliders), so the GPU walk enters a leaf holding only colliders
-    fn AddColliders(self: *Builder, world: *WorldManager, shown: bool) !void {
+    /// What physics collides: every collider, the same as its own query (CollisionManager.QueryColliderGroups)
+    fn AddColliders(self: *Builder, world: *WorldManager) !void {
         const zone = Tracy.ZoneInit("WorldBVH::AddColliders", @src());
         defer zone.Deinit();
 
         const colliders = try world.GetEntityGroup(self.mScratchAllocator, .{ .Component = ColliderComponent });
         zone.Value(colliders.items.len);
-        const mask = BVH.Mask.PHYSICS | (if (shown) BVH.Mask.RENDER else 0);
         for (colliders.items) |entity_id| {
             const entity = world.GetEntity(entity_id);
             const bounds = ColliderBounds(entity) orelse continue;
-            try self.Add(entity, .Collider, 0, bounds, mask);
+            try self.Add(entity, .Collider, 0, bounds, BVH.Mask.PHYSICS);
+        }
+    }
+
+    /// Every area visualizer the world draws: each AreaVisComponent, and a stand-in for every collider and camera while
+    /// they are shown (Renderer.mShowColliders, mShowCameraViews). Drawn only, so a leaf holding nothing else isn't
+    /// walked by picking or physics
+    fn AddAreas(self: *Builder, engine_context: *EngineContext, world: *WorldManager, show_colliders: bool, show_camera_views: bool) !void {
+        const zone = Tracy.ZoneInit("WorldBVH::AddAreas", @src());
+        defer zone.Deinit();
+
+        try self.AddAreasOf(engine_context, world, AreaVisComponent, .Component);
+        if (show_colliders) try self.AddAreasOf(engine_context, world, ColliderComponent, .ColliderStandIn);
+        if (show_camera_views) try self.AddAreasOf(engine_context, world, ViewpointComponent, .CameraStandIn);
+    }
+
+    /// An Area item drawing `from` for every entity with `component`
+    fn AddAreasOf(self: *Builder, engine_context: *EngineContext, world: *WorldManager, comptime component: type, from: WorldBVH.AreaFrom) !void {
+        const entities = try world.GetEntityGroup(self.mScratchAllocator, .{ .Component = component });
+        for (entities.items) |entity_id| {
+            const entity = world.GetEntity(entity_id);
+            const bounds = WorldBVH.AreaBounds(engine_context, entity, @intFromEnum(from)) orelse continue;
+            try self.Add(entity, .Area, @intFromEnum(from), bounds, BVH.Mask.RENDER);
         }
     }
 

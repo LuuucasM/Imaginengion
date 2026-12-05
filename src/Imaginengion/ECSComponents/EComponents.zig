@@ -7,6 +7,7 @@ pub const AttribComponent = @import("Shared/AttribComponent.zig");
 pub const EnumComponent = @import("Shared/EnumComponent.zig");
 pub const AudioComponent = @import("Shared/AudioComponent.zig");
 pub const ColliderComponent = @import("Entity/ColliderComponent.zig");
+pub const AreaVisComponent = @import("Entity/AreaVisComponent.zig");
 pub const ConstantForceComponent = @import("Entity/ConstantForceComponent.zig");
 pub const UUIDComponent = @import("Shared/UUIDComponent.zig");
 pub const NameComponent = @import("Shared/NameComponent.zig");
@@ -77,6 +78,7 @@ pub const ComponentsList = [_]type{
     EnumComponent,
     AudioComponent,
     ColliderComponent,
+    AreaVisComponent,
     ConstantForceComponent,
     UUIDComponent,
     NameComponent,
@@ -145,6 +147,7 @@ pub const SerializeList = [_]type{
     EnumComponent,
     AudioComponent,
     ColliderComponent,
+    AreaVisComponent,
     ConstantForceComponent,
     UUIDComponent,
     RenderTargetComponent,
@@ -194,6 +197,7 @@ pub const ComponentPanelList = [_]type{
     EnumComponent,
     AudioComponent,
     ColliderComponent,
+    AreaVisComponent,
     ConstantForceComponent,
     UUIDComponent,
     MainObjectComponent,
@@ -238,6 +242,7 @@ pub const EComponents = enum(u16) {
     EnumComponent = ListInd(&ComponentsList, EnumComponent),
     AudioComponent = ListInd(&ComponentsList, AudioComponent),
     ColliderComponent = ListInd(&ComponentsList, ColliderComponent),
+    AreaVisComponent = ListInd(&ComponentsList, AreaVisComponent),
     ConstantForceComponent = ListInd(&ComponentsList, ConstantForceComponent),
     UUIDComponent = ListInd(&ComponentsList, UUIDComponent),
     NameComponent = ListInd(&ComponentsList, NameComponent),

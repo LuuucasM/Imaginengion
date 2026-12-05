@@ -79,6 +79,7 @@ pub const Action = union(enum) {
     SetHeatmap: ?HeatMetric,
     /// draw every collider as well, or stop drawing them
     ToggleShowColliders,
+    ToggleShowCameraViews,
 };
 
 /// A Shader Heatmap item's text: what it counts, and the count shown fully red
@@ -118,6 +119,8 @@ pub const State = struct {
     Heatmap: ?HeatMetric = null,
     /// whether colliders are drawn (Renderer.mShowColliders)
     ShowColliders: bool = false,
+    /// whether the project's cameras' views are drawn (Renderer.mShowCameraViews)
+    ShowCameraViews: bool = false,
     /// the players the play preview can follow, and the one it does
     Players: []const Player,
     Following: ?Player,
@@ -145,6 +148,7 @@ mVSync: Entity = .uninit,
 mHeatmapOff: Entity = .uninit,
 mHeatmapItems: std.EnumArray(HeatMetric, Entity) = .initFill(.uninit),
 mShowColliders: Entity = .uninit,
+mShowCameraViews: Entity = .uninit,
 /// The Player Camera submenu, and its items, one per player, in the order of the players
 mPlayersMenu: Entity = .uninit,
 mPlayerItems: std.ArrayList(ItemAction) = .empty,
@@ -201,6 +205,8 @@ pub fn Build(engine_context: *EngineContext, bar: Entity) !EditorMenuBar {
     }
     //a debug view: every collider drawn see-through with its edges marked, in every view the editor draws
     self.mShowColliders = try self.Add(engine_context, editor, "Show Colliders", check_options, .ToggleShowColliders);
+    //a debug view: what each of the project's cameras sees, see-through with its edges marked, while editing
+    self.mShowCameraViews = try self.Add(engine_context, editor, "Show Camera Views", check_options, .ToggleShowCameraViews);
     return self;
 }
 
@@ -233,6 +239,7 @@ pub fn Update(self: *EditorMenuBar, engine_context: *EngineContext, state: State
         try WidgetActions.SetChecked(engine_context, self.mHeatmapItems.get(metric), state.Heatmap == metric);
     }
     try WidgetActions.SetChecked(engine_context, self.mShowColliders, state.ShowColliders);
+    try WidgetActions.SetChecked(engine_context, self.mShowCameraViews, state.ShowCameraViews);
     try WidgetActions.SetChecked(engine_context, self.mCollisionLayers, state.CollisionLayersShown);
     try WidgetActions.SetChecked(engine_context, self.mLightChannels, state.LightChannelsShown);
     try WidgetActions.SetChecked(engine_context, self.mProjectSettings, state.ProjectSettingsShown);
