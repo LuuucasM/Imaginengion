@@ -40,6 +40,7 @@ const EntitySceneComponent = EntityComponents.EntitySceneComponent;
 const Viewports = @import("../Renderer/Viewports.zig");
 const TransformGizmo = @import("../EditorPanels/TransformGizmo.zig");
 const CameraRay = @import("../Math/CameraRay.zig");
+const ShapeGeometry = @import("../Renderer/ShapeGeometry.zig");
 const ScreenFit = @import("../Renderer/ScreenFit.zig");
 const Widgets = @import("../UI/Widgets.zig");
 const OverlayCanvas = @import("../Math/OverlayCanvas.zig");
@@ -184,11 +185,39 @@ pub const ViewportType = enum {
     PlayPanel,
 };
 
-/// A move handle dragged: the drag along its axis, the entity it moves, and that entity's own translation when grabbed
+/// A handle dragged, and the entity it moves, scales or turns
 const HandleDrag = struct {
-    Drag: TransformGizmo.Drag,
     Entity: Entity,
-    StartLocal: Vec3(f32),
+    Kind: union(enum) {
+        /// a move arrow: the drag along its axis, and the entity's own translation when grabbed
+        Move: struct {
+            Drag: TransformGizmo.Drag,
+            StartLocal: Vec3(f32),
+            /// for an overlay entity, the canvas it was on when grabbed, which turns the drag's world moves into its units
+            Canvas: ?OverlayCanvas.CanvasTransform,
+        },
+        /// a scale handle: the drag, the entity's own scale when grabbed, and how far it's scaled now, which stretches
+        /// the handles
+        Scale: struct {
+            Drag: TransformGizmo.ScaleDrag,
+            StartScale: Vec3(f32),
+            Factor: f32 = 1,
+        },
+        /// a ring: the drag, and the entity's own rotation when grabbed
+        Rotate: struct {
+            Drag: TransformGizmo.RotateDrag,
+            StartRotation: Quat(f32),
+        },
+    },
+
+    /// The part grabbed, drawn lightened
+    fn Part(self: HandleDrag) TransformGizmo.Part {
+        return switch (self.Kind) {
+            .Move => |move| .Of(move.Drag.Axis),
+            .Scale => |scale| scale.Drag.Part,
+            .Rotate => |rotate| .Of(rotate.Drag.Axis),
+        };
+    }
 };
 
 pub const EditorState = enum(u2) {
@@ -239,11 +268,14 @@ mGameContextPanel: HierarchyPanel(GameContext) = .{},
 
 mSelectedObj: ?SelectedObject = null,
 
-/// The move handle being dragged (TransformGizmo), from a left press on it to the release
+/// Which handles are over the selected entity (TransformGizmo): W picks move, E scale, R rotate, Q none at all, which
+/// is what the editor starts with
+mHandleMode: ?TransformGizmo.Mode = null,
+/// The handle being dragged (TransformGizmo), from a left press on it to the release
 mHandleDrag: ?HandleDrag = null,
-/// The move handle's arrow under the mouse, drawn lightened
-mHoveredAxis: ?TransformGizmo.Axis = null,
-/// The last left press landed on a move handle, so its click doesn't also select what is behind it
+/// The handle under the mouse, drawn lightened
+mHoveredPart: ?TransformGizmo.Part = null,
+/// The last left press landed on a handle, so its click doesn't also select what is behind it
 mPressOnHandle: bool = false,
 
 mEditorState: EditorState = .Stop,
@@ -1250,6 +1282,18 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
     if (e._InputCode == .F7 and e._Repeat == 0) {
         self.mDumpBVH = true;
     }
+    //the handles over the selected entity: Q none, W move, E scale, R rotate. Only while stopped, where they're shown: in Play
+    //the keys are the game's. Not with Ctrl, which is for the editor's other shortcuts
+    if (self.mEditorState == .Stop and e._Repeat == 0) {
+        const input = &engine_context.mInputManager;
+        if (!input.IsKeyPressedUnfiltered(.LCTRL) and !input.IsKeyPressedUnfiltered(.RCTRL)) switch (e._InputCode) {
+            .Q => self.SetHandleMode(null),
+            .W => self.SetHandleMode(.Move),
+            .E => self.SetHandleMode(.Scale),
+            .R => self.SetHandleMode(.Rotate),
+            else => {},
+        };
+    }
     //File > Save and Save As...: once per press, not again while S is held
     if (e._InputCode == .S and e._Repeat == 0) {
         const input = &engine_context.mInputManager;
@@ -1749,28 +1793,67 @@ fn HandlesView(self: *const EditorProgram, engine_context: *EngineContext) Trans
     };
 }
 
-/// The entity the move handles are over, null when there are none: nothing selected or not an entity, in Play, one with
-/// no transform, or one in an overlay scene, whose place is in screen units rather than the world's (not handled yet)
+/// Shows `mode`'s handles, none for null, ending any drag of the ones shown before
+fn SetHandleMode(self: *EditorProgram, mode: ?TransformGizmo.Mode) void {
+    self.mHandleMode = mode;
+    self.mHandleDrag = null;
+    self.mHoveredPart = null;
+}
+
+/// The entity the handles are over, null when there are none: nothing selected or not an entity, in Play, one with no
+/// transform, or none wanted (Q)
 fn HandlesEntity(self: *const EditorProgram) ?Entity {
     if (self.mEditorState != .Stop) return null;
+    if (self.mHandleMode == null) return null;
     const selected = self.mSelectedObj orelse return null;
     const entity = switch (selected) {
         .entity => |e| e,
         else => return null,
     };
     if (entity.mManager != self.mActiveWorld or !entity.IsActive()) return null;
-    if (entity.GetLayer() != .GameLayer) return null;
     if (!entity.HasComponent(TransformComponent)) return null;
     return entity;
 }
 
-/// The move handles over `entity` (HandlesEntity) in the editor camera's view as it is now: the arrow dragged or under
-/// the mouse lightened, and only z's for one layout places, which puts its x and y back
+/// Where `entity`'s handles start and which way they point in the world (TransformGizmo.Frame): a game layer entity's
+/// along the world's axes, an overlay entity's placed by the active world's canvas as the editor camera sees it, which
+/// is also returned, since a drag needs it to turn world moves back into canvas units. The scale and rotate handles' are
+/// turned by the entity's own rotation as well
+fn HandlesFrame(self: *const EditorProgram, engine_context: *EngineContext, entity: Entity) struct { Frame: TransformGizmo.Frame, Canvas: ?OverlayCanvas.CanvasTransform } {
+    const transform_component = entity.GetComponent(TransformComponent).?;
+    const position = transform_component.GetWorldPosition();
+    const own = transform_component.GetWorldRotation();
+    const on_own_axes = (self.mHandleMode orelse TransformGizmo.Mode.Move).OnOwnAxes();
+    if (entity.GetLayer() == .GameLayer) {
+        const frame = TransformGizmo.Frame.World(position);
+        return .{ .Frame = if (on_own_axes) frame.Turned(own) else frame, .Canvas = null };
+    }
+    const transform = self.mEditorViewportEntity.GetComponent(TransformComponent).?;
+    const viewpoint = self.mEditorViewportEntity.GetComponent(ViewpointComponent).?;
+    const camera_view = Renderer.CameraView.FromViewpoint(transform, viewpoint, engine_context.mAppWindow.GetDisplayScale());
+    //the one canvas every overlay of the world is drawn on (Renderer.Fill)
+    const canvas = ShapeGeometry.WorldCanvas(self.mActiveWorld, camera_view);
+    const frame = TransformGizmo.Frame.Canvas(position, canvas);
+    return .{ .Frame = if (on_own_axes) frame.Turned(own) else frame, .Canvas = canvas };
+}
+
+/// The handles over `entity` (HandlesEntity) in the editor camera's view as it is now: the one dragged or under the
+/// mouse lightened, and only the z arrow for one layout places, which puts its x and y back. Layout leaves the scale and
+/// rotation alone, so the scale handles and rings are all there
 fn HandlesOf(self: *const EditorProgram, engine_context: *EngineContext, entity: Entity) ?TransformGizmo.Handles {
-    const transform = entity.GetComponent(TransformComponent).?;
-    var options = TransformGizmo.Options{ .Highlight = if (self.mHandleDrag) |drag| drag.Drag.Axis else self.mHoveredAxis };
-    if (LayoutSystem.IsPlacedByLayout(entity)) options.Axes = .initOne(.Z);
-    return TransformGizmo.HandlesFor(transform.GetWorldPosition(), self.HandlesView(engine_context), options);
+    const mode = self.mHandleMode orelse return null;
+    var options = TransformGizmo.Options{
+        .Mode = mode,
+        .Highlight = if (self.mHandleDrag) |drag| drag.Part() else self.mHoveredPart,
+    };
+    if (self.mHandleDrag) |drag| switch (drag.Kind) {
+        .Scale => |scale| options.Stretch = scale.Drag.Stretch(scale.Factor),
+        .Move, .Rotate => {},
+    };
+    if (entity.GetLayer() == .OverlayLayer) options.Axes = TransformGizmo.OverlayAxes(mode);
+    //so one layout places in an overlay has no arrows
+    if (mode == .Move and LayoutSystem.IsPlacedByLayout(entity)) options.Axes = options.Axes.intersectWith(.initOne(.Z));
+    return TransformGizmo.HandlesFor(self.HandlesFrame(engine_context, entity).Frame, self.HandlesView(engine_context), options);
 }
 
 /// The editor camera's ray through a window point: only where its viewport shows, with nothing of the editor UI over it
@@ -1788,8 +1871,8 @@ fn EditorCameraRayAt(self: *EditorProgram, engine_context: *EngineContext, windo
     return pointer_view.Ray;
 }
 
-/// A left press: on one of the move handles' arrows it grabs that arrow, and the click it may become selects nothing.
-/// Alt held is the editor camera turning, not a grab
+/// A left press: on one of the handles it grabs that handle, and the click it may become selects nothing. Alt held is
+/// the editor camera turning, not a grab
 fn OnHandlePress(self: *EditorProgram, engine_context: *EngineContext) !void {
     self.mPressOnHandle = false;
     self.mHandleDrag = null;
@@ -1797,23 +1880,37 @@ fn OnHandlePress(self: *EditorProgram, engine_context: *EngineContext) !void {
     const entity = self.HandlesEntity() orelse return;
     const handles = self.HandlesOf(engine_context, entity) orelse return;
     const ray = try self.EditorCameraRayAt(engine_context, engine_context.mInputManager.GetMousePosition(), .OnView) orelse return;
-    const axis = handles.AxisAt(ray) orelse return;
+    const part = handles.PartAt(ray) orelse return;
     self.mPressOnHandle = true;
     const transform = entity.GetComponent(TransformComponent).?;
-    //an arrow pointing almost straight at the camera is still pressed on, but can't be dragged along
-    const drag = TransformGizmo.Drag.Start(axis, transform.GetWorldPosition(), ray) orelse return;
-    self.mHandleDrag = .{ .Drag = drag, .Entity = entity, .StartLocal = transform.GetTranslation() };
+    const frame = self.HandlesFrame(engine_context, entity);
+    //a handle pointing almost straight at the camera is still pressed on, but can't be dragged along
+    switch (self.mHandleMode orelse return) {
+        .Move => {
+            const drag = TransformGizmo.Drag.Start(part.AxisOf() orelse return, frame.Frame, ray) orelse return;
+            self.mHandleDrag = .{ .Entity = entity, .Kind = .{ .Move = .{ .Drag = drag, .StartLocal = transform.GetTranslation(), .Canvas = frame.Canvas } } };
+        },
+        .Scale => {
+            const drag = TransformGizmo.ScaleDrag.Start(part, frame.Frame, self.HandlesView(engine_context), ray) orelse return;
+            self.mHandleDrag = .{ .Entity = entity, .Kind = .{ .Scale = .{ .Drag = drag, .StartScale = transform.GetScale() } } };
+        },
+        .Rotate => {
+            const drag = TransformGizmo.RotateDrag.Start(part.AxisOf() orelse return, frame.Frame, self.HandlesView(engine_context), ray) orelse return;
+            self.mHandleDrag = .{ .Entity = entity, .Kind = .{ .Rotate = .{ .Drag = drag, .StartRotation = transform.GetRotation() } } };
+        },
+    }
 }
 
 /// Once a frame, after the input events: the arrow being dragged moves its entity along its axis to follow the mouse,
-/// turned into the entity's own translation (Entity.WorldMoveToLocal). Otherwise the arrow under the mouse is found,
-/// to draw it lightened
+/// turned into the entity's own translation (Entity.WorldMoveToLocal), the scale handle being dragged scales it
+/// (TransformGizmo.ScaleDrag), and the ring being dragged turns it (TransformGizmo.RotateDrag). Otherwise the handle
+/// under the mouse is found, to draw it lightened
 fn UpdateTransformHandles(self: *EditorProgram, engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("EditorProgram::UpdateTransformHandles", @src());
     defer zone.Deinit();
     const mouse = engine_context.mInputManager.GetMousePosition();
 
-    if (self.mHandleDrag) |drag| {
+    if (self.mHandleDrag) |*drag| {
         //the selection changed, Play started, or the entity is gone: the drag is over
         const entity = self.HandlesEntity() orelse {
             self.mHandleDrag = null;
@@ -1824,18 +1921,34 @@ fn UpdateTransformHandles(self: *EditorProgram, engine_context: *EngineContext) 
             return;
         }
         const ray = try self.EditorCameraRayAt(engine_context, mouse, .Unbounded) orelse return;
-        const world_move = drag.Drag.WorldMove(ray) orelse return;
-        const local = drag.StartLocal.AddVec(entity.WorldMoveToLocal(world_move));
         const transform = entity.GetComponent(TransformComponent).?;
-        if (!std.meta.eql(transform.GetTranslation(), local)) try entity.SetTranslation(engine_context, local);
+        switch (drag.Kind) {
+            .Move => |move_drag| {
+                const world_move = move_drag.Drag.WorldMove(ray) orelse return;
+                //an overlay entity's place, and its parents', are in canvas units
+                const move = if (move_drag.Canvas) |canvas| TransformGizmo.CanvasMove(canvas, world_move) else world_move;
+                const local = move_drag.StartLocal.AddVec(entity.WorldMoveToLocal(move));
+                if (!std.meta.eql(transform.GetTranslation(), local)) try entity.SetTranslation(engine_context, local);
+            },
+            .Scale => |*scale_drag| {
+                scale_drag.Factor = scale_drag.Drag.Factor(ray) orelse return;
+                const scale = scale_drag.Drag.Scaled(scale_drag.StartScale, scale_drag.Factor);
+                if (!std.meta.eql(transform.GetScale(), scale)) try entity.SetScale(engine_context, scale);
+            },
+            .Rotate => |rotate_drag| {
+                const angle = rotate_drag.Drag.Angle(ray) orelse return;
+                const rotation = rotate_drag.Drag.Rotated(rotate_drag.StartRotation, angle);
+                if (!std.meta.eql(transform.GetRotation(), rotation)) try entity.SetRotation(engine_context, rotation);
+            },
+        }
         return;
     }
 
-    self.mHoveredAxis = null;
+    self.mHoveredPart = null;
     const entity = self.HandlesEntity() orelse return;
     const handles = self.HandlesOf(engine_context, entity) orelse return;
     const ray = try self.EditorCameraRayAt(engine_context, mouse, .OnView) orelse return;
-    self.mHoveredAxis = handles.AxisAt(ray);
+    self.mHoveredPart = handles.PartAt(ray);
 }
 
 fn RenderWorldTarget(self: *EditorProgram, engine_context: *EngineContext, viewport_type: ViewportType) !void {

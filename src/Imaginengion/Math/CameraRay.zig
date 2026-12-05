@@ -39,10 +39,13 @@ pub fn PixelToViewDir(params: RayParams, pixel: Vec2(f32)) Vec3(f32) {
     return Vec3(f32).Dir(.{ .x = plane_point.x, .y = plane_point.y, .z = -1.0 });
 }
 
+/// The ray through `pixel`. Its Dir is unit length even when the pose's rotation is a little off unit length, which
+/// QuatRotate would otherwise scale it by: ray tests that solve for crossings (RayCappedCone) lose whole shapes over
+/// as little as 0.002%
 pub fn MakeRay(pose: Pose, params: RayParams, pixel: Vec2(f32)) Ray {
     return .{
         .Origin = pose.Position,
-        .Dir = PixelToViewDir(params, pixel).QuatRotate(pose.Rotation),
+        .Dir = PixelToViewDir(params, pixel).QuatRotate(pose.Rotation).Dir(),
     };
 }
 

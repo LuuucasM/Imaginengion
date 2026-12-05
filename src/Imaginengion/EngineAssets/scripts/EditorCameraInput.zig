@@ -47,7 +47,9 @@ pub fn OnUpdate(_: *EditorCameraInput, engine_context: *EngineContext, owner: En
 
             const yaw = Quat(f32).FromAxisAngle(world_up, -mouse_delta.x * RotateSpeed);
             const pitch = Quat(f32).FromAxisAngle(local_right, -mouse_delta.y * RotateSpeed);
-            rotation = yaw.MulQuat(rotation).MulQuat(pitch);
+            //renormalized every time: products of rotations drift off unit length in floats, and a camera that is
+            //even 0.002% off makes the editor's move handles lose whole parts (RayCappedCone wants unit rays)
+            rotation = yaw.MulQuat(rotation).MulQuat(pitch).Normalized();
             owner.SetRotation(engine_context, rotation) catch return .Handled;
         } else if (input_context.IsMousePressed(.BUTTON_RIGHT) == true) {
             const forward_dir = rotation.GetForwardDir();

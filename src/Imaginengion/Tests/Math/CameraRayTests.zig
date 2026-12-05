@@ -96,6 +96,16 @@ test "ray directions are normalized" {
     }
 }
 
+test "MakeRay's direction is unit length for a rotation a little off unit length" {
+    const params = CameraRay.ComputeRayParams(FOV, WIDTH, HEIGHT);
+    const turned = Quat(f32).FromAxisAngle((Vec3(f32){ .x = 0.2, .y = 1, .z = 0.1 }).Dir(), 0.7);
+    for ([_]f32{ 0.999, 1.001 }) |drift| {
+        const pose = CameraRay.Pose{ .Position = .{ .x = 0, .y = 0, .z = 0 }, .Rotation = .{ .w = turned.w * drift, .x = turned.x * drift, .y = turned.y * drift, .z = turned.z * drift } };
+        const ray = CameraRay.MakeRay(pose, params, .{ .x = 10.5, .y = 20.25 });
+        try std.testing.expectApproxEqAbs(@as(f32, 1.0), ray.Dir.Len(), 0.000001);
+    }
+}
+
 //==================================PointToPixel==================================
 
 test "PointToPixel finds the pixel whose ray goes through a point, for a turned camera off the origin" {
