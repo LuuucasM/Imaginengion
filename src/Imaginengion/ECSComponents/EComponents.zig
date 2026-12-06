@@ -4,6 +4,7 @@ const EngineContext = @import("../Core/EngineContext.zig");
 
 pub const AISlotComponent = @import("Entity/AISlotComponent.zig");
 pub const AttribComponent = @import("Shared/AttribComponent.zig");
+pub const TimerComponent = @import("Shared/TimerComponent.zig");
 pub const EnumComponent = @import("Shared/EnumComponent.zig");
 pub const AudioComponent = @import("Shared/AudioComponent.zig");
 pub const ColliderComponent = @import("Entity/ColliderComponent.zig");
@@ -68,6 +69,7 @@ pub const OnPreSolveScript = ScriptTags.OnPreSolveScript;
 pub const OnPhysicsUpdateScript = ScriptTags.EntityOnPhysicsUpdateScript;
 pub const UntypedScriptTag = ScriptTags.UntypedScriptTag;
 pub const GameEventScript = ScriptTags.GameEventScript;
+pub const TimerLinkScript = ScriptTags.TimerLinkScript;
 
 ///This is an array of all the components that Entity can have
 /// It is used to be passed to the ECS
@@ -75,6 +77,7 @@ pub const ComponentsList = [_]type{
     //components
     AISlotComponent,
     AttribComponent,
+    TimerComponent,
     EnumComponent,
     AudioComponent,
     ColliderComponent,
@@ -137,6 +140,7 @@ pub const ComponentsList = [_]type{
     OnPhysicsUpdateScript,
     UntypedScriptTag,
     GameEventScript,
+    TimerLinkScript,
 };
 
 ///This is an array of components that should be serialized
@@ -144,6 +148,7 @@ pub const ComponentsList = [_]type{
 pub const SerializeList = [_]type{
     AISlotComponent,
     AttribComponent,
+    TimerComponent,
     EnumComponent,
     AudioComponent,
     ColliderComponent,
@@ -194,6 +199,7 @@ pub const ShellList = [_]type{
 pub const ComponentPanelList = [_]type{
     AISlotComponent,
     AttribComponent,
+    TimerComponent,
     EnumComponent,
     AudioComponent,
     ColliderComponent,
@@ -239,6 +245,7 @@ pub const ScriptsList = [_]type{
 pub const EComponents = enum(u16) {
     AISlotComponent = ListInd(&ComponentsList, AISlotComponent),
     AttribComponent = ListInd(&ComponentsList, AttribComponent),
+    TimerComponent = ListInd(&ComponentsList, TimerComponent),
     EnumComponent = ListInd(&ComponentsList, EnumComponent),
     AudioComponent = ListInd(&ComponentsList, AudioComponent),
     ColliderComponent = ListInd(&ComponentsList, ColliderComponent),
@@ -273,6 +280,7 @@ pub const EComponents = enum(u16) {
     OnPhysicsUpdateScript = ListInd(&ComponentsList, OnPhysicsUpdateScript),
     UntypedScriptTag = ListInd(&ComponentsList, UntypedScriptTag),
     GameEventScript = ListInd(&ComponentsList, GameEventScript),
+    TimerLinkScript = ListInd(&ComponentsList, TimerLinkScript),
     ViewpointComponent = ListInd(&ComponentsList, ViewpointComponent),
     RenderTargetComponent = ListInd(&ComponentsList, RenderTargetComponent),
     TmplRefComponent = ListInd(&ComponentsList, TmplRefComponent),

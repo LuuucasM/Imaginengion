@@ -29,6 +29,7 @@ const Voice = @import("../ECSObjects/Voice.zig");
 const UIElement = @import("../ECSObjects/UIElement.zig");
 
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
+const TimerComponent = @import("../ECSComponents/Shared/TimerComponent.zig");
 const EntityTransformComponent = EntityComponents.TransformComponent;
 const TransformDirtyTag = EntityComponents.TransformDirtyTag;
 const RigidBodyComponent = EntityComponents.RigidBodyComponent;
@@ -239,6 +240,7 @@ pub fn Core(comptime Self: type) type {
             const ECSManagerT = Self.ECSManagerT;
 
             _CountEventHandlerChange(self, component_ind);
+            _StartTimer(self, obj_id, component_ind);
 
             if (comptime Self == EManager) {
                 const entity: Entity = .{ .mID = obj_id, .mManager = ObjManager(self) };
@@ -298,6 +300,17 @@ pub fn Core(comptime Self: type) type {
         fn _CountEventHandlerChange(self: *Self, component_ind: usize) void {
             if (comptime !_InWorld) return;
             if (component_ind == Self.ECSManagerT.ComponentInd(GameEventScript)) ObjManager(self).mEventHandlersVersion +%= 1;
+        }
+
+        /// A timer starts when it comes into a world, on that world's clock: a timer saved in a scene starts when the scene
+        /// is loaded, one spawned mid-game when it is spawned. A world copied for Play isn't copied through here: its
+        /// timers keep the start they had in the world being edited, whose clock stands still, and the copy's clock
+        /// starts at the same 0 (WorldManager.Copy)
+        fn _StartTimer(self: *Self, obj_id: UnderlyingObjType(Self), component_ind: usize) void {
+            if (comptime !_InWorld) return;
+            if (component_ind != Self.ECSManagerT.ComponentInd(TimerComponent)) return;
+            const timer = self.mECSManager.GetComponentMut(TimerComponent, obj_id) orelse return;
+            timer.Start(ObjManager(self).mClocks.Now(timer.mTimer.mClock));
         }
 
         fn _IsStateTagInd(component_ind: usize) bool {

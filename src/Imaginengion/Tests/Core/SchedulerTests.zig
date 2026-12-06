@@ -7,6 +7,7 @@ const EngineContext = @import("../../Core/EngineContext.zig");
 const Scheduler = @import("../../Core/Scheduler.zig");
 const PhysicsManager = @import("../../Physics/PhysicsManager.zig");
 const AudioManager = @import("../../AudioManager/AudioManager.zig");
+const WorldClocks = @import("../../Core/WorldClocks.zig");
 
 /// An engine context nothing has been started on: all the scheduler reads is plain data
 fn NewContext() !*EngineContext {
@@ -102,4 +103,50 @@ test "the stats are refreshed on the first pass, then every STATS_REFRESH_SECOND
     }
     scheduler.BeginLoop(engine_context, 0, &.{});
     try std.testing.expect(scheduler.CanRun(.StatsRefresh));
+}
+
+test "a running world's clocks move on by the pass's length, the rest stand still" {
+    const engine_context = try NewContext();
+    defer std.heap.page_allocator.destroy(engine_context);
+    const scheduler = &engine_context.mScheduler;
+    const game = &engine_context.mGameWorld.mClocks;
+    const simulate = &engine_context.mSimulateWorld.mClocks;
+
+    //an eighth of a second: exact as an f32, and under the hitch cap
+    engine_context.mDT = 0.125;
+    const eighth: i64 = 125 * std.time.ns_per_ms;
+    scheduler.BeginLoop(engine_context, 0, &.{.Game});
+    scheduler.BeginLoop(engine_context, 0, &.{.Game});
+    for (std.enums.values(WorldClocks.Clock)) |clock| {
+        try std.testing.expectEqual(2 * eighth, game.Now(clock));
+        try std.testing.expectEqual(eighth, game.LastNow(clock));
+        try std.testing.expectEqual(eighth, game.Step(clock));
+        try std.testing.expectEqual(@as(i64, 0), simulate.Now(clock));
+    }
+    try std.testing.expectEqual(@as(f32, 0.125), game.StepSeconds(.Game));
+
+    //a pass the world doesn't run: it stands still, and nothing reads as having moved this pass
+    scheduler.BeginLoop(engine_context, 0, &.{.Simulate});
+    try std.testing.expectEqual(2 * eighth, game.Now(.Game));
+    try std.testing.expectEqual(game.Now(.Game), game.LastNow(.Game));
+    try std.testing.expectEqual(@as(i64, 0), game.Step(.Game));
+    try std.testing.expectEqual(eighth, simulate.Now(.Game));
+
+    game.Reset();
+    try std.testing.expectEqual(@as(i64, 0), game.Now(.Game));
+    try std.testing.expectEqual(@as(i64, 0), game.LastNow(.Game));
+}
+
+test "a long pass moves the clocks, and so physics, at most MAX_STEP_NS" {
+    const engine_context = try NewContext();
+    defer std.heap.page_allocator.destroy(engine_context);
+    const scheduler = &engine_context.mScheduler;
+
+    //a breakpoint held for half a minute
+    engine_context.mDT = 30;
+    scheduler.BeginLoop(engine_context, 0, &.{.Game});
+    try std.testing.expectEqual(WorldClocks.MAX_STEP_NS, engine_context.mGameWorld.mClocks.Step(.Game));
+    //a quarter second is 15 steps; f32 rounding in the leftover time may leave the last one for the next pass
+    const steps = scheduler.HowMany(.Physics, .Game);
+    try std.testing.expect(steps >= 14 and steps <= 15);
 }

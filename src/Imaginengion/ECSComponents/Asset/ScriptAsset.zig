@@ -286,3 +286,9 @@ pub fn RunHandler(comptime ObjectType: type, handler: *const ScriptABI.EventHand
     const handler_fn: ScriptABI.HandlerFn(ObjectType) = @ptrCast(@alignCast(handler.mFn));
     return handler_fn(engine_context, owner, instance, event);
 }
+
+/// Runs the function of one of the script's timer links (ScriptABI.TimerLinkDesc) on `instance`
+pub fn RunTimerLink(comptime ObjectType: type, link: *const ScriptABI.TimerLinkDesc, engine_context: *EngineContext, owner: *const ObjectType, instance: *anyopaque) ScriptResult {
+    const timer_fn: ScriptABI.TimerFn(ObjectType) = @ptrCast(@alignCast(link.mFn));
+    return timer_fn(engine_context, owner, instance);
+}

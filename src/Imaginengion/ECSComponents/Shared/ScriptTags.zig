@@ -110,6 +110,14 @@ pub const GameEventScript = struct {
     pub fn Deinit(_: *GameEventScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
+/// On a script child whose script has a timer link (Scripts/TimerLink.zig), so ScriptsProcessor.RunTimerLinks only looks
+/// at those. For all four object types, given by SetUpScript. Never saved
+pub const TimerLinkScript = struct {
+    pub const Editable: bool = false;
+    pub const Name: []const u8 = "TimerLinkScript";
+    pub fn Deinit(_: *TimerLinkScript, _: *EngineContext, _: std.mem.Allocator) void {}
+};
+
 //SCENE SCRIPTS
 /// Runs once when the scene is loaded while the game runs, and for every scene when the game starts
 pub const OnSceneStartScript = struct {

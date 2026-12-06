@@ -32,6 +32,8 @@ const OnPointerEventScript = EComponents.OnPointerEventScript;
 const OnUIEventScript = EComponents.OnUIEventScript;
 const UntypedScriptTag = @import("../ECSComponents/Shared/ScriptTags.zig").UntypedScriptTag;
 const GameEventScript = @import("../ECSComponents/Shared/ScriptTags.zig").GameEventScript;
+const TimerLinkScript = @import("../ECSComponents/Shared/ScriptTags.zig").TimerLinkScript;
+const TimerSystem = @import("../Core/TimerSystem.zig");
 const GameEvents = @import("GameEvents.zig");
 const GamePhase = GameEvents.GamePhase;
 const EntityPointerEvent = @import("../Events/PointerEventData.zig").EntityEvent;
@@ -650,6 +652,70 @@ fn RunHandler(comptime ObjectType: type, engine_context: *EngineContext, script_
     return engine_context.mTransactions.RunTransaction(engine_context, Call.Run, .{ engine_context, script_asset, handler, owner, instance, event }, KeepsChanges);
 }
 
+/// Runs the function of every timer link in `world` whose timer ended this pass (`ended`, from TimerSystem): a script
+/// listening to a timer has its function run each time it ends (Scripts/TimerLink.zig). Which timer a link points at is
+/// read from it now, so one set this pass counts. Game contexts' scripts first, then players', scenes' and entities', top
+/// of the scene stack first, the way RunScript orders them. A function can't stop the others running: .Handled is the
+/// same as .Continue. Nothing at all on a pass no timer ended
+pub fn RunTimerLinks(engine_context: *EngineContext, world: *WorldManager, ended: TimerSystem.Ended) !void {
+    if (ended.IsEmpty()) return;
+    try engine_context.mSystems.RunSystem(TimerLinksLoop, engine_context, .{ world, ended });
+}
+
+/// The loop over the scripts in a world with timer links, while what they change waits (see Systems)
+const TimerLinksLoop = struct {
+    pub const Name = "ScriptsProcessor::RunTimerLinks";
+
+    pub fn Run(engine_context: *EngineContext, world: *WorldManager, ended: TimerSystem.Ended) !void {
+        inline for (TimerSystem.ObjectTypes) |ObjectType| {
+            const manager = world.GetManager(ObjectType);
+            const script_ids = try manager.GetGroup(world.Scratch(), GroupQuery{ .Component = TimerLinkScript });
+            SortByOwnerStackPos(ObjectType, world, script_ids.items);
+            for (script_ids.items) |script_id| {
+                if (!manager.mECSManager.IsActiveEntity(script_id)) continue;
+                const script_component = manager.GetComponent(ScriptComponent, script_id) orelse continue;
+                const owner = ObjectType{ .mID = OwnerOf(ObjectType, world, script_id), .mManager = world };
+                RunEndedLinks(ObjectType, engine_context, world, script_component, &owner, &ended);
+            }
+        }
+    }
+};
+
+/// Runs the function of each of one script child's timer links whose timer is in `ended`, if its script can run (see
+/// RunHook). Each in a transaction of its own, like a hook
+fn RunEndedLinks(comptime ObjectType: type, engine_context: *EngineContext, world: *WorldManager, script_component: *const ScriptComponent, owner: *const ObjectType, ended: *const TimerSystem.Ended) void {
+    const instance_id = script_component.mInstance orelse return;
+    const script_asset = ScriptValues.AssetOf(script_component) orelse return;
+    if (script_asset.mStopped or script_asset.GetOwner() != ScriptABI.OwnerKind.Of(ObjectType)) return;
+    const instance = script_asset.GetInstance(instance_id) orelse return;
+    const info = script_asset.GetInfo();
+
+    for (info.TimerLinks()) |*link| {
+        const field = info.Fields()[link.mField];
+        const timer_ended = switch (field.mKind) {
+            inline .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink => |kind| blk: {
+                const object = ScriptValues.VariableAt(kind.ObjectType(), .{ .mInfo = info, .mData = instance }, field).*;
+                const ended_ids = ended.Ids(kind.ObjectType());
+                break :blk object.mManager == world and std.mem.indexOfScalar(kind.ObjectType().Type, ended_ids, object.mID) != null;
+            },
+            else => false,
+        };
+        if (!timer_ended) continue;
+
+        const script_zone = Tracy.ZoneInit("ScriptsProcessor::TimerLink", @src());
+        defer script_zone.Deinit();
+        if (Tracy.enable_tracy) script_zone.Name(script_component.mScriptAssetHandle.GetFileMetaData().mRelPath.items);
+
+        const Call = struct {
+            fn Run(context: *EngineContext, link_ptr: *const ScriptABI.TimerLinkDesc, link_info: *const ScriptABI.ScriptInfo, link_owner: *const ObjectType, link_instance: *anyopaque) ScriptResult {
+                if (!KeepForDiscard(context, .{ .mInfo = link_info, .mData = link_instance }, .{})) return .Error;
+                return ScriptAsset.RunTimerLink(ObjectType, link_ptr, context, link_owner, link_instance);
+            }
+        };
+        _ = engine_context.mTransactions.RunTransaction(engine_context, Call.Run, .{ engine_context, link, info, owner, instance }, KeepsChanges);
+    }
+}
+
 /// Catches the scripts in `worlds` up with the files that changed last frame (AManager.FileChanged): each script whose
 /// own file or a project file it imports changed is built again and swapped in, its script children keeping their
 /// variables (ScriptAsset.Reload), and each of its script children gets the tags of what it has now (SetUpScript). A
@@ -692,7 +758,8 @@ pub fn SyncScripts(engine_context: *EngineContext, worlds: []const *WorldManager
 }
 
 /// Gives a script child what it needs to run its script: its variables (an instance in the script's DLL, kept from
-/// then on), a tag for each of the script's hooks, and GameEventScript if it handles game events. A script with nothing
+/// then on), a tag for each of the script's hooks, GameEventScript if it handles game events, and TimerLinkScript if it
+/// has a timer link. A script with nothing
 /// it can run here gets UntypedScriptTag
 /// instead: one that doesn't load (does not compile, say), or one for another kind of object. Done when the script is
 /// added (Core.AddScript, which may build the script), and again when its file changes (SyncScripts)
@@ -714,6 +781,7 @@ pub fn SetUpScript(comptime ObjectType: type, script: ObjectType, engine_context
     //tags carry no value to move, so they are safe to take off now
     if (script.HasComponent(UntypedScriptTag)) try script.RemoveComponentSync(engine_context, UntypedScriptTag);
     if (script.HasComponent(GameEventScript)) try script.RemoveComponentSync(engine_context, GameEventScript);
+    if (script.HasComponent(TimerLinkScript)) try script.RemoveComponentSync(engine_context, TimerLinkScript);
     inline for (comptime ScriptsListFor(ObjectType)) |tag_type| {
         if (script.HasComponent(tag_type)) try script.RemoveComponentSync(engine_context, tag_type);
     }
@@ -724,6 +792,7 @@ pub fn SetUpScript(comptime ObjectType: type, script: ObjectType, engine_context
                 if (asset.HasHook(tag_type.Hook)) _ = try script.AddComponent(engine_context, tag_type{});
             }
             if (asset.GetInfo().mHandlerCount != 0) _ = try script.AddComponent(engine_context, GameEventScript{});
+            if (asset.GetInfo().mTimerLinkCount != 0) _ = try script.AddComponent(engine_context, TimerLinkScript{});
             return;
         }
         std.log.warn("{s} is a script for a {s}, which doesn't go on a {s}, so it will not run", .{ script_handle.GetFileMetaData().mRelPath.items, @tagName(asset.GetOwner()), Tracy.ShortTypeName(ObjectType) });

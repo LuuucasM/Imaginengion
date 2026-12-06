@@ -1,5 +1,6 @@
-//! Decides, once at the start of a pass of the loop, which of the loop's timed work runs this pass: how many physics
-//! steps each world takes, whether a frame is due, whether the audio needs mixing, whether the stats are refreshed.
+//! Decides, once at the start of a pass of the loop, which of the loop's timed work runs this pass: how far each world's
+//! clocks move (WorldClocks), how many physics steps each world takes, whether a frame is due, whether the audio needs
+//! mixing, whether the stats are refreshed.
 //! The loop still runs everything itself, in its own order. Each part asks where it runs: CanRun for work that runs or
 //! not, HowMany for work that runs some number of times.
 //!
@@ -41,18 +42,27 @@ mPhysicsSteps: std.EnumArray(WorldType, u32) = .initFill(0),
 /// Since the stats were last refreshed. Starts due, so they show on the first pass
 mSinceStats: f32 = STATS_REFRESH_SECONDS,
 
-/// Decides this pass, at its start (`now`, in nanoseconds). `physics_worlds` are the worlds whose physics the program
-/// steps this pass: the rest take none, and build up no time to catch up on
-pub fn BeginLoop(self: *Scheduler, engine_context: *EngineContext, now: i96, physics_worlds: []const WorldType) void {
+/// Decides this pass, at its start (`now`, in nanoseconds). `running_worlds` are the worlds whose game the program runs
+/// this pass: their clocks move on by the last pass's length and their physics takes the steps that makes due. The rest
+/// stand still, take no steps, and build up no time to catch up on
+pub fn BeginLoop(self: *Scheduler, engine_context: *EngineContext, now: i96, running_worlds: []const WorldType) void {
     const zone = Tracy.ZoneInit("Scheduler::BeginLoop", @src());
     defer zone.Deinit();
 
     const dt = engine_context.mDT;
     self.mLoopStart = now;
 
+    const dt_ns: i64 = @intFromFloat(@as(f64, dt) * std.time.ns_per_s);
     self.mPhysicsSteps = .initFill(0);
-    for (physics_worlds) |world_type| {
-        self.mPhysicsSteps.set(world_type, engine_context.World(world_type).mPhysicsManager.TakeDueSteps(dt));
+    for (std.enums.values(WorldType)) |world_type| {
+        const world = engine_context.World(world_type);
+        if (std.mem.indexOfScalar(WorldType, running_worlds, world_type) == null) {
+            world.mClocks.Hold();
+            continue;
+        }
+        world.mClocks.Advance(dt_ns);
+        //physics goes by the game's time, so pausing or slowing the game does the same to it
+        self.mPhysicsSteps.set(world_type, world.mPhysicsManager.TakeDueSteps(world.mClocks.StepSeconds(.Game)));
     }
 
     //takes the frame's window image now, if one is free: there is no other way to know a frame can be drawn

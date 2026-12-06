@@ -21,6 +21,7 @@ const RayCast = @import("../Physics/RayCast.zig");
 const PhysicsManager = @import("../Physics/PhysicsManager.zig");
 const TransformSystem = @import("../Physics/TransformSystem.zig");
 const SpriteAnimSystem = @import("../Animation/SpriteAnimSystem.zig");
+const TimerSystem = @import("../Core/TimerSystem.zig");
 const LayoutSystem = @import("../UI/LayoutSystem.zig");
 const UIManager = @import("../UI/UIManager.zig");
 const PointerSystem = @import("../Pointer/PointerSystem.zig");
@@ -228,6 +229,10 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         const game_logic_zone = Tracy.ZoneInit("Game Logic Section", @src());
         defer game_logic_zone.Deinit();
 
+        //the timers that ended this pass, and the script functions linked to them, before the OnUpdate scripts
+        const ended_timers = try engine_context.mSystems.RunSystem(TimerSystem, engine_context, .{game_world});
+        try ScriptsProcessor.RunTimerLinks(engine_context, game_world, ended_timers);
+
         //the game's rules first, then each player, each scene, and what is in them
         _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnUpdateScript, .Game, engine_context, .{});
         _ = try ScriptsProcessor.RunScript(Player, PlayerOnUpdateScript, .Game, engine_context, .{});
@@ -261,7 +266,7 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
     {
         const animation_zone = Tracy.ZoneInit("Animation Section", @src());
         defer animation_zone.Deinit();
-        try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{ game_world, engine_context.mDT });
+        try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{ game_world, game_world.mClocks.StepSeconds(.Game) });
     }
     //-------------Animation End----------------
 

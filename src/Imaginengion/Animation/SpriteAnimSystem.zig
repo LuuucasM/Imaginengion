@@ -1,6 +1,8 @@
 //! The sprite animation pass: moves every SpriteAnimComponent's clock on and sets its entity's SurfaceComponent's UVs
 //! to the frame showing. After the scripts, which pick what plays, and before drawing:
-//!     try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{ world, engine_context.mDT });
+//!     try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{ world, world.mClocks.StepSeconds(.Game) });
+//! It goes by the world's Game clock (WorldClocks), not the loop's real time, so pausing or slowing the game does the same
+//! to the animations
 //! A dt of 0 only shows each one's frame where its clock is: the editor does that for the world being edited, so an
 //! animation picked shows its first frame rather than the whole texture
 const std = @import("std");

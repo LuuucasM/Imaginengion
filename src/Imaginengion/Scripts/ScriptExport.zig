@@ -6,6 +6,7 @@
 //!   variables for the instance it is run on
 //! - its game event handlers: any function whose last parameter is a game event (see GameEvents), whatever it is
 //!   called, each wrapped the same way and listed by the event's id
+//! - its timer links (TimerLink): each variable's function, named in its type, wrapped the same way
 //! - where the instances are kept: one sparse set per DLL, by the instance id the engine hands it, each instance in an
 //!   allocation of its own so it stays put
 //! - the project files it imports, which build_script.zig found and hands in, for the engine to watch
@@ -21,6 +22,7 @@ const Scene = @import("../ECSObjects/Scene.zig");
 const Player = @import("../ECSObjects/Player.zig");
 const GameContext = @import("../ECSObjects/GameContext.zig");
 const GameEvents = @import("GameEvents.zig");
+const TimerLink = @import("TimerLink.zig");
 const Tracy = @import("../Core/Tracy.zig");
 
 const Hook = ScriptABI.Hook;
@@ -37,6 +39,7 @@ pub fn Exports(comptime Script: type, comptime script_name: []const u8, comptime
     const Owner = owner_kind.Type();
     const fields = comptime FieldsOf(Script, script_name);
     const handler_names = comptime HandlerNames(Script, script_name);
+    const timer_links = comptime TimerLinksOf(Script);
 
     return struct {
         /// the instances, by the ids the engine hands out (u20 for the index, as the ECS does). Each is allocated on its
@@ -55,11 +58,30 @@ pub fn Exports(comptime Script: type, comptime script_name: []const u8, comptime
             .mDeinit = &Deinit,
             .mHandlers = &handlers,
             .mHandlerCount = handlers.len,
+            .mTimerLinks = &timer_link_table,
+            .mTimerLinkCount = timer_link_table.len,
             .mDependencies = dependencies.ptr,
             .mDependencyCount = dependencies.len,
         };
 
         const handlers = Handlers();
+        const timer_link_table = TimerLinkTable();
+
+        fn TimerLinkTable() [timer_links.len]ScriptABI.TimerLinkDesc {
+            var table: [timer_links.len]ScriptABI.TimerLinkDesc = undefined;
+            for (timer_links, 0..) |link, i| table[i] = .{ .mField = link.mField, .mFn = @ptrCast(TimerWrapper(link.mHandler)) };
+            return table;
+        }
+
+        /// The C-callable function for the timer link function `name`
+        fn TimerWrapper(comptime name: []const u8) ScriptABI.TimerFn(Owner) {
+            return &struct {
+                fn Run(ec: *EngineContext, owner: *const Owner, data: *anyopaque) callconv(.c) ScriptResult {
+                    const self: *Script = @ptrCast(@alignCast(data));
+                    return RunHook(name, ec, owner.*, self, .{});
+                }
+            }.Run;
+        }
 
         fn Handlers() [handler_names.len]ScriptABI.EventHandler {
             @setEvalBranchQuota(100_000);
@@ -172,13 +194,13 @@ pub fn Exports(comptime Script: type, comptime script_name: []const u8, comptime
     };
 }
 
-/// Whether a file's struct is a script: it has a hook or a game event handler. A project's other .zig files (its events,
-/// its enums, its helpers) have neither
+/// Whether a file's struct is a script: it has a hook, a game event handler or a timer link. A project's other .zig files
+/// (its events, its enums, its helpers) have none
 pub fn IsScript(comptime File: type) bool {
     for (std.enums.values(Hook)) |hook| {
         if (@hasDecl(File, @tagName(hook))) return true;
     }
-    return HandlerNames(File, @typeName(File)).len != 0;
+    return HandlerNames(File, @typeName(File)).len != 0 or TimerLinksOf(File).len != 0;
 }
 
 /// What a hook or handler handed back, an error logged with the script's name and handed back as .Error
@@ -247,7 +269,67 @@ fn OwnerOf(comptime Script: type, comptime script_name: []const u8) OwnerKind {
         }
         CheckHandlerSignature(Script, script_name, name, this_owner.Type(), fn_info);
     }
+    for (TimerLinksOf(Script)) |link| {
+        const message = TimerMessage(script_name, link);
+        if (!@hasDecl(Script, link.mHandler)) @compileError(message);
+        const fn_info = switch (@typeInfo(@TypeOf(@field(Script, link.mHandler)))) {
+            .@"fn" => |fn_info| fn_info,
+            else => @compileError(message),
+        };
+        if (fn_info.param_types.len != 3 or fn_info.param_types[2] == null) @compileError(message);
+        const this_owner = OwnerKind.Of(fn_info.param_types[2].?);
+        if (owner) |kind| {
+            if (kind != this_owner) @compileError(script_name ++ ": " ++ first_hook ++ "'s owner is " ++ @tagName(kind) ++ " but " ++ link.mHandler ++ "'s is " ++ @tagName(this_owner) ++ ": a script goes on one kind of object");
+        } else {
+            owner = this_owner;
+            first_hook = link.mHandler;
+        }
+        const expected = [_]type{ *Script, *EngineContext, this_owner.Type() };
+        for (fn_info.param_types, expected) |param, want| {
+            if (param != want) @compileError(message);
+        }
+        const return_type = fn_info.return_type orelse @compileError(message);
+        const result = switch (@typeInfo(return_type)) {
+            .error_union => |error_union| error_union.payload,
+            else => return_type,
+        };
+        if (result != ScriptResult) @compileError(message);
+    }
     return owner orelse @compileError(script_name ++ ": has none of the hooks or game event handlers, so nothing would ever run it. Add one, e.g. pub fn OnUpdate(self: *<the script>, engine_context: *EngineContext, owner: Entity) !ScriptResult { ... }");
+}
+
+/// One of a script's timer links: its place among the script's variables, and the name of the function it runs
+const TimerLinkField = struct {
+    mField: u32,
+    mVariable: []const u8,
+    mHandler: []const u8,
+};
+
+/// The script's timer link variables (TimerLink), in the order it declares its variables
+fn TimerLinksOf(comptime Script: type) []const TimerLinkField {
+    @setEvalBranchQuota(100_000);
+    if (@typeInfo(Script) != .@"struct") return &.{};
+    const struct_info = @typeInfo(Script).@"struct";
+    comptime var links: []const TimerLinkField = &.{};
+    for (struct_info.field_names, struct_info.field_types, 0..) |name, T, i| {
+        if (!TimerLink.IsTimerLink(T)) continue;
+        links = links ++ [_]TimerLinkField{.{ .mField = i, .mVariable = name, .mHandler = T.handler_name }};
+    }
+    return links;
+}
+
+/// Whether the declaration `name` of the script is the function one of its timer links runs
+fn IsTimerHandler(comptime Script: type, comptime name: []const u8) bool {
+    for (TimerLinksOf(Script)) |link| {
+        if (std.mem.eql(u8, link.mHandler, name)) return true;
+    }
+    return false;
+}
+
+/// What is wrong with a timer link whose function is missing or doesn't fit
+fn TimerMessage(comptime script_name: []const u8, comptime link: TimerLinkField) []const u8 {
+    return script_name ++ ": " ++ link.mVariable ++ " runs " ++ link.mHandler ++ " when its timer ends, so the script needs pub fn " ++ link.mHandler ++
+        "(self: *<the script>, engine_context: *EngineContext, owner: <Entity, SceneLayer, Player or GameContext>) ScriptResult (or !ScriptResult)";
 }
 
 /// The game event the declaration `name` of the script handles: the event its last parameter points at, null for one
@@ -328,8 +410,9 @@ fn CheckNoMisspeltHooks(comptime Script: type, comptime script_name: []const u8)
         if (name.len < 3 or !std.mem.startsWith(u8, name, "On") or !std.ascii.isUpper(name[2])) continue;
         if (@typeInfo(@TypeOf(@field(Script, name))) != .@"fn") continue;
         if (std.meta.stringToEnum(Hook, name) != null) continue;
-        //a game event handler can be called anything
+        //a game event handler can be called anything, and so can what a timer link runs
         if (EventOf(Script, name) != null) continue;
+        if (IsTimerHandler(Script, name)) continue;
         comptime var hooks: []const u8 = "";
         inline for (std.enums.values(Hook)) |hook| hooks = hooks ++ " " ++ @tagName(hook);
         @compileError(script_name ++ ": " ++ name ++ " is not a hook, so it would never run. The hooks are:" ++ hooks);
@@ -346,7 +429,7 @@ fn FieldsOf(comptime Script: type, comptime script_name: []const u8) [@typeInfo(
             @compileError(script_name ++ ": " ++ name ++ " needs a default value, what a new script starts with, e.g. " ++ name ++ ": " ++ @typeName(T) ++ " = ...");
         }
         const kind = FieldKind.Of(T) orelse @compileError(script_name ++ ": " ++ name ++ " is a " ++ @typeName(T) ++
-            ", which a script variable can't be. It can be f32, i32, u32, bool, an enum, a std.StaticBitSet or std.EnumSet (up to 64 bits), IM.CollisionMask, Vec2/Vec3/Vec4(f32), Entity, SceneLayer, Player, GameContext, IM.EntityRef, IM.SceneRef, IM.PlayerRef or IM.GameContextRef");
+            ", which a script variable can't be. It can be f32, i32, u32, bool, an enum, a std.StaticBitSet or std.EnumSet (up to 64 bits), IM.CollisionMask, Vec2/Vec3/Vec4(f32), Entity, SceneLayer, Player, GameContext, IM.EntityRef, IM.SceneRef, IM.PlayerRef, IM.GameContextRef or IM.TimerLink(<object type>, .<function>)");
         fields[i] = .{
             .mName = name.ptr,
             .mKind = kind,
@@ -362,6 +445,11 @@ fn FieldsOf(comptime Script: type, comptime script_name: []const u8) [@typeInfo(
                 const names = EnumNames(T);
                 fields[i].mNames = &names;
                 fields[i].mCount = names.len;
+            },
+            //where its object handle is, so it is kept like an object variable
+            .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink => {
+                fields[i].mOffset += @offsetOf(T, "mObject");
+                fields[i].mSize = @sizeOf(T.Object);
             },
             .Bits => fields[i].mCount = T.bit_length,
             .CollisionMask => fields[i].mCount = T.Bits.bit_length,

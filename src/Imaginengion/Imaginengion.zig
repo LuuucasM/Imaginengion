@@ -51,6 +51,7 @@ test {
     _ = @import("Tests/UI/StyleSystemTests.zig");
     _ = @import("Tests/Scripts/EventScriptsTests.zig");
     _ = @import("Tests/Scripts/ScriptValuesTests.zig");
+    _ = @import("Tests/Scripts/TimerLinkTests.zig");
     _ = @import("Tests/Scripts/ObjectFileRefTests.zig");
     _ = @import("Tests/Scripts/ScriptRunTests.zig");
     _ = @import("Tests/Scripts/GameEventsTests.zig");
@@ -82,6 +83,8 @@ test {
     _ = @import("Tests/Core/WorldBVHTests.zig");
     _ = @import("Tests/Core/EngineStatsTests.zig");
     _ = @import("Tests/Core/SchedulerTests.zig");
+    _ = @import("Tests/Core/TimerTests.zig");
+    _ = @import("Tests/Core/TimerComponentTests.zig");
     _ = @import("Tests/Core/ProfilerTests.zig");
     _ = @import("Tests/Core/AllocatorCountsTests.zig");
     _ = @import("Tests/Core/TargetPlatformsTests.zig");
@@ -136,6 +139,13 @@ pub const EntityRef = @import("Scripts/ObjectFileRef.zig").ObjectFileRef(Entity)
 pub const SceneRef = @import("Scripts/ObjectFileRef.zig").ObjectFileRef(SceneLayer);
 pub const PlayerRef = @import("Scripts/ObjectFileRef.zig").ObjectFileRef(Player);
 pub const GameContextRef = @import("Scripts/ObjectFileRef.zig").ObjectFileRef(GameContext);
+
+//Time Stuff ------------------------------------------------
+//a world's clocks (world.mClocks) and timers that go by them (see Core/WorldClocks.zig, Core/Timer.zig)
+pub const WorldClocks = @import("Core/WorldClocks.zig");
+pub const Timer = @import("Core/Timer.zig");
+//a script variable that runs one of the script's functions when a timer ends (see Scripts/TimerLink.zig)
+pub const TimerLink = @import("Scripts/TimerLink.zig").TimerLink;
 
 //Event Stuff -----------------------------------------------
 pub const KeyboardPressedEvent = @import("Events/WindowEventData.zig").KeyboardPressedEvent;

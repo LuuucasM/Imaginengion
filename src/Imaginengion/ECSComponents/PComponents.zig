@@ -1,5 +1,6 @@
 const ListInd = @import("../ECS/Components.zig").ListInd;
 pub const AttribComponent = @import("Shared/AttribComponent.zig");
+pub const TimerComponent = @import("Shared/TimerComponent.zig");
 pub const EnumComponent = @import("Shared/EnumComponent.zig");
 pub const AudioComponent = @import("Shared/AudioComponent.zig");
 pub const RenderTargetComponent = @import("Shared/RenderTargetComponent.zig");
@@ -17,9 +18,11 @@ pub const OnLateUpdateScript = ScriptTags.PlayerOnLateUpdateScript;
 pub const OnInputPressedScript = ScriptTags.PlayerOnInputPressedScript;
 pub const UntypedScriptTag = ScriptTags.UntypedScriptTag;
 pub const GameEventScript = ScriptTags.GameEventScript;
+pub const TimerLinkScript = ScriptTags.TimerLinkScript;
 
 pub const ComponentsList = [_]type{
     AttribComponent,
+    TimerComponent,
     EnumComponent,
     AudioComponent,
     RenderTargetComponent,
@@ -37,12 +40,14 @@ pub const ComponentsList = [_]type{
     OnInputPressedScript,
     UntypedScriptTag,
     GameEventScript,
+    TimerLinkScript,
 };
 
 pub const ComponentsPanelList = [_]type{
     UUIDComponent,
     NameComponent,
     AttribComponent,
+    TimerComponent,
     EnumComponent,
     PossessComponent,
     OverlayComponent,
@@ -57,6 +62,7 @@ pub const SerializeList = [_]type{
     UUIDComponent,
     NameComponent,
     AttribComponent,
+    TimerComponent,
     EnumComponent,
     RenderTargetComponent,
     MicComponent,
@@ -82,6 +88,7 @@ pub const ScriptsList = [_]type{
 
 pub const EComponents = enum(u16) {
     AttribComponent = ListInd(&ComponentsList, AttribComponent),
+    TimerComponent = ListInd(&ComponentsList, TimerComponent),
     EnumComponent = ListInd(&ComponentsList, EnumComponent),
     AudioComponent = ListInd(&ComponentsList, AudioComponent),
     RenderTargetComponent = ListInd(&ComponentsList, RenderTargetComponent),
@@ -97,4 +104,5 @@ pub const EComponents = enum(u16) {
     OnInputPressedScript = ListInd(&ComponentsList, OnInputPressedScript),
     UntypedScriptTag = ListInd(&ComponentsList, UntypedScriptTag),
     GameEventScript = ListInd(&ComponentsList, GameEventScript),
+    TimerLinkScript = ListInd(&ComponentsList, TimerLinkScript),
 };

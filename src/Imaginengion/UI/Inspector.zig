@@ -101,6 +101,20 @@ pub const Conversion = struct {
     FromShown: *const fn (f64) f64,
 };
 
+/// Nanoseconds kept, seconds shown (Builder.Duration)
+const NANOSECONDS_AS_SECONDS = Conversion{
+    .ToShown = struct {
+        fn f(ns: f64) f64 {
+            return ns / std.time.ns_per_s;
+        }
+    }.f,
+    .FromShown = struct {
+        fn f(seconds: f64) f64 {
+            return seconds * std.time.ns_per_s;
+        }
+    }.f,
+};
+
 /// Run after a field is edited, with the component it is in: e.g. working something out again from it
 pub const OnChange = *const fn (component: *anyopaque) void;
 
@@ -197,6 +211,13 @@ pub const Builder = struct {
 
     pub fn UInt8(self: *Builder, field: *u8, label: []const u8, options: NumberOptions) !void {
         try self.Number(u8, field, label, options);
+    }
+
+    /// A length of time kept in nanoseconds (a Timer's), shown and edited in seconds
+    pub fn Duration(self: *Builder, field: *i64, label: []const u8, options: NumberOptions) !void {
+        var seconds = options;
+        seconds.Convert = NANOSECONDS_AS_SECONDS;
+        try self.Number(i64, field, label, seconds);
     }
 
     /// A number that can be left out, like a limit: a checkbox for whether there is one, and the number beside it,
@@ -446,6 +467,8 @@ pub const Builder = struct {
         const shown = if (options.Convert) |convert| convert.ToShown(kept) else kept;
         var value: EntityComponents.AttribComponent.ValueTypes = switch (T) {
             f32 => .{ .float32 = 0 },
+            //nanoseconds, only ever shown converted to seconds (Duration)
+            i64 => .{ .float32 = 0 },
             i32 => .{ .int32 = 0 },
             //no attribute is a byte: shown as a u32, and kept to a byte when written
             u32, u8 => .{ .uint32 = 0 },
@@ -649,7 +672,7 @@ pub fn AccessFor(comptime T: type) *const Access {
             const value: *T = @ptrCast(@alignCast(field));
             return switch (T) {
                 f32 => .{ .Number = value.* },
-                i32, u32, u8 => .{ .Number = @floatFromInt(value.*) },
+                i32, u32, u8, i64 => .{ .Number = @floatFromInt(value.*) },
                 bool => .{ .Bool = value.* },
                 Vec4(f32) => .{ .Color = value.* },
                 Quat(f32) => .{ .Rotation = value.* },
@@ -666,6 +689,8 @@ pub fn AccessFor(comptime T: type) *const Access {
                 i32 => value.* = @intFromFloat(std.math.clamp(@round(written.Number), std.math.minInt(i32), std.math.maxInt(i32))),
                 u32 => value.* = @intFromFloat(std.math.clamp(@round(written.Number), 0, std.math.maxInt(u32))),
                 u8 => value.* = @intFromFloat(std.math.clamp(@round(written.Number), 0, std.math.maxInt(u8))),
+                //clamped short of the ends: an f64 rounds maxInt(i64) up past what fits
+                i64 => value.* = @intFromFloat(std.math.clamp(@round(written.Number), -9.2e18, 9.2e18)),
                 bool => value.* = written.Bool,
                 Vec4(f32) => value.* = written.Color,
                 Quat(f32) => value.* = written.Rotation,

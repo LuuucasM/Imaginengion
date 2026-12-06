@@ -1,5 +1,6 @@
 const ListInd = @import("../ECS/Components.zig").ListInd;
 pub const AttribComponent = @import("Shared/AttribComponent.zig");
+pub const TimerComponent = @import("Shared/TimerComponent.zig");
 pub const EnumComponent = @import("Shared/EnumComponent.zig");
 pub const AudioComponent = @import("Shared/AudioComponent.zig");
 pub const NameComponent = @import("Shared/NameComponent.zig");
@@ -14,9 +15,11 @@ pub const OnUpdateScript = ScriptTags.GameContextOnUpdateScript;
 pub const OnLateUpdateScript = ScriptTags.GameContextOnLateUpdateScript;
 pub const UntypedScriptTag = ScriptTags.UntypedScriptTag;
 pub const GameEventScript = ScriptTags.GameEventScript;
+pub const TimerLinkScript = ScriptTags.TimerLinkScript;
 
 pub const ComponentsList = [_]type{
     AttribComponent,
+    TimerComponent,
     EnumComponent,
     AudioComponent,
     NameComponent,
@@ -30,10 +33,12 @@ pub const ComponentsList = [_]type{
     OnLateUpdateScript,
     UntypedScriptTag,
     GameEventScript,
+    TimerLinkScript,
 };
 
 pub const ComponentsPanelList = [_]type{
     AttribComponent,
+    TimerComponent,
     EnumComponent,
     AudioComponent,
     NameComponent,
@@ -46,6 +51,7 @@ pub const SerializeList = [_]type{
     UUIDComponent,
     NameComponent,
     AttribComponent,
+    TimerComponent,
     EnumComponent,
     AudioComponent,
     TmplRefComponent,
@@ -67,6 +73,7 @@ pub const ScriptsList = [_]type{
 
 pub const EComponents = enum(u16) {
     AttribComponent = ListInd(&ComponentsList, AttribComponent),
+    TimerComponent = ListInd(&ComponentsList, TimerComponent),
     EnumComponent = ListInd(&ComponentsList, EnumComponent),
     AudioComponent = ListInd(&ComponentsList, AudioComponent),
     NameComponent = ListInd(&ComponentsList, NameComponent),
@@ -78,4 +85,5 @@ pub const EComponents = enum(u16) {
     OnLateUpdateScript = ListInd(&ComponentsList, OnLateUpdateScript),
     UntypedScriptTag = ListInd(&ComponentsList, UntypedScriptTag),
     GameEventScript = ListInd(&ComponentsList, GameEventScript),
+    TimerLinkScript = ListInd(&ComponentsList, TimerLinkScript),
 };

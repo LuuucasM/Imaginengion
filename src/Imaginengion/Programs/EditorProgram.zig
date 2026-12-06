@@ -18,6 +18,7 @@ const GameContext = @import("../ECSObjects/GameContext.zig");
 const PhysicsManager = @import("../Physics/PhysicsManager.zig");
 const TransformSystem = @import("../Physics/TransformSystem.zig");
 const SpriteAnimSystem = @import("../Animation/SpriteAnimSystem.zig");
+const TimerSystem = @import("../Core/TimerSystem.zig");
 const RayCast = @import("../Physics/RayCast.zig");
 
 const Assets = @import("../ECSComponents/AComponents.zig");
@@ -458,9 +459,10 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
     callback_list.first = null;
     callback_list.last = null;
 
-    //what of the timed work runs this pass, asked by each part where it runs. Only the played world has physics
-    const physics_worlds: []const EngineContext.WorldType = if (self.mEditorState == .Play) &.{.Simulate} else &.{};
-    engine_context.mScheduler.BeginLoop(engine_context, std.Io.Timestamp.now(engine_context.Io(), .awake).toNanoseconds(), physics_worlds);
+    //what of the timed work runs this pass, asked by each part where it runs. Only the played world's game runs: the
+    //world being edited stands still
+    const running_worlds: []const EngineContext.WorldType = if (self.mEditorState == .Play) &.{.Simulate} else &.{};
+    engine_context.mScheduler.BeginLoop(engine_context, std.Io.Timestamp.now(engine_context.Io(), .awake).toNanoseconds(), running_worlds);
 
     //--------------Incoming network packets
     {
@@ -537,6 +539,10 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         defer game_logic_zone.Deinit();
 
         if (self.mEditorState == .Play) {
+            //the timers that ended this pass, and the script functions linked to them, before the OnUpdate scripts
+            const ended_timers = try engine_context.mSystems.RunSystem(TimerSystem, engine_context, .{&engine_context.mSimulateWorld});
+            try ScriptsProcessor.RunTimerLinks(engine_context, &engine_context.mSimulateWorld, ended_timers);
+
             //the game's rules first, then each player, each scene, and what is in them
             _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnUpdateScript, .Simulate, engine_context, .{});
             _ = try ScriptsProcessor.RunScript(Player, PlayerOnUpdateScript, .Simulate, engine_context, .{});
@@ -584,7 +590,7 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{ &engine_context.mGameWorld, @as(f32, 0) });
         try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{ &engine_context.mTmplEditWorld, @as(f32, 0) });
         if (self.mEditorState == .Play) {
-            try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{ &engine_context.mSimulateWorld, engine_context.mDT });
+            try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{ &engine_context.mSimulateWorld, engine_context.mSimulateWorld.mClocks.StepSeconds(.Game) });
         }
     }
     //-------------Animation End----------------

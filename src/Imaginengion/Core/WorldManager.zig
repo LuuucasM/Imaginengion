@@ -8,6 +8,7 @@ const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 const LayerType = @import("../ECSComponents/Scene/SceneComponent.zig").LayerType;
 const OverlayCanvas = @import("../Math/OverlayCanvas.zig");
 const WorldBVH = @import("WorldBVH.zig");
+const WorldClocks = @import("WorldClocks.zig");
 const MemoryNode = @import("Allocators.zig").MemoryNode;
 const ESceneComponents = @import("../ECSComponents/SComponents.zig").EComponents;
 
@@ -65,6 +66,10 @@ mSManager: SManager = .empty,
 /// What physics carries from one step of this world to the next: leftover step time and which pairs
 /// were touching. It is about this world's entities, so it lives and is cleared with them
 mPhysicsManager: PhysicsManager = .{},
+
+/// How much time this world's game has lived through (Core/WorldClocks.zig): what its timers, physics and animations go
+/// by, not the real clock. Moved by the scheduler on the passes this world's game runs
+mClocks: WorldClocks = .{},
 
 /// What this world asks the program to do about the whole world, like quitting the game (Events/WorldEventData.zig)
 mEventManager: EventManagerT = .empty,
@@ -271,6 +276,8 @@ pub fn clearAndFree(self: *WorldManager, engine_context: *EngineContext, options
 
     //the physics state names entities by id, so it goes whenever they do
     if (options == .All or options == .EManager) self.mPhysicsManager.Reset(self.Keep());
+    //a world cleared out starts its game over
+    if (options == .All) self.mClocks.Reset();
     //so does the tree
     if (options == .All or options == .EManager) self.mBVH.Clear();
     //asks about the world that is going. Safe from inside this world's own ProcessEvents: its loop sees the list empty
@@ -316,6 +323,8 @@ pub fn Copy(self: *WorldManager, engine_context: *EngineContext, other_world: *W
     other_world.mPhysicsManager.Reset(other_world.Keep());
     //nor are game events waiting here: they were sent in this world, the copy starts with none
     other_world.mGameEventManager.ClearAndFree(other_world.Keep());
+    //nor its time: the copy's game starts at 0 (pressing Play)
+    other_world.mClocks.Reset();
 }
 
 /// Points every object handle (Entity, GameContext, Player, Scene) held in this world's components at
