@@ -480,6 +480,69 @@ test "ECS a move stays among its siblings: an only child, two, and ones that are
     try std.testing.expectEqual(script, ecs.GetComponent(TestECSManager.ParentComponent, root).?.mFirstScript);
 }
 
+test "ECS moves a child to another parent, with what is under it, and to the top level" {
+    const test_ecs = try TestECS.Init();
+    defer test_ecs.Deinit() catch unreachable;
+    const ecs = &test_ecs.mECSManager;
+    const engine_context = test_ecs.mEngineContext;
+
+    const old_root = try ecs.CreateEntity();
+    const new_root = try ecs.CreateEntity();
+    const a = try ecs.AddChild(engine_context, old_root, .Entity);
+    const b = try ecs.AddChild(engine_context, old_root, .Entity);
+    const grandchild = try ecs.AddChild(engine_context, a, .Entity);
+    const kept = try ecs.AddChild(engine_context, new_root, .Entity);
+
+    //the first of its list moved: the one after it is the first, and it goes to the end of the new list
+    try ecs.SetParent(engine_context, a, new_root);
+    try ExpectChildOrder(ecs, old_root, &.{b});
+    try ExpectChildOrder(ecs, new_root, &.{ kept, a });
+    //what was under it is still under it
+    try ExpectChildOrder(ecs, a, &.{grandchild});
+
+    //the last child leaving: its old parent is no longer a parent
+    try ecs.SetParent(engine_context, b, a);
+    try std.testing.expect(!ecs.HasComponent(TestECSManager.ParentComponent, old_root));
+    try ExpectChildOrder(ecs, a, &.{ grandchild, b });
+
+    //to the top level: a child of nothing, its old siblings still linked
+    try ecs.SetParent(engine_context, grandchild, null);
+    try std.testing.expect(!ecs.HasComponent(TestECSManager.ChildComponent, grandchild));
+    try ExpectChildOrder(ecs, a, &.{b});
+    //and from there under a parent with no children yet
+    try ecs.SetParent(engine_context, grandchild, old_root);
+    try ExpectChildOrder(ecs, old_root, &.{grandchild});
+}
+
+test "ECS a move to another parent that is already its own, or can't be made, changes nothing" {
+    const test_ecs = try TestECS.Init();
+    defer test_ecs.Deinit() catch unreachable;
+    const ecs = &test_ecs.mECSManager;
+    const engine_context = test_ecs.mEngineContext;
+
+    const root = try ecs.CreateEntity();
+    const a = try ecs.AddChild(engine_context, root, .Entity);
+    const b = try ecs.AddChild(engine_context, root, .Entity);
+    const under_a = try ecs.AddChild(engine_context, a, .Entity);
+    const script = try ecs.AddChild(engine_context, root, .Script);
+
+    //already there: not moved to the end
+    try ecs.SetParent(engine_context, a, root);
+    try ecs.SetParent(engine_context, root, null);
+    try ExpectChildOrder(ecs, root, &.{ a, b });
+
+    //under itself, or under something under it
+    try std.testing.expectError(error.WouldLoop, ecs.SetParent(engine_context, a, a));
+    try std.testing.expectError(error.WouldLoop, ecs.SetParent(engine_context, root, under_a));
+    //a script stays on its object, and nothing goes under one
+    try std.testing.expectError(error.IsScript, ecs.SetParent(engine_context, script, a));
+    try std.testing.expectError(error.IsScript, ecs.SetParent(engine_context, b, script));
+
+    try ExpectChildOrder(ecs, root, &.{ a, b });
+    try ExpectChildOrder(ecs, a, &.{under_a});
+    try std.testing.expectEqual(script, ecs.GetComponent(TestECSManager.ParentComponent, root).?.mFirstScript);
+}
+
 test "ECS recycles destroyed ids with a new generation" {
     const test_ecs = try TestECS.Init();
     defer test_ecs.Deinit() catch unreachable;

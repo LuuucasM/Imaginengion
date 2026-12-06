@@ -20,6 +20,7 @@ test {
     _ = @import("Tests/ECSObjects/ObjectLinkTests.zig");
     _ = @import("Tests/ECSObjects/GetWorldTests.zig");
     _ = @import("Tests/ECSObjects/MoveBeforeTests.zig");
+    _ = @import("Tests/ECSObjects/SetParentTests.zig");
     _ = @import("Tests/ECSObjects/LoadOrGetTests.zig");
     _ = @import("Tests/ECSObjects/ComponentAddedTests.zig");
     _ = @import("Tests/Physics/TransformPassTests.zig");

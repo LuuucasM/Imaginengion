@@ -637,6 +637,41 @@ pub fn ECSManager(entity_t: type, comptime components_types: []const type, compt
             self._InternalSetListFirst(list_first.*);
         }
 
+        /// Moves `entity_id`, with everything under it, to the end of `new_parent_id`'s entity list, or to the top level
+        /// for null. Only the links change, nothing on the entity does. Nothing happens when it is already there. On
+        /// the main thread, like the rest of the hierarchy (links aren't held back by transactions).
+        /// error.IsScript for a script, or a script as the new parent: scripts stay with the object they are on.
+        /// error.WouldLoop for a new parent that is the entity or something under it
+        pub fn SetParent(self: *Self, engine_context: *EngineContext, entity_id: entity_t, new_parent_id: ?entity_t) !void {
+            std.debug.assert(self.IsActiveEntity(entity_id));
+            self._CheckMainThread("Moving an object to another parent");
+            const zone = Tracy.ZoneInit(debug_name ++ "::SetParent", @src());
+            defer zone.Deinit();
+
+            if (self.HasComponent(ScriptTagComponent, entity_id)) return error.IsScript;
+            const old_parent_id: ?entity_t = if (self.GetComponent(ChildComponent, entity_id)) |child_component| child_component.mParent else null;
+
+            if (new_parent_id) |parent_id| {
+                std.debug.assert(self.IsActiveEntity(parent_id));
+                if (old_parent_id != null and old_parent_id.? == parent_id) return;
+                if (self.HasComponent(ScriptTagComponent, parent_id)) return error.IsScript;
+                // up from the new parent: meeting the entity on the way means it would end up under itself
+                var curr_id: ?entity_t = parent_id;
+                while (curr_id) |id| : (curr_id = if (self.GetComponent(ChildComponent, id)) |child_component| child_component.mParent else null) {
+                    if (id == entity_id) return error.WouldLoop;
+                }
+            } else if (old_parent_id == null) return;
+
+            if (old_parent_id != null) {
+                try self._InternalRemoveFromHierarchy(engine_context, entity_id);
+                // straight to the component manager, like the parent's ParentComponent in _InternalRemoveFromHierarchy:
+                // the entity isn't leaving anything, only being linked somewhere else
+                self._CheckStorageChange(ChildComponent.Ind, "Removing");
+                self.mComponentManager.RemoveComponent(engine_context, entity_id, ChildComponent.Ind);
+            }
+            if (new_parent_id) |parent_id| try self._InternalLinkChild(engine_context, parent_id, entity_id);
+        }
+
         /// Points this ECS at the systems layer's count of runs going on (null to stop), see mRunDepth
         pub fn SetRunDepth(self: *Self, run_depth: ?*const u32) void {
             self.mRunDepth = run_depth;

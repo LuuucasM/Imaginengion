@@ -513,6 +513,48 @@ pub fn Core(comptime Self: type) type {
             if (Self == Entity) try GetParent(self).?.MarkLayoutDirty(engine_context);
         }
 
+        /// Moves this object, with everything under it, to the end of `parent`'s children, or to the top level for null
+        /// (of its own scene, for an entity). Its local transform is kept, so it is placed from its new parent the way
+        /// it was from its old one. Nothing happens when it is already there.
+        /// error.OtherWorld for a parent in another world, error.OtherScene for an entity's parent in another of its
+        /// world's scenes, error.IsScript for a script or a script as the parent, error.WouldLoop for a parent that is
+        /// this object or something under it
+        pub fn SetParent(self: Self, engine_context: *EngineContext, parent: ?Self) !void {
+            if (parent) |new_parent| {
+                if (new_parent.mManager != self.mManager) return error.OtherWorld;
+            }
+            const manager = if (Self == Entity)
+                &self.mManager.mEManager
+            else if (Self == GameContext)
+                &self.mManager.mGCManager
+            else if (Self == Player)
+                &self.mManager.mPManager
+            else if (Self == Scene)
+                &self.mManager.mSManager
+            else
+                @compileError(std.fmt.comptimePrint("This isnt implemented yet for object type: {s}", .{@typeName(Self)}));
+
+            if (Self == Entity) {
+                //a script child isn't in a scene itself, and the ECS turns it away
+                if (GetComponent(self, EntitySceneComponent)) |own_scene| {
+                    if (parent) |new_parent| {
+                        const parent_scene = GetComponent(new_parent, EntitySceneComponent) orelse return error.IsScript;
+                        if (parent_scene.mScene.mID != own_scene.mScene.mID) return error.OtherScene;
+                    }
+                }
+            }
+
+            const old_parent = GetParent(self);
+            try manager.mECSManager.SetParent(engine_context, self.mID, if (parent) |new_parent| new_parent.mID else null);
+
+            if (Self == Entity) {
+                //its world transform now comes from somewhere else, and so does the layout tree it is in
+                try self.MarkTransformDirty(engine_context);
+                try self.MarkLayoutDirty(engine_context);
+                if (old_parent) |old| try old.MarkLayoutDirty(engine_context);
+            }
+        }
+
         /// Puts the tag `tag_type` on the object, or takes it off straight away (RemoveComponentSync, which is safe
         /// for a tag), if it isn't that way already
         pub fn SetTag(self: Self, engine_context: *EngineContext, comptime tag_type: type, on: bool) !void {

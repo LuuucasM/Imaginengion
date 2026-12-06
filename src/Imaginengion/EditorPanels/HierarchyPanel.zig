@@ -2,7 +2,8 @@
 //! type (entities, scenes, players or game contexts), the top level ones with what is under each nested below it. Scenes
 //! come in stack order, the top layer first. Clicking a row selects its object, clicking the colored stripe a scene's
 //! row or a top level entity's row starts with selects that scene, and the selected object's row is highlighted
-//! however it was selected. Every row can be dragged, carrying its object (ObjectRefComponent). Right
+//! however it was selected. Every row can be dragged, carrying its object (ObjectRefComponent): dropped on another row
+//! it goes under that row's object, dropped on the panel around the rows it is taken off its parent. Right
 //! clicking a row offers New Child, Make Template, Duplicate and Delete (and New Entity for a scene), right clicking the panel New
 //! of its type. Entities and scenes also offer ready-made UI entities (a panel, text, a button, ...), each made by its
 //! widget builder (Widgets): the panel's menu puts one in the selected scene, an entity's row under that entity, a
@@ -44,6 +45,7 @@ const ObjectRefComponent = EntityComponents.ObjectRefComponent;
 const NameComponent = EntityComponents.NameComponent;
 const TmplRefComponent = EntityComponents.TmplRefComponent;
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
+const HoveredTag = EntityComponents.HoveredTag;
 const SceneComponents = @import("../ECSComponents/SComponents.zig");
 const StackPosComponent = SceneComponents.StackPosComponent;
 const SceneUUIDComponent = SceneComponents.UUIDComponent;
@@ -83,6 +85,18 @@ pub fn HierarchyPanel(comptime T: type) type {
 
     return struct {
         const Self = @This();
+
+        /// The kind of object its rows carry (ObjectRefComponent)
+        const OBJECT_KIND: std.meta.Tag(ObjectRefComponent.Ref) = switch (T) {
+            Entity => .entity,
+            Scene => .scene_layer,
+            Player => .player,
+            GameContext => .gamecontext,
+            else => unreachable,
+        };
+
+        /// The files it takes: of its type. A constant, so the drop target can keep pointing at it
+        const FILE_EXTENSIONS: []const []const u8 = &.{std.mem.span(Serializer.FileExtension(T))};
 
         /// Top level objects: tagged as real objects, minus anything that is someone's child
         const ROOT_QUERY = GroupQuery{ .Not = .{ .mFirst = &EntityTagQuery, .mSecond = &ChildQuery } };
@@ -156,8 +170,11 @@ pub fn HierarchyPanel(comptime T: type) type {
         pub fn Build(engine_context: *EngineContext, page: Entity) !Self {
             var self = try Make(engine_context, page, .World);
             try self.AddAreaMenu(engine_context);
-            //it takes files of its type
-            _ = try self.mArea.AddComponent(engine_context, DropTargetComponent.Files(&.{std.mem.span(Serializer.FileExtension(T))}));
+            //it takes files of its type, and its own rows, which are taken off their parents
+            var drop_target = DropTargetComponent.Accepting(&.{ FileRefComponent, ObjectRefComponent });
+            drop_target.mExtensions = FILE_EXTENSIONS;
+            drop_target.mObjectKind = OBJECT_KIND;
+            _ = try self.mArea.AddComponent(engine_context, drop_target);
             return self;
         }
 
@@ -354,9 +371,28 @@ pub fn HierarchyPanel(comptime T: type) type {
             }
         }
 
-        /// A drop on the panel: an object file of its type loaded into `world`, as Open Scene does. An entity goes into
-        /// the selected scene, as New Entity does. The selection stays as it was, so more can be dropped into that scene
+        /// A drop on the panel. One of its rows dropped on another row is moved under that row's object, keeping its
+        /// local transform (SetParent), and dropped on the panel around the rows it is taken off its parent (to the top
+        /// of its scene, for an entity). Let go over its own row it stays where it was. A move that can't be made (under
+        /// itself, into another scene) is logged and nothing changes. An object file of its type is loaded into
+        /// `world`, as Open Scene does. An entity goes into the selected scene, as New Entity does. The selection stays
+        /// as it was, so more can be dropped into that scene
         pub fn OnDrop(self: *const Self, engine_context: *EngineContext, on: Entity, dropped: PointerDroppedEvent, world: *WorldManager, selected: ?SelectedObject) !void {
+            if (dropped.mSource.GetComponent(ObjectRefComponent)) |object_ref| {
+                if (std.meta.activeTag(object_ref.mObject) != OBJECT_KIND) return;
+                const moved: T = @field(object_ref.mObject, @tagName(OBJECT_KIND));
+                if (!moved.IsActive()) return;
+                const new_parent: ?T = if (on.Eq(self.mArea)) parent: {
+                    //the pointer is still over the dragged row: it was let go where it started
+                    if (dropped.mSource.HasComponent(HoveredTag)) return;
+                    break :parent null;
+                } else self.RowObjectOf(on) orelse return;
+                moved.SetParent(engine_context, new_parent) catch |err| {
+                    if (!IsRefusedMove(err)) return err;
+                    std.log.warn("{s} can't be moved there: {s}", .{ NameOf(moved), @errorName(err) });
+                };
+                return;
+            }
             if (!on.Eq(self.mArea)) return;
             const file_ref = dropped.mSource.GetComponent(FileRefComponent) orelse return;
             const rel_path = file_ref.mRelPath.items;
@@ -371,6 +407,22 @@ pub fn HierarchyPanel(comptime T: type) type {
                 },
                 else => _ = try world.Load(T, engine_context, rel_path, file_ref.mPathType),
             }
+        }
+
+        /// The object of the row whose header is `header`, null for none of this panel's
+        fn RowObjectOf(self: *const Self, header: Entity) ?T {
+            for (self.mRows.items) |row| {
+                if (row.Header.Eq(header)) return row.Object;
+            }
+            return null;
+        }
+
+        /// Whether SetParent turned the move down (see its errors), rather than failing
+        fn IsRefusedMove(err: anyerror) bool {
+            return switch (err) {
+                error.WouldLoop, error.IsScript, error.OtherWorld, error.OtherScene => true,
+                else => false,
+            };
         }
 
         fn AddRowItem(self: *Self, engine_context: *EngineContext, text: []const u8, action: Action) !void {
@@ -482,6 +534,8 @@ pub fn HierarchyPanel(comptime T: type) type {
                 //what dragging the row carries, and the row menu, opened for it
                 _ = try node.Header.AddComponent(engine_context, DragSourceComponent{});
                 _ = try node.Header.AddComponent(engine_context, ObjectRefComponent{ .mObject = .Of(object) });
+                //another row dropped on it goes under its object
+                if (self.mMode == .World) _ = try node.Header.AddComponent(engine_context, DropTargetComponent.Objects(OBJECT_KIND));
                 try Widgets.ShareContextMenu(engine_context, node.Header, self.mRowMenu);
                 const stripe: ?Stripe = if (stripe_scene) |scene| .{ .Bar = node.Stripe.?, .Scene = scene } else null;
                 try self.mRows.append(keep_allocator, .{ .Header = node.Header, .Label = UIManager.LabelOf(node.Header).?, .Content = node.Content, .Object = object, .Depth = @intCast(depth), .Stripe = stripe });
