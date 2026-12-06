@@ -111,7 +111,9 @@ pub const SurfShadingData = extern struct {
     //how much the lights change the color, and the channels it listens to as bits (SurfaceLighting). 0 for unlit
     LitAmount: f32 = 0,
     LightChannels: u32 = 0,
-    _Pad: [2]u32 = .{ 0, 0 },
+    //how the texture is read between texels (Texture2D.Filter): Smooth for anything but a surface the developer set
+    Filter: Texture2D.Filter = .Smooth,
+    _Pad: u32 = 0,
 };
 
 /// How a surface is lit (SurfaceComponent mLitAmount, mLightChannels), as its shadings carry it to the marcher
@@ -307,6 +309,7 @@ pub const ShadingBuffers = struct {
             .TextureHeight = @intCast(texture_asset.GetHeight()),
             .LitAmount = lighting.LitAmount,
             .LightChannels = lighting.Channels,
+            .Filter = tex_options.mFilter,
         });
 
         return self.mSurfShadingBuffBase.items.len - 1;
@@ -333,6 +336,7 @@ pub const ShadingBuffers = struct {
             .TextureHeight = @intCast(height),
             .LitAmount = lighting.LitAmount,
             .LightChannels = lighting.Channels,
+            .Filter = tex_options.mFilter,
         });
         return self.mSurfShadingBuffBase.items.len - 1;
     }

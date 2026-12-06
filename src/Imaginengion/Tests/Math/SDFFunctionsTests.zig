@@ -6,6 +6,8 @@ const Ray = @import("../../Math/CameraRay.zig").Ray;
 const ShapeData = @import("../../Renderer/Renderer2D.zig").ShapeData;
 const ShapeAxes = @import("../../Renderer/Renderer2D.zig").ShapeAxes;
 const Aabb = @import("../../Math/Aabb.zig");
+const TextureManager = @import("../../TextureManager/TextureManager.zig");
+const AtlasHandle = @import("../../TextureManager/AtlasHandle.zig");
 const NO_MASK = @import("../../Renderer/SDFProgram.zig").NO_MASK;
 const Vec2 = MathTypes.Vec2;
 const Vec3 = MathTypes.Vec3;
@@ -655,4 +657,74 @@ test "a tapered box's bounding box holds all eight corners and touches the furth
         try ExpectVec3(expected.Min, bounds.Min);
         try ExpectVec3(expected.Max, bounds.Max);
     }
+}
+
+//==================================texture reads (TextureUV, PixelUV)==================================
+
+/// The 0 to 1 spot along a side `size` texels long that is `texels` in from its first texel's center
+fn TexelSpot(texels: f32, size: f32) f32 {
+    return (texels + 0.5) / size;
+}
+
+test "PixelUV leaves every texel's center where it is" {
+    const ppt = Vec2(f32){ .x = 10, .y = 10 };
+    for (0..8) |i| {
+        const spot = TexelSpot(@floatFromInt(i), 8);
+        const uv = SDFFunc.PixelUV(.{ .x = spot, .y = spot }, 8, 8, ppt);
+        try std.testing.expectApproxEqAbs(spot, uv.x, eps);
+        try std.testing.expectApproxEqAbs(spot, uv.y, eps);
+    }
+}
+
+test "PixelUV holds a texel solid and blends into the next only across the last screen pixel before the seam" {
+    //10 screen pixels a texel: half a pixel is 0.05 of a texel either side of the seam halfway between two centers
+    const ppt = Vec2(f32){ .x = 10, .y = 10 };
+    //0.3 of the way to the next texel, 2 pixels short of the seam: all texel 3
+    const inside = SDFFunc.PixelUV(.{ .x = TexelSpot(3.3, 8), .y = TexelSpot(3.3, 8) }, 8, 8, ppt);
+    try std.testing.expectApproxEqAbs(TexelSpot(3, 8), inside.x, eps);
+    //on the seam: half of each
+    const seam = SDFFunc.PixelUV(.{ .x = TexelSpot(3.5, 8), .y = 0.5 }, 8, 8, ppt);
+    try std.testing.expectApproxEqAbs(TexelSpot(3.5, 8), seam.x, eps);
+    //a fifth of a pixel past the seam: 0.7 of the way to texel 4
+    const past = SDFFunc.PixelUV(.{ .x = TexelSpot(3.52, 8), .y = 0.5 }, 8, 8, ppt);
+    try std.testing.expectApproxEqAbs(TexelSpot(3.7, 8), past.x, eps);
+    //a pixel past it: all texel 4
+    const next = SDFFunc.PixelUV(.{ .x = TexelSpot(3.6, 8), .y = 0.5 }, 8, 8, ppt);
+    try std.testing.expectApproxEqAbs(TexelSpot(4, 8), next.x, eps);
+}
+
+test "PixelUV reads plain bilinear where a texel covers less than a screen pixel" {
+    const spot = TexelSpot(3.3, 8);
+    const uv = SDFFunc.PixelUV(.{ .x = spot, .y = spot }, 8, 8, .{ .x = 0.25, .y = 1 });
+    try std.testing.expectApproxEqAbs(spot, uv.x, eps);
+    try std.testing.expectApproxEqAbs(spot, uv.y, eps);
+}
+
+test "PixelsPerTexel is a texel's width on the face over a screen pixel's, along each side" {
+    //a face 2 units wide showing 64 by 32 texels, a pixel 0.01 wide
+    const ppt = SDFFunc.PixelsPerTexel(.{ .x = 1, .y = 1 }, .{ .x = 1, .y = 1 }, 64, 32, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 3.125), ppt.x, eps);
+    try std.testing.expectApproxEqAbs(@as(f32, 6.25), ppt.y, eps);
+    //showing half the texture across the same face (either way round) makes its texels twice as big
+    const half = SDFFunc.PixelsPerTexel(.{ .x = 1, .y = 1 }, .{ .x = 0.5, .y = -0.5 }, 64, 32, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 6.25), half.x, eps);
+    try std.testing.expectApproxEqAbs(@as(f32, 12.5), half.y, eps);
+    //a slot with no width or a pixel of no size still gives a number PixelUV can use
+    const none = SDFFunc.PixelsPerTexel(.{ .x = 1, .y = 1 }, .{ .x = 0, .y = 1 }, 64, 32, 0);
+    try std.testing.expect(!std.math.isNan(none.x) and !std.math.isNan(none.y));
+    const uv = SDFFunc.PixelUV(.{ .x = 0.3, .y = 0.3 }, 64, 32, none);
+    try std.testing.expect(!std.math.isNan(uv.x) and !std.math.isNan(uv.y));
+}
+
+test "TextureUV keeps a read on the texture's own texels, off the padding round its slot" {
+    const handle = AtlasHandle.Make(0, 0, 1, 1);
+    const corner = SDFFunc.TextureUV(handle, .{ .x = 0, .y = 1 }, 8, 4);
+    const kept = TextureManager.GetTextureUV(handle, .{ .x = TexelSpot(0, 8), .y = TexelSpot(3, 4) }, 8, 4);
+    try std.testing.expectApproxEqAbs(kept.x, corner.x, eps);
+    try std.testing.expectApproxEqAbs(kept.y, corner.y, eps);
+    //inside the outer texels' centers nothing moves
+    const middle = SDFFunc.TextureUV(handle, .{ .x = 0.4, .y = 0.6 }, 8, 4);
+    const plain = TextureManager.GetTextureUV(handle, .{ .x = 0.4, .y = 0.6 }, 8, 4);
+    try std.testing.expectApproxEqAbs(plain.x, middle.x, eps);
+    try std.testing.expectApproxEqAbs(plain.y, middle.y, eps);
 }

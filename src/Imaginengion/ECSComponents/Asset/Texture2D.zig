@@ -12,6 +12,15 @@ const MathTypes = @import("../../Math/MathTypes.zig");
 const Vec4 = MathTypes.Vec4;
 const Vec2 = MathTypes.Vec2;
 
+/// How a surface reads its texture between texels. Carried to the marcher in SurfShadingData.Filter
+pub const Filter = enum(u32) {
+    /// blended across texels (bilinear): photos, painted art, anything not drawn texel by texel
+    Smooth = 0,
+    /// each texel a solid block at any size, only its last screen pixel blended into the next (SDFFunctions.PixelUV):
+    /// pixel art
+    Pixel = 1,
+};
+
 pub const TexOptions = struct {
     mTilingFactor: f32,
     mTextureUV0: Vec2(f32),
@@ -19,6 +28,7 @@ pub const TexOptions = struct {
     //tints the texture. Its alpha below 1 makes the surface see-through; the texture's own see-through pixels are read
     //off it when it loads (Alpha)
     mColor: Vec4(f32),
+    mFilter: Filter = .Smooth,
 
     pub const default: TexOptions = .{
         .mTilingFactor = 1.0,
@@ -30,6 +40,7 @@ pub const TexOptions = struct {
     pub fn UIRender(self: *TexOptions, ui: *Inspector.Builder) !void {
         try ui.Color(&self.mColor, "Color", .{});
         try ui.Float(&self.mTilingFactor, "Tiling", .{ .Speed = 0.1 });
+        try ui.Enum(Filter, &self.mFilter, "Filter", .{});
         //the part of the texture shown (mTextureUV0/1) is edited in the Edit UVs window (EditorPanels/UVEditorPanel.zig)
     }
 
@@ -38,6 +49,7 @@ pub const TexOptions = struct {
         .TilingFactor = "mTilingFactor",
         .TextureUV0 = "mTextureUV0",
         .TextureUV1 = "mTextureUV1",
+        .Filter = "mFilter",
     });
     pub const jsonStringify = Json.jsonStringify;
     pub const jsonParse = Json.jsonParse;
@@ -98,6 +110,44 @@ pub const Alpha = struct {
         return alpha;
     }
 };
+
+/// Gives every clear pixel (alpha 0) next to one that isn't the color of its neighbours that aren't, weighted by their
+/// alpha, so a blended read at the edge of a texture's holes mixes in the edge's own color instead of whatever the clear
+/// pixels hold, usually black: the dark fringe round a sprite. Alpha is left alone, so the holes stay where they are.
+/// One pass is enough: a bilinear read only ever mixes a pixel with the ones right next to it. `rgba` is 4 bytes a
+/// pixel, `width` by `height`. For a texture loaded from a file, not generated data, whose bytes mean something else
+pub fn BleedAlpha(rgba: []u8, width: usize, height: usize) void {
+    const zone = Tracy.ZoneInit("Texture2D.BleedAlpha", @src());
+    defer zone.Deinit();
+    std.debug.assert(rgba.len >= width * height * 4);
+
+    for (0..height) |y| {
+        for (0..width) |x| {
+            const at = (y * width + x) * 4;
+            if (rgba[at + 3] != 0) continue;
+
+            var sum = [3]u32{ 0, 0, 0 };
+            var weight: u32 = 0;
+            const y_lo = if (y > 0) y - 1 else 0;
+            const y_hi = @min(y + 1, height - 1);
+            const x_lo = if (x > 0) x - 1 else 0;
+            const x_hi = @min(x + 1, width - 1);
+            for (y_lo..y_hi + 1) |ny| {
+                for (x_lo..x_hi + 1) |nx| {
+                    //clear neighbours, this one included, add nothing: their color is the one being replaced, or one this
+                    //pass gave them, which only ever comes from pixels that aren't clear
+                    const from = (ny * width + nx) * 4;
+                    const alpha: u32 = rgba[from + 3];
+                    if (alpha == 0) continue;
+                    for (0..3) |c| sum[c] += @as(u32, rgba[from + c]) * alpha;
+                    weight += alpha;
+                }
+            }
+            if (weight == 0) continue;
+            for (0..3) |c| rgba[at + c] = @intCast((sum[c] + weight / 2) / weight);
+        }
+    }
+}
 
 pub const GenDescriptor = struct {
     width: usize,

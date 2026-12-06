@@ -4,7 +4,8 @@ const stb = @import("../../../Core/CImports.zig").stb;
 const EngineContext = @import("../../../Core/EngineContext.zig");
 const Tracy = @import("../../../Core/Tracy.zig");
 const GenDescriptor = @import("../Texture2D.zig").GenDescriptor;
-const Alpha = @import("../Texture2D.zig").Alpha;
+const Texture2D = @import("../Texture2D.zig");
+const Alpha = Texture2D.Alpha;
 const TextureManager = @import("../../../TextureManager/TextureManager.zig");
 const GPUAllocator = @import("../../../Core/GPUAllocator.zig");
 const SDLTexture2D = @This();
@@ -49,9 +50,9 @@ pub fn Init(self: *SDLTexture2D, engine_context: *EngineContext, _: []const u8, 
 
     std.log.debug("Loaded file: {s} that is width: {d} height: {d}\n", .{ rel_path, width, height });
 
+    self._Alpha = ReadPixels(data, @intCast(width), @intCast(height));
     //a loaded texture is shared by every world: the engine's
     try self.RegisterTexture(engine_context, @intCast(width), @intCast(height), data);
-    self._Alpha = Alpha.Scan(data[0 .. @as(usize, @intCast(width)) * @as(usize, @intCast(height)) * 4]);
 
     self._Width = @intCast(width);
     self._Height = @intCast(height);
@@ -135,8 +136,8 @@ pub fn UpdateDataPath(self: *SDLTexture2D, engine_context: *EngineContext, abs_p
 
     engine_context.mRenderer.mTextureManager.Unregister(engine_context, self._TextureHandle);
 
+    self._Alpha = ReadPixels(data, @intCast(width), @intCast(height));
     self.RegisterTexture(engine_context, width, height, data);
-    self._Alpha = Alpha.Scan(data[0 .. @as(usize, @intCast(width)) * @as(usize, @intCast(height)) * 4]);
 
     self._Width = @intCast(width);
     self._Height = @intCast(height);
@@ -158,6 +159,17 @@ fn GenAlpha(descriptor: GenDescriptor) Alpha {
     const pixels = descriptor.data orelse return .solid;
     if (descriptor.texture_format != .RGBA8) return .solid;
     return Alpha.Scan(@as([*]const u8, @ptrCast(pixels))[0 .. descriptor.width * descriptor.height * 4]);
+}
+
+/// What a texture loaded from a file holds in its alpha (Alpha.Scan), and where it has holes its clear pixels given
+/// their neighbours' color (Texture2D.BleedAlpha) before it goes to the GPU. A font's MSDF atlas loads through here
+/// too: it is written with 3 channels (TextAsset, -type msdf), so stb gives it alpha 255 and it is never bled. An
+/// atlas with a 4th channel (mtsdf) would need keeping out, since bleeding would change its distances
+fn ReadPixels(data: [*c]u8, width: usize, height: usize) Alpha {
+    const pixels = data[0 .. width * height * 4];
+    const alpha = Alpha.Scan(pixels);
+    if (alpha.HasHoles) Texture2D.BleedAlpha(pixels, width, height);
+    return alpha;
 }
 
 fn RegisterTexture(self: *SDLTexture2D, engine_context: *EngineContext, width: usize, height: usize, pixels: ?*anyopaque) !void {

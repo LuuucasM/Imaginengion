@@ -20,6 +20,7 @@ const MaskData = SDFProgram.MaskData;
 const NO_MASK = SDFProgram.NO_MASK;
 const Renderer = @import("../../Renderer/Renderer.zig");
 const SurfShadingData = Renderer.SurfShadingData;
+const Texture2D = @import("../../ECSComponents/Asset/Texture2D.zig");
 const MedShadingData = Renderer.MedShadingData;
 const SDFRayMarcher = @import("../../Renderer/SDFRayMarcher.zig");
 const Over = SDFRayMarcher.Over;
@@ -56,6 +57,22 @@ const GREEN_HANDLE = LayerHandle(2);
 /// a red sprite across a quad's u, in four strips: clear, faint (alpha 0.25), mostly solid (0.75) and solid, the way a
 /// filtered sprite's edge fades in from its holes
 const SPRITE_HANDLE = LayerHandle(3);
+/// TEX_SIZE texels across u, white and black in turn from a white first, read bilinear the way the GPU's sampler does:
+/// pixel art, to see a Pixel filter's reads land on whole texels
+const CHECKER_HANDLE = LayerHandle(4);
+
+/// What a bilinear read of CHECKER_HANDLE gives at atlas `u`: the two texels either side blended by how far between
+/// their centers it is
+fn CheckerRead(u: f32) @Vector(4, f32) {
+    const start = TextureManager.GetTextureUV(CHECKER_HANDLE, .{ .x = 0, .y = 0 }, TEX_SIZE, TEX_SIZE).x;
+    const end = TextureManager.GetTextureUV(CHECKER_HANDLE, .{ .x = 1, .y = 0 }, TEX_SIZE, TEX_SIZE).x;
+    const t = (u - start) / (end - start) * @as(f32, TEX_SIZE) - 0.5;
+    const texel = @floor(t);
+    const f = t - texel;
+    const first: f32 = if (@mod(texel, 2) == 0) 1 else 0;
+    const value = first + (1 - 2 * first) * f;
+    return .{ value, value, value, 1 };
+}
 
 const FakeTextures = struct {};
 const TEXTURES = FakeTextures{};
@@ -69,6 +86,7 @@ fn FakeSample(_: *const FakeTextures, uv_layer: @Vector(3, f32), _: f32) @Vector
         return if (uv_layer[0] < edge) .{ 1, 1, 1, 1 } else .{ 0, 0, 0, 1 };
     }
     if (layer == TextureManager.GetLayerIndex(GREEN_HANDLE)) return GREEN.ToVector();
+    if (layer == TextureManager.GetLayerIndex(CHECKER_HANDLE)) return CheckerRead(uv_layer[0]);
     if (layer == TextureManager.GetLayerIndex(SPRITE_HANDLE)) {
         const u = uv_layer[0];
         if (u < TextureManager.GetTextureUV(SPRITE_HANDLE, .{ .x = 0.25, .y = 0 }, TEX_SIZE, TEX_SIZE).x) return .{ 1, 0, 0, 0 };
@@ -1158,6 +1176,49 @@ fn SpriteScene(flags: u32, shapes: *[2]TestShape, shadings: *[2]SurfShadingData)
         MakeQuad(.{ .x = 0, .y = 0, .z = 1 }, IDENTITY, .{ .x = 1, .y = 1 }, 1, flags, NO_MASK),
     };
     return .{ .Shapes = shapes, .Shadings = shadings };
+}
+
+/// A quad 2 units across at z = 1 showing CHECKER_HANDLE, read with `filter`, under a camera where one of its texels
+/// (2 / TEX_SIZE units) is 10 screen pixels wide
+fn CheckerScene(filter: Texture2D.Filter, shapes: *[1]TestShape, shadings: *[1]SurfShadingData) TestScene {
+    shadings.* = .{Shading(WHITE, CHECKER_HANDLE)};
+    shadings[0].Filter = filter;
+    shapes.* = .{MakeQuad(.{ .x = 0, .y = 0, .z = 1 }, IDENTITY, .{ .x = 1, .y = 1 }, 0, 0, NO_MASK)};
+    const texel_width = 2.0 / @as(f32, TEX_SIZE);
+    //the camera is 9 from the quad
+    return .{ .Shapes = shapes, .Shadings = shadings, .PixelSpread = texel_width / 10.0 / 9.0 };
+}
+
+/// The ray through the spot `texels` in from the checker quad's first texel's center along u
+fn CheckerRay(texels: f32) Ray {
+    return RayAt((texels + 0.5) / @as(f32, TEX_SIZE) * 2.0 - 1.0, 0);
+}
+
+test "a Pixel filtered texture shows whole texels, blending only across the last pixel before a seam" {
+    var shapes: [1]TestShape = undefined;
+    var shadings: [1]SurfShadingData = undefined;
+    const scene = CheckerScene(.Pixel, &shapes, &shadings);
+    //0.3 of the way from white texel 10 to black texel 11 is 2 pixels short of the seam: still all white
+    try ExpectColor(WHITE, try Trace(scene, CheckerRay(10.3)));
+    try ExpectColor(.{ .x = 0, .y = 0, .z = 0, .w = 1 }, try Trace(scene, CheckerRay(10.7)));
+    //on the seam itself, half of each
+    try ExpectColor(.{ .x = 0.5, .y = 0.5, .z = 0.5, .w = 1 }, try Trace(scene, CheckerRay(10.5)));
+}
+
+test "a Smooth filtered texture blends texels by how far between them a read is" {
+    var shapes: [1]TestShape = undefined;
+    var shadings: [1]SurfShadingData = undefined;
+    const scene = CheckerScene(.Smooth, &shapes, &shadings);
+    try ExpectColor(.{ .x = 0.7, .y = 0.7, .z = 0.7, .w = 1 }, try Trace(scene, CheckerRay(10.3)));
+}
+
+test "a texture drawn so small its texels are under a pixel reads the same Pixel filtered as Smooth" {
+    var shapes: [1]TestShape = undefined;
+    var shadings: [1]SurfShadingData = undefined;
+    var scene = CheckerScene(.Pixel, &shapes, &shadings);
+    //a texel a fifth of a pixel
+    scene.PixelSpread *= 50;
+    try ExpectColor(.{ .x = 0.7, .y = 0.7, .z = 0.7, .w = 1 }, try Trace(scene, CheckerRay(10.3)));
 }
 
 test "a cutout quad is solid off its holes, and the ray goes through its holes and faint edge to what is behind" {

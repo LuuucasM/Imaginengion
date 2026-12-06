@@ -49,6 +49,35 @@ test "a texture's alpha is read as solid, holes, part see-through, or both" {
     try std.testing.expect(soft.HasHoles and soft.HasPartial);
 }
 
+test "a clear pixel next to visible ones takes their color, weighted by their alpha, and keeps its alpha" {
+    //3 by 3: a solid red center, a faint blue on its right, everything else clear black
+    var rgba = [_]u8{0} ** (9 * 4);
+    rgba[4 * 4 ..][0..4].* = .{ 255, 0, 0, 255 };
+    rgba[5 * 4 ..][0..4].* = .{ 0, 0, 255, 85 };
+    Texture2D.BleedAlpha(&rgba, 3, 3);
+    //next to the red only: red
+    try std.testing.expectEqualSlices(u8, &.{ 255, 0, 0, 0 }, rgba[0..4]);
+    try std.testing.expectEqualSlices(u8, &.{ 255, 0, 0, 0 }, rgba[3 * 4 ..][0..4]);
+    //next to both: three parts red to one part blue
+    try std.testing.expectEqualSlices(u8, &.{ 191, 0, 64, 0 }, rgba[2 * 4 ..][0..4]);
+    //the visible pixels are left as they were
+    try std.testing.expectEqualSlices(u8, &.{ 255, 0, 0, 255 }, rgba[4 * 4 ..][0..4]);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 255, 85 }, rgba[5 * 4 ..][0..4]);
+}
+
+test "a clear pixel with no visible neighbour, and a texture with no holes, are left as they are" {
+    //4 by 1: solid green on the left, then three clear, the last two out of its reach
+    var rgba = [_]u8{ 0, 255, 0, 255, 9, 9, 9, 0, 7, 7, 7, 0, 5, 5, 5, 0 };
+    Texture2D.BleedAlpha(&rgba, 4, 1);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 255, 0, 0 }, rgba[4..8]);
+    try std.testing.expectEqualSlices(u8, &.{ 7, 7, 7, 0, 5, 5, 5, 0 }, rgba[8..16]);
+
+    var solid = [_]u8{ 1, 2, 3, 255, 4, 5, 6, 128 };
+    const before = solid;
+    Texture2D.BleedAlpha(&solid, 2, 1);
+    try std.testing.expectEqualSlices(u8, &before, &solid);
+}
+
 test "a big texture's alpha is read past its runs of solid pixels, and in the pixels left over after them" {
     //40 pixels: two 16 pixel runs and 8 left over
     var rgba: [40 * 4]u8 = @splat(255);

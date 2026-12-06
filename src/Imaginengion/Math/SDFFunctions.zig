@@ -600,9 +600,62 @@ pub fn aabbIMTaperedBox(shape: ShapeData) Aabb {
     return front.Union(back);
 }
 
-/// A 0 to 1 position within a texture, as the texture manager's UV for that texture's slot.
+/// A 0 to 1 position within a texture, as the texture manager's UV for that texture's slot. Kept to the centers of the
+/// texture's outermost texels, so a blended read at its edge never takes in the padding round its slot, which nothing
+/// writes and a slot used before may still hold another texture's pixels in
 pub fn TextureUV(texture_handle: u32, local_uv: Vec2(f32), tex_width: u32, tex_height: u32) Vec3(f32) {
-    return TextureManager.GetTextureUV(texture_handle, local_uv, tex_width, tex_height);
+    const inside = Vec2(f32){
+        .x = InsideTexels(local_uv.x, @floatFromInt(tex_width)),
+        .y = InsideTexels(local_uv.y, @floatFromInt(tex_height)),
+    };
+    return TextureManager.GetTextureUV(texture_handle, inside, tex_width, tex_height);
+}
+
+/// `uv` along a side `size` texels long, kept between its first and last texel's centers
+fn InsideTexels(uv: f32, size: f32) f32 {
+    if (!(size > 0)) return uv;
+    const half_texel = 0.5 / size;
+    return @min(@max(uv, half_texel), 1.0 - half_texel);
+}
+
+/// The most screen pixels a texel is taken to cover (PixelUV). Far past where a texel's blended edge is already well
+/// under a pixel, and it keeps a face seen edge on from making the blend infinite
+pub const MAX_PIXELS_PER_TEXEL: f32 = 65536.0;
+
+/// How many screen pixels one texel covers along u and v, on a face `face_half_size` world units from its center to
+/// its edges that shows `uv_span` of its texture across itself (1 for all of it), where one screen pixel is
+/// `pixel_world` world units wide
+pub fn PixelsPerTexel(face_half_size: Vec2(f32), uv_span: Vec2(f32), tex_width: u32, tex_height: u32, pixel_world: f32) Vec2(f32) {
+    const pixel = @max(pixel_world, 1e-20);
+    const texels_x = @max(@abs(uv_span.x) * @as(f32, @floatFromInt(tex_width)), 1e-6);
+    const texels_y = @max(@abs(uv_span.y) * @as(f32, @floatFromInt(tex_height)), 1e-6);
+    return .{
+        .x = 2.0 * face_half_size.x / (texels_x * pixel),
+        .y = 2.0 * face_half_size.y / (texels_y * pixel),
+    };
+}
+
+/// `local_uv` (0 to 1 across the texture) moved so a bilinear read shows each texel as a solid block, blended into
+/// the next one only across its last screen pixel: crisp pixel art at any size, with no staircase where a texel lands
+/// part way across a pixel ("sharp bilinear"). `pixels_per_texel` from PixelsPerTexel. A texture drawn smaller than
+/// its own size (under 1 pixel a texel) is read plain bilinear
+pub fn PixelUV(local_uv: Vec2(f32), tex_width: u32, tex_height: u32, pixels_per_texel: Vec2(f32)) Vec2(f32) {
+    return .{
+        .x = PixelAxis(local_uv.x, @floatFromInt(tex_width), pixels_per_texel.x),
+        .y = PixelAxis(local_uv.y, @floatFromInt(tex_height), pixels_per_texel.y),
+    };
+}
+
+/// PixelUV along one side `size` texels long
+fn PixelAxis(uv: f32, size: f32, pixels_per_texel: f32) f32 {
+    if (!(size > 0)) return uv;
+    //in texels from the first texel's center: a bilinear read at texel + f blends texel and texel + 1 by f
+    const t = uv * size - 0.5;
+    const texel = @floor(t);
+    //f held at 0 or 1 (all one texel) except within half a screen pixel either side of the seam halfway between them
+    const sharpness = @min(@max(pixels_per_texel, 1.0), MAX_PIXELS_PER_TEXEL);
+    const f = @min(@max((t - texel - 0.5) * sharpness + 0.5, 0.0), 1.0);
+    return (texel + f + 0.5) / size;
 }
 
 /// `face_uv` (0 to 1 across a shape's face, bottom left (0, 0)) as a spot in the part of the texture the shading

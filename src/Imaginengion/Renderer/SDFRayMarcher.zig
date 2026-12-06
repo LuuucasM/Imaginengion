@@ -633,6 +633,9 @@ const BVH_BOX_SLACK: f32 = 4.0 * std.math.floatEps(f32);
 pub const CUTOUT_ALPHA: f32 = 0.5;
 /// A see-through cutout's: only where the texture is all but clear, so its part see-through pixels still blend
 pub const HOLE_ALPHA: f32 = 1.0 / 512.0;
+/// The least a face is taken to face the camera (the cosine between it and the ray) when working out how much of it a
+/// pixel covers (PixelWorld): a face seen edge on would have one pixel cover all of it
+const MIN_FACING: f32 = 0.05;
 
 pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type, comptime bvh_nodes_type: type, comptime masks_type: type, comptime instrs_type: type, comptime parts_type: type, comptime surf_shading_type: type, comptime med_shading_type: type, comptime lights_type: type, comptime textures_array_type: type, comptime direct_search: DirectSearch, comptime features: Features) type {
     return extern struct {
@@ -1066,7 +1069,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
             const hit_point = ray.Origin.AddVec(ray.Dir.MulScalar(hit.T));
             if (!self.InMasks(hit_point, shape.MaskIndex)) return false;
             return switch (shape.Type) {
-                .Quad => shape.Flags & ShapeData.FLAG_CUTOUT == 0 or self.CutoutCovers(hit_point, shape, hit, sample_sampler, textures_array),
+                .Quad => shape.Flags & ShapeData.FLAG_CUTOUT == 0 or self.CutoutCovers(ray, hit_point, shape, hit, sample_sampler, textures_array),
                 .Box, .Sphere, .TaperedBox => true,
                 //the coverage test needs where in the glyph's box the hit is, against its letter's atlas entry
                 .Glyph => SDFFunc.GetMSD(hit.UV, self.mSurfShading[self.mShapeSurfaces[shape.SurfaceIndex].AtlasHandle], textures_array, sample_sampler) >= 0.5,
@@ -1079,12 +1082,13 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
 
         /// Whether a hit on a cutout quad (ShapeData.FLAG_CUTOUT) is off its texture's holes: its texture's alpha there
         /// at least CUTOUT_ALPHA, or for one also see-through anything above HOLE_ALPHA, so its soft edges still blend.
-        /// Its border band is a solid color, drawn over the holes
-        fn CutoutCovers(self: *const Self, hit_point: Vec3(f32), shape: ShapeData, hit: HitInfo, sample_sampler: anytype, textures_array: textures_array_type) bool {
+        /// Its border band is a solid color, drawn over the holes. Read the way Shade reads the color (QuadTextureUV), so
+        /// a pixel art cutout's outline follows its texels
+        fn CutoutCovers(self: *const Self, ray: Ray, hit_point: Vec3(f32), shape: ShapeData, hit: HitInfo, sample_sampler: anytype, textures_array: textures_array_type) bool {
             const surface = self.mShapeSurfaces[shape.SurfaceIndex];
             if (SDFFunc.InIMQuadBorder(hit_point, shape, surface.BorderWidth)) return true;
             const shading = self.mSurfShading[surface.ShadingHandle];
-            const texture_uv = SDFFunc.TextureUV(shading.Texturehandle, SDFFunc.SurfaceUV(shading, hit.UV), shading.TextureWidth, shading.TextureHeight);
+            const texture_uv = self.QuadTextureUV(ray, hit_point, shape, hit, shading);
             const cutoff: f32 = if (shape.Flags & ShapeData.FLAG_TRANSPARENT != 0) HOLE_ALPHA else CUTOUT_ALPHA;
             return SampleTexture(texture_uv, sample_sampler, textures_array).w > cutoff;
         }
@@ -1115,12 +1119,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
                         .Type = shape.Type,
                         .T = hit.T,
                         .Normal = hit.Normal,
-                        .TextureUV = SDFFunc.TextureUV(
-                            texture_shading_data.Texturehandle,
-                            SDFFunc.SurfaceUV(texture_shading_data, hit.UV),
-                            texture_shading_data.TextureWidth,
-                            texture_shading_data.TextureHeight,
-                        ),
+                        .TextureUV = self.QuadTextureUV(ray, ray.Origin.AddVec(ray.Dir.MulScalar(hit.T)), shape, hit, texture_shading_data),
                         .ShadingHandle = surface.ShadingHandle,
                     };
                 },
@@ -1138,7 +1137,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
                         .Normal = hit.Normal,
                         .TextureUV = SDFFunc.TextureUV(
                             texture_shading_data.Texturehandle,
-                            hit.UV,
+                            FilterUV(texture_shading_data, hit.UV, .{ .x = 1, .y = 1 }, ShapeHalfSize(shape), self.PixelWorld(ray, hit)),
                             texture_shading_data.TextureWidth,
                             texture_shading_data.TextureHeight,
                         ),
@@ -1176,7 +1175,8 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
         /// Shade for a merge: its program run again, this time with each part's color, to color the hit
         fn ShadeMerge(self: *const Self, ray: Ray, shape_ind: u32, shape: ShapeData, surface: ShapeSurface, hit: HitInfo, sample_sampler: anytype, textures_array: textures_array_type) SurfaceHit {
             const hit_point = ray.Origin.AddVec(ray.Dir.MulScalar(hit.T));
-            const value = SDFProgram.Eval(self.mInstrs, self.mParts, SDFProgram.MergeRange(shape), hit_point, PartShader(sample_sampler){}, self.mSurfShading, textures_array);
+            const colorer = PartShader(sample_sampler){ .PixelWorld = self.PixelWorld(ray, hit) };
+            const value = SDFProgram.Eval(self.mInstrs, self.mParts, SDFProgram.MergeRange(shape), hit_point, colorer, self.mSurfShading, textures_array);
 
             //the band around the whole merged outline is the border's solid color
             if (surface.BorderWidth > 0 and value.D > -surface.BorderWidth) {
@@ -1203,15 +1203,57 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
         }
 
         /// The colorer a merge's hit is shaded with (SDFProgram.Eval), given the surface shadings and the textures: each
-        /// part painted at the hit the way a quad's surface is, its texture at its own UV tinted by its color
+        /// part painted at the hit the way a quad's surface is, its texture at its own UV tinted by its color. `PixelWorld`
+        /// is the merge hit's (PixelWorld), shared by every part
         fn PartShader(comptime sample_sampler: anytype) type {
             return struct {
-                pub fn Color(_: @This(), _: u32, part: SDFProgram.Part, point: Vec3(f32), shadings: surf_shading_type, textures: textures_array_type) Vec4(f32) {
+                PixelWorld: f32,
+
+                pub fn Color(self: @This(), _: u32, part: SDFProgram.Part, point: Vec3(f32), shadings: surf_shading_type, textures: textures_array_type) Vec4(f32) {
                     const shading = shadings[part.Shading];
-                    const texture_uv = SDFFunc.TextureUV(shading.Texturehandle, SDFProgram.PartUV(part, point), shading.TextureWidth, shading.TextureHeight);
+                    const part_uv = FilterUV(shading, SDFProgram.PartUV(part, point), .{ .x = 1, .y = 1 }, .FromVector(part.Size), self.PixelWorld);
+                    const texture_uv = SDFFunc.TextureUV(shading.Texturehandle, part_uv, shading.TextureWidth, shading.TextureHeight);
                     return Vec4(f32).FromVector(shading.Color).MulVec(SampleTexture(texture_uv, sample_sampler, textures));
                 }
             };
+        }
+
+        /// Where on its texture a hit on a quad's face reads: its face UV into the part of the texture its shading shows
+        /// (SurfaceUV), as that shading's Filter reads it
+        fn QuadTextureUV(self: *const Self, ray: Ray, hit_point: Vec3(f32), shape: ShapeData, hit: HitInfo, shading: SurfShading) Vec3(f32) {
+            const uv0 = Vec2(f32).FromArray(shading.TextureUV0);
+            const uv_span = Vec2(f32).FromArray(shading.TextureUV1).SubVec(uv0);
+            const pixel_world = self.PixelWorldAt(ray, hit_point, hit.Normal);
+            const local_uv = FilterUV(shading, SDFFunc.SurfaceUV(shading, hit.UV), uv_span, ShapeHalfSize(shape), pixel_world);
+            return SDFFunc.TextureUV(shading.Texturehandle, local_uv, shading.TextureWidth, shading.TextureHeight);
+        }
+
+        /// How wide one screen pixel is, in the pass's units, on the face `ray` hit: wider the further the hit is from
+        /// the camera, and wider again the more the face is turned away from it, since the pixel then lies across more
+        /// of it
+        fn PixelWorld(self: *const Self, ray: Ray, hit: HitInfo) f32 {
+            return self.PixelWorldAt(ray, ray.Origin.AddVec(ray.Dir.MulScalar(hit.T)), hit.Normal);
+        }
+
+        /// PixelWorld for a hit already worked out
+        fn PixelWorldAt(self: *const Self, ray: Ray, hit_point: Vec3(f32), normal: Vec3(f32)) f32 {
+            const facing = @max(@abs(ray.Dir.Dot(normal)), MIN_FACING);
+            return self.mPixelSpread * hit_point.SubVec(self.mCameraPosition).Len() / facing;
+        }
+
+        /// `local_uv` (0 to 1 across the texture) as `shading` reads its texture: as it is for Smooth, moved to show
+        /// whole texels for Pixel (SDFFunc.PixelUV), on a face `face_half_size` from its center to its edges that shows
+        /// `uv_span` of the texture, where a screen pixel is `pixel_world` wide
+        fn FilterUV(shading: SurfShading, local_uv: Vec2(f32), uv_span: Vec2(f32), face_half_size: Vec2(f32), pixel_world: f32) Vec2(f32) {
+            if (shading.Filter != .Pixel) return local_uv;
+            const pixels_per_texel = SDFFunc.PixelsPerTexel(face_half_size, uv_span, shading.TextureWidth, shading.TextureHeight, pixel_world);
+            return SDFFunc.PixelUV(local_uv, shading.TextureWidth, shading.TextureHeight, pixels_per_texel);
+        }
+
+        /// A quad's or glyph's half width and height, the face its UV runs across
+        fn ShapeHalfSize(shape: ShapeData) Vec2(f32) {
+            const size = Vec3(f32).FromVector(shape.Size);
+            return .{ .x = size.x, .y = size.y };
         }
 
         /// The color of the surface a ray hit, before anything behind it shows through: its surface shading's color
