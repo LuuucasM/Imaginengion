@@ -4,6 +4,7 @@ const stb = @import("../../../Core/CImports.zig").stb;
 const EngineContext = @import("../../../Core/EngineContext.zig");
 const Tracy = @import("../../../Core/Tracy.zig");
 const GenDescriptor = @import("../Texture2D.zig").GenDescriptor;
+const Alpha = @import("../Texture2D.zig").Alpha;
 const TextureManager = @import("../../../TextureManager/TextureManager.zig");
 const GPUAllocator = @import("../../../Core/GPUAllocator.zig");
 const SDLTexture2D = @This();
@@ -13,6 +14,7 @@ const SDL_TEXTURE_FORMAT = sdl.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 _Width: usize = 0,
 _Height: usize = 0,
 _TextureHandle: u32 = 0,
+_Alpha: Alpha = .solid,
 _TextureManager: *TextureManager = undefined,
 
 pub fn Init(self: *SDLTexture2D, engine_context: *EngineContext, _: []const u8, rel_path: []const u8, asset_file: std.Io.File) !void {
@@ -49,6 +51,7 @@ pub fn Init(self: *SDLTexture2D, engine_context: *EngineContext, _: []const u8, 
 
     //a loaded texture is shared by every world: the engine's
     try self.RegisterTexture(engine_context, @intCast(width), @intCast(height), data);
+    self._Alpha = Alpha.Scan(data[0 .. @as(usize, @intCast(width)) * @as(usize, @intCast(height)) * 4]);
 
     self._Width = @intCast(width);
     self._Height = @intCast(height);
@@ -62,6 +65,7 @@ pub fn InitGen(self: *SDLTexture2D, engine_context: *EngineContext, descriptor: 
     defer zone.Deinit();
 
     try self.RegisterTexture(engine_context, descriptor.width, descriptor.height, descriptor.data);
+    self._Alpha = GenAlpha(descriptor);
     self._Width = descriptor.width;
     self._Height = descriptor.height;
     self._TextureManager = &engine_context.mRenderer.mTextureManager;
@@ -78,6 +82,10 @@ pub fn GetWidth(self: SDLTexture2D) usize {
 }
 pub fn GetHeight(self: SDLTexture2D) usize {
     return @intCast(self._Height);
+}
+
+pub fn GetAlpha(self: SDLTexture2D) Alpha {
+    return self._Alpha;
 }
 
 pub fn GetTextureHandle(self: SDLTexture2D) u32 {
@@ -128,6 +136,7 @@ pub fn UpdateDataPath(self: *SDLTexture2D, engine_context: *EngineContext, abs_p
     engine_context.mRenderer.mTextureManager.Unregister(engine_context, self._TextureHandle);
 
     self.RegisterTexture(engine_context, width, height, data);
+    self._Alpha = Alpha.Scan(data[0 .. @as(usize, @intCast(width)) * @as(usize, @intCast(height)) * 4]);
 
     self._Width = @intCast(width);
     self._Height = @intCast(height);
@@ -138,9 +147,17 @@ pub fn UpdateDataGen(self: *SDLTexture2D, engine_context: *EngineContext, descri
     defer zone.Deinit();
 
     self.RegisterTexture(engine_context, descriptor.width, descriptor.height, descriptor.data);
+    self._Alpha = GenAlpha(descriptor);
 
     self._Width = descriptor.width;
     self._Height = descriptor.height;
+}
+
+/// A made texture's alpha: read off its pixels when they are 8 bit RGBA, solid when there are none to read
+fn GenAlpha(descriptor: GenDescriptor) Alpha {
+    const pixels = descriptor.data orelse return .solid;
+    if (descriptor.texture_format != .RGBA8) return .solid;
+    return Alpha.Scan(@as([*]const u8, @ptrCast(pixels))[0 .. descriptor.width * descriptor.height * 4]);
 }
 
 fn RegisterTexture(self: *SDLTexture2D, engine_context: *EngineContext, width: usize, height: usize, pixels: ?*anyopaque) !void {

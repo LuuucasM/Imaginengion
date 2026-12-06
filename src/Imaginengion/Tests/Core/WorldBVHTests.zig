@@ -212,7 +212,6 @@ test "quads, letters, merges and colliders each get items in their own layer, wi
     const label = try AddText(engine_context, hud, "A A", .{ .x = 0, .y = 0, .z = 0 });
     const row_button = try AddQuad(engine_context, hud, .{ .x = 0, .y = -50, .z = 0 });
     const row_surface = row_button.GetComponentMut(SurfaceComponent).?;
-    row_surface.mTexOptions.mIsTransparent = true;
     row_surface.mTexOptions.mColor.w = 0;
     row_surface.mBorderWidth = 0;
 

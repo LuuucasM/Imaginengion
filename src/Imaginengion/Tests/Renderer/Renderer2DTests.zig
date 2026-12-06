@@ -2,43 +2,92 @@
 const std = @import("std");
 const Renderer2D = @import("../../Renderer/Renderer2D.zig");
 const SurfaceComponent = @import("../../ECSComponents/Entity/SurfaceComponent.zig");
+const Texture2D = @import("../../ECSComponents/Asset/Texture2D.zig");
 
-fn Surface(fill_alpha: f32, see_through: bool, border_width: f32, border_alpha: f32) SurfaceComponent {
+fn Surface(fill_alpha: f32, border_width: f32, border_alpha: f32) SurfaceComponent {
     var surface = SurfaceComponent{};
     surface.mTexOptions.mColor.w = fill_alpha;
-    surface.mTexOptions.mIsTransparent = see_through;
     surface.mBorderWidth = border_width;
     surface.mBorderColor.w = border_alpha;
     return surface;
 }
 
-test "a see-through quad with an invisible fill and no border draws nothing, whatever its texture" {
-    try std.testing.expect(Renderer2D.QuadDrawsNothing(Surface(0, true, 0, 1)));
+test "a quad with an invisible fill and no border draws nothing, whatever its texture" {
+    try std.testing.expect(Renderer2D.QuadDrawsNothing(Surface(0, 0, 1)));
     //a border band that is itself invisible doesn't count
-    try std.testing.expect(Renderer2D.QuadDrawsNothing(Surface(0, true, 2, 0)));
+    try std.testing.expect(Renderer2D.QuadDrawsNothing(Surface(0, 2, 0)));
 }
 
 test "a quad with anything to see is still drawn" {
     //a faint fill
-    try std.testing.expect(!Renderer2D.QuadDrawsNothing(Surface(0.01, true, 0, 1)));
+    try std.testing.expect(!Renderer2D.QuadDrawsNothing(Surface(0.01, 0, 1)));
     //an invisible fill with a border round it
-    try std.testing.expect(!Renderer2D.QuadDrawsNothing(Surface(0, true, 2, 0.5)));
+    try std.testing.expect(!Renderer2D.QuadDrawsNothing(Surface(0, 2, 0.5)));
     //an ordinary opaque quad
-    try std.testing.expect(!Renderer2D.QuadDrawsNothing(Surface(1, false, 0, 1)));
+    try std.testing.expect(!Renderer2D.QuadDrawsNothing(Surface(1, 0, 1)));
 }
 
-test "an invisible fill draws nothing without the texture's see-through flag too" {
-    try std.testing.expect(Renderer2D.QuadDrawsNothing(Surface(0, false, 0, 1)));
+//==================================what a texture's alpha holds, and the flags it gives==================================
+
+fn Pixels(comptime alphas: []const u8) [alphas.len * 4]u8 {
+    var rgba: [alphas.len * 4]u8 = undefined;
+    for (alphas, 0..) |a, i| rgba[i * 4 ..][0..4].* = .{ 200, 100, 50, a };
+    return rgba;
 }
 
-test "a surface is see-through by its color alone, or by its flag when only its texture can be" {
-    //the scoreboard's text: flag off, color faded out
-    try std.testing.expect(Surface(0, false, 0, 1).mTexOptions.IsSeeThrough());
-    try std.testing.expect(Surface(0.5, false, 0, 1).mTexOptions.IsSeeThrough());
-    //an opaque color over a texture with holes
-    try std.testing.expect(Surface(1, true, 0, 1).mTexOptions.IsSeeThrough());
-    //neither: the ray can stop here
-    try std.testing.expect(!Surface(1, false, 0, 1).mTexOptions.IsSeeThrough());
+test "a texture's alpha is read as solid, holes, part see-through, or both" {
+    const solid = Texture2D.Alpha.Scan(&Pixels(&.{ 255, 255, 255 }));
+    try std.testing.expect(!solid.HasHoles and !solid.HasPartial);
+    //pixel art: only clear or solid
+    const cutout = Texture2D.Alpha.Scan(&Pixels(&.{ 0, 255, 0, 255 }));
+    try std.testing.expect(cutout.HasHoles and !cutout.HasPartial);
+    //glass: part see-through all over, no clear pixel
+    const glass = Texture2D.Alpha.Scan(&Pixels(&.{ 128, 255, 1 }));
+    try std.testing.expect(!glass.HasHoles and glass.HasPartial);
+    //a sprite with clear corners and soft edges
+    const soft = Texture2D.Alpha.Scan(&Pixels(&.{ 0, 90, 255 }));
+    try std.testing.expect(soft.HasHoles and soft.HasPartial);
+}
+
+test "a big texture's alpha is read past its runs of solid pixels, and in the pixels left over after them" {
+    //40 pixels: two 16 pixel runs and 8 left over
+    var rgba: [40 * 4]u8 = @splat(255);
+    try std.testing.expectEqual(Texture2D.Alpha.solid, Texture2D.Alpha.Scan(&rgba));
+    //a hole in the second run
+    rgba[20 * 4 + 3] = 0;
+    try std.testing.expectEqual(Texture2D.Alpha{ .HasHoles = true }, Texture2D.Alpha.Scan(&rgba));
+    //and a part see-through pixel in the ones left over
+    rgba[37 * 4 + 3] = 128;
+    try std.testing.expectEqual(Texture2D.Alpha{ .HasHoles = true, .HasPartial = true }, Texture2D.Alpha.Scan(&rgba));
+    //a dark solid pixel is still solid: only alpha counts
+    var dark: [40 * 4]u8 = @splat(255);
+    dark[5 * 4] = 0;
+    try std.testing.expectEqual(Texture2D.Alpha.solid, Texture2D.Alpha.Scan(&dark));
+}
+
+const TRANSPARENT = Renderer2D.ShapeData.FLAG_TRANSPARENT;
+const CUTOUT = Renderer2D.ShapeData.FLAG_CUTOUT;
+
+test "a solid texture under a solid tint lets nothing through" {
+    try std.testing.expectEqual(@as(u32, 0), Renderer2D.ShapeData.SeeThroughFlags(Surface(1, 0, 1).mTexOptions, .solid, true));
+}
+
+test "a tint below 1 is see-through whatever the texture" {
+    try std.testing.expectEqual(TRANSPARENT, Renderer2D.ShapeData.SeeThroughFlags(Surface(0.5, 0, 1).mTexOptions, .solid, true));
+    try std.testing.expectEqual(TRANSPARENT, Renderer2D.ShapeData.SeeThroughFlags(Surface(0, 0, 1).mTexOptions, .solid, false));
+}
+
+test "a texture's holes are a cutout on a quad and see-through on anything else" {
+    const holes = Texture2D.Alpha{ .HasHoles = true };
+    try std.testing.expectEqual(CUTOUT, Renderer2D.ShapeData.SeeThroughFlags(Surface(1, 0, 1).mTexOptions, holes, true));
+    try std.testing.expectEqual(TRANSPARENT, Renderer2D.ShapeData.SeeThroughFlags(Surface(1, 0, 1).mTexOptions, holes, false));
+}
+
+test "a texture's part see-through pixels make it see-through, its holes still cut out" {
+    const partial = Texture2D.Alpha{ .HasPartial = true };
+    try std.testing.expectEqual(TRANSPARENT, Renderer2D.ShapeData.SeeThroughFlags(Surface(1, 0, 1).mTexOptions, partial, true));
+    const both = Texture2D.Alpha{ .HasHoles = true, .HasPartial = true };
+    try std.testing.expectEqual(TRANSPARENT | CUTOUT, Renderer2D.ShapeData.SeeThroughFlags(Surface(1, 0, 1).mTexOptions, both, true));
 }
 
 //==================================areas: colliders while the editor shows them, and the rest==================================

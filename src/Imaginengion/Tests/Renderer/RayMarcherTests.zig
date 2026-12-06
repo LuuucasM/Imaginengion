@@ -53,6 +53,9 @@ const WHITE_HANDLE = LayerHandle(0);
 const ATLAS_HANDLE = LayerHandle(1);
 /// plain green: the fill a glyph's letter is painted with
 const GREEN_HANDLE = LayerHandle(2);
+/// a red sprite across a quad's u, in four strips: clear, faint (alpha 0.25), mostly solid (0.75) and solid, the way a
+/// filtered sprite's edge fades in from its holes
+const SPRITE_HANDLE = LayerHandle(3);
 
 const FakeTextures = struct {};
 const TEXTURES = FakeTextures{};
@@ -66,6 +69,13 @@ fn FakeSample(_: *const FakeTextures, uv_layer: @Vector(3, f32), _: f32) @Vector
         return if (uv_layer[0] < edge) .{ 1, 1, 1, 1 } else .{ 0, 0, 0, 1 };
     }
     if (layer == TextureManager.GetLayerIndex(GREEN_HANDLE)) return GREEN.ToVector();
+    if (layer == TextureManager.GetLayerIndex(SPRITE_HANDLE)) {
+        const u = uv_layer[0];
+        if (u < TextureManager.GetTextureUV(SPRITE_HANDLE, .{ .x = 0.25, .y = 0 }, TEX_SIZE, TEX_SIZE).x) return .{ 1, 0, 0, 0 };
+        if (u < TextureManager.GetTextureUV(SPRITE_HANDLE, .{ .x = 0.5, .y = 0 }, TEX_SIZE, TEX_SIZE).x) return .{ 1, 0, 0, 0.25 };
+        if (u < TextureManager.GetTextureUV(SPRITE_HANDLE, .{ .x = 0.75, .y = 0 }, TEX_SIZE, TEX_SIZE).x) return .{ 1, 0, 0, 0.75 };
+        return RED.ToVector();
+    }
     return WHITE.ToVector();
 }
 
@@ -246,6 +256,7 @@ fn WithBand(solid: TestShape, band_shading: u32, width: f32) TestShape {
 }
 
 const TRANSPARENT = ShapeData.FLAG_TRANSPARENT;
+const CUTOUT = ShapeData.FLAG_CUTOUT;
 
 //a medium that changes nothing a ray passes through
 const CLEAR_MEDIUM = MedShadingData{ .Color = .{ 0, 0, 0, 0 }, .Absorption = .{ 0, 0, 0 }, .Scattering = .{ 0, 0, 0 } };
@@ -1124,7 +1135,7 @@ test "glyphs of the same letter share one atlas entry, and each is painted with 
 }
 
 test "see-through text blends with what is behind it" {
-    //half see-through red text, flagged the way a color with alpha below 1 is (TexOptions.IsSeeThrough), over a blue quad
+    //half see-through red text, flagged the way a color with alpha below 1 is (ShapeData.SeeThroughFlags), over a blue quad
     const half_red = Vec4(f32){ .x = 1, .y = 0, .z = 0, .w = 0.5 };
     const shadings = [_]SurfShadingData{
         ColorShading(BLUE),
@@ -1136,6 +1147,59 @@ test "see-through text blends with what is behind it" {
         MakeGlyph(.{ .x = 0, .y = 0, .z = 1 }, .{ .x = 0.5, .y = 0.5 }, 1, 2, TRANSPARENT),
     };
     try ExpectColor(.{ .x = 0.5, .y = 0, .z = 0.5, .w = 1 }, try Trace(.{ .Shapes = &shapes, .Shadings = &shadings }, RayAt(-0.25, 0)));
+}
+
+/// The SPRITE_HANDLE sprite on a quad flagged `flags` at z = 1, over a solid blue quad at z = 0. Rays at x -0.75, -0.25,
+/// 0.25 and 0.75 land on its clear, faint, mostly solid and solid strips
+fn SpriteScene(flags: u32, shapes: *[2]TestShape, shadings: *[2]SurfShadingData) TestScene {
+    shadings.* = .{ ColorShading(BLUE), Shading(WHITE, SPRITE_HANDLE) };
+    shapes.* = .{
+        MakeQuad(.{ .x = 0, .y = 0, .z = 0 }, IDENTITY, .{ .x = 1, .y = 1 }, 0, 0, NO_MASK),
+        MakeQuad(.{ .x = 0, .y = 0, .z = 1 }, IDENTITY, .{ .x = 1, .y = 1 }, 1, flags, NO_MASK),
+    };
+    return .{ .Shapes = shapes, .Shadings = shadings };
+}
+
+test "a cutout quad is solid off its holes, and the ray goes through its holes and faint edge to what is behind" {
+    var shapes: [2]TestShape = undefined;
+    var shadings: [2]SurfShadingData = undefined;
+    const scene = SpriteScene(CUTOUT, &shapes, &shadings);
+    try ExpectColor(BLUE, try Trace(scene, RayAt(-0.75, 0)));
+    try ExpectColor(BLUE, try Trace(scene, RayAt(-0.25, 0)));
+    //past the halfway cut its filtered edge is solid, not blended with the background
+    try ExpectColor(RED, try Trace(scene, RayAt(0.25, 0)));
+    try ExpectColor(RED, try Trace(scene, RayAt(0.75, 0)));
+}
+
+test "a ray through a cutout's hole reaches what is behind in the same segment" {
+    var shapes: [2]TestShape = undefined;
+    var shadings: [2]SurfShadingData = undefined;
+    const counted = try CountWork(SpriteScene(CUTOUT, &shapes, &shadings), RayAt(-0.75, 0));
+    try std.testing.expectEqual(@as(u32, 1), counted.Segments);
+    try std.testing.expectEqual(@as(u32, 2), counted.AcceptChecks);
+}
+
+test "a see-through cutout passes over only its clear pixels, and blends its faint ones" {
+    var shapes: [2]TestShape = undefined;
+    var shadings: [2]SurfShadingData = undefined;
+    const scene = SpriteScene(CUTOUT | TRANSPARENT, &shapes, &shadings);
+    try ExpectColor(BLUE, try Trace(scene, RayAt(-0.75, 0)));
+    try ExpectColor(Over(.{ .x = 1, .y = 0, .z = 0, .w = 0.25 }, BLUE), try Trace(scene, RayAt(-0.25, 0)));
+    try ExpectColor(Over(.{ .x = 1, .y = 0, .z = 0, .w = 0.75 }, BLUE), try Trace(scene, RayAt(0.25, 0)));
+    try ExpectColor(RED, try Trace(scene, RayAt(0.75, 0)));
+}
+
+test "a cutout's border band is drawn over its holes" {
+    var shapes: [2]TestShape = undefined;
+    const shadings = [3]SurfShadingData{ ColorShading(BLUE), Shading(WHITE, SPRITE_HANDLE), ColorShading(GREEN) };
+    var two: [2]SurfShadingData = undefined;
+    var scene = SpriteScene(CUTOUT, &shapes, &two);
+    shapes[1].Surface.BorderShadingHandle = 2;
+    shapes[1].Surface.BorderWidth = 0.2;
+    scene.Shadings = &shadings;
+    //the left edge, on the sprite's clear strip
+    try ExpectColor(GREEN, try Trace(scene, RayAt(-0.95, 0)));
+    try ExpectColor(BLUE, try Trace(scene, RayAt(-0.6, 0)));
 }
 
 test "a ray through the gaps of several overlapping glyphs at the same depth reaches what is behind them" {

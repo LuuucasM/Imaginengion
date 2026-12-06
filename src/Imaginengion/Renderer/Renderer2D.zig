@@ -73,10 +73,24 @@ pub const ShapeData = extern struct {
     /// Lit by the pass's lights (SurfaceComponent mLitAmount above 0). Without it the color is the surface's own, and
     /// the marcher never looks at a light for it
     pub const FLAG_LIT: u32 = 1 << 1;
+    /// A quad whose texture has holes (Texture2D.Alpha.HasHoles): its hit test reads the texture where the ray hits and
+    /// passes over a hole within the same search, the way a gap in a letter is, so the ray never spends a see-through
+    /// segment on it. Without FLAG_TRANSPARENT the rest of it is solid
+    pub const FLAG_CUTOUT: u32 = 1 << 2;
 
     /// FLAG_LIT for a shape painted with `lighting`
     pub fn LitFlag(lighting: SurfaceLighting) u32 {
         return if (lighting.IsLit()) FLAG_LIT else 0;
+    }
+
+    /// The FLAG_ bits for what a surface painted with `options` over a texture whose alpha holds `alpha` lets through:
+    /// see-through for a tint below 1 or part see-through pixels, and for holes a cutout on a quad (`cuts_holes`), the
+    /// only shape whose hit test reads its texture. Any other shape is see-through where its texture has holes
+    pub fn SeeThroughFlags(options: Texture2D.TexOptions, alpha: Texture2D.Alpha, comptime cuts_holes: bool) u32 {
+        var flags: u32 = 0;
+        if (options.mColor.w < 1 or alpha.HasPartial) flags |= FLAG_TRANSPARENT;
+        if (alpha.HasHoles) flags |= if (cuts_holes) FLAG_CUTOUT else FLAG_TRANSPARENT;
+        return flags;
     }
 
     //where the shape is and how it is turned, as the move from world space into the shape's own space, where it is axis
@@ -469,8 +483,9 @@ pub fn DrawQuad(
     else
         try shading_buff.AddSurface(engine_context.Keep(), &surface.mTexOptions, texture_asset, lighting);
 
-    var shading_flag: u32 = ShapeData.LitFlag(lighting);
-    if (surface.mTexOptions.IsSeeThrough()) shading_flag |= ShapeData.FLAG_TRANSPARENT;
+    //a render target shown in place of the texture is drawn solid: only its tint lets anything through
+    const texture_alpha: Texture2D.Alpha = if (shown != null) .solid else texture_asset.GetAlpha();
+    var shading_flag: u32 = ShapeData.LitFlag(lighting) | ShapeData.SeeThroughFlags(surface.mTexOptions, texture_alpha, true);
 
     //the border is a solid color: its own surface, which the marcher draws untextured
     var border_shading_handle = shading_handle;
@@ -557,7 +572,7 @@ pub fn DrawMerge(
             const painter_surface = painter_entity.GetComponent(SurfaceComponent).?;
             const painter_texture = try painter_surface.mTexture.GetAsset(engine_context, Texture2D);
             known.value_ptr.* = @intCast(try shading_buff.AddSurface(keep_allocator, &painter_surface.mTexOptions, painter_texture, .unlit));
-            if (painter_surface.mTexOptions.IsSeeThrough()) shading_flag |= ShapeData.FLAG_TRANSPARENT;
+            shading_flag |= ShapeData.SeeThroughFlags(painter_surface.mTexOptions, painter_texture.GetAlpha(), false);
         }
         part.Shading = known.value_ptr.*;
     }
@@ -839,7 +854,7 @@ pub const TextFill = struct {
         const shading = try shading_buff.AddSurface(engine_context.Keep(), &surface.mTexOptions, texture_asset, lighting);
         return .{
             .Shading = @intCast(shading),
-            .Flags = ShapeData.LitFlag(lighting) | @as(u32, if (surface.mTexOptions.IsSeeThrough()) ShapeData.FLAG_TRANSPARENT else 0),
+            .Flags = ShapeData.LitFlag(lighting) | ShapeData.SeeThroughFlags(surface.mTexOptions, texture_asset.GetAlpha(), false),
             .Font = font,
         };
     }

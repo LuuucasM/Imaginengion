@@ -497,7 +497,6 @@ fn RandomQuad(engine_context: *EngineContext, random: std.Random, entity: Entity
     _ = try entity.AddComponent(engine_context, quad);
     var surface = SurfaceComponent{};
     if (random.uintLessThan(u8, 4) == 0) {
-        surface.mTexOptions.mIsTransparent = true;
         surface.mTexOptions.mColor.w = 0;
     }
     _ = try entity.AddComponent(engine_context, surface);

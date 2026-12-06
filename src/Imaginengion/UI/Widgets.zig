@@ -338,8 +338,6 @@ pub fn Image(engine_context: *EngineContext, parent: Parent, texture: AssetHandl
 pub fn RectPicker(engine_context: *EngineContext, parent: Parent, texture: AssetHandle, texture_size: Vec2(f32), room: Vec2(f32)) !Entity {
     const image_size = RectPickerMath.FitSize(texture_size, room);
     const image = try Image(engine_context, parent, texture, image_size);
-    //drawn over what it is on where the texture is see-through, as a sprite sheet's gaps are
-    image.GetComponentMut(SurfaceComponent).?.mTexOptions.mIsTransparent = true;
     if (!image.HasComponent(UIElementComponent)) _ = try image.AddComponent(engine_context, UIElementComponent{});
     _ = try UIManager.ElementOf(image).?.AddComponent(engine_context, RectPickerComponent{ .mTextureSize = texture_size, .mImageSize = image_size });
     return image;

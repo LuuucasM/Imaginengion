@@ -628,6 +628,12 @@ pub const Counters = extern struct {
 /// overlay canvas 100 units out, and any more than this hid that gap, so nothing behind a menu was ever pruned
 const BVH_BOX_SLACK: f32 = 4.0 * std.math.floatEps(f32);
 
+/// A solid cutout's texture alpha at or below which a hit is in a hole (SDFRayMarcher's CutoutCovers): halfway, so the
+/// texture's filtering between a hole and the solid pixels beside it cuts the edge through the middle
+pub const CUTOUT_ALPHA: f32 = 0.5;
+/// A see-through cutout's: only where the texture is all but clear, so its part see-through pixels still blend
+pub const HOLE_ALPHA: f32 = 1.0 / 512.0;
+
 pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type, comptime bvh_nodes_type: type, comptime masks_type: type, comptime instrs_type: type, comptime parts_type: type, comptime surf_shading_type: type, comptime med_shading_type: type, comptime lights_type: type, comptime textures_array_type: type, comptime direct_search: DirectSearch, comptime features: Features) type {
     return extern struct {
         const Self = @This();
@@ -681,10 +687,10 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
         inline fn Loaded(self: *Self, comptime T: type) void {
             self.CountBy(.BytesLoaded, @sizeOf(T));
         }
-        /// What Accepts reads for a shape past the shape itself: a glyph's atlas entry
+        /// What Accepts reads for a shape past the shape itself: a glyph's atlas entry, a cutout quad's surface shading
         inline fn LoadedForAccept(self: *Self, shape: ShapeData) void {
             if (features.Heatmap) {
-                if (shape.Type == .Glyph) {
+                if (shape.Type == .Glyph or (shape.Type == .Quad and shape.Flags & ShapeData.FLAG_CUTOUT != 0)) {
                     self.Loaded(ShapeSurface);
                     self.Loaded(SurfShading);
                 }
@@ -749,7 +755,10 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
             //self), not one to a field of another
             var front = state.Front;
             front.AddMedium(self.Medium(surface.T));
-            const color = self.Lit(state.Ray, surface, shading_flags, self.SurfaceColor(surface, sample_sampler, textures_array));
+            var color = self.Lit(state.Ray, surface, shading_flags, self.SurfaceColor(surface, sample_sampler, textures_array));
+            //a cutout that isn't see-through is solid wherever its hit test took it: any alpha left is only the texture's
+            //filtering blending a hole into its edge
+            if (shading_flags & (ShapeData.FLAG_CUTOUT | ShapeData.FLAG_TRANSPARENT) == ShapeData.FLAG_CUTOUT) color.w = 1;
             front.AddSurface(color);
             state.Front = front;
 
@@ -1050,13 +1059,15 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
         }
 
         /// Whether a face hit on a shape is really drawn there: inside its masks, and for a glyph where its letter
-        /// covers it, for a merge where its program says it is. Only distances, nothing colored: what a search checks
-        /// for every hit that would be its nearest. One turned down lets the ray go on to whatever is behind it
+        /// covers it, for a merge where its program says it is, for a cutout quad off its texture's holes. Nothing
+        /// colored: what a search checks for every hit that would be its nearest. One turned down lets the ray go on to
+        /// whatever is behind it
         fn Accepts(self: *const Self, ray: Ray, shape: ShapeData, hit: HitInfo, sample_sampler: anytype, textures_array: textures_array_type) bool {
             const hit_point = ray.Origin.AddVec(ray.Dir.MulScalar(hit.T));
             if (!self.InMasks(hit_point, shape.MaskIndex)) return false;
             return switch (shape.Type) {
-                .Quad, .Box, .Sphere, .TaperedBox => true,
+                .Quad => shape.Flags & ShapeData.FLAG_CUTOUT == 0 or self.CutoutCovers(hit_point, shape, hit, sample_sampler, textures_array),
+                .Box, .Sphere, .TaperedBox => true,
                 //the coverage test needs where in the glyph's box the hit is, against its letter's atlas entry
                 .Glyph => SDFFunc.GetMSD(hit.UV, self.mSurfShading[self.mShapeSurfaces[shape.SurfaceIndex].AtlasHandle], textures_array, sample_sampler) >= 0.5,
                 //the box only says where it could be: the program says whether it is there. Left out of a variant
@@ -1064,6 +1075,18 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
                 .Merge => features.Merges and SDFProgram.Eval(self.mInstrs, self.mParts, SDFProgram.MergeRange(shape), hit_point, SDFProgram.NoColor{}, {}, {}).D <= 0,
                 .None => false,
             };
+        }
+
+        /// Whether a hit on a cutout quad (ShapeData.FLAG_CUTOUT) is off its texture's holes: its texture's alpha there
+        /// at least CUTOUT_ALPHA, or for one also see-through anything above HOLE_ALPHA, so its soft edges still blend.
+        /// Its border band is a solid color, drawn over the holes
+        fn CutoutCovers(self: *const Self, hit_point: Vec3(f32), shape: ShapeData, hit: HitInfo, sample_sampler: anytype, textures_array: textures_array_type) bool {
+            const surface = self.mShapeSurfaces[shape.SurfaceIndex];
+            if (SDFFunc.InIMQuadBorder(hit_point, shape, surface.BorderWidth)) return true;
+            const shading = self.mSurfShading[surface.ShadingHandle];
+            const texture_uv = SDFFunc.TextureUV(shading.Texturehandle, SDFFunc.SurfaceUV(shading, hit.UV), shading.TextureWidth, shading.TextureHeight);
+            const cutoff: f32 = if (shape.Flags & ShapeData.FLAG_TRANSPARENT != 0) HOLE_ALPHA else CUTOUT_ALPHA;
+            return SampleTexture(texture_uv, sample_sampler, textures_array).w > cutoff;
         }
 
         /// The surface a hit Accepts took is shaded with: which shading, and where on its texture

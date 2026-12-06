@@ -255,7 +255,6 @@ fn RandomQuad(engine_context: *EngineContext, random: std.Random, entity: Entity
     surface.mTexOptions.mColor = .{ .x = random.float(f32), .y = random.float(f32), .z = random.float(f32), .w = 1 };
     switch (random.uintLessThan(u8, 6)) {
         0 => {
-            surface.mTexOptions.mIsTransparent = true;
             surface.mTexOptions.mColor.w = 0.5;
         },
         1 => {
@@ -264,7 +263,6 @@ fn RandomQuad(engine_context: *EngineContext, random: std.Random, entity: Entity
         },
         //see-through all the way: clicked, never drawn
         2 => {
-            surface.mTexOptions.mIsTransparent = true;
             surface.mTexOptions.mColor.w = 0;
         },
         else => {},

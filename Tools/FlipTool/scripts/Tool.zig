@@ -271,7 +271,6 @@ fn OpenPng(self: *Script, engine_context: *IM.EngineContext, path: []const u8) !
     try self.Area.MarkLayoutDirty(engine_context);
     if (self.Preview.IsActive()) try self.Preview.Delete(engine_context);
     self.Preview = try Widgets.Image(engine_context, .{ .Entity = self.PreviewBox }, texture, PREVIEW_ROOM);
-    self.Preview.GetComponentMut(SurfaceComponent).?.mTexOptions.mIsTransparent = true;
     self.Preview.GetComponentMut(SurfaceComponent).?.mShouldRender = false;
     try self.PreviewBox.MarkLayoutDirty(engine_context);
 
