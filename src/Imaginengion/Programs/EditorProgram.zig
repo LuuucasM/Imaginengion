@@ -35,8 +35,7 @@ const TransformComponent = EntityComponents.TransformComponent;
 const EntityUUIDComponent = EntityComponents.UUIDComponent;
 const OnKeyPressedScript = EntityComponents.OnKeyPressedScript;
 const OnUpdateScript = EntityComponents.OnUpdateScript;
-const PlayerSlotComponent = EntityComponents.PlayerSlotComponent;
-const ViewportComponent = EntityComponents.ViewportComponent;
+const DisplayComponent = EntityComponents.DisplayComponent;
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
 const Viewports = @import("../Renderer/Viewports.zig");
 const TransformGizmo = @import("../EditorPanels/TransformGizmo.zig");
@@ -48,7 +47,7 @@ const OverlayCanvas = @import("../Math/OverlayCanvas.zig");
 const Layout = @import("../UI/Layout.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
 const LayoutItemComponent = EntityComponents.LayoutItemComponent;
-const ViewpointComponent = EntityComponents.ViewpointComponent;
+const ViewComponent = EntityComponents.ViewComponent;
 
 const WindowEventData = @import("../Events/WindowEventData.zig");
 const WindowEvent = WindowEventData.EventT;
@@ -101,7 +100,7 @@ const SceneOnLateUpdateScript = @import("../ECSComponents/SComponents.zig").OnLa
 
 const PlayerComponents = @import("../ECSComponents/PComponents.zig");
 const PossessComponent = PlayerComponents.PossessComponent;
-const PlayerRenderComponent = PlayerComponents.RenderTargetComponent;
+const ScreenComponent = PlayerComponents.ScreenComponent;
 const PlayerNameComponent = PlayerComponents.NameComponent;
 const OverlayComponent = PlayerComponents.OverlayComponent;
 
@@ -336,15 +335,14 @@ pub fn Init(self: *EditorProgram, engine_context: *EngineContext, _: std.process
     self.mEditorUIPlayer = try engine_context.mEditorWorld.CreatePlayer(engine_context, .{
         .bAddNameComponent = true,
         .bAddUUIDComponent = true,
-        .bAddRenderComponent = true,
+        .bAddScreenComponent = true,
         .bAddPossessComponent = true,
-        .bAddMicComponent = false,
+        .bAddSpeakerComponent = false,
     });
     try self.mEditorUIEntity.SetTranslation(engine_context, Vec3(f32){ .x = 0.0, .y = 0.0, .z = 15.0 });
-    try self.mEditorUIPlayer.GetComponentMut(PlayerRenderComponent).?.SetViewportSize(engine_context, engine_context.WorldTag(self.mEditorUIPlayer.mManager), engine_context.mAppWindow.GetWidth(), engine_context.mAppWindow.GetHeight());
-    _ = try self.mEditorUIEntity.AddComponent(engine_context, PlayerSlotComponent{});
-    _ = try self.mEditorUIEntity.AddComponent(engine_context, ViewpointComponent{});
-    self.mEditorUIPlayer.Possess(self.mEditorUIEntity);
+    try self.mEditorUIPlayer.GetComponentMut(ScreenComponent).?.SetViewportSize(engine_context, engine_context.WorldTag(self.mEditorUIPlayer.mManager), engine_context.mAppWindow.GetWidth(), engine_context.mAppWindow.GetHeight());
+    _ = try self.mEditorUIEntity.AddComponent(engine_context, ViewComponent{});
+    self.mEditorUIPlayer.Possess(self.mEditorUIEntity, .{ .View = true });
     //the editor's own UI is an overlay only the editor UI player sees
     _ = try self.mEditorUIPlayer.AddComponent(engine_context, OverlayComponent{ .mScene = self.mEditorUIScene });
     try self.mEditorUIScene.SetName(engine_context, "Editor UI");
@@ -391,16 +389,15 @@ pub fn Init(self: *EditorProgram, engine_context: *EngineContext, _: std.process
     self.mEditorViewportPlayer = try engine_context.mEditorWorld.CreatePlayer(engine_context, .{
         .bAddNameComponent = true,
         .bAddUUIDComponent = true,
-        .bAddRenderComponent = true,
+        .bAddScreenComponent = true,
         .bAddPossessComponent = true,
-        .bAddMicComponent = false,
+        .bAddSpeakerComponent = false,
     });
     try self.mEditorViewportEntity.SetTranslation(engine_context, Vec3(f32){ .x = 0.0, .y = 0.0, .z = 15.0 });
     try self.mEditorViewportEntity.AddComponentScript(engine_context, "src/Imaginengion/EngineAssets/scripts/EditorCameraInput.zig", .Eng);
-    try self.mEditorViewportPlayer.GetComponentMut(PlayerRenderComponent).?.SetViewportSize(engine_context, engine_context.WorldTag(self.mEditorViewportPlayer.mManager), engine_context.mAppWindow.GetWidth(), engine_context.mAppWindow.GetHeight());
-    _ = try self.mEditorViewportEntity.AddComponent(engine_context, PlayerSlotComponent{});
-    _ = try self.mEditorViewportEntity.AddComponent(engine_context, ViewpointComponent{});
-    self.mEditorViewportPlayer.Possess(self.mEditorViewportEntity);
+    try self.mEditorViewportPlayer.GetComponentMut(ScreenComponent).?.SetViewportSize(engine_context, engine_context.WorldTag(self.mEditorViewportPlayer.mManager), engine_context.mAppWindow.GetWidth(), engine_context.mAppWindow.GetHeight());
+    _ = try self.mEditorViewportEntity.AddComponent(engine_context, ViewComponent{});
+    self.mEditorViewportPlayer.Possess(self.mEditorViewportEntity, .{ .View = true });
     //================================================================================
 
     self.mActiveWorld = &engine_context.mGameWorld;
@@ -910,9 +907,7 @@ pub fn OnPointerEvent(editor_program: *anyopaque, engine_context: *EngineContext
         },
         .PointerDropped => |dropped| {
             try self.mScriptsPanel.OnDrop(engine_context, entity, dropped, self.mSelectedObj);
-            self.mComponentsPanel.OnDrop(entity, dropped);
             try self.mProjectSettingsPanel.OnDrop(engine_context, entity, dropped);
-            for (self.mTmplEditPanels.items) |panel| panel.OnDrop(entity, dropped);
             try self.mScenePanel.OnDrop(engine_context, entity, dropped, self.mActiveWorld, self.mSelectedObj);
             try self.mEntityPanel.OnDrop(engine_context, entity, dropped, self.mActiveWorld, self.mSelectedObj);
             try self.mPlayerPanel.OnDrop(engine_context, entity, dropped, self.mActiveWorld, self.mSelectedObj);
@@ -1022,8 +1017,8 @@ fn PointAtUIHit(self: *EditorProgram, input: *PointerSystem.Input, pointer_view:
 fn EditorUIView(self: *const EditorProgram, engine_context: *EngineContext, window_pixel: Vec2(f32)) ?PointerSystem.View {
     const render_view = self.mEditorUIPlayer.GetRenderView() orelse return null;
     return .{
-        .Ray = Renderer.CameraView.PixelRay(render_view.mTransform, render_view.mViewpoint, window_pixel),
-        .CameraView = Renderer.CameraView.FromViewpoint(render_view.mTransform, render_view.mViewpoint, engine_context.mAppWindow.GetDisplayScale()),
+        .Ray = Renderer.CameraView.PixelRay(render_view.mTransform, render_view.mView, window_pixel),
+        .CameraView = Renderer.CameraView.FromViewpoint(render_view.mTransform, render_view.mView, engine_context.mAppWindow.GetDisplayScale()),
     };
 }
 
@@ -1069,7 +1064,7 @@ fn UIUnder(self: *const EditorProgram, engine_context: *EngineContext, window_pi
 
 /// The view a ray into the editor's own UI hit, if what it hit is a viewport quad showing the world being edited
 fn ViewOfHit(self: *const EditorProgram, hit: RayCast.RayHit, ui_view: PointerSystem.View) ?ViewUnderMouse {
-    const viewport = hit.Entity.GetComponent(ViewportComponent) orelse return null;
+    const viewport = hit.Entity.GetComponent(DisplayComponent) orelse return null;
     //only a view into the world being edited, or the editor camera's: a template preview's camera sees another world
     if (viewport.mPlayer.mManager != self.mActiveWorld and !self.IsEditorCamera(viewport.mPlayer)) return null;
     const pixel = Viewports.ViewPixelOnRay(hit.Entity, ui_view.Ray, ui_view.CameraView, .OnView) orelse return null;
@@ -1087,10 +1082,10 @@ fn PixelOffViewOf(self: *const EditorProgram, engine_context: *EngineContext, ca
 /// The viewport quad in the editor's own UI that shows `camera`'s view, null if none does
 fn ViewportQuadOf(self: *const EditorProgram, engine_context: *EngineContext, camera: Player) ?Entity {
     const world = &engine_context.mEditorWorld;
-    const entity_ids = world.GetEntityGroup(engine_context.ProgramScratch(), .{ .Component = ViewportComponent }) catch return null;
+    const entity_ids = world.GetEntityGroup(engine_context.ProgramScratch(), .{ .Component = DisplayComponent }) catch return null;
     for (entity_ids.items) |entity_id| {
         const entity = world.GetEntity(entity_id);
-        const shows = entity.GetComponent(ViewportComponent).?.mPlayer;
+        const shows = entity.GetComponent(DisplayComponent).?.mPlayer;
         if (shows.mID == camera.mID and shows.mManager == camera.mManager and entity.GetComponent(EntitySceneComponent).?.mScene.mID == self.mEditorUIScene.mID) return entity;
     }
     return null;
@@ -1108,8 +1103,8 @@ pub fn IsEditorUICamera(self: *const EditorProgram, camera: Player) bool {
 fn PointerViewOf(_: *EditorProgram, engine_context: *EngineContext, camera: Player, pixel: Vec2(f32)) ?PointerSystem.View {
     const render_view = camera.GetRenderView() orelse return null;
     return .{
-        .Ray = Renderer.CameraView.PixelRay(render_view.mTransform, render_view.mViewpoint, pixel),
-        .CameraView = Renderer.CameraView.FromViewpoint(render_view.mTransform, render_view.mViewpoint, engine_context.mAppWindow.GetDisplayScale()),
+        .Ray = Renderer.CameraView.PixelRay(render_view.mTransform, render_view.mView, pixel),
+        .CameraView = Renderer.CameraView.FromViewpoint(render_view.mTransform, render_view.mView, engine_context.mAppWindow.GetDisplayScale()),
     };
 }
 
@@ -1637,17 +1632,17 @@ fn UpdateShell(self: *EditorProgram, engine_context: *EngineContext) !void {
     const bars_shape: ?f32 = if (engine_context.mScreenFit.mExtraSpace == .BlackBars) engine_context.mScreenFit.Aspect() else null;
     if (self.mEditorState == .Play and !self.mShowPlayPreview) {
         for ((try self.GetViewportViews(scratch_allocator, .ViewportPanel)).items) |view| {
-            try viewport_views.append(scratch_allocator, .{ .Player = view.mPlayer, .Area = view.mViewpoint.mAreaRect, .Shape = bars_shape });
+            try viewport_views.append(scratch_allocator, .{ .Player = view.mPlayer, .Area = view.mView.mAreaRect, .Shape = bars_shape });
         }
     } else {
-        try viewport_views.append(scratch_allocator, .{ .Player = self.mEditorViewportPlayer, .Area = self.mEditorViewportEntity.GetComponent(ViewpointComponent).?.mAreaRect });
+        try viewport_views.append(scratch_allocator, .{ .Player = self.mEditorViewportPlayer, .Area = self.mEditorViewportEntity.GetComponent(ViewComponent).?.mAreaRect });
     }
     try SyncViewQuads(engine_context, self.mShell.mViewportArea, &self.mViewportQuads, viewport_views.items, self.mShowViewport, "Viewport");
 
     var play_views: std.ArrayList(PlacedView) = .empty;
     if (self.mShowPlayPreview) {
         for ((try self.GetViewportViews(scratch_allocator, .PlayPanel)).items) |view| {
-            try play_views.append(scratch_allocator, .{ .Player = view.mPlayer, .Area = view.mViewpoint.mAreaRect, .Shape = bars_shape });
+            try play_views.append(scratch_allocator, .{ .Player = view.mPlayer, .Area = view.mView.mAreaRect, .Shape = bars_shape });
         }
     }
     try SyncViewQuads(engine_context, self.mShell.mPlayArea, &self.mPlayQuads, play_views.items, self.mShowPlayPreview, "Play View");
@@ -1678,7 +1673,7 @@ pub fn SyncViewQuads(engine_context: *EngineContext, area: Entity, quads: *std.A
         const quad = try area.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
         try quad.SetName(engine_context, name);
         try Widgets.AddQuad(engine_context, quad, .{}, .{});
-        _ = try quad.AddComponent(engine_context, ViewportComponent{});
+        _ = try quad.AddComponent(engine_context, DisplayComponent{});
         _ = try quad.AddComponent(engine_context, LayoutItemComponent{});
         try quads.append(engine_context.ProgramKeep(), quad);
     }
@@ -1687,7 +1682,7 @@ pub fn SyncViewQuads(engine_context: *EngineContext, area: Entity, quads: *std.A
     }
 
     for (views, quads.items) |view, quad| {
-        quad.GetComponentMut(ViewportComponent).?.mPlayer = view.Player;
+        quad.GetComponentMut(DisplayComponent).?.mPlayer = view.Player;
         var x = view.Area.x * area_width;
         var y = view.Area.y * area_height;
         var width = view.Area.z * area_width;
@@ -1729,9 +1724,9 @@ fn SetLayoutItem(engine_context: *EngineContext, entity: Entity, wanted: struct 
 fn RenderEditorUI(self: *EditorProgram, engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("EditorProgram::RenderEditorUI", @src());
     defer zone.Deinit();
-    const render_component = self.mEditorUIPlayer.GetComponentMut(PlayerRenderComponent).?;
+    const render_component = self.mEditorUIPlayer.GetComponentMut(ScreenComponent).?;
     const transform_component = self.mEditorUIEntity.GetComponent(TransformComponent).?;
-    const viewpoint_component = self.mEditorUIEntity.GetComponentMut(ViewpointComponent).?;
+    const viewpoint_component = self.mEditorUIEntity.GetComponentMut(ViewComponent).?;
 
     const width = engine_context.mAppWindow.GetWidth();
     const height = engine_context.mAppWindow.GetHeight();
@@ -1759,9 +1754,9 @@ fn RenderEditorUI(self: *EditorProgram, engine_context: *EngineContext) !void {
 fn RenderEditorTarget(self: *EditorProgram, engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("EditorProgram::RenderEditorTarget", @src());
     defer zone.Deinit();
-    const render_component = self.mEditorViewportPlayer.GetComponentMut(PlayerRenderComponent).?;
+    const render_component = self.mEditorViewportPlayer.GetComponentMut(ScreenComponent).?;
     const transform_component = self.mEditorViewportEntity.GetComponent(TransformComponent).?;
-    const viewpoint_component = self.mEditorViewportEntity.GetComponent(ViewpointComponent).?;
+    const viewpoint_component = self.mEditorViewportEntity.GetComponent(ViewComponent).?;
 
     //the size its viewport quad covers
     if (!self.mShowViewport) return;
@@ -1789,7 +1784,7 @@ fn RenderEditorTarget(self: *EditorProgram, engine_context: *EngineContext) !voi
 /// The editor camera's view as the move handles are placed in it (TransformGizmo.View), sized for this frame
 fn HandlesView(self: *const EditorProgram, engine_context: *EngineContext) TransformGizmo.View {
     const transform = self.mEditorViewportEntity.GetComponent(TransformComponent).?;
-    const viewpoint = self.mEditorViewportEntity.GetComponent(ViewpointComponent).?;
+    const viewpoint = self.mEditorViewportEntity.GetComponent(ViewComponent).?;
     return .{
         .Pose = .{ .Position = transform.GetWorldPosition(), .Rotation = transform.GetWorldRotation() },
         .Params = viewpoint.GetRayParams(),
@@ -1835,7 +1830,7 @@ fn HandlesFrame(self: *const EditorProgram, engine_context: *EngineContext, enti
         return .{ .Frame = if (on_own_axes) frame.Turned(own) else frame, .Canvas = null };
     }
     const transform = self.mEditorViewportEntity.GetComponent(TransformComponent).?;
-    const viewpoint = self.mEditorViewportEntity.GetComponent(ViewpointComponent).?;
+    const viewpoint = self.mEditorViewportEntity.GetComponent(ViewComponent).?;
     const camera_view = Renderer.CameraView.FromViewpoint(transform, viewpoint, engine_context.mAppWindow.GetDisplayScale());
     //the one canvas every overlay of the world is drawn on (Renderer.Fill)
     const canvas = ShapeGeometry.WorldCanvas(self.mActiveWorld, camera_view);
@@ -1966,9 +1961,9 @@ fn RenderWorldTarget(self: *EditorProgram, engine_context: *EngineContext, viewp
     const views = try self.GetViewportViews(scratch_allocator, viewport_type);
 
     for (views.items) |view| {
-        const render_component = view.mRenderTarget;
+        const render_component = view.mScreen;
         const transform_component = view.mTransform;
-        const viewpoint_component = view.mViewpoint;
+        const viewpoint_component = view.mView;
 
         //each view is the size of the viewport quad showing it, the viewport's or the play preview's
         if (viewport_type == .ViewportPanel and !self.mShowViewport) return;
@@ -2034,26 +2029,3 @@ fn GetViewportViews(self: *EditorProgram, scratch_allocator: std.mem.Allocator, 
     return views;
 }
 
-fn FilterPossessedEntities(scratch_allocator: std.mem.Allocator, player_slot_entities: *std.ArrayList(Entity.Type), world_manager: *WorldManager) !void {
-    var start: usize = 0;
-    var end: usize = player_slot_entities.items.len;
-
-    while (start < end) {
-        const entity = world_manager.GetEntity(player_slot_entities.items[start]);
-        const player_slot_component = entity.GetComponent(PlayerSlotComponent).?;
-        if (player_slot_component.mPlayerEntity.IsActive()) {
-            const player = player_slot_component.mPlayerEntity;
-            if (player.mID != Player.NullObject) {
-                start += 1;
-            } else {
-                player_slot_entities.items[start] = player_slot_entities.items[end - 1];
-                end -= 1;
-            }
-        } else {
-            player_slot_entities.items[start] = player_slot_entities.items[end - 1];
-            end -= 1;
-        }
-    }
-
-    player_slot_entities.shrinkAndFree(scratch_allocator, end);
-}

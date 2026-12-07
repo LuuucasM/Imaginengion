@@ -1,4 +1,4 @@
-//! Quads that show a player's view (ViewportComponent): what they sample, the size the player renders at, which is
+//! Quads that show a player's view (DisplayComponent): what they sample, the size the player renders at, which is
 //! the quad's size on screen in pixels, so the view is never stretched, and the pixel of the view a ray through the
 //! quad lands on, for picking through it.
 const std = @import("std");
@@ -15,11 +15,11 @@ const Vec2 = MathTypes.Vec2;
 const TransformComponent = EntityComponents.TransformComponent;
 
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
-const ViewpointComponent = EntityComponents.ViewpointComponent;
+const ViewComponent = EntityComponents.ViewComponent;
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
-const ViewportComponent = EntityComponents.ViewportComponent;
+const DisplayComponent = EntityComponents.DisplayComponent;
 const SceneComponent = @import("../ECSComponents/SComponents.zig").SceneComponent;
-const RenderTargetComponent = @import("../ECSComponents/PComponents.zig").RenderTargetComponent;
+const ScreenComponent = @import("../ECSComponents/PComponents.zig").ScreenComponent;
 
 /// A width and height in pixels
 pub const PixelSize = struct {
@@ -29,11 +29,11 @@ pub const PixelSize = struct {
 
 /// What a viewport quad samples: its player's render target, by the slot it is copied into. Null if the player has no
 /// render target to show yet
-pub fn ShownTarget(engine_context: *EngineContext, viewport: ViewportComponent) !?RenderTargetComponent.Shown {
+pub fn ShownTarget(engine_context: *EngineContext, viewport: DisplayComponent) !?ScreenComponent.Shown {
     const zone = Tracy.ZoneInit("Viewports::ShownTarget", @src());
     defer zone.Deinit();
     if (!viewport.mPlayer.IsActive()) return null;
-    const target = viewport.mPlayer.GetComponentMut(RenderTargetComponent) orelse return null;
+    const target = viewport.mPlayer.GetComponentMut(ScreenComponent) orelse return null;
     return try target.ShownSlot(engine_context);
 }
 
@@ -62,12 +62,12 @@ pub const Bounds = enum {
 /// (Renderer.CameraView.PixelRay). Null if the ray misses the quad's plane, or misses the view when it must be on it.
 /// Overlay quads only for now: a game layer one, a monitor in the world, has none
 pub fn ViewPixelOnRay(entity: Entity, ray: Ray, camera_view: CameraView, bounds: Bounds) ?Vec2(f32) {
-    const viewport = entity.GetComponent(ViewportComponent) orelse return null;
+    const viewport = entity.GetComponent(DisplayComponent) orelse return null;
     if (!viewport.mPlayer.IsActive()) return null;
     const render_view = viewport.mPlayer.GetRenderView() orelse return null;
     const view_size = Vec2(f32){
-        .x = @floatFromInt(render_view.mViewpoint.mViewportWidth),
-        .y = @floatFromInt(render_view.mViewpoint.mViewportHeight),
+        .x = @floatFromInt(render_view.mView.mViewportWidth),
+        .y = @floatFromInt(render_view.mView.mViewportHeight),
     };
     return QuadPixelOnRay(entity, ray, camera_view, view_size, bounds);
 }
@@ -99,12 +99,12 @@ pub fn QuadPixelOnRay(entity: Entity, ray: Ray, camera_view: CameraView, picture
 pub fn FitPlayerToQuad(engine_context: *EngineContext, entity: Entity, camera_view: CameraView, fit: ?ScreenFit) !void {
     const zone = Tracy.ZoneInit("Viewports::FitPlayerToQuad", @src());
     defer zone.Deinit();
-    const viewport = entity.GetComponent(ViewportComponent) orelse return;
+    const viewport = entity.GetComponent(DisplayComponent) orelse return;
     const size = PixelSizeOf(entity, camera_view) orelse return;
     if (size.Width < 1 or size.Height < 1 or !viewport.mPlayer.IsActive()) return;
     const render_view = viewport.mPlayer.GetRenderView() orelse return;
     //with black bars the quad is already the game's shape (EditorProgram.SyncViewQuads), so this only fits the FOV
     const fitted = if (fit) |f| f.Fit(size.Width, size.Height) else ScreenFit.Fitted{ .Width = size.Width, .Height = size.Height, .FovScale = 1 };
-    render_view.mViewpoint.SetViewportSize(fitted.Width, fitted.Height, fitted.FovScale);
-    try render_view.mRenderTarget.mComputeTexture.Resize(engine_context, engine_context.WorldTag(viewport.mPlayer.mManager), fitted.Width, fitted.Height);
+    render_view.mView.SetViewportSize(fitted.Width, fitted.Height, fitted.FovScale);
+    try render_view.mScreen.mComputeTexture.Resize(engine_context, engine_context.WorldTag(viewport.mPlayer.mManager), fitted.Width, fitted.Height);
 }

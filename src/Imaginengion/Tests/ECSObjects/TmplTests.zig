@@ -28,7 +28,7 @@ const SceneComponent = SceneComponents.SceneComponent;
 const StackPosComponent = SceneComponents.StackPosComponent;
 const SpawnPossComponent = SceneComponents.SpawnPossComponent;
 const PlayerComponents = @import("../../ECSComponents/PComponents.zig");
-const MicComponent = PlayerComponents.MicComponent;
+const SpeakerComponent = PlayerComponents.SpeakerComponent;
 const PossessComponent = PlayerComponents.PossessComponent;
 const OverlayComponent = PlayerComponents.OverlayComponent;
 const AttribComponent = @import("../../ECSComponents/GCComponents.zig").AttribComponent;
@@ -45,7 +45,7 @@ const TmplEditPanel = @import("../../EditorPanels/TmplEditPanel.zig");
 const PhysicsManager = @import("../../Physics/PhysicsManager.zig");
 const TransformSystem = @import("../../Physics/TransformSystem.zig");
 const GroupQuery = @import("../../ECS/ECSManager.zig").GroupQuery;
-const ViewpointComponent = EntityComponents.ViewpointComponent;
+const ViewComponent = EntityComponents.ViewComponent;
 const UIElementComponent = EntityComponents.UIElementComponent;
 const UIManager = @import("../../UI/UIManager.zig");
 
@@ -443,11 +443,11 @@ test "spawned players copy the template's components and children" {
         .bAddNameComponent = true,
         .bAddUUIDComponent = true,
         .bAddPossessComponent = true,
-        .bAddMicComponent = false,
-        .bAddRenderComponent = false,
+        .bAddSpeakerComponent = false,
+        .bAddScreenComponent = false,
     });
     try SetName(engine_context, player, "Player One");
-    _ = try player.AddComponent(engine_context, MicComponent{});
+    _ = try player.AddComponent(engine_context, SpeakerComponent{});
     const child = try player.CreateChild(engine_context, .Entity, Player.DefaultConfig);
     try SetName(engine_context, child, "Controller");
     const tmpl = try world.SaveTmpl(player, "player_one.impl");
@@ -458,7 +458,7 @@ test "spawned players copy the template's components and children" {
     try ExpectName(a, "Player One");
     try std.testing.expect(!a.HasComponent(UUIDComponent));
     try std.testing.expect(a.HasComponent(PossessComponent));
-    try std.testing.expect(a.HasComponent(MicComponent));
+    try std.testing.expect(a.HasComponent(SpeakerComponent));
     try ExpectName(FirstChild(a), "Controller");
     try std.testing.expect(!FirstChild(a).HasComponent(UUIDComponent));
     try std.testing.expect(FirstChild(a).mID != FirstChild(b).mID);
@@ -887,11 +887,11 @@ test "making a player a template strips its components and children down to the 
         .bAddNameComponent = true,
         .bAddUUIDComponent = true,
         .bAddPossessComponent = true,
-        .bAddMicComponent = false,
-        .bAddRenderComponent = false,
+        .bAddSpeakerComponent = false,
+        .bAddScreenComponent = false,
     });
     try SetName(engine_context, player, "Player One");
-    _ = try player.AddComponent(engine_context, MicComponent{});
+    _ = try player.AddComponent(engine_context, SpeakerComponent{});
     const child = try player.CreateChild(engine_context, .Entity, Player.DefaultConfig);
     const player_uuid = player.GetUUID();
 
@@ -900,12 +900,12 @@ test "making a player a template strips its components and children down to the 
 
     try ExpectShell(player, player_uuid, "Player One");
     try std.testing.expect(!player.HasComponent(PossessComponent));
-    try std.testing.expect(!player.HasComponent(MicComponent));
+    try std.testing.expect(!player.HasComponent(SpeakerComponent));
     try std.testing.expect(!child.IsActive());
 
     const copy = try world.GameWorld().Spawn(Player, engine_context, player.GetComponent(TmplRefComponent).?.mTmpl);
     try std.testing.expect(copy.HasComponent(PossessComponent));
-    try std.testing.expect(copy.HasComponent(MicComponent));
+    try std.testing.expect(copy.HasComponent(SpeakerComponent));
     try std.testing.expect(FirstChild(copy).IsActive());
 }
 
@@ -979,10 +979,10 @@ fn OpenAndClose(world: *TestWorld, tmpl: AssetHandle, comptime obj_t: type, came
     try std.testing.expectEqual(has_preview, panel.mPreview != null);
     if (panel.mPreview) |preview| {
         try std.testing.expect(preview.mCamera.mManager == &engine_context.mEditorWorld);
-        try std.testing.expect(preview.mCamera.HasComponent(ViewpointComponent));
+        try std.testing.expect(preview.mCamera.HasComponent(ViewComponent));
         try std.testing.expectEqual(@as(f32, 15.0), preview.mCamera.GetComponent(TransformComponent).?.GetTranslation().z);
         try std.testing.expect(preview.mPlayer.GetRenderView() != null);
-        try std.testing.expectEqual(preview.mPlayer.mID, preview.mQuad.GetComponent(EntityComponents.ViewportComponent).?.mPlayer.mID);
+        try std.testing.expectEqual(preview.mPlayer.mID, preview.mQuad.GetComponent(EntityComponents.DisplayComponent).?.mPlayer.mID);
     }
     //its tree shows the root and what is under it, with the root highlighted
     try panel.Update(engine_context);

@@ -12,7 +12,6 @@ pub const AreaVisComponent = @import("Entity/AreaVisComponent.zig");
 pub const ConstantForceComponent = @import("Entity/ConstantForceComponent.zig");
 pub const UUIDComponent = @import("Shared/UUIDComponent.zig");
 pub const NameComponent = @import("Shared/NameComponent.zig");
-pub const PlayerSlotComponent = @import("Entity/PlayerSlotComponent.zig");
 pub const ShapeComponent = @import("Entity/ShapeComponent.zig");
 pub const SurfaceComponent = @import("Entity/SurfaceComponent.zig");
 pub const SpriteAnimComponent = @import("Entity/SpriteAnimComponent.zig");
@@ -37,7 +36,7 @@ pub const ObjectRefComponent = @import("Entity/ObjectRefComponent.zig");
 pub const FocusedTag = @import("Entity/TagComponents.zig").FocusedTag;
 pub const MaskComponent = @import("Entity/MaskComponent.zig");
 pub const LightComponent = @import("Entity/LightComponent.zig");
-pub const ViewportComponent = @import("Entity/ViewportComponent.zig");
+pub const DisplayComponent = @import("Entity/DisplayComponent.zig");
 pub const UIElementComponent = @import("Entity/UIElementComponent.zig");
 pub const LayoutComponent = @import("Entity/LayoutComponent.zig");
 pub const LayoutItemComponent = @import("Entity/LayoutItemComponent.zig");
@@ -49,8 +48,8 @@ pub const GameLayerTag = @import("Shared/TagComponents.zig").GameLayerTag;
 pub const OverlayLayerTag = @import("Shared/TagComponents.zig").OverlayLayerTag;
 pub const ScriptComponent = @import("Shared/ScriptComponent.zig");
 pub const TextComponent = @import("Entity/TextComponent.zig");
-pub const ViewpointComponent = @import("Entity/ViewpointComponent.zig");
-pub const RenderTargetComponent = @import("Shared/RenderTargetComponent.zig");
+pub const ViewComponent = @import("Entity/ViewComponent.zig");
+pub const ScreenComponent = @import("Shared/ScreenComponent.zig");
 pub const TmplRefComponent = @import("Shared/TmplRefComponent.zig");
 
 //the ECS supplies this one itself: it marks an entity as a main object, a real object in the game, rather than a
@@ -85,7 +84,6 @@ pub const ComponentsList = [_]type{
     ConstantForceComponent,
     UUIDComponent,
     NameComponent,
-    PlayerSlotComponent,
     ShapeComponent,
     SurfaceComponent,
     SpriteAnimComponent,
@@ -100,8 +98,8 @@ pub const ComponentsList = [_]type{
     TransformComponent,
     TransformDirtyTag,
     ShouldRenderTag,
-    ViewpointComponent,
-    RenderTargetComponent,
+    ViewComponent,
+    ScreenComponent,
     TmplRefComponent,
     //never saved: an entity takes its scene's layer (Scene.CreateEntity, Entity.CreateChild)
     GameLayerTag,
@@ -124,7 +122,7 @@ pub const ComponentsList = [_]type{
     MaskComponent,
     UIElementComponent,
     //never saved yet: the editor makes its viewports in code
-    ViewportComponent,
+    DisplayComponent,
     LightComponent,
 
     //scripts
@@ -155,10 +153,9 @@ pub const SerializeList = [_]type{
     AreaVisComponent,
     ConstantForceComponent,
     UUIDComponent,
-    RenderTargetComponent,
+    ScreenComponent,
     MainObjectComponent,
     NameComponent,
-    PlayerSlotComponent,
     ShapeComponent,
     SurfaceComponent,
     SpriteAnimComponent,
@@ -174,7 +171,7 @@ pub const SerializeList = [_]type{
     ShouldRenderTag,
     TextComponent,
     TransformComponent,
-    ViewpointComponent,
+    ViewComponent,
     TmplRefComponent,
     LayoutComponent,
     LayoutItemComponent,
@@ -207,9 +204,8 @@ pub const ComponentPanelList = [_]type{
     ConstantForceComponent,
     UUIDComponent,
     MainObjectComponent,
-    RenderTargetComponent,
+    ScreenComponent,
     NameComponent,
-    PlayerSlotComponent,
     ShapeComponent,
     SurfaceComponent,
     SpriteAnimComponent,
@@ -219,7 +215,7 @@ pub const ComponentPanelList = [_]type{
     ShouldRenderTag,
     TextComponent,
     TransformComponent,
-    ViewpointComponent,
+    ViewComponent,
     TmplRefComponent,
     LayoutComponent,
     LayoutItemComponent,
@@ -253,7 +249,6 @@ pub const EComponents = enum(u16) {
     ConstantForceComponent = ListInd(&ComponentsList, ConstantForceComponent),
     UUIDComponent = ListInd(&ComponentsList, UUIDComponent),
     NameComponent = ListInd(&ComponentsList, NameComponent),
-    PlayerSlotComponent = ListInd(&ComponentsList, PlayerSlotComponent),
     ShapeComponent = ListInd(&ComponentsList, ShapeComponent),
     SurfaceComponent = ListInd(&ComponentsList, SurfaceComponent),
     SpriteAnimComponent = ListInd(&ComponentsList, SpriteAnimComponent),
@@ -281,8 +276,8 @@ pub const EComponents = enum(u16) {
     UntypedScriptTag = ListInd(&ComponentsList, UntypedScriptTag),
     GameEventScript = ListInd(&ComponentsList, GameEventScript),
     TimerLinkScript = ListInd(&ComponentsList, TimerLinkScript),
-    ViewpointComponent = ListInd(&ComponentsList, ViewpointComponent),
-    RenderTargetComponent = ListInd(&ComponentsList, RenderTargetComponent),
+    ViewComponent = ListInd(&ComponentsList, ViewComponent),
+    ScreenComponent = ListInd(&ComponentsList, ScreenComponent),
     TmplRefComponent = ListInd(&ComponentsList, TmplRefComponent),
     GameLayerTag = ListInd(&ComponentsList, GameLayerTag),
     OverlayLayerTag = ListInd(&ComponentsList, OverlayLayerTag),
@@ -302,7 +297,7 @@ pub const EComponents = enum(u16) {
     ObjectRefComponent = ListInd(&ComponentsList, ObjectRefComponent),
     FocusedTag = ListInd(&ComponentsList, FocusedTag),
     MaskComponent = ListInd(&ComponentsList, MaskComponent),
-    ViewportComponent = ListInd(&ComponentsList, ViewportComponent),
+    DisplayComponent = ListInd(&ComponentsList, DisplayComponent),
     UIElementComponent = ListInd(&ComponentsList, UIElementComponent),
     LightComponent = ListInd(&ComponentsList, LightComponent),
 };

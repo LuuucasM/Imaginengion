@@ -17,7 +17,7 @@ const SceneComponents = @import("../../ECSComponents/SComponents.zig");
 const SceneComponent = SceneComponents.SceneComponent;
 const StackPosComponent = SceneComponents.StackPosComponent;
 const PlayerComponents = @import("../../ECSComponents/PComponents.zig");
-const MicComponent = PlayerComponents.MicComponent;
+const SpeakerComponent = PlayerComponents.SpeakerComponent;
 const PossessComponent = PlayerComponents.PossessComponent;
 const AttribComponent = @import("../../ECSComponents/GCComponents.zig").AttribComponent;
 
@@ -141,10 +141,10 @@ test "a player round trips, children included" {
         .bAddNameComponent = true,
         .bAddUUIDComponent = true,
         .bAddPossessComponent = true,
-        .bAddMicComponent = false,
-        .bAddRenderComponent = false,
+        .bAddSpeakerComponent = false,
+        .bAddScreenComponent = false,
     });
-    _ = try player.AddComponent(engine_context, MicComponent{});
+    _ = try player.AddComponent(engine_context, SpeakerComponent{});
     _ = try player.CreateChild(engine_context, .Entity, Player.DefaultConfig);
 
     const path = try world.FilePath("player_one.impl");
@@ -156,7 +156,7 @@ test "a player round trips, children included" {
     try ExpectName(loaded, "New Player");
     try std.testing.expectEqual(player.GetUUID(), loaded.GetUUID());
     try std.testing.expect(loaded.HasComponent(PossessComponent));
-    try std.testing.expect(loaded.HasComponent(MicComponent));
+    try std.testing.expect(loaded.HasComponent(SpeakerComponent));
 
     var child_iter = loaded.GetIterator(.Child);
     const loaded_child = child_iter.next().?;

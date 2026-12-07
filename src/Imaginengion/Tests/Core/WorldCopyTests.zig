@@ -10,7 +10,6 @@ const Scene = @import("../../ECSObjects/Scene.zig");
 const Player = @import("../../ECSObjects/Player.zig");
 
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
-const PlayerSlotComponent = EntityComponents.PlayerSlotComponent;
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
 const PossessComponent = @import("../../ECSComponents/PComponents.zig").PossessComponent;
 const SpawnPossComponent = @import("../../ECSComponents/SComponents.zig").SpawnPossComponent;
@@ -53,12 +52,11 @@ const PossessSetup = struct {
     fn Build(engine_context: *EngineContext, world: *WorldManager) !PossessSetup {
         const scene = try world.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
         const entity = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
-        _ = try entity.AddComponent(engine_context, PlayerSlotComponent{});
 
         var player_config = Player.DefaultConfig;
         player_config.bAddPossessComponent = true;
         const player = try world.CreatePlayer(engine_context, player_config);
-        player.Possess(entity);
+        player.Possess(entity, .all);
 
         _ = try scene.AddComponent(engine_context, SpawnPossComponent{ .mEntityRef = entity });
 
@@ -82,13 +80,11 @@ test "a copied world's object handles point at the copy, not the world it came f
     const sim_player = sim_world.GetPlayer(setup.mPlayer.mID);
     const sim_scene = sim_world.GetScene(setup.mScene.mID);
 
-    const possessed = sim_player.GetComponent(PossessComponent).?.mPossessedEntity;
-    try std.testing.expectEqual(setup.mEntity.mID, possessed.mID);
-    try std.testing.expectEqual(sim_world, possessed.mManager);
-
-    const slot_player = sim_entity.GetComponent(PlayerSlotComponent).?.mPlayerEntity;
-    try std.testing.expectEqual(setup.mPlayer.mID, slot_player.mID);
-    try std.testing.expectEqual(sim_world, slot_player.mManager);
+    const possess = sim_player.GetComponent(PossessComponent).?;
+    for ([_]Entity{ possess.mView, possess.mControl, possess.mHear }) |linked| {
+        try std.testing.expectEqual(setup.mEntity.mID, linked.mID);
+        try std.testing.expectEqual(sim_world, linked.mManager);
+    }
 
     const spawn_ref = sim_scene.GetComponent(SpawnPossComponent).?.mEntityRef;
     try std.testing.expectEqual(setup.mEntity.mID, spawn_ref.mID);
@@ -120,8 +116,10 @@ test "copying a world leaves the original's object handles on the original" {
 
     try game_world.Copy(engine_context, sim_world);
 
-    try std.testing.expectEqual(game_world, setup.mPlayer.GetComponent(PossessComponent).?.mPossessedEntity.mManager);
-    try std.testing.expectEqual(game_world, setup.mEntity.GetComponent(PlayerSlotComponent).?.mPlayerEntity.mManager);
+    const possess = setup.mPlayer.GetComponent(PossessComponent).?;
+    for ([_]Entity{ possess.mView, possess.mControl, possess.mHear }) |linked| {
+        try std.testing.expectEqual(game_world, linked.mManager);
+    }
     try std.testing.expectEqual(game_world, setup.mScene.GetComponent(SpawnPossComponent).?.mEntityRef.mManager);
     try std.testing.expectEqual(game_world, setup.mEntity.GetComponent(EntitySceneComponent).?.mScene.mManager);
 }
@@ -140,9 +138,9 @@ test "a copied player's render view is built from the copy's entities" {
     //what the play viewport does: follow the simulate world's player to the entity it possesses.
     //moving that entity in the copy has to be what the copy's player sees
     const sim_player = sim_world.GetPlayer(setup.mPlayer.mID);
-    const possessed = sim_player.GetComponent(PossessComponent).?.mPossessedEntity;
-    try std.testing.expect(possessed.IsActive());
+    const viewed = sim_player.GetComponent(PossessComponent).?.mView;
+    try std.testing.expect(viewed.IsActive());
 
     const sim_entity = sim_world.GetEntity(setup.mEntity.mID);
-    try std.testing.expectEqual(sim_entity.GetComponent(PlayerSlotComponent).?, possessed.GetComponent(PlayerSlotComponent).?);
+    try std.testing.expectEqual(sim_entity.GetComponent(EntitySceneComponent).?, viewed.GetComponent(EntitySceneComponent).?);
 }

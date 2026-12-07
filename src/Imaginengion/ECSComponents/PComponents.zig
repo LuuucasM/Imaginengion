@@ -3,8 +3,8 @@ pub const AttribComponent = @import("Shared/AttribComponent.zig");
 pub const TimerComponent = @import("Shared/TimerComponent.zig");
 pub const EnumComponent = @import("Shared/EnumComponent.zig");
 pub const AudioComponent = @import("Shared/AudioComponent.zig");
-pub const RenderTargetComponent = @import("Shared/RenderTargetComponent.zig");
-pub const MicComponent = @import("Player/MicComponent.zig");
+pub const ScreenComponent = @import("Shared/ScreenComponent.zig");
+pub const SpeakerComponent = @import("Player/SpeakerComponent.zig");
 pub const PossessComponent = @import("Player/PossessComponent.zig");
 pub const OverlayComponent = @import("Player/OverlayComponent.zig");
 pub const NameComponent = @import("Shared/NameComponent.zig");
@@ -25,8 +25,8 @@ pub const ComponentsList = [_]type{
     TimerComponent,
     EnumComponent,
     AudioComponent,
-    RenderTargetComponent,
-    MicComponent,
+    ScreenComponent,
+    SpeakerComponent,
     PossessComponent,
     OverlayComponent,
     NameComponent,
@@ -51,9 +51,9 @@ pub const ComponentsPanelList = [_]type{
     EnumComponent,
     PossessComponent,
     OverlayComponent,
-    MicComponent,
+    SpeakerComponent,
     AudioComponent,
-    RenderTargetComponent,
+    ScreenComponent,
     TmplRefComponent,
 };
 
@@ -64,8 +64,8 @@ pub const SerializeList = [_]type{
     AttribComponent,
     TimerComponent,
     EnumComponent,
-    RenderTargetComponent,
-    MicComponent,
+    ScreenComponent,
+    SpeakerComponent,
     PossessComponent,
     OverlayComponent,
     AudioComponent,
@@ -91,8 +91,8 @@ pub const EComponents = enum(u16) {
     TimerComponent = ListInd(&ComponentsList, TimerComponent),
     EnumComponent = ListInd(&ComponentsList, EnumComponent),
     AudioComponent = ListInd(&ComponentsList, AudioComponent),
-    RenderTargetComponent = ListInd(&ComponentsList, RenderTargetComponent),
-    MicComponent = ListInd(&ComponentsList, MicComponent),
+    ScreenComponent = ListInd(&ComponentsList, ScreenComponent),
+    SpeakerComponent = ListInd(&ComponentsList, SpeakerComponent),
     PossessComponent = ListInd(&ComponentsList, PossessComponent),
     OverlayComponent = ListInd(&ComponentsList, OverlayComponent),
     NameComponent = ListInd(&ComponentsList, NameComponent),

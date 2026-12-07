@@ -127,7 +127,7 @@ const TransformComponent = EntityComponents.TransformComponent;
 const SDFFunc = @import("../../Math/SDFFunctions.zig");
 const SDFProgram = @import("../../Renderer/SDFProgram.zig");
 const AreaVisComponent = EntityComponents.AreaVisComponent;
-const ViewpointComponent = EntityComponents.ViewpointComponent;
+const ViewComponent = EntityComponents.ViewComponent;
 const CameraRay = @import("../../Math/CameraRay.zig");
 const Quat = MathTypes.Quat;
 const MathTypes = @import("../../Math/MathTypes.zig");
@@ -212,8 +212,8 @@ test "an area following a collider is that collider's area, and nothing without 
 }
 
 /// A camera seeing 90 degrees from top to bottom (tan of half its FOV is 1), from 1 out to 11
-fn TestLens() ViewpointComponent {
-    var viewpoint = ViewpointComponent{};
+fn TestLens() ViewComponent {
+    var viewpoint = ViewComponent{};
     viewpoint.SetPerspective(std.math.pi / 2.0, 1, 11);
     return viewpoint;
 }

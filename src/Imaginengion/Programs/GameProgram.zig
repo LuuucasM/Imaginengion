@@ -489,13 +489,13 @@ fn PointerInput(engine_context: *EngineContext) !PointerSystem.Input {
     var input = PointerSystem.Input{ .Pixel = mouse };
     const view = try ShownView(engine_context) orelse return input;
 
-    const view_width: f32 = @floatFromInt(view.mViewpoint.mViewportWidth);
-    const view_height: f32 = @floatFromInt(view.mViewpoint.mViewportHeight);
+    const view_width: f32 = @floatFromInt(view.mView.mViewportWidth);
+    const view_height: f32 = @floatFromInt(view.mView.mViewportHeight);
     const placed = ScreenFit.Place(view_width, view_height, @floatFromInt(engine_context.mAppWindow.GetWidth()), @floatFromInt(engine_context.mAppWindow.GetHeight()));
     const pixel = Vec2(f32){ .x = (mouse.x - placed.X) / placed.Scale, .y = (mouse.y - placed.Y) / placed.Scale };
     const pointer_view = PointerSystem.View{
-        .Ray = Renderer.CameraView.PixelRay(view.mTransform, view.mViewpoint, pixel),
-        .CameraView = Renderer.CameraView.FromViewpoint(view.mTransform, view.mViewpoint, engine_context.mAppWindow.GetDisplayScale()),
+        .Ray = Renderer.CameraView.PixelRay(view.mTransform, view.mView, pixel),
+        .CameraView = Renderer.CameraView.FromViewpoint(view.mTransform, view.mView, engine_context.mAppWindow.GetDisplayScale()),
     };
     input.View = pointer_view;
     if (pixel.x < 0 or pixel.y < 0 or pixel.x > view_width or pixel.y > view_height) return input;
@@ -519,9 +519,9 @@ fn RenderGame(engine_context: *EngineContext) !void {
     //a minimized window has nothing to draw into
     if (width < 1 or height < 1) return;
     const fitted = engine_context.mScreenFit.Fit(width, height);
-    view.mViewpoint.SetViewportSize(fitted.Width, fitted.Height, fitted.FovScale);
-    try view.mRenderTarget.mComputeTexture.Resize(engine_context, engine_context.WorldTag(view.mPlayer.mManager), fitted.Width, fitted.Height);
-    if (!view.mRenderTarget.mComputeTexture.IsCreated()) return;
+    view.mView.SetViewportSize(fitted.Width, fitted.Height, fitted.FovScale);
+    try view.mScreen.mComputeTexture.Resize(engine_context, engine_context.WorldTag(view.mPlayer.mManager), fitted.Width, fitted.Height);
+    if (!view.mScreen.mComputeTexture.IsCreated()) return;
 
     const overlays = try view.mPlayer.GetOverlayScenes(view.mPlayer.mManager.Scratch());
     try engine_context.mRenderer.RenderWorld(
@@ -529,10 +529,10 @@ fn RenderGame(engine_context: *EngineContext) !void {
         .{ .Overlays = overlays.items },
         &engine_context.mEngineStats.GameWorldStats.mRenderStats,
         engine_context,
-        Renderer.BuildPushConstants(view.mTransform, view.mViewpoint),
-        Renderer.CameraView.FromViewpoint(view.mTransform, view.mViewpoint, engine_context.mAppWindow.GetDisplayScale()),
-        &view.mRenderTarget.mComputeTexture,
+        Renderer.BuildPushConstants(view.mTransform, view.mView),
+        Renderer.CameraView.FromViewpoint(view.mTransform, view.mView, engine_context.mAppWindow.GetDisplayScale()),
+        &view.mScreen.mComputeTexture,
         .OverlayGame,
     );
-    engine_context.mRenderer.mPlatform.Present(&view.mRenderTarget.mComputeTexture);
+    engine_context.mRenderer.mPlatform.Present(&view.mScreen.mComputeTexture);
 }

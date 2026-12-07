@@ -105,8 +105,8 @@ test "starting a game loads the entry scene, player and game context into the ga
         .bAddNameComponent = true,
         .bAddUUIDComponent = true,
         .bAddPossessComponent = true,
-        .bAddMicComponent = false,
-        .bAddRenderComponent = false,
+        .bAddSpeakerComponent = false,
+        .bAddScreenComponent = false,
     });
     try engine.SaveEntry(player, .Player, "Hero.impl");
 
@@ -126,7 +126,7 @@ test "starting a game loads the entry scene, player and game context into the ga
     //possessing something is left to the game's scripts
     const player_ids = try game_world.GetPlayerGroup(scratch_allocator, .{ .Component = PossessComponent });
     try std.testing.expectEqual(@as(usize, 1), player_ids.items.len);
-    try std.testing.expect(!game_world.GetPlayer(player_ids.items[0]).GetComponent(PossessComponent).?.mPossessedEntity.IsActive());
+    try std.testing.expect(!game_world.GetPlayer(player_ids.items[0]).GetComponent(PossessComponent).?.mView.IsActive());
     //loaded rather than copied, so scripts can find them by the UUIDs saved in their files
     try std.testing.expectEqual(player_ids.items[0], game_world.GetObjectByUUID(Player, player.GetUUID()).?.mID);
 

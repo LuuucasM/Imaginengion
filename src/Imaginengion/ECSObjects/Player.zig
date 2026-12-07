@@ -10,16 +10,15 @@ const OverlayComponent = PlayerComponents.OverlayComponent;
 const Scene = @import("Scene.zig");
 const PlayerNameComponent = PlayerComponents.NameComponent;
 const UUIDComponent = PlayerComponents.UUIDComponent;
-const PlayerMic = PlayerComponents.MicComponent;
+const PlayerSpeaker = PlayerComponents.SpeakerComponent;
 const TextureFormat = @import("../ECSComponents/AComponents.zig").Texture2D.TextureFormat;
 const VertexArray = @import("../VertexArrays/VertexArray.zig");
 const VertexBuffer = @import("../VertexBuffers/VertexBuffer.zig");
-const RenderTargetComponent = PlayerComponents.RenderTargetComponent;
+const ScreenComponent = PlayerComponents.ScreenComponent;
 const IndexBuffer = @import("../IndexBuffers/IndexBuffer.zig");
 const WorldManager = @import("../Core/WorldManager.zig");
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
-const PlayerSlotComponent = EntityComponents.PlayerSlotComponent;
-const ViewpointComponent = EntityComponents.ViewpointComponent;
+const ViewComponent = EntityComponents.ViewComponent;
 const TransformComponent = EntityComponents.TransformComponent;
 const PlayerParentComponent = @import("../ECS/Components.zig").ParentComponent(Type);
 const PlayerChildComponent = @import("../ECS/Components.zig").ChildComponent(Type);
@@ -38,16 +37,16 @@ pub const CreateConfig = struct {
     bAddNameComponent: bool,
     bAddUUIDComponent: bool,
     bAddPossessComponent: bool,
-    bAddMicComponent: bool,
-    bAddRenderComponent: bool,
+    bAddSpeakerComponent: bool,
+    bAddScreenComponent: bool,
 };
 
 pub const DefaultConfig: CreateConfig = .{
     .bAddNameComponent = true,
     .bAddUUIDComponent = true,
     .bAddPossessComponent = false,
-    .bAddMicComponent = false,
-    .bAddRenderComponent = false,
+    .bAddSpeakerComponent = false,
+    .bAddScreenComponent = false,
 };
 
 /// Nothing added, for objects whose components all come from somewhere else (e.g. a file)
@@ -55,8 +54,8 @@ pub const BlankConfig: CreateConfig = .{
     .bAddNameComponent = false,
     .bAddUUIDComponent = false,
     .bAddPossessComponent = false,
-    .bAddMicComponent = false,
-    .bAddRenderComponent = false,
+    .bAddSpeakerComponent = false,
+    .bAddScreenComponent = false,
 };
 
 /// A script child (see Core.AddScript): no UUID, nothing looks one up and it is saved as its ScriptComponent alone
@@ -64,8 +63,8 @@ pub const ScriptConfig: CreateConfig = .{
     .bAddNameComponent = true,
     .bAddUUIDComponent = false,
     .bAddPossessComponent = false,
-    .bAddMicComponent = false,
-    .bAddRenderComponent = false,
+    .bAddSpeakerComponent = false,
+    .bAddScreenComponent = false,
 };
 
 pub const uninit: Player = .{
@@ -112,42 +111,54 @@ pub const MakeTmpl = Core.MakeTmpl;
 /// Everything needed to draw what a player sees, resolved and checked in one place.
 pub const RenderView = struct {
     mPlayer: Player,
-    mRenderTarget: *RenderTargetComponent,
-    mViewpoint: *ViewpointComponent,
+    mScreen: *ScreenComponent,
+    mView: *ViewComponent,
     mTransform: *const TransformComponent,
 };
 
-/// Possession and rendering are separate on purpose: a player can possess something without
-/// looking through it (AI, remote players, a turret while the camera stays elsewhere), so
-/// Possess does not demand a viewpoint or render target. Anything that draws a player asks this
-/// instead, every time it draws, since the possessed entity can be deleted or lose its viewpoint
-/// after possession. Null means the player cannot currently be drawn.
+/// What the player looks through, drawn with its screen: null when it can't be drawn right now (no screen, nothing
+/// viewed, or what it views is gone or has no camera). Asked again every time something draws, since the viewed entity
+/// can be deleted or lose its camera after Possess. Viewing is only one of the player's links (PossessComponent): a
+/// player that only controls or hears something, like Pong's second player, is never drawn
 pub fn GetRenderView(self: Player) ?RenderView {
     if (!self.IsActive()) return null;
-    const render_target = self.GetComponentMut(RenderTargetComponent) orelse return null;
+    const screen = self.GetComponentMut(ScreenComponent) orelse return null;
     const possess_component = self.GetComponent(PossessComponent) orelse return null;
-    const possessed_entity = possess_component.mPossessedEntity;
-    if (!possessed_entity.IsActive()) return null;
+    const viewed = possess_component.mView;
+    if (!viewed.IsActive()) return null;
 
-    //the camera may sit on a child of the possessed entity, so the transform comes from
-    //whichever entity actually holds the viewpoint
-    const viewpoint_entity = possessed_entity.GetViewpointEntity() orelse return null;
+    //the camera may sit on a child of the viewed entity, so the transform comes from whichever entity holds it
+    const camera_entity = viewed.GetViewEntity() orelse return null;
 
     return .{
         .mPlayer = self,
-        .mRenderTarget = render_target,
-        .mViewpoint = viewpoint_entity.GetComponentMut(ViewpointComponent).?,
-        .mTransform = viewpoint_entity.GetComponent(TransformComponent) orelse return null,
+        .mScreen = screen,
+        .mView = camera_entity.GetComponentMut(ViewComponent).?,
+        .mTransform = camera_entity.GetComponent(TransformComponent) orelse return null,
     };
 }
 
-pub fn Possess(self: Player, entity: Entity) void {
-    if (entity.GetComponentMut(PlayerSlotComponent)) |ps_component| {
-        self.GetComponentMut(PossessComponent).?.mPossessedEntity = entity;
-        ps_component.mPlayerEntity = self;
-    } else {
-        std.log.warn("Player {d} could not possess entity {d}", .{ self.mID, entity.mID });
-    }
+/// Links the player to `entity` for each of `links` (see PossessComponent), leaving its other links as they are:
+///     player.Possess(bird, .{ .View = true, .Control = true, .Hear = true });
+///     player.Possess(paddle, .{ .Control = true });
+/// Only the player holds the links, so any number of players can possess one entity. Nothing is checked about the
+/// entity: one with no camera is simply never drawn (GetRenderView)
+pub fn Possess(self: Player, entity: Entity, links: PossessComponent.Links) void {
+    const possess = self.GetComponentMut(PossessComponent) orelse {
+        std.log.warn("Player {d} has no PossessComponent to possess entity {d} with", .{ self.mID, entity.mID });
+        return;
+    };
+    if (links.View) possess.mView = entity;
+    if (links.Control) possess.mControl = entity;
+    if (links.Hear) possess.mHear = entity;
+}
+
+/// Lets go of what the player is linked to for each of `links`
+pub fn Unpossess(self: Player, links: PossessComponent.Links) void {
+    const possess = self.GetComponentMut(PossessComponent) orelse return;
+    if (links.View) possess.mView = .uninit;
+    if (links.Control) possess.mControl = .uninit;
+    if (links.Hear) possess.mHear = .uninit;
 }
 
 /// Shows the overlay scene `scene` in this player's view, as a new child player holding an OverlayComponent
@@ -161,8 +172,8 @@ pub fn AddOverlay(self: Player, engine_context: *EngineContext, scene: Scene) !P
         .bAddNameComponent = false,
         .bAddUUIDComponent = true,
         .bAddPossessComponent = false,
-        .bAddMicComponent = false,
-        .bAddRenderComponent = false,
+        .bAddSpeakerComponent = false,
+        .bAddScreenComponent = false,
     });
     errdefer child.Delete(engine_context) catch {};
 
@@ -234,10 +245,10 @@ pub const AddComponentScript = Core.AddComponentScript;
 //    if (config.bAddPossessComponent) {
 //        _ = try self.AddComponent(engine_context, PossessComponent{});
 //    }
-//    if (config.bAddMicComponent) {
-//        _ = try self.AddComponent(engine_context, PlayerMic{});
+//    if (config.bAddSpeakerComponent) {
+//        _ = try self.AddComponent(engine_context, PlayerSpeaker{});
 //    }
-//    if (config.bAddRenderComponent) {
+//    if (config.bAddScreenComponent) {
 //        _ = try self.AddRenderTarget(engine_context);
 //    }
 //}

@@ -12,7 +12,7 @@ const EditorProgram = @import("../../Programs/EditorProgram.zig");
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
 const LayoutItemComponent = EntityComponents.LayoutItemComponent;
-const ViewportComponent = EntityComponents.ViewportComponent;
+const DisplayComponent = EntityComponents.DisplayComponent;
 
 test "a quad per view placed by its area rect, made and deleted as views come and go, and hidden with the preview" {
     const engine_context = try std.heap.page_allocator.create(EngineContext);
@@ -43,7 +43,7 @@ test "a quad per view placed by its area rect, made and deleted as views come an
         .{ .Player = two, .Area = .{ .x = 0.5, .y = 0, .z = 0.5, .w = 1 } },
     }, true, "Play View");
     try std.testing.expectEqual(@as(usize, 2), quads.items.len);
-    try std.testing.expectEqual(two.mID, quads.items[1].GetComponent(ViewportComponent).?.mPlayer.mID);
+    try std.testing.expectEqual(two.mID, quads.items[1].GetComponent(DisplayComponent).?.mPlayer.mID);
     const right = quads.items[1].GetComponent(LayoutItemComponent).?;
     try std.testing.expectEqual(@as(f32, 400), right.mWidth.Fixed);
     try std.testing.expectEqual(@as(f32, 400), right.mHeight.Fixed);

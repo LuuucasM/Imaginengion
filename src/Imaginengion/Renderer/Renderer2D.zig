@@ -1,5 +1,5 @@
 const std = @import("std");
-const RenderTargetComponent = @import("../ECSComponents/Shared/RenderTargetComponent.zig");
+const ScreenComponent = @import("../ECSComponents/Shared/ScreenComponent.zig");
 const builtin = @import("builtin");
 const SSBO = @import("../SSBOs/SSBO.zig");
 const sdl = @import("../Core/CImports.zig").sdl;
@@ -39,7 +39,7 @@ const SurfaceComponent = EntityComponents.SurfaceComponent;
 const TextComponent = EntityComponents.TextComponent;
 const ColliderComponent = EntityComponents.ColliderComponent;
 const AreaVisComponent = EntityComponents.AreaVisComponent;
-const ViewpointComponent = EntityComponents.ViewpointComponent;
+const ViewComponent = EntityComponents.ViewComponent;
 
 const StorageBufferBinding = @import("RenderPlatform.zig").StorageBufferBinding;
 const TextLayout = @import("TextLayout.zig");
@@ -461,7 +461,7 @@ pub fn DrawQuad(
     transform_component: *const EntityTransformComponent,
     quad: ShapeComponent.Quad,
     surface: *const SurfaceComponent, //what it is painted with
-    shown: ?RenderTargetComponent.Shown, //a render target it shows in place of its texture (ViewportComponent)
+    shown: ?ScreenComponent.Shown, //a render target it shows in place of its texture (DisplayComponent)
     canvas: ?CanvasTransform, //set for overlay scenes, whose transforms are in canvas units, and drawn in the overlay pass
     mask: u32, //the mask it is cut by, into `masks`, SDFProgram.NO_MASK for none
     masks: *const ShapeGeometry.ViewMasks,
@@ -739,7 +739,7 @@ pub fn ColliderArea(transform_component: *const EntityTransformComponent, collid
 /// What an area visualizer can follow on its entity (AreaVisComponent.mSource), each null when the entity has none
 pub const AreaSources = struct {
     Collider: ?*const ColliderComponent = null,
-    Viewpoint: ?*const ViewpointComponent = null,
+    Viewpoint: ?*const ViewComponent = null,
     /// the game's screen shape, width over height (ScreenFit.Aspect): how wide a camera's view is for its height
     ScreenAspect: f32 = 1,
 };
@@ -788,7 +788,7 @@ fn OwnArea(transform_component: *const EntityTransformComponent, vis: *const Are
 /// As tall as its FOV and as wide as the game's screen shape (`screen_aspect`, ScreenFit.Aspect) makes that, not as wide
 /// as whatever it is drawn into right now. Placed and turned by its transform, never grown by its scale, the same as
 /// the camera's own rays. Null when it sees nothing (far not past near)
-pub fn CameraViewArea(transform_component: *const EntityTransformComponent, viewpoint: *const ViewpointComponent, screen_aspect: f32) ?Area {
+pub fn CameraViewArea(transform_component: *const EntityTransformComponent, viewpoint: *const ViewComponent, screen_aspect: f32) ?Area {
     const near = @max(viewpoint.mPerspectiveNear, 0);
     const far = viewpoint.mPerspectiveFar;
     if (far <= near) return null;

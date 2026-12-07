@@ -14,9 +14,8 @@ const Renderer = @import("../Renderer/Renderer.zig");
 const Viewports = @import("../Renderer/Viewports.zig");
 const Widgets = @import("../UI/Widgets.zig");
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
-const PlayerSlotComponent = EntityComponents.PlayerSlotComponent;
-const ViewpointComponent = EntityComponents.ViewpointComponent;
-const RenderTargetComponent = @import("../ECSComponents/PComponents.zig").RenderTargetComponent;
+const ViewComponent = EntityComponents.ViewComponent;
+const ScreenComponent = @import("../ECSComponents/PComponents.zig").ScreenComponent;
 const Vec3 = @import("../Math/MathTypes.zig").Vec3;
 
 const TmplPreview = @This();
@@ -40,19 +39,18 @@ pub fn Build(engine_context: *EngineContext, camera_scene: Scene, pane: Entity) 
     const player = try engine_context.mEditorWorld.CreatePlayer(engine_context, .{
         .bAddNameComponent = true,
         .bAddUUIDComponent = false,
-        .bAddRenderComponent = false,
+        .bAddScreenComponent = false,
         .bAddPossessComponent = true,
-        .bAddMicComponent = false,
+        .bAddSpeakerComponent = false,
     });
     //with no texture yet: the first fit to its quad (Render) makes one the quad's size
-    _ = try player.AddComponent(engine_context, RenderTargetComponent{});
+    _ = try player.AddComponent(engine_context, ScreenComponent{});
     try player.SetName(engine_context, "Template Preview");
     const camera = try camera_scene.CreateEntity(engine_context, Entity.DefaultConfig);
     try camera.SetName(engine_context, "Template Preview Camera");
     try camera.SetTranslation(engine_context, CAMERA_POSITION);
-    _ = try camera.AddComponent(engine_context, PlayerSlotComponent{});
-    _ = try camera.AddComponent(engine_context, ViewpointComponent{});
-    player.Possess(camera);
+    _ = try camera.AddComponent(engine_context, ViewComponent{});
+    player.Possess(camera, .{ .View = true });
     return .{
         .mPlayer = player,
         .mCamera = camera,
@@ -68,16 +66,16 @@ pub fn Render(self: *TmplPreview, engine_context: *EngineContext, scene: Scene, 
     try Viewports.FitPlayerToQuad(engine_context, self.mQuad, ui_view, null);
     const render_view = self.mPlayer.GetRenderView() orelse return;
     //a quad with no size yet has nothing made to draw into
-    if (!render_view.mRenderTarget.mComputeTexture.IsCreated()) return;
+    if (!render_view.mScreen.mComputeTexture.IsCreated()) return;
     //the renderer adds to stats, and these are only ever this frame's preview
     self.mStats.ResetStats();
     try engine_context.mRenderer.RenderScene(
         scene,
         &self.mStats,
         engine_context,
-        Renderer.BuildPushConstants(render_view.mTransform, render_view.mViewpoint),
-        Renderer.CameraView.FromViewpoint(render_view.mTransform, render_view.mViewpoint, engine_context.mAppWindow.GetDisplayScale()),
-        &render_view.mRenderTarget.mComputeTexture,
+        Renderer.BuildPushConstants(render_view.mTransform, render_view.mView),
+        Renderer.CameraView.FromViewpoint(render_view.mTransform, render_view.mView, engine_context.mAppWindow.GetDisplayScale()),
+        &render_view.mScreen.mComputeTexture,
         .OverlayGame,
     );
 }

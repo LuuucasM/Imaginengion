@@ -32,7 +32,7 @@ const SurfaceComponent = EntityComponents.SurfaceComponent;
 const TextComponent = EntityComponents.TextComponent;
 const ColliderComponent = EntityComponents.ColliderComponent;
 const AreaVisComponent = EntityComponents.AreaVisComponent;
-const ViewpointComponent = EntityComponents.ViewpointComponent;
+const ViewComponent = EntityComponents.ViewComponent;
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
 const MaskComponent = EntityComponents.MaskComponent;
 const MergeComponent = EntityComponents.MergeComponent;
@@ -198,7 +198,7 @@ const Builder = struct {
 
         try self.AddAreasOf(engine_context, world, AreaVisComponent, .Component);
         if (show_colliders) try self.AddAreasOf(engine_context, world, ColliderComponent, .ColliderStandIn);
-        if (show_camera_views) try self.AddAreasOf(engine_context, world, ViewpointComponent, .CameraStandIn);
+        if (show_camera_views) try self.AddAreasOf(engine_context, world, ViewComponent, .CameraStandIn);
     }
 
     /// An Area item drawing `from` for every entity with `component`

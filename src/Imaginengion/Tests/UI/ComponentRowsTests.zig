@@ -19,7 +19,7 @@ const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const TextComponent = EntityComponents.TextComponent;
 const AttribComponent = EntityComponents.AttribComponent;
 const ColliderComponent = EntityComponents.ColliderComponent;
-const ViewpointComponent = EntityComponents.ViewpointComponent;
+const ViewComponent = EntityComponents.ViewComponent;
 const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const AudioComponent = EntityComponents.AudioComponent;
 const UIElementComponent = EntityComponents.UIElementComponent;
@@ -154,14 +154,14 @@ test "a collider's shape decides its sizes, and a viewpoint's FOV is in degrees 
     _ = Labels(try world.Render(entity, ColliderComponent), &labels);
     try std.testing.expectEqualStrings("Radius", labels[1]);
 
-    _ = try entity.AddComponent(engine_context, ViewpointComponent{});
-    const panel = try world.Render(entity, ViewpointComponent);
+    _ = try entity.AddComponent(engine_context, ViewComponent{});
+    const panel = try world.Render(entity, ViewComponent);
     const fov = Part(panel, 0, 1);
     fov.GetComponentMut(AttribComponent).?.mData.SetFromFloat(90);
-    const projection_before = entity.GetComponent(ViewpointComponent).?.mProjection;
+    const projection_before = entity.GetComponent(ViewComponent).?.mProjection;
     try engine_context.mUIManager.SendToChain(engine_context, fov, .ValueChanged);
     try world.ProcessUIEvents();
-    const viewpoint = entity.GetComponent(ViewpointComponent).?;
+    const viewpoint = entity.GetComponent(ViewComponent).?;
     try std.testing.expectApproxEqAbs(std.math.pi / 2.0, viewpoint.mPerspectiveFOVRad, 0.0001);
     try std.testing.expect(!std.meta.eql(projection_before, viewpoint.mProjection));
 }

@@ -24,7 +24,7 @@ const Quat = MathTypes.Quat;
 const Entity = @import("../ECSObjects/Entity.zig");
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const TransformComponent = EntityComponents.TransformComponent;
-const ViewpointComponent = EntityComponents.ViewpointComponent;
+const ViewComponent = EntityComponents.ViewComponent;
 const ShapeComponent = EntityComponents.ShapeComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const TextComponent = EntityComponents.TextComponent;
@@ -52,8 +52,8 @@ const BVH = @import("../Core/BVH.zig");
 pub const HeatMetric = @import("SDFRayMarcher.zig").HeatMetric;
 const TextureManager = @import("../TextureManager/TextureManager.zig");
 const Viewports = @import("Viewports.zig");
-const RenderTargetComponent = @import("../ECSComponents/Shared/RenderTargetComponent.zig");
-const ViewportComponent = @import("../ECSComponents/Entity/ViewportComponent.zig");
+const ScreenComponent = @import("../ECSComponents/Shared/ScreenComponent.zig");
+const DisplayComponent = @import("../ECSComponents/Entity/DisplayComponent.zig");
 const RenderPipeline = @import("RenderPipeline.zig");
 const ComputeTexture = @import("../ComputeTexture/ComputeTexture.zig").ComputeStorageTexture;
 const PushConstants = RenderPipeline.SDFPushConstants;
@@ -219,7 +219,7 @@ pub const CameraView = struct {
 
     /// The view of a camera entity, from its transform and viewpoint. The viewpoint's size has to
     /// already be set for this frame, since the target height comes from it.
-    pub fn FromViewpoint(transform: *const TransformComponent, viewpoint: *const ViewpointComponent, display_scale: f32) CameraView {
+    pub fn FromViewpoint(transform: *const TransformComponent, viewpoint: *const ViewComponent, display_scale: f32) CameraView {
         return .{
             .Pose = .{ .Position = transform.GetWorldPosition(), .Rotation = transform.GetWorldRotation() },
             .TanHalfFov = viewpoint.TanHalfFov(),
@@ -231,7 +231,7 @@ pub const CameraView = struct {
     }
 
     /// The ray this view traces through `pixel`, the same one the shaders build for it.
-    pub fn PixelRay(transform: *const TransformComponent, viewpoint: *const ViewpointComponent, pixel: Vec2(f32)) CameraRay.Ray {
+    pub fn PixelRay(transform: *const TransformComponent, viewpoint: *const ViewComponent, pixel: Vec2(f32)) CameraRay.Ray {
         const pose = CameraRay.Pose{ .Position = transform.GetWorldPosition(), .Rotation = transform.GetWorldRotation() };
         return CameraRay.MakeRay(pose, viewpoint.GetRayParams(), pixel);
     }
@@ -448,9 +448,9 @@ mSDFPushConstants: PushConstants = undefined,
 mR2D: Renderer2D = .{},
 mR3D: Renderer3D = .{},
 mSDFShading: ShadingBuffers = .{},
-/// The render targets the shapes being drawn show (ViewportComponent), copied into their slots at the start of the draw's
+/// The render targets the shapes being drawn show (DisplayComponent), copied into their slots at the start of the draw's
 /// command buffer, before anything samples them
-mShownCopies: std.ArrayList(RenderTargetComponent.Shown) = .empty,
+mShownCopies: std.ArrayList(ScreenComponent.Shown) = .empty,
 /// The world's screen space this render's overlay shapes are in (Fill), which the overlay pass looks at from
 /// the camera as seen from there (OverlayPushConstants). Null when they were placed in world space (FillView)
 mOverlayCanvas: ?OverlayCanvas.CanvasTransform = null,
@@ -545,7 +545,7 @@ pub fn DrawTransformHandles(self: *Renderer, engine_context: *EngineContext, com
 /// The per view uniforms every render hands the renderer, from the camera's transform and viewpoint. The viewpoint's
 /// size has to be set for this frame before calling, since the ray params are derived from it. The shape counts and
 /// flags are filled in by the renderer once it knows them.
-pub fn BuildPushConstants(transform_component: *const TransformComponent, viewpoint_component: *const ViewpointComponent) PushConstants {
+pub fn BuildPushConstants(transform_component: *const TransformComponent, viewpoint_component: *const ViewComponent) PushConstants {
     const ray_params = viewpoint_component.GetRayParams();
     return .{
         .mPosition = transform_component.GetWorldPosition().ToArray(),
@@ -932,7 +932,7 @@ pub const FillView = struct {
         //every area visualizer, then every collider's stand-in while colliders are shown, the way the tree has them
         try self.DrawViewAreas(engine_context, world, camera_view, view_scenes, AreaVisComponent, .Component);
         if (self.mShowColliders) try self.DrawViewAreas(engine_context, world, camera_view, view_scenes, ColliderComponent, .ColliderStandIn);
-        if (self.mShowCameraViews and world == &engine_context.mGameWorld) try self.DrawViewAreas(engine_context, world, camera_view, view_scenes, ViewpointComponent, .CameraStandIn);
+        if (self.mShowCameraViews and world == &engine_context.mGameWorld) try self.DrawViewAreas(engine_context, world, camera_view, view_scenes, ViewComponent, .CameraStandIn);
         self.mR2D.mOverlayData.FinishView();
         self.mR2D.mGameData.FinishView();
         //the overlay's shapes are placed in world space here, so its lights are too
@@ -988,10 +988,10 @@ fn DrawShape(self: *Renderer, engine_context: *EngineContext, shape: ShapeGeomet
     }
 }
 
-/// An entity's quad: the render target it shows in place of its texture when it is a viewport (ViewportComponent)
+/// An entity's quad: the render target it shows in place of its texture when it is a viewport (DisplayComponent)
 fn DrawEntityQuad(self: *Renderer, buffers: *Renderer2D.RenderBuffers, engine_context: *EngineContext, entity: Entity, transform: *const TransformComponent, quad: ShapeComponent.Quad, surface: *const SurfaceComponent, canvas: ?OverlayCanvas.CanvasTransform, mask: u32, masks: *const ShapeGeometry.ViewMasks) !void {
     //a quad showing a player's view samples its render target instead of its texture
-    const shown = if (entity.GetComponent(ViewportComponent)) |viewport| try Viewports.ShownTarget(engine_context, viewport.*) else null;
+    const shown = if (entity.GetComponent(DisplayComponent)) |viewport| try Viewports.ShownTarget(engine_context, viewport.*) else null;
     if (shown) |target| try self.mShownCopies.append(engine_context.Keep(), target);
     try self.mR2D.DrawQuad(buffers, engine_context, transform, quad, surface, shown, canvas, mask, masks, &self.mSDFShading);
 }

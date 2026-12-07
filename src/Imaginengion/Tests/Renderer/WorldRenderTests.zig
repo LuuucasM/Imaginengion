@@ -31,7 +31,7 @@ const ShapeComponent = EntityComponents.ShapeComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const ColliderComponent = EntityComponents.ColliderComponent;
 const AreaVisComponent = EntityComponents.AreaVisComponent;
-const ViewpointComponent = EntityComponents.ViewpointComponent;
+const ViewComponent = EntityComponents.ViewComponent;
 const MaskComponent = EntityComponents.MaskComponent;
 const MergeComponent = EntityComponents.MergeComponent;
 const LayoutHiddenTag = EntityComponents.LayoutHiddenTag;
@@ -566,7 +566,7 @@ test "camera views are drawn only for the project's world as it is edited, never
     for ([_]*WorldManager{ &engine_context.mGameWorld, &engine_context.mEditorWorld }) |each| {
         const level = try each.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
         const camera = try level.CreateEntity(engine_context, Entity.DefaultConfig);
-        _ = try camera.AddComponent(engine_context, ViewpointComponent{});
+        _ = try camera.AddComponent(engine_context, ViewComponent{});
     }
 
     engine_context.mRenderer.mShowCameraViews = true;

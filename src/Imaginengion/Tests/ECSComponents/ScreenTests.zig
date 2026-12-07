@@ -10,7 +10,7 @@ const TextSerializer = @import("../../Serializer/TextSerializer.zig");
 const Player = @import("../../ECSObjects/Player.zig");
 
 const PlayerComponents = @import("../../ECSComponents/PComponents.zig");
-const RenderTargetComponent = PlayerComponents.RenderTargetComponent;
+const ScreenComponent = PlayerComponents.ScreenComponent;
 
 const TestWorld = struct {
     mEngineContext: *EngineContext,
@@ -54,7 +54,7 @@ const TestWorld = struct {
 
 fn NewRenderingPlayer(engine_context: *EngineContext) !Player {
     var config = Player.DefaultConfig;
-    config.bAddRenderComponent = true;
+    config.bAddScreenComponent = true;
     return try engine_context.mEditorWorld.CreatePlayer(engine_context, config);
 }
 
@@ -64,7 +64,7 @@ test "a new player's render target has no texture until it is drawn" {
     const engine_context = world.mEngineContext;
 
     const player = try NewRenderingPlayer(engine_context);
-    try std.testing.expect(!player.GetComponent(RenderTargetComponent).?.mComputeTexture.IsCreated());
+    try std.testing.expect(!player.GetComponent(ScreenComponent).?.mComputeTexture.IsCreated());
 }
 
 test "a loaded render target has no texture until it is drawn" {
@@ -79,7 +79,7 @@ test "a loaded render target has no texture until it is drawn" {
 
     const loaded_player = try engine_context.mEditorWorld.CreatePlayer(engine_context, Player.BlankConfig);
     try TextSerializer.DeserializeECSObj(engine_context, loaded_player, player_path);
-    try std.testing.expect(!loaded_player.GetComponent(RenderTargetComponent).?.mComputeTexture.IsCreated());
+    try std.testing.expect(!loaded_player.GetComponent(ScreenComponent).?.mComputeTexture.IsCreated());
 }
 
 test "a copied world's render targets have no texture until they are drawn" {
@@ -93,5 +93,5 @@ test "a copied world's render targets have no texture until they are drawn" {
     try engine_context.mEditorWorld.Copy(engine_context, &engine_context.mSimulateWorld);
 
     const copied_player = engine_context.mSimulateWorld.GetPlayer(player.mID);
-    try std.testing.expect(!copied_player.GetComponent(RenderTargetComponent).?.mComputeTexture.IsCreated());
+    try std.testing.expect(!copied_player.GetComponent(ScreenComponent).?.mComputeTexture.IsCreated());
 }

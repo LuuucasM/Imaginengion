@@ -1,8 +1,8 @@
 //! Reference fields taking dropped hierarchy rows (UI/Inspector.zig Builder.Ref, UI/BindingSystem.zig): a row
 //! of the right kind becomes the field's object and the wrong kind is turned down, an overlay-only field turns down a
-//! game layer scene, a field's right-click Clear empties it (an asset field's too), and the Components panel's Possess
-//! box possessing a dropped entity through Player.Possess and letting go of it on Clear. Drops and clicks are sent the
-//! way the pointer system sends them. No window or renderer needed. Run with `zig build test-engine`.
+//! game layer scene, a field's right-click Clear empties it (an asset field's too), and a player's possess links each
+//! taking a dropped entity on their own and letting go of it on Clear. Drops and clicks are sent the way the pointer
+//! system sends them. No window or renderer needed. Run with `zig build test-engine`.
 const std = @import("std");
 const BindingSystem = @import("../../UI/BindingSystem.zig");
 
@@ -14,14 +14,11 @@ const AssetHandle = @import("../../ECSObjects/AssetHandle.zig");
 const UIManager = @import("../../UI/UIManager.zig");
 const Inspector = @import("../../UI/Inspector.zig");
 const WidgetActions = @import("../../UI/WidgetActions.zig");
-const ComponentsPanel = @import("../../EditorPanels/ComponentsPanel.zig");
 
 const PointerSystem = @import("../../Pointer/PointerSystem.zig");
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const TextComponent = EntityComponents.TextComponent;
-const LayoutComponent = EntityComponents.LayoutComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
-const PlayerSlotComponent = EntityComponents.PlayerSlotComponent;
 const ObjectRefComponent = EntityComponents.ObjectRefComponent;
 const FileRefComponent = EntityComponents.FileRefComponent;
 const SpawnPossComponent = @import("../../ECSComponents/SComponents.zig").SpawnPossComponent;
@@ -103,7 +100,13 @@ const TestWorld = struct {
 
 /// The box of a panel's only row
 fn BoxOf(panel: Entity) Entity {
+    return BoxAt(panel, 0);
+}
+
+/// The box of a panel's row `index`, counted from the top
+fn BoxAt(panel: Entity, index: usize) Entity {
     var rows = panel.GetIterator(.Child);
+    for (0..index) |_| _ = rows.next().?;
     var parts = rows.next().?.GetIterator(.Child);
     _ = parts.next().?; //the label
     return parts.next().?;
@@ -187,35 +190,32 @@ test "an asset field's Clear lets go of its asset" {
     try std.testing.expectEqual(AssetHandle.NullObject, entity.GetComponent(SurfaceComponent).?.mTexture.mID);
 }
 
-test "the Components panel's Possess box possesses a dropped entity, linking both sides, and Clear lets go" {
+test "a player's View, Control and Hear rows each take a dropped entity on their own, and Clear lets go of one" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const page = try world.mUIScene.CreateEntity(engine_context, Entity.DefaultConfig);
-    _ = try page.AddComponent(engine_context, LayoutComponent{ .mDirection = .Column });
-    var panel = try ComponentsPanel.Build(engine_context, page);
-    defer panel.Deinit(engine_context.ProgramKeep());
 
     var player_config = Player.DefaultConfig;
     player_config.bAddPossessComponent = true;
     const player = try engine_context.mGameWorld.CreatePlayer(engine_context, player_config);
-    const hero = try world.mLevel.CreateEntity(engine_context, Entity.DefaultConfig);
-    _ = try hero.AddComponent(engine_context, PlayerSlotComponent{});
-    try panel.Update(engine_context, .{ .player = player });
-    const box = panel.mPossessBox.?;
+    const camera = try world.mLevel.CreateEntity(engine_context, Entity.DefaultConfig);
+    const paddle = try world.mLevel.CreateEntity(engine_context, Entity.DefaultConfig);
+    const panel = try world.Render(player, PossessComponent);
+    const view_box = BoxAt(panel, 0);
+    const control_box = BoxAt(panel, 1);
+    const hear_box = BoxAt(panel, 2);
 
-    panel.OnDrop(box, .{ .mSource = try world.Row(hero), .mPosition = .{ .x = 0, .y = 0, .z = 0 } });
-    try std.testing.expectEqual(hero.mID, player.GetComponent(PossessComponent).?.mPossessedEntity.mID);
-    try std.testing.expectEqual(player.mID, hero.GetComponent(PlayerSlotComponent).?.mPlayerEntity.mID);
-    try panel.Update(engine_context, .{ .player = player });
-    try world.ShowFields();
-    try std.testing.expect(!std.mem.eql(u8, "None", TextIn(box)));
+    try world.Drop(try world.Row(camera), view_box);
+    try world.Drop(try world.Row(paddle), control_box);
+    try world.Drop(try world.Row(camera), hear_box);
+    var possess = player.GetComponent(PossessComponent).?;
+    try std.testing.expectEqual(camera.mID, possess.mView.mID);
+    try std.testing.expectEqual(paddle.mID, possess.mControl.mID);
+    try std.testing.expectEqual(camera.mID, possess.mHear.mID);
 
-    var clear: ?Entity = null;
-    for (panel.mButtons.items) |entry| {
-        if (entry.Action == .Unpossess) clear = entry.Button;
-    }
-    try panel.Run(engine_context, panel.ActionOf(clear.?).?);
-    try std.testing.expectEqual(Entity.NullObject, player.GetComponent(PossessComponent).?.mPossessedEntity.mID);
-    try std.testing.expectEqual(Player.NullObject, hero.GetComponent(PlayerSlotComponent).?.mPlayerEntity.mID);
+    try world.Clear(view_box);
+    possess = player.GetComponent(PossessComponent).?;
+    try std.testing.expectEqual(Entity.NullObject, possess.mView.mID);
+    try std.testing.expectEqual(paddle.mID, possess.mControl.mID);
+    try std.testing.expectEqual(camera.mID, possess.mHear.mID);
 }

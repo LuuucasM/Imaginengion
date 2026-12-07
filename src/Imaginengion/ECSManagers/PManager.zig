@@ -10,7 +10,7 @@ const Player = @import("../ECSObjects/Player.zig");
 const PComponents = @import("../ECSComponents/PComponents.zig");
 const NameComponent = PComponents.NameComponent;
 const UUIDComponent = PComponents.UUIDComponent;
-const RenderComponent = PComponents.RenderTargetComponent;
+const ScreenComponent = PComponents.ScreenComponent;
 const PossessComponent = PComponents.PossessComponent;
 const PComponentsList = PComponents.ComponentsList;
 const ECSCore = @import("Manager.zig").Core;
@@ -129,9 +129,9 @@ pub fn ApplyConfig(self: *PManager, engine_context: *EngineContext, player_id: P
         const new_uuid_component = try self.AddComponent(engine_context, player_id, UUIDComponent{ .ID = new_random.int(u64) });
         try self.AddUUID(self.mECSManager.Keep(), new_uuid_component.ID, player_id);
     }
-    if (config.bAddRenderComponent) {
+    if (config.bAddScreenComponent) {
         //with no texture yet: the first fit to the size it is drawn at makes one
-        _ = try self.AddComponent(engine_context, player_id, RenderComponent{});
+        _ = try self.AddComponent(engine_context, player_id, ScreenComponent{});
     }
     if (config.bAddPossessComponent) {
         _ = try self.AddComponent(engine_context, player_id, PossessComponent{});

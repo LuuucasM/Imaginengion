@@ -13,10 +13,11 @@ test {
     _ = @import("Tests/ECSManagers/AssetPathTests.zig");
     _ = @import("Tests/ECSComponents/EnumComponentTests.zig");
     _ = @import("Tests/Animation/SpriteAnimTests.zig");
-    _ = @import("Tests/ECSComponents/RenderTargetTests.zig");
+    _ = @import("Tests/ECSComponents/ScreenTests.zig");
     _ = @import("Tests/ECSObjects/TmplTests.zig");
     _ = @import("Tests/ECSObjects/LayerTagTests.zig");
     _ = @import("Tests/ECSObjects/OverlayTests.zig");
+    _ = @import("Tests/ECSObjects/PossessTests.zig");
     _ = @import("Tests/ECSObjects/ObjectLinkTests.zig");
     _ = @import("Tests/ECSObjects/GetWorldTests.zig");
     _ = @import("Tests/ECSObjects/MoveBeforeTests.zig");

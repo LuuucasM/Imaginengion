@@ -7,12 +7,12 @@ const Mat4 = MathTypes.Mat4;
 const Vec4 = MathTypes.Vec4;
 const CameraRay = @import("../../Math/CameraRay.zig");
 
-const ViewpointComponent = @This();
+const ViewComponent = @This();
 
 const JsonUtils = @import("../../Serializer/JsonUtils.zig");
 
 pub const Editable = true;
-pub const Name: []const u8 = "LensComponent";
+pub const Name: []const u8 = "ViewComponent";
 
 const DEFAULT_WIDTH: usize = 1600;
 const DEFAULT_HEIGHT: usize = 900;
@@ -40,22 +40,22 @@ mPerspectiveNear: f32 = DEFAULT_NEAR,
 mPerspectiveFar: f32 = DEFAULT_FAR,
 mAreaRect: Vec4(f32) = .{ .x = 0.0, .y = 0.0, .z = 1.0, .w = 1.0 },
 
-pub fn Deinit(_: *ViewpointComponent, _: *EngineContext, _: std.mem.Allocator) void {}
+pub fn Deinit(_: *ViewComponent, _: *EngineContext, _: std.mem.Allocator) void {}
 
-pub fn SetPerspective(self: *ViewpointComponent, fov_radians: f32, near_clip: f32, far_clip: f32) void {
+pub fn SetPerspective(self: *ViewComponent, fov_radians: f32, near_clip: f32, far_clip: f32) void {
     self.mPerspectiveFOVRad = fov_radians;
     self.mPerspectiveNear = near_clip;
     self.mPerspectiveFar = far_clip;
     self.RecalculateProjection();
 }
 
-pub fn SetAreaRect(self: *ViewpointComponent, new_area: Vec4(f32)) void {
+pub fn SetAreaRect(self: *ViewComponent, new_area: Vec4(f32)) void {
     self.mAreaRect = new_area;
 }
 
 /// The size in pixels of what it draws, and how much wider than its FOV it looks there (ScreenFit.Fitted.FovScale, 1 for
 /// a camera that doesn't fit the game's shape)
-pub fn SetViewportSize(self: *ViewpointComponent, width: usize, height: usize, fov_scale: f32) void {
+pub fn SetViewportSize(self: *ViewComponent, width: usize, height: usize, fov_scale: f32) void {
     if (width == self.mViewportWidth and height == self.mViewportHeight and fov_scale == self.mFovScale) return;
     self.mFovScale = fov_scale;
     self.mViewportWidth = width;
@@ -70,20 +70,20 @@ pub fn SetViewportSize(self: *ViewpointComponent, width: usize, height: usize, f
 
 /// The params that turn a pixel of this viewpoint's render target into a view space ray. Both
 /// the shaders and CPU picking go through these, so what gets clicked is what got drawn.
-pub fn GetRayParams(self: ViewpointComponent) CameraRay.RayParams {
+pub fn GetRayParams(self: ViewComponent) CameraRay.RayParams {
     return CameraRay.ComputeRayParamsTan(self.TanHalfFov(), @floatFromInt(self.mViewportWidth), @floatFromInt(self.mViewportHeight));
 }
 
 /// The tangent of half of what it takes in from top to bottom now: its FOV, widened to fit the game's shape
-pub fn TanHalfFov(self: ViewpointComponent) f32 {
+pub fn TanHalfFov(self: ViewComponent) f32 {
     return @tan(self.mPerspectiveFOVRad * 0.5) * self.mFovScale;
 }
 
-fn RecalculateProjection(self: *ViewpointComponent) void {
+fn RecalculateProjection(self: *ViewComponent) void {
     self.mProjection = MathUtils.PerspectiveRHNO(2 * std.math.atan(self.TanHalfFov()), self.mAspectRatio, self.mPerspectiveNear, self.mPerspectiveFar);
 }
 
-pub fn UIRender(self: *ViewpointComponent, ui: *Inspector.Builder) !void {
+pub fn UIRender(self: *ViewComponent, ui: *Inspector.Builder) !void {
     try ui.Float(&self.mPerspectiveFOVRad, "FOV", .{ .Speed = 1, .Min = 1, .Max = 179, .Decimals = 1, .Convert = DEGREES, .OnChange = Reproject });
     try ui.Float(&self.mPerspectiveNear, "Near", .{ .Speed = 0.01, .Min = 0, .OnChange = Reproject });
     try ui.Float(&self.mPerspectiveFar, "Far", .{ .Speed = 1, .Min = 0, .OnChange = Reproject });
@@ -107,11 +107,11 @@ const DEGREES = Inspector.Conversion{
 
 /// After a lens setting is edited: the projection worked out again from it
 fn Reproject(component: *anyopaque) void {
-    const self: *ViewpointComponent = @ptrCast(@alignCast(component));
+    const self: *ViewComponent = @ptrCast(@alignCast(component));
     self.RecalculateProjection();
 }
 
-const Json = JsonUtils.JsonFields(ViewpointComponent, .{
+const Json = JsonUtils.JsonFields(ViewComponent, .{
     .PerspectiveFOVRad = "mPerspectiveFOVRad",
     .PerspectiveNear = "mPerspectiveNear",
     .PerspectiveFar = "mPerspectiveFar",
@@ -120,6 +120,6 @@ const Json = JsonUtils.JsonFields(ViewpointComponent, .{
 pub const jsonStringify = Json.jsonStringify;
 pub const jsonParse = Json.jsonParse;
 
-pub fn PostParse(self: *ViewpointComponent, _: *EngineContext, _: anytype) !void {
+pub fn PostParse(self: *ViewComponent, _: *EngineContext, _: anytype) !void {
     self.RecalculateProjection();
 }

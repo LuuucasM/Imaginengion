@@ -23,7 +23,7 @@ pub const Source = enum {
     Own,
     /// the entity's collider (ColliderComponent), the size physics tests. Nothing is drawn while it has none
     Collider,
-    /// what the entity's camera (ViewpointComponent) sees, from near to far, as wide as the game's screen shape.
+    /// what the entity's camera (ViewComponent) sees, from near to far, as wide as the game's screen shape.
     /// Nothing is drawn while it has none
     CameraView,
 };

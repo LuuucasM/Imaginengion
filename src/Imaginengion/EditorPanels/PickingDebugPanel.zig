@@ -172,7 +172,7 @@ fn ViewLines(_: *const PickingDebugPanel, engine_context: *EngineContext, editor
         for ([_]*Lines{ view_lines, cast_lines, overlay_lines }) |lines| try lines.Add("Camera is no longer drawable", .{});
         return;
     };
-    const target_size = Vec2(f32){ .x = @floatFromInt(render_view.mViewpoint.mViewportWidth), .y = @floatFromInt(render_view.mViewpoint.mViewportHeight) };
+    const target_size = Vec2(f32){ .x = @floatFromInt(render_view.mView.mViewportWidth), .y = @floatFromInt(render_view.mView.mViewportHeight) };
 
     const camera_name = if (view.Camera.GetComponent(PlayerNameComponent)) |name_component| name_component.mName.items else "<unnamed>";
     try view_lines.Add("Camera: {s}", .{camera_name});
@@ -180,12 +180,12 @@ fn ViewLines(_: *const PickingDebugPanel, engine_context: *EngineContext, editor
     try view_lines.Add("Target pixel: {d:.1}, {d:.1} of {d:.0} x {d:.0}", .{ view.Pixel.x, view.Pixel.y, target_size.x, target_size.y });
 
     //the same ray and camera view a click uses, which are the ones the renderer drew this view with
-    const camera_view = CameraView.FromViewpoint(render_view.mTransform, render_view.mViewpoint, engine_context.mAppWindow.GetDisplayScale());
-    const ray = CameraView.PixelRay(render_view.mTransform, render_view.mViewpoint, view.Pixel);
+    const camera_view = CameraView.FromViewpoint(render_view.mTransform, render_view.mView, engine_context.mAppWindow.GetDisplayScale());
+    const ray = CameraView.PixelRay(render_view.mTransform, render_view.mView, view.Pixel);
     try view_lines.Add("Ray origin: {d:.3}, {d:.3}, {d:.3}", .{ ray.Origin.x, ray.Origin.y, ray.Origin.z });
     try view_lines.Add("Ray dir: {d:.4}, {d:.4}, {d:.4}", .{ ray.Dir.x, ray.Dir.y, ray.Dir.z });
     //what the ray at the exact center reads, to compare against while hovering the middle
-    const center = CameraView.PixelRay(render_view.mTransform, render_view.mViewpoint, target_size.MulScalar(0.5));
+    const center = CameraView.PixelRay(render_view.mTransform, render_view.mView, target_size.MulScalar(0.5));
     try view_lines.Add("Camera forward: {d:.4}, {d:.4}, {d:.4}", .{ center.Dir.x, center.Dir.y, center.Dir.z });
 
     const world = switch (view.World) {

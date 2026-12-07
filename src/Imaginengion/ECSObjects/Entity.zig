@@ -17,9 +17,9 @@ const OverlayLayerTag = Components.OverlayLayerTag;
 const LayerType = @import("../ECSComponents/Shared/TagComponents.zig").LayerType;
 const EntityParentComponent = @import("../ECS/Components.zig").ParentComponent(Type);
 const EntityChildComponent = @import("../ECS/Components.zig").ChildComponent(Type);
-const RenderTargetComponent = Components.RenderTargetComponent;
+const ScreenComponent = Components.ScreenComponent;
 const OnKeyPressedScript = Components.OnKeyPressedScript;
-const ViewpointComponent = Components.ViewpointComponent;
+const ViewComponent = Components.ViewComponent;
 const OnUpdateScript = Components.OnUpdateScript;
 const OnCollisionBeginScript = Components.OnCollisionBeginScript;
 const MainObjectComponent = @import("../ECS/Components.zig").MainObjectComponent;
@@ -130,22 +130,22 @@ pub const Strip = Core.Strip;
 
 pub const MakeTmpl = Core.MakeTmpl;
 
-pub fn GetViewpointComponent(self: Entity) ?*ViewpointComponent {
-    const viewpoint_entity = self.GetViewpointEntity() orelse return null;
-    return viewpoint_entity.GetComponent(ViewpointComponent);
+pub fn GetViewComponent(self: Entity) ?*ViewComponent {
+    const viewpoint_entity = self.GetViewEntity() orelse return null;
+    return viewpoint_entity.GetComponent(ViewComponent);
 }
 
 /// The entity that actually holds this main object's viewpoint: itself, or a convenience child.
 /// Anything that needs the camera's transform should read it from here rather than from self.
-pub fn GetViewpointEntity(self: Entity) ?Entity {
-    if (self.HasComponent(ViewpointComponent)) return self;
+pub fn GetViewEntity(self: Entity) ?Entity {
+    if (self.HasComponent(ViewComponent)) return self;
 
     //the viewpoint may live on a convenience child instead of on the main object itself.
     //a child that is its own MainObject is a nested main object, so its viewpoint is not ours.
     var iter = self.GetIterator(.Child);
     while (iter.next()) |child_entity| {
         if (child_entity.HasComponent(MainObjectComponent)) continue;
-        if (child_entity.HasComponent(ViewpointComponent)) return child_entity;
+        if (child_entity.HasComponent(ViewComponent)) return child_entity;
     }
     return null;
 }

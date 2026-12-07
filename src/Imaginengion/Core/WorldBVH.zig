@@ -34,7 +34,7 @@ const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const TransformComponent = EntityComponents.TransformComponent;
 const ColliderComponent = EntityComponents.ColliderComponent;
 const AreaVisComponent = EntityComponents.AreaVisComponent;
-const ViewpointComponent = EntityComponents.ViewpointComponent;
+const ViewComponent = EntityComponents.ViewComponent;
 const TextComponent = EntityComponents.TextComponent;
 
 const WorldBVH = @This();
@@ -274,7 +274,7 @@ pub fn ItemArea(engine_context: *EngineContext, entity: Entity, index: u32, canv
     const vis = AreaVisOf(entity, index) orelse return null;
     return Renderer2D.VisArea(transform, vis, .{
         .Collider = entity.GetComponent(ColliderComponent),
-        .Viewpoint = entity.GetComponent(ViewpointComponent),
+        .Viewpoint = entity.GetComponent(ViewComponent),
         .ScreenAspect = engine_context.mScreenFit.Aspect(),
     }, canvas);
 }

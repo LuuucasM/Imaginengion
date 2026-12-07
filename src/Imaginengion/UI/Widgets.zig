@@ -250,11 +250,11 @@ pub fn DropBox(engine_context: *EngineContext, parent: Parent, text: []const u8,
     return box;
 }
 
-/// A quad filling what it is in that shows `player`'s view, its render target (ViewportComponent), instead of a texture:
+/// A quad filling what it is in that shows `player`'s view, its render target (DisplayComponent), instead of a texture:
 /// a camera's view in a panel. Whoever renders the player sizes its view to the quad (Viewports.FitPlayerToQuad)
 pub fn Viewport(engine_context: *EngineContext, parent: Parent, player: Player) !Entity {
     const quad = try Box(engine_context, parent, .{ .Quad = .{}, .Item = FILL });
-    _ = try quad.AddComponent(engine_context, EntityComponents.ViewportComponent{ .mPlayer = player });
+    _ = try quad.AddComponent(engine_context, EntityComponents.DisplayComponent{ .mPlayer = player });
     return quad;
 }
 
