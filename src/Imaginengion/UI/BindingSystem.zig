@@ -25,6 +25,8 @@ const SurfaceComponent = EntityComponents.SurfaceComponent;
 const FileRefComponent = EntityComponents.FileRefComponent;
 const ObjectRefComponent = EntityComponents.ObjectRefComponent;
 const FieldBindingComponent = @import("../ECSComponents/UIComponents.zig").FieldBindingComponent;
+const InputCaptureComponent = @import("../ECSComponents/UIComponents.zig").InputCaptureComponent;
+const ControlInput = @import("../Inputs/ControlInput.zig");
 
 const BindingSystem = @This();
 
@@ -162,6 +164,7 @@ fn ValueOf(binding: FieldBindingComponent, widget: Entity) ?Inspector.Value {
         .Color => .{ .Color = WidgetActions.ColorOf(widget) },
         .Text => .{ .Text = (widget.GetComponent(TextComponent) orelse return null).mText.items },
         .Rotation => .{ .Rotation = Quat(f32).FromDegrees(DegreesOf(widget)) },
+        .Input => .{ .Input = (UIManager.GetUIComponent(widget, InputCaptureComponent) orelse return null).mCaptured },
         //only ever written by a drop
         .Asset, .Ref => return null,
     };
@@ -210,6 +213,10 @@ fn Show(engine_context: *EngineContext, widget: Entity, value: Inspector.Value) 
             surface.mTexture = asset;
             asset.RetainAsset();
         },
+        .Input => |input| {
+            var buffer: [ControlInput.SHOWN_LEN]u8 = undefined;
+            try WidgetActions.SetText(engine_context, widget, input.ShownText(&buffer));
+        },
         //never read from a field
         .Ref => {},
     }
@@ -248,6 +255,9 @@ pub fn IsBeingEdited(engine_context: *EngineContext, widget: Entity) bool {
     }
     if (ui_manager.mNumberFieldSystem.mDragged) |dragged| {
         if (dragged.IsActive() and dragged.IsInside(widget)) return true;
+    }
+    if (ui_manager.mInputCaptureSystem.Waiting()) |waiting| {
+        if (waiting.IsInside(widget)) return true;
     }
     return false;
 }

@@ -27,6 +27,9 @@ const RigidBodyComponent = EntityComponents.RigidBodyComponent;
 const AudioComponent = EntityComponents.AudioComponent;
 const EnumComponent = EntityComponents.EnumComponent;
 const ActionComponent = EntityComponents.ActionComponent;
+const ControlComponent = @import("../ECSComponents/PComponents.zig").ControlComponent;
+const PlayerNameComponent = @import("../ECSComponents/PComponents.zig").NameComponent;
+const ControlInput = @import("../Inputs/ControlInput.zig");
 const UIElementComponent = EntityComponents.UIElementComponent;
 const TmplRefComponent = EntityComponents.TmplRefComponent;
 const SceneComponent = @import("../ECSComponents/SComponents.zig").SceneComponent;
@@ -222,6 +225,19 @@ pub fn After(self: *ComponentsPanel, comptime component_type: type, ui: *Inspect
         label.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = Inspector.LABEL_WIDTH };
         self.mBodyType = try Widgets.Dropdown(ui.mEngineContext, .{ .Entity = row }, &names, chosen);
     }
+    if (comptime component_type == ControlComponent and Object == Player) {
+        //allowed, since it can be meant (one key doing two things), but usually a mistake
+        const engine_context = ui.mEngineContext;
+        var others = try SameInputControls(engine_context.ProgramScratch(), object);
+        while (others.next()) |other| {
+            const control = other.GetComponent(ControlComponent).?;
+            var buffer: [ControlInput.SHOWN_LEN]u8 = undefined;
+            const name = if (other.GetComponent(PlayerNameComponent)) |name_component| name_component.mName.items else "another control";
+            try ui.Note(try std.fmt.allocPrint(engine_context.ProgramScratch(), "{s} is also used by {s} ({s}.{s})", .{
+                control.mInput.ShownText(&buffer), name, control.mAction.GetEnumName(), control.mAction.GetName(),
+            }));
+        }
+    }
     if (comptime component_type == SceneComponent and Object == Scene) {
         //shown, not edited: the scene stack slots a scene by its layer when it is made
         try ui.Note(try std.fmt.allocPrint(ui.mEngineContext.ProgramScratch(), "Layer: {s}", .{@tagName(object.GetLayer())}));
@@ -305,6 +321,11 @@ fn EnumFileChanged(engine_context: *EngineContext, object: SelectedObject) bool 
             if (typed.GetComponent(ActionComponent)) |component| {
                 if (component.mAction.FileChangedOnDisk(engine_context)) break :blk true;
             }
+            if (@TypeOf(typed) == Player) {
+                if (typed.GetComponent(ControlComponent)) |component| {
+                    if (component.mAction.FileChangedOnDisk(engine_context)) break :blk true;
+                }
+            }
             break :blk false;
         },
     };
@@ -352,3 +373,29 @@ fn ToListAction(comptime List: type, action: Action) List.Action {
 fn NamesVersion(engine_context: *const EngineContext) u64 {
     return @as(u64, engine_context.mCollisionLayers.mVersion) << 32 | engine_context.mLightChannels.mVersion;
 }
+
+/// The other controls of `control`'s player (its main object, see ControlComponent) listening for the same input. None
+/// while its input isn't set
+fn SameInputControls(scratch_allocator: std.mem.Allocator, control: Player) !SameInputIterator {
+    const own = control.GetComponent(ControlComponent).?.mInput;
+    const ids = if (own.IsSet()) try control.mManager.GetPlayerGroup(scratch_allocator, .{ .Component = ControlComponent }) else std.ArrayList(Player.Type).empty;
+    return .{ .mControl = control, .mOwner = control.GetMainObject(), .mInput = own, .mIDs = ids.items };
+}
+
+const SameInputIterator = struct {
+    mControl: Player,
+    mOwner: Player,
+    mInput: ControlInput,
+    mIDs: []const Player.Type,
+    mIndex: usize = 0,
+
+    fn next(self: *SameInputIterator) ?Player {
+        while (self.mIndex < self.mIDs.len) {
+            const other = Player{ .mID = self.mIDs[self.mIndex], .mManager = self.mControl.mManager };
+            self.mIndex += 1;
+            if (other.Eq(self.mControl) or !other.GetMainObject().Eq(self.mOwner)) continue;
+            if (ControlInput.Same(other.GetComponent(ControlComponent).?.mInput, self.mInput)) return other;
+        }
+        return null;
+    }
+};

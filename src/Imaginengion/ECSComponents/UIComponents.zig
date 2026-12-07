@@ -10,6 +10,7 @@ pub const SelectionGroupComponent = @import("UIElement/SelectionGroupComponent.z
 pub const FloatingWindowComponent = @import("UIElement/FloatingWindowComponent.zig");
 pub const FieldBindingComponent = @import("UIElement/FieldBindingComponent.zig");
 pub const RectPickerComponent = @import("UIElement/RectPickerComponent.zig");
+pub const InputCaptureComponent = @import("UIElement/InputCaptureComponent.zig");
 pub const StyleDirtyTag = @import("UIElement/StyleDirtyTag.zig");
 
 /// The components of the UIManager's objects, its UI elements: the parts of an entity's UI that only the UI ever uses
@@ -27,6 +28,8 @@ pub const ComponentsList = [_]type{
     FloatingWindowComponent,
     //never saved: a picker is built in code (Widgets.RectPicker), which is told its texture's size
     RectPickerComponent,
+    //never saved: a "press a key" box is built in code (Widgets.InputBox)
+    InputCaptureComponent,
     //never saved: the inspector that makes it is built again from its object
     FieldBindingComponent,
     //never saved: worked out while it runs

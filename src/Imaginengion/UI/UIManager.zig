@@ -5,8 +5,8 @@
 //!     (UIComponents.zig). An entity has one through its UIElementComponent, and its element points back at it
 //!   - an event manager for what the UI does (Events/UIEventData.zig)
 //!   - the parts that do the UI: typing into text inputs (FocusSystem), popups (PopupSystem), scrolling
-//!     (ScrollSystem), number fields (NumberFieldSystem), rectangle pickers (RectPickerSystem) and how things look
-//!     (StyleSystem, out of the current theme)
+//!     (ScrollSystem), number fields (NumberFieldSystem), rectangle pickers (RectPickerSystem), "press a key" boxes
+//!     (InputCaptureSystem) and how things look (StyleSystem, out of the current theme)
 //!
 //! An element is never left without its entity, or shared by two. Every way an entity gets its component goes through
 //! Adopt, which hands it a fresh element if it has none and points the element back at it: added in the panel or from
@@ -45,6 +45,7 @@ const ScrollSystem = @import("ScrollSystem.zig");
 const StyleSystem = @import("StyleSystem.zig");
 const NumberFieldSystem = @import("NumberFieldSystem.zig");
 const RectPickerSystem = @import("RectPickerSystem.zig");
+const InputCaptureSystem = @import("InputCaptureSystem.zig");
 const BindingSystem = @import("BindingSystem.zig");
 const AssetHandle = @import("../ECSObjects/AssetHandle.zig");
 const ThemeAsset = @import("../ECSComponents/AComponents.zig").ThemeAsset;
@@ -81,6 +82,8 @@ mStyleSystem: StyleSystem = .empty,
 /// Dragging and typing number fields, and keeping their text showing their value
 mNumberFieldSystem: NumberFieldSystem = .empty,
 mRectPickerSystem: RectPickerSystem = .empty,
+/// The "press a key" box waiting for an input, and what has been pressed for it
+mInputCaptureSystem: InputCaptureSystem = .empty,
 /// Widgets tied to fields of objects' components, kept showing them and writing edits back
 mBindingSystem: BindingSystem = .empty,
 /// The editor's theme, which a style with no theme file of its own is looked up in. uninit until something asks for
@@ -142,7 +145,10 @@ pub fn OnInputEvent(self: *UIManager, engine_context: *EngineContext, pointer: *
             //popups first, so a text input in one that closes ends its edit before the keyboard moves on
             try engine_context.mSystems.RunSystem(PopupSystem.OnPressed, engine_context, .{ &self.mPopupSystem, pointer });
             try engine_context.mSystems.RunSystem(FocusSystem.OnPressed, engine_context, .{ &self.mFocusSystem, pointer, e._ButtonCode });
+            try engine_context.mSystems.RunSystem(InputCaptureSystem.OnPressed, engine_context, .{ &self.mInputCaptureSystem, pointer, e._ButtonCode });
         },
+        .MouseReleased => |e| try engine_context.mSystems.RunSystem(InputCaptureSystem.OnMouseReleased, engine_context, .{ &self.mInputCaptureSystem, e._ButtonCode }),
+        .KeyboardReleased => |e| try engine_context.mSystems.RunSystem(InputCaptureSystem.OnKeyReleased, engine_context, .{ &self.mInputCaptureSystem, e._InputCode }),
         .TextTyped => |e| try engine_context.mSystems.RunSystem(FocusSystem.OnTextTyped, engine_context, .{ &self.mFocusSystem, e.Text() }),
         .MouseScrolled => |e| try engine_context.mSystems.RunSystem(ScrollSystem.OnWheel, engine_context, .{ &self.mScrollSystem, pointer, e._XOffset, e._YOffset }),
         else => {},
@@ -159,6 +165,8 @@ pub const KeyTaker = struct {
         Focus,
         /// the top popup: Escape, which closes it
         Popup,
+        /// the "press a key" box waiting for an input: every key
+        Capture,
     },
 };
 
@@ -173,6 +181,10 @@ pub const FindKeyTaker = struct {
     pub const Name = "FindKeyTaker";
 
     pub fn Run(_: *EngineContext, self: *const UIManager, key: ScanCodes) ?KeyTaker {
+        //a press elsewhere stops a wait, so it never waits while a text input or a popup's Escape is in its way
+        if (self.mInputCaptureSystem.Waiting()) |waiting| {
+            return .{ .World = waiting.mManager, .StackPos = self.mInputCaptureSystem.WaitingStackPos().?, .Kind = .Capture };
+        }
         const focus_pos = self.mFocusSystem.FocusedStackPos();
         const popup_pos = if (key == .ESCAPE) self.mPopupSystem.TopStackPos() else null;
         if (popup_pos) |pos| {
@@ -193,6 +205,7 @@ pub fn OnKeyTaken(self: *UIManager, engine_context: *EngineContext, taker: KeyTa
     switch (taker.Kind) {
         .Focus => try engine_context.mSystems.RunSystem(FocusSystem.OnKeyPressed, engine_context, .{ &self.mFocusSystem, event }),
         .Popup => try engine_context.mSystems.RunSystem(PopupSystem.OnEscape, engine_context, .{&self.mPopupSystem}),
+        .Capture => try engine_context.mSystems.RunSystem(InputCaptureSystem.OnKeyPressed, engine_context, .{ &self.mInputCaptureSystem, event._InputCode, event._Repeat != 0 }),
     }
 }
 
@@ -249,6 +262,8 @@ fn OnOwnUIEvent(self: *UIManager, engine_context: *EngineContext, event: *const 
 pub fn UpdateBeforeLayout(self: *UIManager, engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("UIManager::UpdateBeforeLayout", @src());
     defer zone.Deinit();
+    //a "press a key" box that went lets go of the keyboard, and one still waiting isn't shown its field
+    try engine_context.mSystems.RunSystem(InputCaptureSystem.Update, engine_context, .{&self.mInputCaptureSystem});
     //fields' values onto their widgets first, which the number fields then show
     try engine_context.mSystems.RunSystem(BindingSystem.Update, engine_context, .{&self.mBindingSystem});
     try engine_context.mSystems.RunSystem(NumberFieldSystem.Update, engine_context, .{&self.mNumberFieldSystem});
@@ -275,6 +290,7 @@ pub fn UpdateAfterLayout(self: *UIManager, engine_context: *EngineContext, world
 /// are in is about to be thrown away. Their elements go at the end of the frame, with their entities
 pub fn Reset(self: *UIManager, engine_context: *EngineContext) void {
     self.mFocusSystem.Reset(engine_context);
+    self.mInputCaptureSystem.Reset(engine_context);
     self.mPopupSystem.Reset();
     self.mNumberFieldSystem = .empty;
 }

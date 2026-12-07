@@ -16,6 +16,7 @@ const GameContext = @import("../ECSObjects/GameContext.zig");
 const Bus = @import("../ECSObjects/Bus.zig");
 const UIElement = @import("../ECSObjects/UIElement.zig");
 const AssetHandle = @import("../ECSObjects/AssetHandle.zig");
+const ControlInput = @import("../Inputs/ControlInput.zig");
 const WidgetActions = @import("WidgetActions.zig");
 const UIManager = @import("UIManager.zig");
 const Widgets = @import("Widgets.zig");
@@ -84,6 +85,8 @@ pub const Value = union(enum) {
     Asset: AssetHandle,
     /// a reference field's object: only ever written by a hierarchy row dropped on its widget, or null by its Clear
     Ref: ?ObjectRefComponent.Ref,
+    /// a key or mouse button and what is held with it, caught by a "press a key" box or none by its Clear
+    Input: ControlInput,
 };
 
 /// Reading and writing a field of one type, as a Value
@@ -438,6 +441,17 @@ pub const Builder = struct {
         try self.Bind(UIManager.LabelOf(text_field).?, field, AccessFor(std.ArrayList(u8)), .{ .OnChange = options.OnChange, .Rebuilds = options.Rebuilds });
     }
 
+    /// A key or mouse button and what has to be held with it (a control's input): a "press a key" box showing it, e.g.
+    /// "Ctrl + W". Pressing the box waits for one (UI/InputCaptureSystem.zig), and a right-click Clear sets none
+    pub fn Input(self: *Builder, field: *ControlInput, label: []const u8, options: FieldOptions) !void {
+        var buffer: [ControlInput.SHOWN_LEN]u8 = undefined;
+        const shown = field.ShownText(&buffer);
+        const row = try self.Row(label);
+        const box = try Widgets.InputBox(self.mEngineContext, .{ .Entity = row }, shown);
+        try self.Bind(box, field, AccessFor(ControlInput), .{ .OnChange = options.OnChange, .Rebuilds = options.Rebuilds });
+        try self.ClearMenu(box, field, AccessFor(ControlInput), .{ .Input = .{} }, options.OnChange);
+    }
+
     /// A struct inside the component: its own UIRender's rows, under a header with `label` that folds them away. A struct
     /// without a UIRender shows nothing
     pub fn Struct(self: *Builder, field: anytype, label: []const u8) !void {
@@ -677,6 +691,7 @@ pub fn AccessFor(comptime T: type) *const Access {
                 Vec4(f32) => .{ .Color = value.* },
                 Quat(f32) => .{ .Rotation = value.* },
                 AssetHandle => .{ .Asset = value.* },
+                ControlInput => .{ .Input = value.* },
                 std.ArrayList(u8) => .{ .Text = value.items },
                 else => .{ .Choice = ChoiceOf(T, value.*) orelse 0 },
             };
@@ -694,6 +709,7 @@ pub fn AccessFor(comptime T: type) *const Access {
                 bool => value.* = written.Bool,
                 Vec4(f32) => value.* = written.Color,
                 Quat(f32) => value.* = written.Rotation,
+                ControlInput => value.* = written.Input,
                 //the written handle comes with a reference of its own, which the field takes over
                 AssetHandle => {
                     value.ReleaseAsset();

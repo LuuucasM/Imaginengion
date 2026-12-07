@@ -482,6 +482,17 @@ pub fn Core(comptime Self: type) type {
             return .{ .mID = child_component.mParent, .mManager = self.mManager };
         }
 
+        /// The main object this one is part of: itself if it is a MainObject, otherwise the nearest object above it
+        /// that is, otherwise the top of its hierarchy. What a part on a convenience child belongs to: a shape on a
+        /// button's label (what a click on it selects), a collider (its body), a player's control (its player)
+        pub fn GetMainObject(self: Self) Self {
+            var current = self;
+            while (!HasComponent(current, BuiltinComponents.MainObjectComponent)) {
+                current = GetParent(current) orelse return current;
+            }
+            return current;
+        }
+
         /// Whether this object is `container` or somewhere under it
         pub fn IsInside(self: Self, container: Self) bool {
             var current: ?Self = self;

@@ -126,6 +126,7 @@ const UVEditorPanel = @import("../EditorPanels/UVEditorPanel.zig");
 const UIManager = @import("../UI/UIManager.zig");
 const UIECSEvent = UIManager.ECSManagerT.ECSEventManager.EventType;
 const HierarchyPanel = @import("../EditorPanels/HierarchyPanel.zig").HierarchyPanel;
+const HierarchyParts = @import("../EditorPanels/HierarchyPanel.zig");
 
 const WorldManager = @import("../Core/WorldManager.zig");
 const WorldBVH = @import("../Core/WorldBVH.zig");
@@ -1295,6 +1296,14 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
             else => {},
         };
     }
+    //New Action (Ctrl+Shift+A) on the selected object and New Control (Ctrl+Shift+C) on the selected player, as their
+    //rows' menus do: once per press
+    if ((e._InputCode == .A or e._InputCode == .C) and e._Repeat == 0) {
+        const input = &engine_context.mInputManager;
+        const ctrl = input.IsKeyPressedUnfiltered(.LCTRL) or input.IsKeyPressedUnfiltered(.RCTRL);
+        const shift = input.IsKeyPressedUnfiltered(.LSHIFT) or input.IsKeyPressedUnfiltered(.RSHIFT);
+        if (ctrl and shift) try self.NewPartOfSelected(engine_context, if (e._InputCode == .A) .Action else .Control);
+    }
     //File > Save and Save As...: once per press, not again while S is held
     if (e._InputCode == .S and e._Repeat == 0) {
         const input = &engine_context.mInputManager;
@@ -1304,6 +1313,28 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
     }
 
     return true;
+}
+
+/// A new child of the selected object holding an action port, or of the selected player holding a control, which is
+/// selected in its place
+fn NewPartOfSelected(self: *EditorProgram, engine_context: *EngineContext, part: enum { Action, Control }) !void {
+    const selected = self.mSelectedObj orelse return;
+    if (!selected.IsActive()) return;
+    self.mSelectedObj = switch (part) {
+        .Action => switch (selected) {
+            .entity => |entity| .{ .entity = try HierarchyParts.NewAction(engine_context, entity) },
+            .scene_layer => |scene| .{ .scene_layer = try HierarchyParts.NewAction(engine_context, scene) },
+            .player => |player| .{ .player = try HierarchyParts.NewAction(engine_context, player) },
+            .gamecontext => |game_context| .{ .gamecontext = try HierarchyParts.NewAction(engine_context, game_context) },
+        },
+        .Control => switch (selected) {
+            .player => |player| .{ .player = try HierarchyParts.NewControl(engine_context, player) },
+            else => {
+                std.log.warn("A control goes on a player: select one to add it to", .{});
+                return;
+            },
+        },
+    };
 }
 
 /// Asks for a theme file and makes it the editor's theme, for this session: how the editor looks, not the game (a

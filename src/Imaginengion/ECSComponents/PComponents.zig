@@ -8,6 +8,7 @@ pub const ScreenComponent = @import("Shared/ScreenComponent.zig");
 pub const SpeakerComponent = @import("Player/SpeakerComponent.zig");
 pub const PossessComponent = @import("Player/PossessComponent.zig");
 pub const OverlayComponent = @import("Player/OverlayComponent.zig");
+pub const ControlComponent = @import("Player/ControlComponent.zig");
 pub const NameComponent = @import("Shared/NameComponent.zig");
 pub const UUIDComponent = @import("Shared/UUIDComponent.zig");
 pub const ScriptComponent = @import("Shared/ScriptComponent.zig");
@@ -31,6 +32,7 @@ pub const ComponentsList = [_]type{
     SpeakerComponent,
     PossessComponent,
     OverlayComponent,
+    ControlComponent,
     NameComponent,
     UUIDComponent,
     ScriptComponent,
@@ -54,6 +56,7 @@ pub const ComponentsPanelList = [_]type{
     EnumComponent,
     PossessComponent,
     OverlayComponent,
+    ControlComponent,
     SpeakerComponent,
     AudioComponent,
     ScreenComponent,
@@ -72,6 +75,7 @@ pub const SerializeList = [_]type{
     SpeakerComponent,
     PossessComponent,
     OverlayComponent,
+    ControlComponent,
     AudioComponent,
     TmplRefComponent,
 };
@@ -100,6 +104,7 @@ pub const EComponents = enum(u16) {
     SpeakerComponent = ListInd(&ComponentsList, SpeakerComponent),
     PossessComponent = ListInd(&ComponentsList, PossessComponent),
     OverlayComponent = ListInd(&ComponentsList, OverlayComponent),
+    ControlComponent = ListInd(&ComponentsList, ControlComponent),
     NameComponent = ListInd(&ComponentsList, NameComponent),
     UUIDComponent = ListInd(&ComponentsList, UUIDComponent),
     TmplRefComponent = ListInd(&ComponentsList, TmplRefComponent),

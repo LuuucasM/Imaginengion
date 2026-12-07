@@ -49,6 +49,8 @@ const HoveredTag = EntityComponents.HoveredTag;
 const SceneComponents = @import("../ECSComponents/SComponents.zig");
 const StackPosComponent = SceneComponents.StackPosComponent;
 const SceneUUIDComponent = SceneComponents.UUIDComponent;
+const ActionComponent = EntityComponents.ActionComponent;
+const ControlComponent = @import("../ECSComponents/PComponents.zig").ControlComponent;
 
 /// The ready-made UI entities the entity and scene menus offer, each one widget builder's
 pub const UIKind = enum {
@@ -115,6 +117,9 @@ pub fn HierarchyPanel(comptime T: type) type {
             Delete,
             /// a ready-made UI entity under the entity, or at the top of the scene, it was opened on
             NewUIChild: UIKind,
+            /// a child holding an action port (ActionComponent), and for a player one holding a control
+            NewAction,
+            NewControl,
             /// from the panel's menu
             New,
             NewOverlay,
@@ -203,6 +208,8 @@ pub fn HierarchyPanel(comptime T: type) type {
                     try self.AddItem(engine_context, ui_menu, &self.mRowItems, kind.Name(), .{ .NewUIChild = kind });
                 }
             }
+            try self.AddItemWith(engine_context, self.mRowMenu, &self.mRowItems, "New Action", .NewAction, .{ .Shortcut = NEW_ACTION_SHORTCUT });
+            if (T == Player) try self.AddItemWith(engine_context, self.mRowMenu, &self.mRowItems, "New Control", .NewControl, .{ .Shortcut = NEW_CONTROL_SHORTCUT });
             try self.AddRowItem(engine_context, "Make Template", .MakeTemplate);
             try self.AddRowItem(engine_context, try std.fmt.allocPrint(engine_context.ProgramScratch(), "Duplicate {s}", .{type_name}), .Duplicate);
             try self.AddRowItem(engine_context, try std.fmt.allocPrint(engine_context.ProgramScratch(), "Delete {s}", .{type_name}), .Delete);
@@ -349,7 +356,7 @@ pub fn HierarchyPanel(comptime T: type) type {
                         if (object == .scene_layer) _ = try self.NewUIEntity(engine_context, kind, .{ .Scene = object.scene_layer });
                     }
                 },
-                .NewChild, .NewEntity, .MakeTemplate, .Duplicate, .Delete, .NewUIChild => {
+                .NewChild, .NewEntity, .MakeTemplate, .Duplicate, .Delete, .NewUIChild, .NewAction, .NewControl => {
                     const object = self.mMenuObject orelse return;
                     if (!object.IsActive()) return;
                     switch (action) {
@@ -364,6 +371,10 @@ pub fn HierarchyPanel(comptime T: type) type {
                             Entity => _ = try self.NewUIEntity(engine_context, kind, .{ .Entity = object }),
                             Scene => _ = try self.NewUIEntity(engine_context, kind, .{ .Scene = object }),
                             else => {},
+                        },
+                        .NewAction => selected.* = ToSelected(try NewAction(engine_context, object)),
+                        .NewControl => if (T == Player) {
+                            selected.* = ToSelected(try NewControl(engine_context, object));
                         },
                         else => unreachable,
                     }
@@ -430,8 +441,12 @@ pub fn HierarchyPanel(comptime T: type) type {
         }
 
         /// An item of `menu` doing `action`, kept in `items`
-        fn AddItem(_: *Self, engine_context: *EngineContext, menu: Entity, items: *std.ArrayList(MenuItem), text: []const u8, action: Action) !void {
-            const item = try Widgets.MenuItem(engine_context, menu, text, .{});
+        fn AddItem(self: *Self, engine_context: *EngineContext, menu: Entity, items: *std.ArrayList(MenuItem), text: []const u8, action: Action) !void {
+            try self.AddItemWith(engine_context, menu, items, text, action, .{});
+        }
+
+        fn AddItemWith(_: *Self, engine_context: *EngineContext, menu: Entity, items: *std.ArrayList(MenuItem), text: []const u8, action: Action, options: Widgets.MenuItemOptions) !void {
+            const item = try Widgets.MenuItem(engine_context, menu, text, options);
             try items.append(engine_context.ProgramKeep(), .{ .Item = item, .Action = action });
         }
 
@@ -615,6 +630,31 @@ pub fn HierarchyPanel(comptime T: type) type {
             };
         }
     };
+}
+
+/// The shortcuts for New Action and New Control, on the selected object (EditorProgram's keys): Shift, so they are
+/// not Copy and Select All
+pub const NEW_ACTION_SHORTCUT = "Ctrl+Shift+A";
+pub const NEW_CONTROL_SHORTCUT = "Ctrl+Shift+C";
+
+/// A new child of `object` (any of the four object types) holding an action port with no action picked yet, named
+/// "Action": one more thing it can be told to do
+pub fn NewAction(engine_context: *EngineContext, object: anytype) !@TypeOf(object) {
+    return try NewPartChild(engine_context, object, ActionComponent{}, "Action");
+}
+
+/// A new child of `player` holding a control with no action or input yet, named "Control": one more binding
+pub fn NewControl(engine_context: *EngineContext, player: Player) !Player {
+    return try NewPartChild(engine_context, player, ControlComponent{}, "Control");
+}
+
+/// A child of `object` holding `component`, named `name`
+fn NewPartChild(engine_context: *EngineContext, object: anytype, component: anytype, name: []const u8) !@TypeOf(object) {
+    const T = @TypeOf(object);
+    const child = try object.CreateChild(engine_context, .Entity, T.DefaultConfig);
+    _ = try child.AddComponent(engine_context, component);
+    try child.SetName(engine_context, name);
+    return child;
 }
 
 /// A scene's color in the hierarchy panels: a hue picked from its UUID, so it stays the same each time the project is

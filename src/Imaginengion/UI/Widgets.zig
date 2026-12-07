@@ -250,6 +250,21 @@ pub fn DropBox(engine_context: *EngineContext, parent: Parent, text: []const u8,
     return box;
 }
 
+/// A field showing `text` that catches a key or mouse button when pressed (UI/InputCaptureSystem.zig): the input caught
+/// is its InputCaptureComponent's mCaptured, and each one sends it and everything it is inside a ValueChanged. Takes
+/// up the width it is given. Style "Field"
+pub fn InputBox(engine_context: *EngineContext, parent: Parent, text: []const u8) !Entity {
+    const box = try Box(engine_context, parent, .{
+        .Quad = .{},
+        .Layout = .{ .mDirection = .Row, .mPadding = ROW_PADDING, .mCrossAlign = .Center },
+        .Item = FILL_WIDTH,
+        .Style = "Field",
+    });
+    _ = try UIManager.ElementOf(box).?.AddComponent(engine_context, UIComponents.InputCaptureComponent{});
+    _ = try Label(engine_context, .{ .Entity = box }, text);
+    return box;
+}
+
 /// A quad filling what it is in that shows `player`'s view, its render target (DisplayComponent), instead of a texture:
 /// a camera's view in a panel. Whoever renders the player sizes its view to the quad (Viewports.FitPlayerToQuad)
 pub fn Viewport(engine_context: *EngineContext, parent: Parent, player: Player) !Entity {

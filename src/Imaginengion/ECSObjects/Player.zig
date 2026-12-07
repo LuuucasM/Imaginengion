@@ -264,5 +264,6 @@ pub const Eq = Core.Eq;
 pub const MoveBefore = Core.MoveBefore;
 pub const SetParent = Core.SetParent;
 pub const GetParent = Core.GetParent;
+pub const GetMainObject = Core.GetMainObject;
 
 pub const Invalidate = Core.Invalidate;
