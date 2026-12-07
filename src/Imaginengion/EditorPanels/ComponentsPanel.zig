@@ -26,6 +26,7 @@ const SurfaceComponent = EntityComponents.SurfaceComponent;
 const RigidBodyComponent = EntityComponents.RigidBodyComponent;
 const AudioComponent = EntityComponents.AudioComponent;
 const EnumComponent = EntityComponents.EnumComponent;
+const ActionComponent = EntityComponents.ActionComponent;
 const UIElementComponent = EntityComponents.UIElementComponent;
 const TmplRefComponent = EntityComponents.TmplRefComponent;
 const SceneComponent = @import("../ECSComponents/SComponents.zig").SceneComponent;
@@ -291,17 +292,25 @@ fn Clear(self: *ComponentsPanel, engine_context: *EngineContext) !void {
     self.mBuiltFor = null;
 }
 
-/// Whether the selected object's list asked to be built again, by a field that decides what else is shown
-/// Whether the selected object's enum file changed last frame: its EnumComponent's dropdown lists the file's values
+/// Whether the selected object's enum file changed last frame: its EnumComponent's or ActionComponent's dropdown lists
+/// the file's values
 fn EnumFileChanged(engine_context: *EngineContext, object: SelectedObject) bool {
     const asset_manager = &engine_context.mAssetManager;
     if (!asset_manager.AnyFileChanged()) return false;
-    const component = switch (object) {
-        inline else => |typed| typed.GetComponent(EnumComponent),
-    } orelse return false;
-    return component.mEnumFile.IsIDValid() and asset_manager.FileChanged(component.mEnumFile.mID);
+    return switch (object) {
+        inline else => |typed| blk: {
+            if (typed.GetComponent(EnumComponent)) |component| {
+                if (component.mValue.FileChangedOnDisk(engine_context)) break :blk true;
+            }
+            if (typed.GetComponent(ActionComponent)) |component| {
+                if (component.mAction.FileChangedOnDisk(engine_context)) break :blk true;
+            }
+            break :blk false;
+        },
+    };
 }
 
+/// Whether the selected object's list asked to be built again, by a field that decides what else is shown
 fn TakeRebuild(self: *ComponentsPanel, engine_context: *EngineContext) bool {
     const root = switch (self.mBuiltFor.?) {
         .entity => self.mEntityList.mRoot,

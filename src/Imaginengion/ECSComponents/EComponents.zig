@@ -5,6 +5,7 @@ const EngineContext = @import("../Core/EngineContext.zig");
 pub const AISlotComponent = @import("Entity/AISlotComponent.zig");
 pub const AttribComponent = @import("Shared/AttribComponent.zig");
 pub const TimerComponent = @import("Shared/TimerComponent.zig");
+pub const ActionComponent = @import("Shared/ActionComponent.zig");
 pub const EnumComponent = @import("Shared/EnumComponent.zig");
 pub const AudioComponent = @import("Shared/AudioComponent.zig");
 pub const ColliderComponent = @import("Entity/ColliderComponent.zig");
@@ -77,6 +78,7 @@ pub const ComponentsList = [_]type{
     AISlotComponent,
     AttribComponent,
     TimerComponent,
+    ActionComponent,
     EnumComponent,
     AudioComponent,
     ColliderComponent,
@@ -147,6 +149,7 @@ pub const SerializeList = [_]type{
     AISlotComponent,
     AttribComponent,
     TimerComponent,
+    ActionComponent,
     EnumComponent,
     AudioComponent,
     ColliderComponent,
@@ -197,6 +200,7 @@ pub const ComponentPanelList = [_]type{
     AISlotComponent,
     AttribComponent,
     TimerComponent,
+    ActionComponent,
     EnumComponent,
     AudioComponent,
     ColliderComponent,
@@ -242,6 +246,7 @@ pub const EComponents = enum(u16) {
     AISlotComponent = ListInd(&ComponentsList, AISlotComponent),
     AttribComponent = ListInd(&ComponentsList, AttribComponent),
     TimerComponent = ListInd(&ComponentsList, TimerComponent),
+    ActionComponent = ListInd(&ComponentsList, ActionComponent),
     EnumComponent = ListInd(&ComponentsList, EnumComponent),
     AudioComponent = ListInd(&ComponentsList, AudioComponent),
     ColliderComponent = ListInd(&ComponentsList, ColliderComponent),
