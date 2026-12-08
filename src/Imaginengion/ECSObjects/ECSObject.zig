@@ -43,6 +43,7 @@ const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 const TextSerializer = @import("../Serializer/TextSerializer.zig");
 const ScriptsProcessor = @import("../Scripts/ScriptsProcessor.zig");
 const ScriptValues = @import("../Scripts/ScriptValues.zig");
+const ActionInput = @import("../Inputs/ActionInput.zig");
 
 /// Template object -> its copy, built by Fill while it copies a template, so that a copied component pointing at
 /// another object inside the template can be pointed at that object's copy afterwards (a component's RemapRefs).
@@ -500,6 +501,13 @@ pub fn Core(comptime Self: type) type {
                 if (Eq(object, container)) return true;
             }
             return false;
+        }
+
+        /// Pushes this object's action port (its ActionComponent) down (`on`) or lets it up from code: an AI, an
+        /// on-screen button, a replay, a test. It stays down until code lets it up, and its links run once this pass's
+        /// OnUpdate scripts are done, for no player (ActionInput.PushAction). Nothing for an object with no port
+        pub fn PushAction(self: Self, engine_context: *EngineContext, on: bool) !void {
+            try ActionInput.PushAction(engine_context, self, on);
         }
 
         /// Moves this object to just before `before` among its parent's children, or to the end of them for null: the

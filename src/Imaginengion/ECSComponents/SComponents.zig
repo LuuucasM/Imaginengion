@@ -25,6 +25,7 @@ pub const OnPhysicsUpdateScript = ScriptTags.SceneOnPhysicsUpdateScript;
 pub const UntypedScriptTag = ScriptTags.UntypedScriptTag;
 pub const GameEventScript = ScriptTags.GameEventScript;
 pub const TimerLinkScript = ScriptTags.TimerLinkScript;
+pub const ActionLinkScript = ScriptTags.ActionLinkScript;
 
 pub const ComponentsList = [_]type{
     //SceneLayer
@@ -52,6 +53,7 @@ pub const ComponentsList = [_]type{
     UntypedScriptTag,
     GameEventScript,
     TimerLinkScript,
+    ActionLinkScript,
 };
 
 pub const ComponentsPanelList = [_]type{
@@ -129,4 +131,5 @@ pub const EComponents = enum(u16) {
     UntypedScriptTag = ListInd(&ComponentsList, UntypedScriptTag),
     GameEventScript = ListInd(&ComponentsList, GameEventScript),
     TimerLinkScript = ListInd(&ComponentsList, TimerLinkScript),
+    ActionLinkScript = ListInd(&ComponentsList, ActionLinkScript),
 };

@@ -104,11 +104,11 @@ const TestWorld = struct {
     }
 
     fn DownReaching(self: *TestWorld, key: ScanCodes, reach: ActionInput.Reach) !void {
-        try self.mEngineContext.mSystems.RunSystem(ActionInput.OnButton, self.mEngineContext, .{ self.World(), ActionInput.Button{ .Key = key }, true, reach });
+        _ = try self.mEngineContext.mSystems.RunSystem(ActionInput.OnButton, self.mEngineContext, .{ self.World(), ActionInput.Button{ .Key = key }, true, reach });
     }
 
     fn Up(self: *TestWorld, key: ScanCodes) !void {
-        try self.mEngineContext.mSystems.RunSystem(ActionInput.OnButton, self.mEngineContext, .{ self.World(), ActionInput.Button{ .Key = key }, false, ActionInput.Reach.All });
+        _ = try self.mEngineContext.mSystems.RunSystem(ActionInput.OnButton, self.mEngineContext, .{ self.World(), ActionInput.Button{ .Key = key }, false, ActionInput.Reach.All });
     }
 
     /// The ports that changed this pass, in the order they did

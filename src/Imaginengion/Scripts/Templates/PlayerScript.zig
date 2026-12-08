@@ -5,6 +5,8 @@ const Script = @This();
 
 //Variables: shown in the Scripts panel and saved, one set per player the script is on. Each needs a default
 //mMoveSpeed: f32 = 10.0,
+//a link to an action port (an ActionComponent) and the function it runs when the port fires: Pause below
+//mPause: IM.ActionLink(IM.Player, .Pause) = .{},
 
 //Hooks: take the // off any you want. Return .Continue to let the next script have its turn, .Handled to stop it here, .Failed when what it was for couldn't happen. An error (try) is logged and hands back .Error. After .Failed or .Error, what the hook changed is dropped
 
@@ -20,9 +22,10 @@ pub fn OnUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.Play
 //    return .Continue;
 //}
 
-//every key pressed that no entity's OnKeyPressed handled
-//pub fn OnKeyPressed(self: *Script, engine_context: *IM.EngineContext, owner: IM.Player, event: *const IM.KeyboardPressedEvent) !IM.ScriptResult {
-//    _ = .{ self, engine_context, owner, event };
+//an action link's function (mPause above): when its port fires, for the player whose input it was (.uninit for a push
+//from code). .Handled keeps a press from the ports after this one
+//pub fn Pause(self: *Script, engine_context: *IM.EngineContext, owner: IM.Player, player: IM.Player) !IM.ScriptResult {
+//    _ = .{ self, engine_context, owner, player };
 //    return .Continue;
 //}
 

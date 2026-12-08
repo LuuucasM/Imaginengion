@@ -33,6 +33,8 @@ const OnUIEventScript = EComponents.OnUIEventScript;
 const UntypedScriptTag = @import("../ECSComponents/Shared/ScriptTags.zig").UntypedScriptTag;
 const GameEventScript = @import("../ECSComponents/Shared/ScriptTags.zig").GameEventScript;
 const TimerLinkScript = @import("../ECSComponents/Shared/ScriptTags.zig").TimerLinkScript;
+const ActionLinkScript = @import("../ECSComponents/Shared/ScriptTags.zig").ActionLinkScript;
+const PortRef = @import("../Inputs/ActionInput.zig").PortRef;
 const TimerSystem = @import("../Core/TimerSystem.zig");
 const GameEvents = @import("GameEvents.zig");
 const GamePhase = GameEvents.GamePhase;
@@ -707,13 +709,70 @@ fn RunEndedLinks(comptime ObjectType: type, engine_context: *EngineContext, worl
         if (Tracy.enable_tracy) script_zone.Name(script_component.mScriptAssetHandle.GetFileMetaData().mRelPath.items);
 
         const Call = struct {
-            fn Run(context: *EngineContext, link_ptr: *const ScriptABI.TimerLinkDesc, link_info: *const ScriptABI.ScriptInfo, link_owner: *const ObjectType, link_instance: *anyopaque) ScriptResult {
+            fn Run(context: *EngineContext, link_ptr: *const ScriptABI.LinkDesc, link_info: *const ScriptABI.ScriptInfo, link_owner: *const ObjectType, link_instance: *anyopaque) ScriptResult {
                 if (!KeepForDiscard(context, .{ .mInfo = link_info, .mData = link_instance }, .{})) return .Error;
                 return ScriptAsset.RunTimerLink(ObjectType, link_ptr, context, link_owner, link_instance);
             }
         };
         _ = engine_context.mTransactions.RunTransaction(engine_context, Call.Run, .{ engine_context, link, info, owner, instance }, KeepsChanges);
     }
+}
+
+/// Runs the function of every action link in `world` that `pick` picks (Scripts/ActionLink.zig): `pick.PlayerFor(port)`
+/// is the player to run a link pointing at `port` for, null for one not to run. Which port a link points at is read from
+/// it now. Game contexts' scripts first, then players', scenes' and entities', top of the scene stack first, the way
+/// RunScript orders them, each function in a transaction of its own like a hook. Run inside a system (ActionInput's),
+/// whose run holds what they change. .Handled if one of them handed it back; the rest run all the same
+pub fn RunActionLinks(engine_context: *EngineContext, world: *WorldManager, pick: anytype) !ScriptResult {
+    var result: ScriptResult = .Continue;
+    inline for (.{ GameContext, Player, Scene, Entity }) |ObjectType| {
+        const manager = world.GetManager(ObjectType);
+        const script_ids = try manager.GetGroup(world.Scratch(), GroupQuery{ .Component = ActionLinkScript });
+        SortByOwnerStackPos(ObjectType, world, script_ids.items);
+        for (script_ids.items) |script_id| {
+            if (!manager.mECSManager.IsActiveEntity(script_id)) continue;
+            const script_component = manager.GetComponent(ScriptComponent, script_id) orelse continue;
+            const owner = ObjectType{ .mID = OwnerOf(ObjectType, world, script_id), .mManager = world };
+            if (RunPickedLinks(ObjectType, engine_context, world, script_component, &owner, pick) == .Handled) result = .Handled;
+        }
+    }
+    return result;
+}
+
+/// Runs the function of each of one script child's action links that `pick` picks, if its script can run (see RunHook)
+fn RunPickedLinks(comptime ObjectType: type, engine_context: *EngineContext, world: *WorldManager, script_component: *const ScriptComponent, owner: *const ObjectType, pick: anytype) ScriptResult {
+    const instance_id = script_component.mInstance orelse return .Continue;
+    const script_asset = ScriptValues.AssetOf(script_component) orelse return .Continue;
+    if (script_asset.mStopped or script_asset.GetOwner() != ScriptABI.OwnerKind.Of(ObjectType)) return .Continue;
+    const instance = script_asset.GetInstance(instance_id) orelse return .Continue;
+    const info = script_asset.GetInfo();
+
+    var result: ScriptResult = .Continue;
+    for (info.ActionLinks()) |*link| {
+        const field = info.Fields()[link.mField];
+        const port: PortRef = switch (field.mKind) {
+            inline .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| blk: {
+                const object = ScriptValues.VariableAt(kind.ObjectType(), .{ .mInfo = info, .mData = instance }, field).*;
+                if (object.mID == kind.ObjectType().NullObject or object.mManager != world) continue;
+                break :blk PortRef.Of(object);
+            },
+            else => continue,
+        };
+        const player = pick.PlayerFor(port) orelse continue;
+
+        const script_zone = Tracy.ZoneInit("ScriptsProcessor::ActionLink", @src());
+        defer script_zone.Deinit();
+        if (Tracy.enable_tracy) script_zone.Name(script_component.mScriptAssetHandle.GetFileMetaData().mRelPath.items);
+
+        const Call = struct {
+            fn Run(context: *EngineContext, link_ptr: *const ScriptABI.LinkDesc, link_info: *const ScriptABI.ScriptInfo, link_owner: *const ObjectType, link_instance: *anyopaque, link_player: *const Player) ScriptResult {
+                if (!KeepForDiscard(context, .{ .mInfo = link_info, .mData = link_instance }, .{})) return .Error;
+                return ScriptAsset.RunActionLink(ObjectType, link_ptr, context, link_owner, link_instance, link_player);
+            }
+        };
+        if (engine_context.mTransactions.RunTransaction(engine_context, Call.Run, .{ engine_context, link, info, owner, instance, &player }, KeepsChanges) == .Handled) result = .Handled;
+    }
+    return result;
 }
 
 /// Catches the scripts in `worlds` up with the files that changed last frame (AManager.FileChanged): each script whose
@@ -758,8 +817,8 @@ pub fn SyncScripts(engine_context: *EngineContext, worlds: []const *WorldManager
 }
 
 /// Gives a script child what it needs to run its script: its variables (an instance in the script's DLL, kept from
-/// then on), a tag for each of the script's hooks, GameEventScript if it handles game events, and TimerLinkScript if it
-/// has a timer link. A script with nothing
+/// then on), a tag for each of the script's hooks, GameEventScript if it handles game events, TimerLinkScript if it
+/// has a timer link and ActionLinkScript if it has an action link. A script with nothing
 /// it can run here gets UntypedScriptTag
 /// instead: one that doesn't load (does not compile, say), or one for another kind of object. Done when the script is
 /// added (Core.AddScript, which may build the script), and again when its file changes (SyncScripts)
@@ -782,6 +841,7 @@ pub fn SetUpScript(comptime ObjectType: type, script: ObjectType, engine_context
     if (script.HasComponent(UntypedScriptTag)) try script.RemoveComponentSync(engine_context, UntypedScriptTag);
     if (script.HasComponent(GameEventScript)) try script.RemoveComponentSync(engine_context, GameEventScript);
     if (script.HasComponent(TimerLinkScript)) try script.RemoveComponentSync(engine_context, TimerLinkScript);
+    if (script.HasComponent(ActionLinkScript)) try script.RemoveComponentSync(engine_context, ActionLinkScript);
     inline for (comptime ScriptsListFor(ObjectType)) |tag_type| {
         if (script.HasComponent(tag_type)) try script.RemoveComponentSync(engine_context, tag_type);
     }
@@ -793,6 +853,7 @@ pub fn SetUpScript(comptime ObjectType: type, script: ObjectType, engine_context
             }
             if (asset.GetInfo().mHandlerCount != 0) _ = try script.AddComponent(engine_context, GameEventScript{});
             if (asset.GetInfo().mTimerLinkCount != 0) _ = try script.AddComponent(engine_context, TimerLinkScript{});
+            if (asset.GetInfo().mActionLinkCount != 0) _ = try script.AddComponent(engine_context, ActionLinkScript{});
             return;
         }
         std.log.warn("{s} is a script for a {s}, which doesn't go on a {s}, so it will not run", .{ script_handle.GetFileMetaData().mRelPath.items, @tagName(asset.GetOwner()), Tracy.ShortTypeName(ObjectType) });

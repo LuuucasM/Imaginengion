@@ -3,7 +3,7 @@
 //! without knowing the script's type: shown in the editor, saved and loaded, copied with their object, pointed at the
 //! right world, and carried over to a new build of the script.
 //! An object variable (Entity, SceneLayer, Player, GameContext) is a handle into the same world as the script, saved as
-//! the object's UUID. A timer link (TimerLink) is one too: its table entry is its object handle's. It keeps to ObjectLink, with what it wants kept on its script child (ScriptComponent.mLinks). A file
+//! the object's UUID. A timer or action link (TimerLink, ActionLink) is one too: its table entry is its object handle's. It keeps to ObjectLink, with what it wants kept on its script child (ScriptComponent.mLinks). A file
 //! ref variable (IM.SceneRef, ...) adds the object's file, and holds a reference on its asset that follows the variable
 //! around
 const std = @import("std");
@@ -97,8 +97,8 @@ pub fn Set(script: anytype, name: []const u8, value: anytype) !void {
                 At(T, data, field).* = value;
                 script.GetComponentMut(ScriptComponent).?.RemoveLink(field.Name());
             },
-            //only which timer: the function it runs is the variable's own, and the same for any value
-            .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink => {
+            //only which timer or port: the function it runs is the variable's own, and the same for any value
+            .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => {
                 At(T.Object, data, field).* = value.mObject;
                 script.GetComponentMut(ScriptComponent).?.RemoveLink(field.Name());
             },
@@ -159,7 +159,7 @@ pub fn Write(component: *const ScriptComponent, instance: Instance, jw: anytype)
                 const v = At(Vec4, data, field).*;
                 try WriteField(jw, field, [4]f32{ v.x, v.y, v.z, v.w });
             },
-            inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink => |kind| {
+            inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| {
                 const object = At(kind.ObjectType(), data, field).*;
                 if (ObjectLink.WantedNow(object, component.GetLink(field.Name()))) |uuid| try WriteField(jw, field, uuid);
             },
@@ -223,7 +223,7 @@ pub fn Read(engine_context: *EngineContext, script: anytype, values: std.json.Va
                 const n = Floats(4, value) orelse continue;
                 At(Vec4, data, field).* = .{ .x = n[0], .y = n[1], .z = n[2], .w = n[3] };
             },
-            inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink => |kind| {
+            inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| {
                 const uuid = UUIDOf(value) orelse continue;
                 try component.SetLink(script.KeepFor(ScriptComponent), field.Name(), uuid);
                 At(kind.ObjectType(), data, field).* = ObjectLink.Waiting(kind.ObjectType(), script.mManager);
@@ -257,7 +257,7 @@ pub fn Relink(_: *EngineContext, world: *WorldManager) !void {
             const instance = InstanceOf(component) orelse continue;
             for (instance.mInfo.Fields()) |field| {
                 switch (field.mKind) {
-                    inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink => |kind| {
+                    inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| {
                         ObjectLink.Relink(At(kind.ObjectType(), instance.mData, field), component.GetLink(field.Name()));
                     },
                     else => {},
@@ -273,7 +273,7 @@ pub fn SyncLinks(script: anytype) !void {
     const instance = InstanceOf(component) orelse return;
     for (instance.mInfo.Fields()) |field| {
         switch (field.mKind) {
-            inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink => |kind| {
+            inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| {
                 const object = At(kind.ObjectType(), instance.mData, field).*;
                 if (ObjectLink.WantedNow(object, component.GetLink(field.Name()))) |uuid| {
                     try component.SetLink(script.KeepFor(ScriptComponent), field.Name(), uuid);
@@ -374,7 +374,7 @@ pub fn ReleaseRefs(instance: Instance) void {
 pub fn Retarget(instance: Instance, world: *WorldManager) void {
     for (instance.mInfo.Fields()) |field| {
         switch (field.mKind) {
-            inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink => |kind| At(kind.ObjectType(), instance.mData, field).mManager = world,
+            inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| At(kind.ObjectType(), instance.mData, field).mManager = world,
             inline .EntityRef, .SceneRef, .PlayerRef, .GameContextRef => |kind| At(kind.RefType(), instance.mData, field).Retarget(world),
             else => {},
         }
@@ -387,7 +387,7 @@ pub fn Retarget(instance: Instance, world: *WorldManager) void {
 pub fn RemapRefs(instance: Instance, ref_map: *const RefMap, world: *WorldManager) void {
     for (instance.mInfo.Fields()) |field| {
         switch (field.mKind) {
-            inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink => |kind| RemapObject(At(kind.ObjectType(), instance.mData, field), ref_map, world),
+            inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| RemapObject(At(kind.ObjectType(), instance.mData, field), ref_map, world),
             inline .EntityRef, .SceneRef, .PlayerRef, .GameContextRef => |kind| At(kind.RefType(), instance.mData, field).RemapRefs(ref_map, world),
             else => {},
         }
@@ -503,7 +503,7 @@ pub fn BuildFields(engine_context: *EngineContext, parent: Entity, root: Entity,
             .Vec2 => try builder.Vec2Field(At(Vec2, data, field), label, .{}),
             .Vec3 => try builder.Vec3Field(At(Vec3, data, field), label, .{}),
             .Vec4 => try builder.Vec4Field(At(Vec4, data, field), label, .{}),
-            inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink => |kind| _ = try builder.Ref(At(kind.ObjectType(), data, field), label, .{}),
+            inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| _ = try builder.Ref(At(kind.ObjectType(), data, field), label, .{}),
             inline .EntityRef, .SceneRef, .PlayerRef, .GameContextRef => |kind| try builder.Struct(At(kind.RefType(), data, field), label),
         }
     }

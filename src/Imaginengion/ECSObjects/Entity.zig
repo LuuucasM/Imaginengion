@@ -18,7 +18,6 @@ const LayerType = @import("../ECSComponents/Shared/TagComponents.zig").LayerType
 const EntityParentComponent = @import("../ECS/Components.zig").ParentComponent(Type);
 const EntityChildComponent = @import("../ECS/Components.zig").ChildComponent(Type);
 const ScreenComponent = Components.ScreenComponent;
-const OnKeyPressedScript = Components.OnKeyPressedScript;
 const ViewComponent = Components.ViewComponent;
 const OnUpdateScript = Components.OnUpdateScript;
 const OnCollisionBeginScript = Components.OnCollisionBeginScript;
@@ -151,6 +150,7 @@ pub fn GetViewEntity(self: Entity) ?Entity {
 }
 
 pub const GetMainObject = Core.GetMainObject;
+pub const PushAction = Core.PushAction;
 
 pub const GetIterator = Core.GetIterator;
 

@@ -152,6 +152,7 @@ pub const MoveBefore = Core.MoveBefore;
 pub const SetParent = Core.SetParent;
 pub const GetParent = Core.GetParent;
 pub const GetMainObject = Core.GetMainObject;
+pub const PushAction = Core.PushAction;
 //===================END for the scenes==============================================
 
 //======================for the entities in the scenes=====================================

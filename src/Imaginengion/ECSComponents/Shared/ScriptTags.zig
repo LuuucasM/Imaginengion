@@ -6,14 +6,6 @@ const EngineContext = @import("../../Core/EngineContext.zig");
 const ScriptHook = @import("../../Scripts/ScriptABI.zig").Hook;
 
 //ENTITY SCRIPTS
-/// Handed every key pressed, like an OnKeyPressed for a player, and checks which it got
-pub const OnKeyPressedScript = struct {
-    pub const Editable: bool = false;
-    pub const Name: []const u8 = "OnKeyPressedScript";
-    pub const Hook: ScriptHook = .OnKeyPressed;
-    pub fn Deinit(_: *OnKeyPressedScript, _: *EngineContext, _: std.mem.Allocator) void {}
-};
-
 pub const EntityOnUpdateScript = struct {
     pub const Editable: bool = false;
     pub const Name: []const u8 = "EntityOnUpdateScript";
@@ -31,7 +23,7 @@ pub const EntityOnLateUpdateScript = struct {
 };
 
 /// Runs once when the owner's collider starts touching another one (see CollisionBeginEvent), whatever
-/// it touched: like a key pressed script being handed every key, the script itself checks what it hit.
+/// it touched: the script itself checks what it hit.
 /// Handed the entity it hit and the contact as the owner sees it
 pub const OnCollisionBeginScript = struct {
     pub const Editable: bool = false;
@@ -74,7 +66,7 @@ pub const EntityOnPhysicsUpdateScript = struct {
 
 /// Runs for every pointer event sent to the owner (see Events/PointerEventData.zig): entered, exited, pressed,
 /// released, clicked, dragged, dropped on. Only the owner's own events reach it, so it never checks who an event is
-/// for; like a key pressed script being handed every key, it checks which event it got. The pointer's events go to what it is over and then to each thing that is inside of, so a script on a
+/// for; it checks which event it got. The pointer's events go to what it is over and then to each thing that is inside of, so a script on a
 /// panel hears clicks on its rows too, and the event's mTarget is what was actually under the pointer. Returning
 /// .Handled keeps a press, click, drag or drop from going on to the owner's parents (an enter or exit is each one's own)
 pub const OnPointerEventScript = struct {
@@ -116,6 +108,14 @@ pub const TimerLinkScript = struct {
     pub const Editable: bool = false;
     pub const Name: []const u8 = "TimerLinkScript";
     pub fn Deinit(_: *TimerLinkScript, _: *EngineContext, _: std.mem.Allocator) void {}
+};
+
+/// On a script child whose script has an action link (Scripts/ActionLink.zig), so the action links run (ActionLinks)
+/// only look at those. For all four object types, given by SetUpScript. Never saved
+pub const ActionLinkScript = struct {
+    pub const Editable: bool = false;
+    pub const Name: []const u8 = "ActionLinkScript";
+    pub fn Deinit(_: *ActionLinkScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
 //SCENE SCRIPTS
@@ -167,16 +167,6 @@ pub const PlayerOnLateUpdateScript = struct {
     pub const Name: []const u8 = "PlayerOnLateUpdateScript";
     pub const Hook: ScriptHook = .OnLateUpdate;
     pub fn Deinit(_: *PlayerOnLateUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
-};
-
-/// OnKeyPressedScript for a player: handed every key, like the entities' ones, and checks which it got. Hears what the
-/// scene stack leaves, so after every entity's key pressed scripts, and only if none of them handled it. A key the UI
-/// takes (a text input with the keyboard) never reaches it
-pub const PlayerOnInputPressedScript = struct {
-    pub const Editable: bool = false;
-    pub const Name: []const u8 = "PlayerOnInputPressedScript";
-    pub const Hook: ScriptHook = .OnKeyPressed;
-    pub fn Deinit(_: *PlayerOnInputPressedScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
 //GAME CONTEXT SCRIPTS

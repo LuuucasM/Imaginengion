@@ -11,13 +11,13 @@ const Player = @import("../ECSObjects/Player.zig");
 const GameContext = @import("../ECSObjects/GameContext.zig");
 const MathTypes = @import("../Math/MathTypes.zig");
 const CollisionMask = @import("../Physics/CollisionMask.zig");
-const KeyboardPressedEvent = @import("../Events/WindowEventData.zig").KeyboardPressedEvent;
 const PointerEvent = @import("../Events/PointerEventData.zig").PointerEvent;
 const UIEvent = @import("../Events/UIEventData.zig").UIEvent;
 const CollisionInfo = @import("../Physics/Collisions.zig").CollisionInfo;
 const PreSolveInfo = @import("../Physics/Collisions.zig").PreSolveInfo;
 const ObjectFileRef = @import("ObjectFileRef.zig").ObjectFileRef;
 const TimerLink = @import("TimerLink.zig");
+const ActionLink = @import("ActionLink.zig");
 
 /// What a hook hands back: whether what it ran for goes on to the next one in line, or stops with it
 pub const ScriptResult = enum(u8) {
@@ -68,8 +68,6 @@ pub const Hook = enum(u8) {
     OnUpdate,
     /// once a frame, after the physics step and the animations: where everything is this frame
     OnLateUpdate,
-    /// every key pressed, the script checks which
-    OnKeyPressed,
     /// the owner's collider started touching another
     OnCollisionBegin,
     /// the owner's collider stopped touching another
@@ -91,7 +89,7 @@ pub const Hook = enum(u8) {
     pub fn Takes(self: Hook, owner: OwnerKind) bool {
         return switch (owner) {
             .Entity => switch (self) {
-                .OnUpdate, .OnLateUpdate, .OnKeyPressed, .OnCollisionBegin, .OnCollisionEnd, .OnPreSolve, .OnPhysicsUpdate, .OnPointerEvent, .OnUIEvent => true,
+                .OnUpdate, .OnLateUpdate, .OnCollisionBegin, .OnCollisionEnd, .OnPreSolve, .OnPhysicsUpdate, .OnPointerEvent, .OnUIEvent => true,
                 else => false,
             },
             .Scene => switch (self) {
@@ -99,7 +97,7 @@ pub const Hook = enum(u8) {
                 else => false,
             },
             .Player => switch (self) {
-                .OnUpdate, .OnLateUpdate, .OnKeyPressed => true,
+                .OnUpdate, .OnLateUpdate => true,
                 else => false,
             },
             .GameContext => switch (self) {
@@ -113,7 +111,6 @@ pub const Hook = enum(u8) {
     pub fn Params(comptime self: Hook) []const type {
         return switch (self) {
             .OnUpdate, .OnLateUpdate, .OnSceneStart, .OnGameStart => &.{},
-            .OnKeyPressed => &.{*const KeyboardPressedEvent},
             //the other entity, and the contact as the owner sees it
             .OnCollisionBegin, .OnCollisionEnd => &.{ Entity, *const CollisionInfo },
             //the contact can be switched off through the info
@@ -179,6 +176,12 @@ pub const FieldKind = enum(u8) {
     SceneTimerLink,
     PlayerTimerLink,
     GameContextTimerLink,
+    /// a link to an object's action port, and the script's function run when it fires (ActionLink). Kept like a timer
+    /// link
+    EntityActionLink,
+    SceneActionLink,
+    PlayerActionLink,
+    GameContextActionLink,
 
     /// The kind of a variable of type T, null for a type a variable can't be
     pub fn Of(comptime T: type) ?FieldKind {
@@ -205,6 +208,12 @@ pub const FieldKind = enum(u8) {
                 Player => .PlayerTimerLink,
                 GameContext => .GameContextTimerLink,
                 else => null,
+            } else if (ActionLink.IsActionLink(T)) switch (T.Object) {
+                Entity => .EntityActionLink,
+                Scene => .SceneActionLink,
+                Player => .PlayerActionLink,
+                GameContext => .GameContextActionLink,
+                else => null,
             } else if (IsStaticBitSet(T)) .Bits else if (IsEnumSet(T)) .EnumSet else if (@typeInfo(T) == .@"enum" and switch (@sizeOf(T)) {
                 1, 2, 4 => true,
                 else => false,
@@ -227,13 +236,13 @@ pub const FieldKind = enum(u8) {
     }
 
     /// The object type of an object variable: a handle to an object in the same world, saved as the object's UUID. A
-    /// timer link is one too
+    /// timer or action link is one too
     pub fn ObjectType(comptime self: FieldKind) type {
         return switch (self) {
-            .Entity, .EntityTimerLink => Entity,
-            .Scene, .SceneTimerLink => Scene,
-            .Player, .PlayerTimerLink => Player,
-            .GameContext, .GameContextTimerLink => GameContext,
+            .Entity, .EntityTimerLink, .EntityActionLink => Entity,
+            .Scene, .SceneTimerLink, .SceneActionLink => Scene,
+            .Player, .PlayerTimerLink, .PlayerActionLink => Player,
+            .GameContext, .GameContextTimerLink, .GameContextActionLink => GameContext,
             else => @compileError(@tagName(self) ++ " is not an object variable"),
         };
     }
@@ -295,8 +304,11 @@ pub const ScriptInfo = extern struct {
     mHandlers: [*]const EventHandler,
     mHandlerCount: u32,
     /// its timer links (see TimerLink), in the order of its variables
-    mTimerLinks: [*]const TimerLinkDesc,
+    mTimerLinks: [*]const LinkDesc,
     mTimerLinkCount: u32,
+    /// its action links (see ActionLink), in the order of its variables
+    mActionLinks: [*]const LinkDesc,
+    mActionLinkCount: u32,
     /// the absolute paths of the project files it imports (found by build_script.zig), which it is built again for
     /// when one changes. Not the script's own file
     mDependencies: [*]const [*:0]const u8,
@@ -318,8 +330,12 @@ pub const ScriptInfo = extern struct {
         return null;
     }
 
-    pub fn TimerLinks(self: *const ScriptInfo) []const TimerLinkDesc {
+    pub fn TimerLinks(self: *const ScriptInfo) []const LinkDesc {
         return self.mTimerLinks[0..self.mTimerLinkCount];
+    }
+
+    pub fn ActionLinks(self: *const ScriptInfo) []const LinkDesc {
+        return self.mActionLinks[0..self.mActionLinkCount];
     }
 
     pub fn Dependencies(self: *const ScriptInfo) []const [*:0]const u8 {
@@ -347,11 +363,12 @@ pub fn HandlerFn(comptime owner_type: type) type {
     return *const fn (engine_context: *EngineContext, owner: *const owner_type, instance: *anyopaque, event: *const anyopaque) callconv(.c) ScriptResult;
 }
 
-/// One of a script's timer links (TimerLink): which of its variables it is, and the function run when its timer ends
-pub const TimerLinkDesc = extern struct {
+/// One of a script's timer or action links (TimerLink, ActionLink): which of its variables it is, and the function run
+/// when its timer ends or its port fires
+pub const LinkDesc = extern struct {
     /// its place among the script's variables (ScriptInfo.Fields), where the object it points at is
     mField: u32,
-    /// a TimerFn for the script's owner type
+    /// a TimerFn or ActionFn for the script's owner type
     mFn: *const anyopaque,
 };
 
@@ -359,6 +376,12 @@ pub const TimerLinkDesc = extern struct {
 /// script's variables (the instance), like a hook with nothing of its own
 pub fn TimerFn(comptime owner_type: type) type {
     return *const fn (engine_context: *EngineContext, owner: *const owner_type, instance: *anyopaque) callconv(.c) ScriptResult;
+}
+
+/// The function a script's DLL hands the engine for one of its action links: a TimerFn's, and the player whose input it
+/// was (.uninit for a push from code)
+pub fn ActionFn(comptime owner_type: type) type {
+    return *const fn (engine_context: *EngineContext, owner: *const owner_type, instance: *anyopaque, player: *const Player) callconv(.c) ScriptResult;
 }
 
 /// The symbol a script's DLL exports its ScriptInfo through

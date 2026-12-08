@@ -58,7 +58,6 @@ pub const TmplRefComponent = @import("Shared/TmplRefComponent.zig");
 pub const MainObjectComponent = @import("../ECS/Components.zig").MainObjectComponent;
 
 const ScriptTags = @import("Shared/ScriptTags.zig");
-pub const OnKeyPressedScript = ScriptTags.OnKeyPressedScript;
 pub const OnUpdateScript = ScriptTags.EntityOnUpdateScript;
 pub const OnLateUpdateScript = ScriptTags.EntityOnLateUpdateScript;
 pub const OnCollisionBeginScript = ScriptTags.OnCollisionBeginScript;
@@ -70,6 +69,7 @@ pub const OnPhysicsUpdateScript = ScriptTags.EntityOnPhysicsUpdateScript;
 pub const UntypedScriptTag = ScriptTags.UntypedScriptTag;
 pub const GameEventScript = ScriptTags.GameEventScript;
 pub const TimerLinkScript = ScriptTags.TimerLinkScript;
+pub const ActionLinkScript = ScriptTags.ActionLinkScript;
 
 ///This is an array of all the components that Entity can have
 /// It is used to be passed to the ECS
@@ -129,7 +129,6 @@ pub const ComponentsList = [_]type{
 
     //scripts
     ScriptComponent,
-    OnKeyPressedScript,
     OnUpdateScript,
     OnLateUpdateScript,
     OnCollisionBeginScript,
@@ -141,6 +140,7 @@ pub const ComponentsList = [_]type{
     UntypedScriptTag,
     GameEventScript,
     TimerLinkScript,
+    ActionLinkScript,
 };
 
 ///This is an array of components that should be serialized
@@ -231,7 +231,6 @@ pub const ComponentPanelList = [_]type{
 
 ///A list of all the scripts
 pub const ScriptsList = [_]type{
-    OnKeyPressedScript,
     OnUpdateScript,
     OnLateUpdateScript,
     OnCollisionBeginScript,
@@ -269,7 +268,6 @@ pub const EComponents = enum(u16) {
     TransformDirtyTag = ListInd(&ComponentsList, TransformDirtyTag),
     ShouldRenderTag = ListInd(&ComponentsList, ShouldRenderTag),
     ScriptComponent = ListInd(&ComponentsList, ScriptComponent),
-    OnInputPressedScript = ListInd(&ComponentsList, OnKeyPressedScript),
     OnUpdateScript = ListInd(&ComponentsList, OnUpdateScript),
     OnLateUpdateScript = ListInd(&ComponentsList, OnLateUpdateScript),
     OnCollisionBeginScript = ListInd(&ComponentsList, OnCollisionBeginScript),
@@ -281,6 +279,7 @@ pub const EComponents = enum(u16) {
     UntypedScriptTag = ListInd(&ComponentsList, UntypedScriptTag),
     GameEventScript = ListInd(&ComponentsList, GameEventScript),
     TimerLinkScript = ListInd(&ComponentsList, TimerLinkScript),
+    ActionLinkScript = ListInd(&ComponentsList, ActionLinkScript),
     ViewComponent = ListInd(&ComponentsList, ViewComponent),
     ScreenComponent = ListInd(&ComponentsList, ScreenComponent),
     TmplRefComponent = ListInd(&ComponentsList, TmplRefComponent),

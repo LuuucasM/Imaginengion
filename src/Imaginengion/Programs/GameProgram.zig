@@ -36,12 +36,10 @@ const Player = @import("../ECSObjects/Player.zig");
 const GameContext = @import("../ECSObjects/GameContext.zig");
 
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
-const OnKeyPressedScript = EntityComponents.OnKeyPressedScript;
 const OnUpdateScript = EntityComponents.OnUpdateScript;
 const OnSceneStartScript = @import("../ECSComponents/SComponents.zig").OnSceneStartScript;
 const PossessComponent = @import("../ECSComponents/PComponents.zig").PossessComponent;
 const PlayerOnUpdateScript = @import("../ECSComponents/PComponents.zig").OnUpdateScript;
-const PlayerOnInputPressedScript = @import("../ECSComponents/PComponents.zig").OnInputPressedScript;
 const OnGameStartScript = @import("../ECSComponents/GCComponents.zig").OnGameStartScript;
 const GameContextOnUpdateScript = @import("../ECSComponents/GCComponents.zig").OnUpdateScript;
 const SceneOnUpdateScript = @import("../ECSComponents/SComponents.zig").OnUpdateScript;
@@ -224,6 +222,9 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         try engine_context.mUIManager.ProcessUIEvents(engine_context, callback_list);
         callback_list.first = null;
         callback_list.last = null;
+
+        //the links of the action ports still held from an earlier pass, after this pass's presses
+        try engine_context.mSystems.RunSystem(ActionInput.RunHeldLinks, engine_context, .{game_world});
     }
     //---------------Inputs End-------------------
 
@@ -242,6 +243,8 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         _ = try ScriptsProcessor.RunScript(Player, PlayerOnUpdateScript, .Game, engine_context, .{});
         _ = try ScriptsProcessor.RunScript(Scene, SceneOnUpdateScript, .Game, engine_context, .{});
         _ = try ScriptsProcessor.RunScript(Entity, OnUpdateScript, .Game, engine_context, .{});
+        //the links of the action ports code pushed, the OnUpdate scripts' pushes among them
+        try engine_context.mSystems.RunSystem(ActionInput.RunPushedLinks, engine_context, .{game_world});
         //before the step, so what reacts is simulated this frame too
         try ScriptsProcessor.ProcessGameEvents(engine_context, game_world, .AfterUpdate);
     }
@@ -423,16 +426,16 @@ fn OnSystemEvent(game_program: *anyopaque, engine_context: *EngineContext, event
             }
             try OnKeyboardPressed(engine_context, e);
         },
-        .KeyboardReleased => |e| try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ &engine_context.mGameWorld, ActionInput.Button{ .Key = e._InputCode }, false, ActionInput.Reach.All }),
+        .KeyboardReleased => |e| _ = try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ &engine_context.mGameWorld, ActionInput.Button{ .Key = e._InputCode }, false, ActionInput.Reach.All }),
         .MousePressed => |e| {
             try engine_context.mPointerSystem.OnPressed(engine_context, e._ButtonCode);
             //what the pointer is over decides whether the UI takes it
             const world = &engine_context.mGameWorld;
-            try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ world, ActionInput.Button{ .Mouse = e._ButtonCode }, true, ActionInput.ClickReach(&engine_context.mPointerSystem, world) });
+            _ = try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ world, ActionInput.Button{ .Mouse = e._ButtonCode }, true, ActionInput.ClickReach(&engine_context.mPointerSystem, world) });
         },
         .MouseReleased => |e| {
             try engine_context.mPointerSystem.OnReleased(engine_context, e._ButtonCode);
-            try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ &engine_context.mGameWorld, ActionInput.Button{ .Mouse = e._ButtonCode }, false, ActionInput.Reach.All });
+            _ = try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ &engine_context.mGameWorld, ActionInput.Button{ .Mouse = e._ButtonCode }, false, ActionInput.Reach.All });
         },
         .MouseClicked => |e| try engine_context.mPointerSystem.OnClicked(engine_context, e._ButtonCode, e._Clicks),
         else => {},
@@ -442,23 +445,20 @@ fn OnSystemEvent(game_program: *anyopaque, engine_context: *EngineContext, event
     return .Continue;
 }
 
-/// Scene by scene from the top of the stack. When the UI takes the key it does at its own scene's turn, see
-/// EditorProgram.OnKeyboardPressedEvent. The players hear what the scenes leave them, and never a key the UI took
+/// The action ports first (ActionInput), then the UI. When the UI takes the key (a text input with the keyboard, the top
+/// popup's Escape) it does at its own scene's turn: only the ports in the scenes above hear it, and a link of theirs
+/// handing back .Handled keeps it from the UI too
 fn OnKeyboardPressed(engine_context: *EngineContext, e: WindowEventData.KeyboardPressedEvent) !void {
     const ui_manager = &engine_context.mUIManager;
     const key_taker = try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, e._InputCode });
-    //the action ports, before the UI acts on the key (Enter ends a text field's edit). A key held down repeating is the
-    //same press
+    //before the UI acts on the key (Enter ends a text field's edit). A key held down repeating is the same press
+    var result: ScriptsProcessor.ScriptResult = .Continue;
     if (e._Repeat == 0) {
         const world = &engine_context.mGameWorld;
-        try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ world, ActionInput.Button{ .Key = e._InputCode }, true, ActionInput.KeyReach(key_taker, world) });
+        result = try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ world, ActionInput.Button{ .Key = e._InputCode }, true, ActionInput.KeyReach(key_taker, world) });
     }
     if (key_taker) |taker| {
-        if (try ScriptsProcessor.RunScriptAbove(Entity, OnKeyPressedScript, .Game, engine_context, taker.StackPos, .{&e}) == .Continue) {
-            try ui_manager.OnKeyTaken(engine_context, taker, e);
-        }
-    } else if (try ScriptsProcessor.RunScript(Entity, OnKeyPressedScript, .Game, engine_context, .{&e}) == .Continue) {
-        _ = try ScriptsProcessor.RunScript(Player, PlayerOnInputPressedScript, .Game, engine_context, .{&e});
+        if (result == .Continue) try ui_manager.OnKeyTaken(engine_context, taker, e);
     }
 }
 

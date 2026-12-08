@@ -20,6 +20,7 @@ const Tracy = @import("../../Core/Tracy.zig");
 const ScriptABI = @import("../../Scripts/ScriptABI.zig");
 const ScriptValues = @import("../../Scripts/ScriptValues.zig");
 const AssetHandle = @import("../../ECSObjects/AssetHandle.zig");
+const Player = @import("../../ECSObjects/Player.zig");
 const ScriptInfo = ScriptABI.ScriptInfo;
 const Hook = ScriptABI.Hook;
 
@@ -287,8 +288,14 @@ pub fn RunHandler(comptime ObjectType: type, handler: *const ScriptABI.EventHand
     return handler_fn(engine_context, owner, instance, event);
 }
 
-/// Runs the function of one of the script's timer links (ScriptABI.TimerLinkDesc) on `instance`
-pub fn RunTimerLink(comptime ObjectType: type, link: *const ScriptABI.TimerLinkDesc, engine_context: *EngineContext, owner: *const ObjectType, instance: *anyopaque) ScriptResult {
+/// Runs the function of one of the script's timer links (ScriptInfo.TimerLinks) on `instance`
+pub fn RunTimerLink(comptime ObjectType: type, link: *const ScriptABI.LinkDesc, engine_context: *EngineContext, owner: *const ObjectType, instance: *anyopaque) ScriptResult {
     const timer_fn: ScriptABI.TimerFn(ObjectType) = @ptrCast(@alignCast(link.mFn));
     return timer_fn(engine_context, owner, instance);
+}
+
+/// Runs the function of one of the script's action links (ScriptInfo.ActionLinks) on `instance`, for `player`'s input
+pub fn RunActionLink(comptime ObjectType: type, link: *const ScriptABI.LinkDesc, engine_context: *EngineContext, owner: *const ObjectType, instance: *anyopaque, player: *const Player) ScriptResult {
+    const action_fn: ScriptABI.ActionFn(ObjectType) = @ptrCast(@alignCast(link.mFn));
+    return action_fn(engine_context, owner, instance, player);
 }

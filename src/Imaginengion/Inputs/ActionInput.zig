@@ -13,10 +13,20 @@
 //! player's control and the scenes have moved since. A port comes up once no press is left holding it, so two inputs, or
 //! two players, holding one port keep it down. A press the UI takes at its scene's turn (a focused text field's keys, a
 //! click on a widget) goes only to the scenes above that one (Reach).
-//! Run for the world whose game runs, in its inputs, before the timers and OnUpdate scripts that read the ports:
+//! The script functions linked to a port (Scripts/ActionLink.zig) run when it fires, by its Fires On: Pressed at its
+//! turn in the walk, where one handing back .Handled keeps the press from the ports after it (they are neither pushed
+//! nor held by it); While Held the same, then once each later pass while it is held (RunHeldLinks); Released when it
+//! comes up, in the order the press reached the ports, where .Handled changes nothing. Only when the port changes: a port
+//! another press already holds doesn't run its links again, nor keep the press from going on.
+//! Code pushes a port too (PushAction: AI, an on-screen button), holding it until code lets it up; its links run once
+//! the OnUpdate scripts are done (RunPushedLinks), for no player.
+//! Run for each world whose scripts run, in its inputs, before the timers and OnUpdate scripts that read the ports:
 //!     try engine_context.mSystems.RunSystem(ActionInput.NewPass, engine_context, .{world});
-//!     //then for each key or mouse button that went down or up, in order
+//!     //then for each key or mouse button that went down or up, in order (only the world being played)
 //!     try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ world, button, down, reach });
+//!     try engine_context.mSystems.RunSystem(ActionInput.RunHeldLinks, engine_context, .{world});
+//!     //after the OnUpdate scripts, before the game events handled after them
+//!     try engine_context.mSystems.RunSystem(ActionInput.RunPushedLinks, engine_context, .{world});
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
@@ -42,6 +52,8 @@ const StackPosComponent = @import("../ECSComponents/SComponents.zig").StackPosCo
 const UIElementComponent = @import("../ECSComponents/EComponents.zig").UIElementComponent;
 const UIManager = @import("../UI/UIManager.zig");
 const PointerSystem = @import("../Pointer/PointerSystem.zig");
+const ScriptsProcessor = @import("../Scripts/ScriptsProcessor.zig");
+const ScriptResult = @import("../Scripts/ScriptABI.zig").ScriptResult;
 
 const ActionInput = @This();
 
@@ -65,6 +77,17 @@ pub const PortRef = union(enum) {
 
     pub fn Eql(a: PortRef, b: PortRef) bool {
         return std.meta.eql(a, b);
+    }
+
+    /// The port of `object`, an Entity, SceneLayer, Player or GameContext
+    pub fn Of(object: anytype) PortRef {
+        return switch (@TypeOf(object)) {
+            Entity => .{ .Entity = object.mID },
+            Scene => .{ .Scene = object.mID },
+            Player => .{ .Player = object.mID },
+            GameContext => .{ .GameContext = object.mID },
+            else => @compileError("an action port is on an Entity, SceneLayer, Player or GameContext, not a " ++ @typeName(@TypeOf(object))),
+        };
     }
 };
 
@@ -116,11 +139,23 @@ mMouseHeld: MouseSet = .empty,
 mPresses: std.ArrayList(Press) = .empty,
 /// The ports that went down or came up this pass, each once
 mChanged: std.ArrayList(PortRef) = .empty,
+/// The ports code holds down (PushAction), until it lets them up
+mCodeHeld: std.ArrayList(PortRef) = .empty,
+/// The ports code pushed down or let up whose links haven't run yet, in the order it did (RunPushedLinks)
+mPushed: std.ArrayList(Pushed) = .empty,
+
+/// A port code pushed down (`mDown`) or let up
+const Pushed = struct {
+    mRef: PortRef,
+    mDown: bool,
+};
 
 pub fn Deinit(self: *ActionInput, keep_allocator: std.mem.Allocator) void {
     for (self.mPresses.items) |*press| press.mPorts.deinit(keep_allocator);
     self.mPresses.deinit(keep_allocator);
     self.mChanged.deinit(keep_allocator);
+    self.mCodeHeld.deinit(keep_allocator);
+    self.mPushed.deinit(keep_allocator);
     self.* = .empty;
 }
 
@@ -129,6 +164,8 @@ pub fn Reset(self: *ActionInput, keep_allocator: std.mem.Allocator) void {
     for (self.mPresses.items) |*press| press.mPorts.deinit(keep_allocator);
     self.mPresses.clearRetainingCapacity();
     self.mChanged.clearRetainingCapacity();
+    self.mCodeHeld.clearRetainingCapacity();
+    self.mPushed.clearRetainingCapacity();
     self.mKeysHeld = .empty;
     self.mMouseHeld = .empty;
 }
@@ -160,29 +197,158 @@ pub const NewPass = struct {
             port.NewPass();
         }
         self.mChanged.clearRetainingCapacity();
+        //code can't let go of a port that has gone
+        var i: usize = 0;
+        while (i < self.mCodeHeld.items.len) {
+            if (self.mCodeHeld.items[i].Port(world) == null) {
+                _ = self.mCodeHeld.swapRemove(i);
+            } else i += 1;
+        }
     }
 };
 
 /// `button` went down (`down`) or came up, `reach` saying how far a press goes. A button already down going down again
-/// (the OS repeating it) changes nothing
+/// (the OS repeating it) changes nothing. .Handled when a link the press ran handed it back: what takes the key after
+/// the walk (the UI that set the reach) doesn't get it either, the way a scene above a focused text field keeps a key
 pub const OnButton = struct {
     pub const Name = "ActionInputOnButton";
 
-    pub fn Run(engine_context: *EngineContext, world: *WorldManager, button: Button, down: bool, reach: Reach) !void {
+    pub fn Run(engine_context: *EngineContext, world: *WorldManager, button: Button, down: bool, reach: Reach) !ScriptResult {
         const zone = Tracy.ZoneInit("ActionInput::OnButton", @src());
         defer zone.Deinit();
-        _ = engine_context;
         const self = &world.mActionInput;
-        if (button == .None) return;
+        if (button == .None) return .Continue;
         if (down) {
-            if (self.IsHeld(button)) return;
+            if (self.IsHeld(button)) return .Continue;
             defer self.SetHeld(button, true);
-            if (reach == .None) return;
-            try self.Pressed(world, button, reach);
+            if (reach == .None) return .Continue;
+            return try self.Pressed(engine_context, world, button, reach);
         } else {
             self.SetHeld(button, false);
-            try self.Released(world, button);
+            try self.Released(engine_context, world, button);
+            return .Continue;
         }
+    }
+};
+
+/// The links of the While Held ports held down, each once a pass after it went down (the pass it went down they ran in
+/// its walk, or run with the pushes), for the player who pushed it last. After this pass's presses, before the timers and
+/// OnUpdate scripts
+pub const RunHeldLinks = struct {
+    pub const Name = "ActionInputRunHeldLinks";
+
+    pub fn Run(engine_context: *EngineContext, world: *WorldManager) !void {
+        const zone = Tracy.ZoneInit("ActionInput::RunHeldLinks", @src());
+        defer zone.Deinit();
+        _ = try ScriptsProcessor.RunActionLinks(engine_context, world, HeldLinks{ .mWorld = world, .mInput = &world.mActionInput });
+    }
+};
+
+/// The links of the ports code pushed down or let up (PushAction) since the last run, by their Fires On, for no player:
+/// once a pass, after the OnUpdate scripts. A push their links make waits for the next pass's
+pub const RunPushedLinks = struct {
+    pub const Name = "ActionInputRunPushedLinks";
+
+    pub fn Run(engine_context: *EngineContext, world: *WorldManager) !void {
+        const zone = Tracy.ZoneInit("ActionInput::RunPushedLinks", @src());
+        defer zone.Deinit();
+        const self = &world.mActionInput;
+        if (self.mPushed.items.len == 0) return;
+        const pushed = try world.Scratch().dupe(Pushed, self.mPushed.items);
+        self.mPushed.clearRetainingCapacity();
+        for (pushed) |entry| {
+            const port = entry.mRef.Port(world) orelse continue;
+            const fires = if (entry.mDown) port.mFiresOn != .Released else port.mFiresOn == .Released;
+            if (fires) _ = try RunLinks(engine_context, world, entry.mRef, .uninit);
+        }
+    }
+};
+
+/// Pushes `object`'s port (its ActionComponent) down (`on`) or lets it up, from code rather than a player's input. Held
+/// down until code lets it up; letting it up only lets go of code's hold, not a key's. Its links run with the other
+/// pushes (RunPushedLinks). Inside a hook it waits for the hook to be kept, like a game event. Nothing for an object
+/// with no port. Core.PushAction on each object type
+pub fn PushAction(engine_context: *EngineContext, object: anytype, on: bool) !void {
+    const world: *WorldManager = object.mManager;
+    const ref = PortRef.Of(object);
+    if (engine_context.mTransactions.OpenTransaction()) |transaction| {
+        try transaction.OnCommit(HeldPush{ .mWorld = world, .mRef = ref, .mOn = on }, HeldPush.Push);
+        return;
+    }
+    try world.mActionInput.CodePush(world, ref, on);
+}
+
+/// A push from code inside a transaction, waiting for it to be kept (PushAction)
+const HeldPush = struct {
+    mWorld: *WorldManager,
+    mRef: PortRef,
+    mOn: bool,
+
+    fn Push(_: *EngineContext, self: *HeldPush) void {
+        self.mWorld.mActionInput.CodePush(self.mWorld, self.mRef, self.mOn) catch |err| {
+            std.log.err("A push of an action port that a kept transaction made was lost: {s}", .{@errorName(err)});
+        };
+    }
+};
+
+fn CodePush(self: *ActionInput, world: *WorldManager, ref: PortRef, on: bool) !void {
+    const port = ref.Port(world) orelse return;
+    const held_at = IndexOf(self.mCodeHeld.items, ref);
+    if (on) {
+        if (held_at != null) return;
+        try self.mCodeHeld.append(world.Keep(), ref);
+    } else {
+        _ = self.mCodeHeld.swapRemove(held_at orelse return);
+        if (self.StillHeld(ref)) return;
+    }
+    const was_on = port.mOn;
+    port.Push(on, world.mClocks.Now(.Game), .uninit);
+    if (port.mOn == was_on) return;
+    try self.MarkChanged(world, ref);
+    try self.mPushed.append(world.Keep(), .{ .mRef = ref, .mDown = on });
+}
+
+/// Whether code pushed `ref` down and its links haven't run yet
+fn PushedDown(self: *const ActionInput, ref: PortRef) bool {
+    for (self.mPushed.items) |entry| {
+        if (entry.mDown and entry.mRef.Eql(ref)) return true;
+    }
+    return false;
+}
+
+fn IndexOf(refs: []const PortRef, ref: PortRef) ?usize {
+    for (refs, 0..) |held, i| {
+        if (held.Eql(ref)) return i;
+    }
+    return null;
+}
+
+/// Runs the links of the port `ref` for `player`
+fn RunLinks(engine_context: *EngineContext, world: *WorldManager, ref: PortRef, player: Player) !ScriptResult {
+    return ScriptsProcessor.RunActionLinks(engine_context, world, PortLinks{ .mRef = ref, .mPlayer = player });
+}
+
+/// Picks the links pointing at one port (ScriptsProcessor.RunActionLinks)
+const PortLinks = struct {
+    mRef: PortRef,
+    mPlayer: Player,
+
+    pub fn PlayerFor(self: PortLinks, port: PortRef) ?Player {
+        return if (port.Eql(self.mRef)) self.mPlayer else null;
+    }
+};
+
+/// Picks the links pointing at a While Held port held from an earlier pass (RunHeldLinks)
+const HeldLinks = struct {
+    mWorld: *WorldManager,
+    mInput: *const ActionInput,
+
+    pub fn PlayerFor(self: HeldLinks, ref: PortRef) ?Player {
+        const port = ref.Port(self.mWorld) orelse return null;
+        if (port.mFiresOn != .WhileHeld or !port.mOn or port.mStarted) return null;
+        //pushed down by code after last pass's pushed links ran: they run with this pass's
+        if (self.mInput.PushedDown(ref)) return null;
+        return port.mDriver;
     }
 };
 
@@ -193,7 +359,8 @@ const Match = struct {
     mAction: ActionId,
 };
 
-fn Pressed(self: *ActionInput, world: *WorldManager, button: Button, reach: Reach) !void {
+/// .Handled when a link handed it back, for any of the players
+fn Pressed(self: *ActionInput, engine_context: *EngineContext, world: *WorldManager, button: Button, reach: Reach) !ScriptResult {
     const scratch_allocator = world.Scratch();
     var matches: std.ArrayList(Match) = .empty;
     const control_ids = try world.GetPlayerGroup(scratch_allocator, GroupQuery{ .Component = ControlComponent });
@@ -204,10 +371,11 @@ fn Pressed(self: *ActionInput, world: *WorldManager, button: Button, reach: Reac
         if (!self.ModifiersHeld(control.mInput)) continue;
         try matches.append(scratch_allocator, .{ .mOwner = control_object.GetMainObject(), .mModifiers = control.mInput.Modifiers().len, .mAction = control.Id() });
     }
-    if (matches.items.len == 0) return;
+    if (matches.items.len == 0) return .Continue;
 
     const table = try PortTable.Build(world, scratch_allocator);
     const now = world.mClocks.Now(.Game);
+    var result: ScriptResult = .Continue;
     for (matches.items, 0..) |match, i| {
         //each player once, at its first match
         const owner = match.mOwner;
@@ -221,22 +389,33 @@ fn Pressed(self: *ActionInput, world: *WorldManager, button: Button, reach: Reac
         var level: usize = ControlInput.MAX_MODIFIERS + 1;
         while (level > 0) {
             level -= 1;
-            var press = Press{ .mPlayer = owner.mID, .mButton = button, .mPorts = .empty };
+            const reached = for (walk) |entry| {
+                if (PressesAt(matches.items, owner, level, entry.mAction)) break true;
+            } else false;
+            if (!reached) continue;
+
+            //held from the start, so a push the links make while it walks sees it
+            const press_at = self.mPresses.items.len;
+            try self.mPresses.append(world.Keep(), .{ .mPlayer = owner.mID, .mButton = button, .mPorts = .empty });
             for (walk) |entry| {
                 if (!PressesAt(matches.items, owner, level, entry.mAction)) continue;
-                try press.mPorts.append(world.Keep(), entry.mRef);
-            }
-            if (press.mPorts.items.len == 0) continue;
-            for (press.mPorts.items) |ref| {
-                const port = ref.Port(world) orelse continue;
+                const port = entry.mRef.Port(world) orelse continue;
+                try self.mPresses.items[press_at].mPorts.append(world.Keep(), entry.mRef);
                 const was_on = port.mOn;
                 port.Push(true, now, owner);
-                if (port.mOn != was_on) try self.MarkChanged(world, ref);
+                if (port.mOn == was_on) continue;
+                const fires = port.mFiresOn != .Released;
+                try self.MarkChanged(world, entry.mRef);
+                //at its turn: one handing back .Handled keeps the press from the ports after it
+                if (fires and try RunLinks(engine_context, world, entry.mRef, owner) == .Handled) {
+                    result = .Handled;
+                    break;
+                }
             }
-            try self.mPresses.append(world.Keep(), press);
             break;
         }
     }
+    return result;
 }
 
 /// Whether one of `owner`'s matches with `level` modifiers presses `action`
@@ -247,7 +426,7 @@ fn PressesAt(matches: []const Match, owner: Player, level: usize, action: Action
     return false;
 }
 
-fn Released(self: *ActionInput, world: *WorldManager, button: Button) !void {
+fn Released(self: *ActionInput, engine_context: *EngineContext, world: *WorldManager, button: Button) !void {
     const now = world.mClocks.Now(.Game);
     var i: usize = 0;
     while (i < self.mPresses.items.len) {
@@ -263,19 +442,23 @@ fn Released(self: *ActionInput, world: *WorldManager, button: Button) !void {
             const port = ref.Port(world) orelse continue;
             const was_on = port.mOn;
             port.Push(false, now, driver);
-            if (port.mOn != was_on) try self.MarkChanged(world, ref);
+            if (port.mOn == was_on) continue;
+            const fires = port.mFiresOn == .Released;
+            try self.MarkChanged(world, ref);
+            //a release can't be stopped, or the ports after it would stay held: .Handled changes nothing
+            if (fires) _ = try RunLinks(engine_context, world, ref, driver);
         }
     }
 }
 
-/// Whether a press still down holds `ref`
+/// Whether a press still down, or code, holds `ref`
 fn StillHeld(self: *const ActionInput, ref: PortRef) bool {
     for (self.mPresses.items) |press| {
         for (press.mPorts.items) |held| {
             if (held.Eql(ref)) return true;
         }
     }
-    return false;
+    return IndexOf(self.mCodeHeld.items, ref) != null;
 }
 
 fn MarkChanged(self: *ActionInput, world: *WorldManager, ref: PortRef) !void {

@@ -17,10 +17,10 @@ pub const TmplRefComponent = @import("Shared/TmplRefComponent.zig");
 const ScriptTags = @import("Shared/ScriptTags.zig");
 pub const OnUpdateScript = ScriptTags.PlayerOnUpdateScript;
 pub const OnLateUpdateScript = ScriptTags.PlayerOnLateUpdateScript;
-pub const OnInputPressedScript = ScriptTags.PlayerOnInputPressedScript;
 pub const UntypedScriptTag = ScriptTags.UntypedScriptTag;
 pub const GameEventScript = ScriptTags.GameEventScript;
 pub const TimerLinkScript = ScriptTags.TimerLinkScript;
+pub const ActionLinkScript = ScriptTags.ActionLinkScript;
 
 pub const ComponentsList = [_]type{
     AttribComponent,
@@ -41,10 +41,10 @@ pub const ComponentsList = [_]type{
     //Scripts
     OnUpdateScript,
     OnLateUpdateScript,
-    OnInputPressedScript,
     UntypedScriptTag,
     GameEventScript,
     TimerLinkScript,
+    ActionLinkScript,
 };
 
 pub const ComponentsPanelList = [_]type{
@@ -91,7 +91,6 @@ pub const ShellList = [_]type{
 pub const ScriptsList = [_]type{
     OnUpdateScript,
     OnLateUpdateScript,
-    OnInputPressedScript,
 };
 
 pub const EComponents = enum(u16) {
@@ -111,8 +110,8 @@ pub const EComponents = enum(u16) {
     ScriptComponent = ListInd(&ComponentsList, ScriptComponent),
     OnUpdateScript = ListInd(&ComponentsList, OnUpdateScript),
     OnLateUpdateScript = ListInd(&ComponentsList, OnLateUpdateScript),
-    OnInputPressedScript = ListInd(&ComponentsList, OnInputPressedScript),
     UntypedScriptTag = ListInd(&ComponentsList, UntypedScriptTag),
     GameEventScript = ListInd(&ComponentsList, GameEventScript),
     TimerLinkScript = ListInd(&ComponentsList, TimerLinkScript),
+    ActionLinkScript = ListInd(&ComponentsList, ActionLinkScript),
 };

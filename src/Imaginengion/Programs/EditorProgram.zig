@@ -34,7 +34,6 @@ const Vec2 = MathTypes.Vec2;
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const TransformComponent = EntityComponents.TransformComponent;
 const EntityUUIDComponent = EntityComponents.UUIDComponent;
-const OnKeyPressedScript = EntityComponents.OnKeyPressedScript;
 const OnUpdateScript = EntityComponents.OnUpdateScript;
 const DisplayComponent = EntityComponents.DisplayComponent;
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
@@ -90,7 +89,6 @@ const SceneComponent = SceneComponents.SceneComponent;
 const OverlayLayerTag = SceneComponents.OverlayLayerTag;
 const OnSceneStartScript = SceneComponents.OnSceneStartScript;
 const PlayerOnUpdateScript = @import("../ECSComponents/PComponents.zig").OnUpdateScript;
-const PlayerOnInputPressedScript = @import("../ECSComponents/PComponents.zig").OnInputPressedScript;
 const OnGameStartScript = @import("../ECSComponents/GCComponents.zig").OnGameStartScript;
 const GameContextOnUpdateScript = @import("../ECSComponents/GCComponents.zig").OnUpdateScript;
 const SceneOnUpdateScript = @import("../ECSComponents/SComponents.zig").OnUpdateScript;
@@ -500,8 +498,10 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         //Human Inputs
         try engine_context.mAppWindow.PollInputEvents(engine_context);
 
-        //the played game's action ports pressed last pass forget it, before this pass's presses
+        //the action ports pressed last pass forget it, before this pass's presses: the played game's, and the editor's
+        //own, which only code pushes
         if (self.mEditorState == .Play) try engine_context.mSystems.RunSystem(ActionInput.NewPass, engine_context, .{&engine_context.mSimulateWorld});
+        try engine_context.mSystems.RunSystem(ActionInput.NewPass, engine_context, .{&engine_context.mEditorWorld});
 
         //where the mouse is and what it is over, before the presses and clicks below that land on it
         try self.UpdatePointer(engine_context);
@@ -533,6 +533,10 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         callback_list.first = null;
         callback_list.last = null;
 
+        //the links of the action ports still held from an earlier pass, after this pass's presses
+        if (self.mEditorState == .Play) try engine_context.mSystems.RunSystem(ActionInput.RunHeldLinks, engine_context, .{&engine_context.mSimulateWorld});
+        try engine_context.mSystems.RunSystem(ActionInput.RunHeldLinks, engine_context, .{&engine_context.mEditorWorld});
+
         //AI Inputs
     }
     //---------------Inputs End-------------------
@@ -553,6 +557,8 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
             _ = try ScriptsProcessor.RunScript(Player, PlayerOnUpdateScript, .Simulate, engine_context, .{});
             _ = try ScriptsProcessor.RunScript(Scene, SceneOnUpdateScript, .Simulate, engine_context, .{});
             _ = try ScriptsProcessor.RunScript(Entity, OnUpdateScript, .Simulate, engine_context, .{});
+            //the links of the action ports code pushed, the OnUpdate scripts' pushes among them
+            try engine_context.mSystems.RunSystem(ActionInput.RunPushedLinks, engine_context, .{&engine_context.mSimulateWorld});
             //before the step, so what reacts is simulated this frame too
             try ScriptsProcessor.ProcessGameEvents(engine_context, &engine_context.mSimulateWorld, .AfterUpdate);
         }
@@ -560,6 +566,7 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         _ = try ScriptsProcessor.RunScript(Player, PlayerOnUpdateScript, .Editor, engine_context, .{});
         _ = try ScriptsProcessor.RunScript(Scene, SceneOnUpdateScript, .Editor, engine_context, .{});
         _ = try ScriptsProcessor.RunScript(Entity, OnUpdateScript, .Editor, engine_context, .{});
+        try engine_context.mSystems.RunSystem(ActionInput.RunPushedLinks, engine_context, .{&engine_context.mEditorWorld});
         try ScriptsProcessor.ProcessGameEvents(engine_context, &engine_context.mEditorWorld, .AfterUpdate);
     }
     //-------------Game Logic End----------------
@@ -848,18 +855,18 @@ pub fn OnSystemEvent(editor_program: *anyopaque, engine_context: *EngineContext,
         .WindowClose => _ = self.OnWindowClose(engine_context),
         .PresentMode => |e| _ = engine_context.mRenderer.SetPresentMode(engine_context, e._Mode),
         .KeyboardPressed => |e| _ = try self.OnKeyboardPressedEvent(engine_context, e),
-        .KeyboardReleased => |e| try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, false, .All),
+        .KeyboardReleased => |e| _ = try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, false, .All),
         .MousePressed => |e| {
             if (e._ButtonCode == .BUTTON_LEFT) try self.OnHandlePress(engine_context);
             try engine_context.mPointerSystem.OnPressed(engine_context, e._ButtonCode);
             //a click on the editor's own UI is never the game's
             const reach: ActionInput.Reach = if (self.mPointerOverGame) ActionInput.ClickReach(&engine_context.mPointerSystem, &engine_context.mSimulateWorld) else .None;
-            try self.OnGameButton(engine_context, .{ .Mouse = e._ButtonCode }, true, reach);
+            _ = try self.OnGameButton(engine_context, .{ .Mouse = e._ButtonCode }, true, reach);
         },
         .MouseReleased => |e| {
             if (e._ButtonCode == .BUTTON_LEFT) self.mHandleDrag = null;
             try engine_context.mPointerSystem.OnReleased(engine_context, e._ButtonCode);
-            try self.OnGameButton(engine_context, .{ .Mouse = e._ButtonCode }, false, .All);
+            _ = try self.OnGameButton(engine_context, .{ .Mouse = e._ButtonCode }, false, .All);
         },
         .MouseClicked => |e| {
             try engine_context.mPointerSystem.OnClicked(engine_context, e._ButtonCode, e._Clicks);
@@ -1261,33 +1268,25 @@ pub fn OnEditorEvent(editor_program: *anyopaque, engine_context: *EngineContext,
 
 pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineContext, e: WindowEventData.KeyboardPressedEvent) !bool {
     const ui_manager = &engine_context.mUIManager;
-    //scene by scene from the top of the stack. When the UI takes the key (a text input with the keyboard, the top
-    //popup's Escape) it does at its own scene's turn: the scenes above hear it first and can keep it, the scenes below
-    //never do. The editor's own UI is over everything in the window, so when it takes a key the game never hears it
+    //the editor's own UI is over everything in the window, so when it takes a key (a text input with the keyboard, the
+    //top popup's Escape) the game never hears it
     const editor_taker: ?UIManager.KeyTaker = if (try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, e._InputCode })) |taker| (if (taker.World == &engine_context.mEditorWorld) taker else null) else null;
-    if (editor_taker != null) {
+    if (editor_taker) |taker| {
         //held for the game's modifiers all the same, but pressing none of its ports
-        if (e._Repeat == 0) try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, true, .None);
-        if (try ScriptsProcessor.RunScriptAbove(Entity, OnKeyPressedScript, .Editor, engine_context, editor_taker.?.StackPos, .{&e}) == .Continue) {
-            try ui_manager.OnKeyTaken(engine_context, editor_taker.?, e);
-        }
+        if (e._Repeat == 0) _ = try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, true, .None);
+        try ui_manager.OnKeyTaken(engine_context, taker, e);
         return true;
     }
 
-    //the players hear what the scene stack leaves them, and never a key the UI took
-    if (try ScriptsProcessor.RunScript(Entity, OnKeyPressedScript, .Editor, engine_context, .{&e}) == .Continue) {
-        _ = try ScriptsProcessor.RunScript(Player, PlayerOnInputPressedScript, .Editor, engine_context, .{&e});
-    }
     if (self.mEditorState == .Play) {
+        //the game's action ports, then its UI: when that takes the key it does at its own scene's turn, so only the
+        //ports in the scenes above hear it, and a link of theirs handing back .Handled keeps it from the UI too. A key
+        //held down repeating is the same press
         const key_taker = try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, e._InputCode });
-        //the action ports, before the UI acts on the key. A key held down repeating is the same press
-        if (e._Repeat == 0) try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, true, ActionInput.KeyReach(key_taker, &engine_context.mSimulateWorld));
+        var result: ScriptsProcessor.ScriptResult = .Continue;
+        if (e._Repeat == 0) result = try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, true, ActionInput.KeyReach(key_taker, &engine_context.mSimulateWorld));
         if (key_taker) |taker| {
-            if (try ScriptsProcessor.RunScriptAbove(Entity, OnKeyPressedScript, .Simulate, engine_context, taker.StackPos, .{&e}) == .Continue) {
-                try ui_manager.OnKeyTaken(engine_context, taker, e);
-            }
-        } else if (try ScriptsProcessor.RunScript(Entity, OnKeyPressedScript, .Simulate, engine_context, .{&e}) == .Continue) {
-            _ = try ScriptsProcessor.RunScript(Player, PlayerOnInputPressedScript, .Simulate, engine_context, .{&e});
+            if (result == .Continue) try ui_manager.OnKeyTaken(engine_context, taker, e);
         }
     }
 
@@ -1334,11 +1333,11 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
     return true;
 }
 
-/// A key or mouse button going down or up, for the game being played: its action ports (ActionInput). Nothing while
-/// stopped
-fn OnGameButton(self: *EditorProgram, engine_context: *EngineContext, button: ActionInput.Button, down: bool, reach: ActionInput.Reach) !void {
-    if (self.mEditorState != .Play) return;
-    try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ &engine_context.mSimulateWorld, button, down, reach });
+/// A key or mouse button going down or up, for the game being played: its action ports (ActionInput.OnButton, whose
+/// result it hands back). Nothing while stopped
+fn OnGameButton(self: *EditorProgram, engine_context: *EngineContext, button: ActionInput.Button, down: bool, reach: ActionInput.Reach) !ScriptsProcessor.ScriptResult {
+    if (self.mEditorState != .Play) return .Continue;
+    return try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ &engine_context.mSimulateWorld, button, down, reach });
 }
 
 /// A new child of the selected object holding an action port, or of the selected player holding a control, which is

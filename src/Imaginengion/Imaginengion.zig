@@ -56,6 +56,7 @@ test {
     _ = @import("Tests/Scripts/EventScriptsTests.zig");
     _ = @import("Tests/Scripts/ScriptValuesTests.zig");
     _ = @import("Tests/Scripts/TimerLinkTests.zig");
+    _ = @import("Tests/Scripts/ActionLinkTests.zig");
     _ = @import("Tests/Scripts/ObjectFileRefTests.zig");
     _ = @import("Tests/Scripts/ScriptRunTests.zig");
     _ = @import("Tests/Scripts/GameEventsTests.zig");
@@ -150,9 +151,10 @@ pub const WorldClocks = @import("Core/WorldClocks.zig");
 pub const Timer = @import("Core/Timer.zig");
 //a script variable that runs one of the script's functions when a timer ends (see Scripts/TimerLink.zig)
 pub const TimerLink = @import("Scripts/TimerLink.zig").TimerLink;
+//a script variable that runs one of the script's functions when an action port fires (see Scripts/ActionLink.zig)
+pub const ActionLink = @import("Scripts/ActionLink.zig").ActionLink;
 
 //Event Stuff -----------------------------------------------
-pub const KeyboardPressedEvent = @import("Events/WindowEventData.zig").KeyboardPressedEvent;
 pub const PointerEvent = @import("Events/PointerEventData.zig").PointerEvent;
 pub const PointerEventData = @import("Events/PointerEventData.zig");
 pub const UIEvent = @import("Events/UIEventData.zig").UIEvent;

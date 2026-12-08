@@ -17,6 +17,7 @@ pub const OnLateUpdateScript = ScriptTags.GameContextOnLateUpdateScript;
 pub const UntypedScriptTag = ScriptTags.UntypedScriptTag;
 pub const GameEventScript = ScriptTags.GameEventScript;
 pub const TimerLinkScript = ScriptTags.TimerLinkScript;
+pub const ActionLinkScript = ScriptTags.ActionLinkScript;
 
 pub const ComponentsList = [_]type{
     AttribComponent,
@@ -36,6 +37,7 @@ pub const ComponentsList = [_]type{
     UntypedScriptTag,
     GameEventScript,
     TimerLinkScript,
+    ActionLinkScript,
 };
 
 pub const ComponentsPanelList = [_]type{
@@ -91,4 +93,5 @@ pub const EComponents = enum(u16) {
     UntypedScriptTag = ListInd(&ComponentsList, UntypedScriptTag),
     GameEventScript = ListInd(&ComponentsList, GameEventScript),
     TimerLinkScript = ListInd(&ComponentsList, TimerLinkScript),
+    ActionLinkScript = ListInd(&ComponentsList, ActionLinkScript),
 };
