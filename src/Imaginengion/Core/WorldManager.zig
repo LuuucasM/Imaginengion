@@ -9,6 +9,7 @@ const LayerType = @import("../ECSComponents/Scene/SceneComponent.zig").LayerType
 const OverlayCanvas = @import("../Math/OverlayCanvas.zig");
 const WorldBVH = @import("WorldBVH.zig");
 const WorldClocks = @import("WorldClocks.zig");
+const ActionInput = @import("../Inputs/ActionInput.zig");
 const MemoryNode = @import("Allocators.zig").MemoryNode;
 const ESceneComponents = @import("../ECSComponents/SComponents.zig").EComponents;
 
@@ -85,6 +86,10 @@ mEventHandlersVersion: u64 = 0,
 /// the one screen space, and the renderer can hold all their shapes in one tree. Each view still places that space
 /// on its own camera and resolution. Not saved yet: the editor sets its own world's, game worlds keep the default
 mOverlayScaleMode: OverlayCanvas.OverlayScaleMode = .ScaleWithScreen,
+
+/// The players' presses on this world's action ports: which buttons are down and which ports each press holds
+/// (Inputs/ActionInput.zig). About this world's objects, so it lives and is cleared with them
+mActionInput: ActionInput = .empty,
 
 /// Everything in this world that takes up space, one tree per layer: built at the start of each frame (BuildBVH), refit
 /// as things move. Names entities by id, so it goes with them
@@ -222,6 +227,7 @@ pub fn Deinit(self: *WorldManager, engine_context: *EngineContext) void {
     self.mEventManager.Deinit(self.Keep());
     self.mGameEventManager.Deinit(self.Keep());
     self.mBVH.Deinit(self.Keep());
+    self.mActionInput.Deinit(self.Keep());
     self.mMemory.Detach();
 }
 
@@ -278,6 +284,7 @@ pub fn clearAndFree(self: *WorldManager, engine_context: *EngineContext, options
     if (options == .All or options == .EManager) self.mPhysicsManager.Reset(self.Keep());
     //a world cleared out starts its game over
     if (options == .All) self.mClocks.Reset();
+    if (options == .All) self.mActionInput.Reset(self.Keep());
     //so does the tree
     if (options == .All or options == .EManager) self.mBVH.Clear();
     //asks about the world that is going. Safe from inside this world's own ProcessEvents: its loop sees the list empty
@@ -325,6 +332,8 @@ pub fn Copy(self: *WorldManager, engine_context: *EngineContext, other_world: *W
     other_world.mGameEventManager.ClearAndFree(other_world.Keep());
     //nor its time: the copy's game starts at 0 (pressing Play)
     other_world.mClocks.Reset();
+    //nor what is pressed: nothing in the copy has been
+    other_world.mActionInput.Reset(other_world.Keep());
 }
 
 /// Points every object handle (Entity, GameContext, Player, Scene) held in this world's components at

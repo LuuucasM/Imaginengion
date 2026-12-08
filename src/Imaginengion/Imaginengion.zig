@@ -20,6 +20,7 @@ test {
     _ = @import("Tests/ECSObjects/LayerTagTests.zig");
     _ = @import("Tests/ECSObjects/OverlayTests.zig");
     _ = @import("Tests/ECSObjects/PossessTests.zig");
+    _ = @import("Tests/Inputs/ActionInputTests.zig");
     _ = @import("Tests/ECSObjects/ObjectLinkTests.zig");
     _ = @import("Tests/ECSObjects/GetWorldTests.zig");
     _ = @import("Tests/ECSObjects/MoveBeforeTests.zig");

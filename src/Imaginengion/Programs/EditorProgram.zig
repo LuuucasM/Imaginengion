@@ -19,6 +19,7 @@ const PhysicsManager = @import("../Physics/PhysicsManager.zig");
 const TransformSystem = @import("../Physics/TransformSystem.zig");
 const SpriteAnimSystem = @import("../Animation/SpriteAnimSystem.zig");
 const TimerSystem = @import("../Core/TimerSystem.zig");
+const ActionInput = @import("../Inputs/ActionInput.zig");
 const RayCast = @import("../Physics/RayCast.zig");
 
 const Assets = @import("../ECSComponents/AComponents.zig");
@@ -286,6 +287,9 @@ mSinceBudgetCheck: f32 = 0,
 mSinceBaselineRead: f32 = BASELINE_READ_SECONDS,
 //the player whose view the pointer was last over, which a drag keeps following the mouse through once it leaves
 mPointerCamera: ?Player = null,
+/// Whether the pointer is over a view of the game being played this frame, rather than the editor's own UI: only then
+/// does a mouse button reach the game's action ports
+mPointerOverGame: bool = false,
 mRunPlayer: ?Player = null,
 
 //editor UI stuff: the editor's own UI, an overlay only the editor UI player sees, drawn to the whole window
@@ -495,6 +499,9 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
 
         //Human Inputs
         try engine_context.mAppWindow.PollInputEvents(engine_context);
+
+        //the played game's action ports pressed last pass forget it, before this pass's presses
+        if (self.mEditorState == .Play) try engine_context.mSystems.RunSystem(ActionInput.NewPass, engine_context, .{&engine_context.mSimulateWorld});
 
         //where the mouse is and what it is over, before the presses and clicks below that land on it
         try self.UpdatePointer(engine_context);
@@ -841,13 +848,18 @@ pub fn OnSystemEvent(editor_program: *anyopaque, engine_context: *EngineContext,
         .WindowClose => _ = self.OnWindowClose(engine_context),
         .PresentMode => |e| _ = engine_context.mRenderer.SetPresentMode(engine_context, e._Mode),
         .KeyboardPressed => |e| _ = try self.OnKeyboardPressedEvent(engine_context, e),
+        .KeyboardReleased => |e| try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, false, .All),
         .MousePressed => |e| {
             if (e._ButtonCode == .BUTTON_LEFT) try self.OnHandlePress(engine_context);
             try engine_context.mPointerSystem.OnPressed(engine_context, e._ButtonCode);
+            //a click on the editor's own UI is never the game's
+            const reach: ActionInput.Reach = if (self.mPointerOverGame) ActionInput.ClickReach(&engine_context.mPointerSystem, &engine_context.mSimulateWorld) else .None;
+            try self.OnGameButton(engine_context, .{ .Mouse = e._ButtonCode }, true, reach);
         },
         .MouseReleased => |e| {
             if (e._ButtonCode == .BUTTON_LEFT) self.mHandleDrag = null;
             try engine_context.mPointerSystem.OnReleased(engine_context, e._ButtonCode);
+            try self.OnGameButton(engine_context, .{ .Mouse = e._ButtonCode }, false, .All);
         },
         .MouseClicked => |e| {
             try engine_context.mPointerSystem.OnClicked(engine_context, e._ButtonCode, e._Clicks);
@@ -958,6 +970,7 @@ fn PointerInput(self: *EditorProgram, engine_context: *EngineContext) !PointerSy
     const pointer = &engine_context.mPointerSystem;
     const mouse = engine_context.mInputManager.GetMousePosition();
     var input = PointerSystem.Input{ .Pixel = mouse };
+    self.mPointerOverGame = false;
 
     //a drag that started in the editor UI keeps following the mouse there, even over a view of the game
     if (pointer.IsHolding() and self.mPointerCamera != null and self.IsEditorUICamera(self.mPointerCamera.?)) {
@@ -971,6 +984,7 @@ fn PointerInput(self: *EditorProgram, engine_context: *EngineContext) !PointerSy
         const game_view = if (view_under) |view| (if (self.IsEditorCamera(view.Camera)) null else view) else null;
         if (game_view) |view| {
             self.mPointerCamera = view.Camera;
+            self.mPointerOverGame = true;
             if (self.PointerViewOf(engine_context, view.Camera, view.Pixel)) |pointer_view| {
                 input.View = pointer_view;
                 if (try self.CastInView(engine_context, view.Camera, view.World, pointer_view)) |hit| {
@@ -1252,6 +1266,8 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
     //never do. The editor's own UI is over everything in the window, so when it takes a key the game never hears it
     const editor_taker: ?UIManager.KeyTaker = if (try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, e._InputCode })) |taker| (if (taker.World == &engine_context.mEditorWorld) taker else null) else null;
     if (editor_taker != null) {
+        //held for the game's modifiers all the same, but pressing none of its ports
+        if (e._Repeat == 0) try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, true, .None);
         if (try ScriptsProcessor.RunScriptAbove(Entity, OnKeyPressedScript, .Editor, engine_context, editor_taker.?.StackPos, .{&e}) == .Continue) {
             try ui_manager.OnKeyTaken(engine_context, editor_taker.?, e);
         }
@@ -1263,7 +1279,10 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
         _ = try ScriptsProcessor.RunScript(Player, PlayerOnInputPressedScript, .Editor, engine_context, .{&e});
     }
     if (self.mEditorState == .Play) {
-        if (try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, e._InputCode })) |taker| {
+        const key_taker = try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, e._InputCode });
+        //the action ports, before the UI acts on the key. A key held down repeating is the same press
+        if (e._Repeat == 0) try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, true, ActionInput.KeyReach(key_taker, &engine_context.mSimulateWorld));
+        if (key_taker) |taker| {
             if (try ScriptsProcessor.RunScriptAbove(Entity, OnKeyPressedScript, .Simulate, engine_context, taker.StackPos, .{&e}) == .Continue) {
                 try ui_manager.OnKeyTaken(engine_context, taker, e);
             }
@@ -1313,6 +1332,13 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
     }
 
     return true;
+}
+
+/// A key or mouse button going down or up, for the game being played: its action ports (ActionInput). Nothing while
+/// stopped
+fn OnGameButton(self: *EditorProgram, engine_context: *EngineContext, button: ActionInput.Button, down: bool, reach: ActionInput.Reach) !void {
+    if (self.mEditorState != .Play) return;
+    try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ &engine_context.mSimulateWorld, button, down, reach });
 }
 
 /// A new child of the selected object holding an action port, or of the selected player holding a control, which is

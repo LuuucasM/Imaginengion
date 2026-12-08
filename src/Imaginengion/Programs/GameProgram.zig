@@ -22,6 +22,7 @@ const PhysicsManager = @import("../Physics/PhysicsManager.zig");
 const TransformSystem = @import("../Physics/TransformSystem.zig");
 const SpriteAnimSystem = @import("../Animation/SpriteAnimSystem.zig");
 const TimerSystem = @import("../Core/TimerSystem.zig");
+const ActionInput = @import("../Inputs/ActionInput.zig");
 const LayoutSystem = @import("../UI/LayoutSystem.zig");
 const UIManager = @import("../UI/UIManager.zig");
 const PointerSystem = @import("../Pointer/PointerSystem.zig");
@@ -196,6 +197,9 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         defer input_zone.Deinit();
 
         try engine_context.mAppWindow.PollInputEvents(engine_context);
+
+        //the action ports pressed last pass forget it, before this pass's presses
+        try engine_context.mSystems.RunSystem(ActionInput.NewPass, engine_context, .{game_world});
 
         //where the mouse is and what it is over, before the presses and clicks below that land on it
         try engine_context.mPointerSystem.Update(engine_context, try PointerInput(engine_context));
@@ -419,8 +423,17 @@ fn OnSystemEvent(game_program: *anyopaque, engine_context: *EngineContext, event
             }
             try OnKeyboardPressed(engine_context, e);
         },
-        .MousePressed => |e| try engine_context.mPointerSystem.OnPressed(engine_context, e._ButtonCode),
-        .MouseReleased => |e| try engine_context.mPointerSystem.OnReleased(engine_context, e._ButtonCode),
+        .KeyboardReleased => |e| try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ &engine_context.mGameWorld, ActionInput.Button{ .Key = e._InputCode }, false, ActionInput.Reach.All }),
+        .MousePressed => |e| {
+            try engine_context.mPointerSystem.OnPressed(engine_context, e._ButtonCode);
+            //what the pointer is over decides whether the UI takes it
+            const world = &engine_context.mGameWorld;
+            try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ world, ActionInput.Button{ .Mouse = e._ButtonCode }, true, ActionInput.ClickReach(&engine_context.mPointerSystem, world) });
+        },
+        .MouseReleased => |e| {
+            try engine_context.mPointerSystem.OnReleased(engine_context, e._ButtonCode);
+            try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ &engine_context.mGameWorld, ActionInput.Button{ .Mouse = e._ButtonCode }, false, ActionInput.Reach.All });
+        },
         .MouseClicked => |e| try engine_context.mPointerSystem.OnClicked(engine_context, e._ButtonCode, e._Clicks),
         else => {},
     }
@@ -433,7 +446,14 @@ fn OnSystemEvent(game_program: *anyopaque, engine_context: *EngineContext, event
 /// EditorProgram.OnKeyboardPressedEvent. The players hear what the scenes leave them, and never a key the UI took
 fn OnKeyboardPressed(engine_context: *EngineContext, e: WindowEventData.KeyboardPressedEvent) !void {
     const ui_manager = &engine_context.mUIManager;
-    if (try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, e._InputCode })) |taker| {
+    const key_taker = try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, e._InputCode });
+    //the action ports, before the UI acts on the key (Enter ends a text field's edit). A key held down repeating is the
+    //same press
+    if (e._Repeat == 0) {
+        const world = &engine_context.mGameWorld;
+        try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ world, ActionInput.Button{ .Key = e._InputCode }, true, ActionInput.KeyReach(key_taker, world) });
+    }
+    if (key_taker) |taker| {
         if (try ScriptsProcessor.RunScriptAbove(Entity, OnKeyPressedScript, .Game, engine_context, taker.StackPos, .{&e}) == .Continue) {
             try ui_manager.OnKeyTaken(engine_context, taker, e);
         }
