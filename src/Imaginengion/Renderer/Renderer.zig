@@ -1,7 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Window = @import("../Windows/Window.zig");
-const SSBO = @import("../SSBOs/SSBO.zig");
 const GPUAsserts = @import("../Core/GPUAsserts.zig");
 
 const Renderer2D = @import("Renderer2D.zig");
@@ -41,18 +40,16 @@ const EngineContext = @import("../Core/EngineContext.zig");
 const RenderStats = @import("../Core/EngineStats.zig").RenderStats;
 const Scene = @import("../ECSObjects/Scene.zig");
 const TextureFormat = @import("../ECSComponents/AComponents.zig").Texture2D.TextureFormat;
-const RenderPlatform = @import("RenderPlatform.zig");
+pub const Backend = @import("Backend.zig");
 const FrameLimiter = @import("FrameLimiter.zig");
 const PassPlan = @import("PassPlan.zig");
 const BVHDump = @import("BVHDump.zig");
 const BVH = @import("../Core/BVH.zig");
 pub const HeatMetric = @import("SDFRayMarcher.zig").HeatMetric;
-const TextureManager = @import("../TextureManager/TextureManager.zig");
 const Viewports = @import("Viewports.zig");
 const ScreenComponent = @import("../ECSComponents/Shared/ScreenComponent.zig");
 const DisplayComponent = @import("../ECSComponents/Entity/DisplayComponent.zig");
 const RenderPipeline = @import("RenderPipeline.zig");
-const ComputeTexture = @import("../ComputeTexture/ComputeTexture.zig").ComputeStorageTexture;
 const PushConstants = RenderPipeline.SDFPushConstants;
 
 const MediumMaterial = @import("../Physics/MediumMaterial.zig");
@@ -63,12 +60,7 @@ const ShapeGeometry = @import("ShapeGeometry.zig");
 const TextLayout = @import("TextLayout.zig");
 const LayoutSystem = @import("../UI/LayoutSystem.zig");
 
-const SDFPipeline = @import("backends/SDFPipeline.zig").SDFPipeline;
-const SDFPipelineKernel = @import("backends/SDFPipeline.zig").Kernel;
-const HandlesPipeline = @import("backends/HandlesPipeline.zig");
 pub const TransformHandles = @import("TransformHandles.zig");
-const SDFRayQueue = @import("backends/SDFRayQueue.zig");
-const RayQueue = @import("SDFRayMarcher.zig").RayQueue;
 
 const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 
@@ -76,7 +68,6 @@ const Tracy = @import("../Core/Tracy.zig");
 
 const Renderer = @This();
 
-pub const ComputeOutput = ComputeTexture(.RGBA8);
 
 
 pub const RenderingMode = enum {
@@ -259,9 +250,7 @@ pub const ShapeType = enum(u32) {
 };
 
 pub const ShadingBuffers = struct {
-    mSurfShadingBuff: SSBO = .{},
     mSurfShadingBuffBase: std.ArrayList(SurfShadingData) = .empty,
-    mMedShadingBuff: SSBO = .{},
     mMedShadingBuffBase: std.ArrayList(MedShadingData) = .empty,
     /// each letter's atlas entry so far this render (GlyphSurface), emptied with the shadings by Reset
     mGlyphSurfaces: std.AutoHashMapUnmanaged(GlyphKey, u32) = .empty,
@@ -274,17 +263,13 @@ pub const ShadingBuffers = struct {
     };
 
     pub fn Init(self: *ShadingBuffers, engine_context: *EngineContext) !void {
-        self.mSurfShadingBuff.Init(engine_context, "Surface shading", @sizeOf(SurfShadingData) * 100, 0, .Compute);
         self.mSurfShadingBuffBase = try std.ArrayList(SurfShadingData).initCapacity(engine_context.Keep(), 100);
 
-        self.mMedShadingBuff.Init(engine_context, "Medium shading", @sizeOf(MedShadingData) * 100, 1, .Compute);
         self.mMedShadingBuffBase = try std.ArrayList(MedShadingData).initCapacity(engine_context.Keep(), 100);
     }
     pub fn Deinit(self: *ShadingBuffers, engine_context: *EngineContext) void {
-        self.mSurfShadingBuff.Deinit(engine_context);
         self.mSurfShadingBuffBase.deinit(engine_context.Keep());
 
-        self.mMedShadingBuff.Deinit(engine_context);
         self.mMedShadingBuffBase.deinit(engine_context.Keep());
         self.mGlyphSurfaces.deinit(engine_context.Keep());
     }
@@ -388,32 +373,18 @@ pub const ShadingBuffers = struct {
             },
         }
     }
-    pub fn SetBuffers(self: *ShadingBuffers, engine_context: *EngineContext, copy_pass: *anyopaque) !void {
-        const zone = Tracy.ZoneInit("Renderer::ShadingBuffers::SetBuffers", @src());
-        defer zone.Deinit();
-
-        const surf_byte_size = self.mSurfShadingBuffBase.items.len * @sizeOf(SurfShadingData);
-        const med_byte_size = self.mMedShadingBuffBase.items.len * @sizeOf(MedShadingData);
-
-        //shadings
-        _ = self.mSurfShadingBuff.SetData(engine_context, copy_pass, self.mSurfShadingBuffBase.items.ptr, surf_byte_size, 0);
-        _ = self.mMedShadingBuff.SetData(engine_context, copy_pass, self.mMedShadingBuffBase.items.ptr, med_byte_size, 0);
-    }
     /// Adds this draw's shadings to stats. Once a draw, since the overlay and game passes share the one set
     pub fn AddStats(self: ShadingBuffers, stats: *RenderStats) void {
         stats.Shadings.TotalShadings += self.mSurfShadingBuffBase.items.len + self.mMedShadingBuffBase.items.len;
         stats.Shadings.SurfShadings += self.mSurfShadingBuffBase.items.len;
         stats.Shadings.MedShadings += self.mMedShadingBuffBase.items.len;
     }
-    pub fn BindBuffers(self: ShadingBuffers, render_pass: *anyopaque) void {
-        self.mSurfShadingBuff.Bind(render_pass);
-        self.mMedShadingBuff.Bind(render_pass);
-    }
 };
 
-mPlatform: RenderPlatform = .{},
+/// the GPU side: everything that draws, the textures and the window's frames
+mBackend: Backend = .{},
 /// How frames reach the window: vsync until something switches it (SetPresentMode, from a PresentMode event)
-mPresentMode: RenderPlatform.PresentMode = .VSync,
+mPresentMode: Backend.PresentMode = .VSync,
 /// Init is done, so there is a device to take frames from. Until then, and in a test with no GPU, no pass renders
 mReady: bool = false,
 /// The shader heatmap: which count of each pixel's work every pass draws instead of the picture, null for the picture.
@@ -433,20 +404,10 @@ mDumpOverlayBVH: bool = false,
 /// A pass has had more than MAX_LIGHTS lights, already warned about
 mWarnedLights: bool = false,
 mFrameLimiter: FrameLimiter = .Init(FRAME_LIMIT),
-mTextureManager: TextureManager = .{},
-mOverlayPipeline: SDFPipeline(.Overlay) = .empty,
-mGamePipeline: SDFPipeline(.Game) = .empty,
-/// the editor's move handles pass (DrawTransformHandles), made only by the editor (HandlesPipeline.Init)
-mHandlesPipeline: HandlesPipeline = .{},
-/// what the passes' kernels hand rays on through, shared by both layers and every render (RayQueue)
-mRayQueue: SDFRayQueue = .{},
 mSDFPushConstants: PushConstants = undefined,
 mR2D: Renderer2D = .{},
 mR3D: Renderer3D = .{},
 mSDFShading: ShadingBuffers = .{},
-/// The render targets the shapes being drawn show (DisplayComponent), copied into their slots at the start of the draw's
-/// command buffer, before anything samples them
-mShownCopies: std.ArrayList(ScreenComponent.Shown) = .empty,
 /// The world's screen space this render's overlay shapes are in (Fill), which the overlay pass looks at from
 /// the camera as seen from there (OverlayPushConstants). Null when they were placed in world space (FillView)
 mOverlayCanvas: ?OverlayCanvas.CanvasTransform = null,
@@ -454,17 +415,10 @@ mOverlayCanvas: ?OverlayCanvas.CanvasTransform = null,
 pub fn Init(self: *Renderer, engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("Renderer::Init", @src());
     defer zone.Deinit();
-    self.mPlatform.Init(engine_context);
+    try self.mBackend.Init(engine_context);
     //a claimed window starts out with vsync, but the swapchain is set to it here anyway, so mPresentMode is always
     //what the window really does
     _ = self.SetPresentMode(engine_context, self.mPresentMode);
-
-    //starts at one layer and grows as it fills, held to a game's video memory limit like everything else on the GPU
-    try self.mTextureManager.Init(engine_context);
-
-    try self.mGamePipeline.Init(engine_context);
-    try self.mOverlayPipeline.Init(engine_context);
-    try self.mRayQueue.Init(engine_context);
 
     try self.mR2D.Init(engine_context);
     self.mR3D.Init();
@@ -476,8 +430,8 @@ pub fn Init(self: *Renderer, engine_context: *EngineContext) !void {
 /// Switches vsync on or off, between frames only: from a pass, send a PresentMode event, which the next pass makes at
 /// its start (WindowEventData.FrameStart). A driver that can't turn it off leaves it on, and mPresentMode stays what the
 /// window really does
-pub fn SetPresentMode(self: *Renderer, engine_context: *EngineContext, present_mode: RenderPlatform.PresentMode) bool {
-    if (!self.mPlatform.SetPresentMode(&engine_context.mAppWindow, present_mode)) return false;
+pub fn SetPresentMode(self: *Renderer, engine_context: *EngineContext, present_mode: Backend.PresentMode) bool {
+    if (!self.mBackend.SetPresentMode(&engine_context.mAppWindow, present_mode)) return false;
     self.mPresentMode = present_mode;
     return true;
 }
@@ -493,7 +447,7 @@ pub fn AcquireFrame(self: *Renderer, engine_context: *EngineContext, now: i96) b
     if (!self.mFrameLimiter.IsDue(now)) return false;
     if (engine_context.mAppWindow.IsMinimized()) return false;
 
-    const began = self.mPlatform.BeginFrame(&engine_context.mAppWindow);
+    const began = self.mBackend.BeginFrame(&engine_context.mAppWindow);
     if (began) {
         //only a frame that started counts against the limit, so one that found no image free is tried again next pass
         self.mFrameLimiter.FrameStarted(now);
@@ -508,34 +462,23 @@ pub fn BeginFrame(_: *Renderer, engine_context: *EngineContext) bool {
 }
 
 pub fn EndFrame(self: *Renderer, engine_context: *EngineContext) !void {
-    self.mPlatform.EndFrame();
-    //the frame is submitted, so what it used can go
-    try self.mTextureManager.OnFrameEnd(engine_context);
+    try self.mBackend.EndFrame(engine_context);
 }
 
 pub fn Deinit(self: *Renderer, engine_context: *EngineContext) void {
     self.mReady = false;
-    self.mShownCopies.deinit(engine_context.Keep());
     self.mSDFShading.Deinit(engine_context);
-    self.mTextureManager.Deinit(engine_context);
-    self.mGamePipeline.Deinit(engine_context);
-    self.mOverlayPipeline.Deinit(engine_context);
-    self.mHandlesPipeline.Deinit(engine_context);
-    self.mRayQueue.Deinit(engine_context);
     self.mR2D.Deinit(engine_context);
     self.mR3D.Deinit(engine_context.Keep());
-    self.mPlatform.Deinit(&engine_context.mAppWindow);
+    self.mBackend.Deinit(engine_context);
 }
 
 /// Paints the editor's move handles (TransformHandles) over what a render already drew into `compute_texture`, after
 /// it in the frame: the last pass of the editor camera's render while an entity is selected
-pub fn DrawTransformHandles(self: *Renderer, engine_context: *EngineContext, compute_texture: *ComputeOutput, uniform: *const TransformHandles.Uniform) void {
+pub fn DrawTransformHandles(self: *Renderer, compute_texture: *Backend.Target, uniform: *const TransformHandles.Uniform) void {
     const zone = Tracy.ZoneInit("Renderer::DrawTransformHandles", @src());
     defer zone.Deinit();
-    if (!compute_texture.IsCreated()) return;
-    self.mPlatform.PushDebugGroup("Draw - Transform Handles");
-    defer self.mPlatform.PopDebugGroup();
-    self.mHandlesPipeline.Draw(engine_context, compute_texture, uniform);
+    self.mBackend.DrawHandles(compute_texture, uniform);
 }
 
 /// The per view uniforms every render hands the renderer, from the camera's transform and viewpoint. The viewpoint's
@@ -565,7 +508,7 @@ pub const ViewScenes = ShapeGeometry.ViewScenes;
 
 /// Draws what `view_scenes` shows of the world through the camera into compute_texture, and fills in stats with
 /// what it drew
-pub fn RenderWorld(self: *Renderer, world_manager: *WorldManager, view_scenes: ViewScenes, stats: *RenderStats, engine_context: *EngineContext, push_constants: PushConstants, camera_view: CameraView, compute_texture: *ComputeOutput, rendering_mode: RenderingMode) !void {
+pub fn RenderWorld(self: *Renderer, world_manager: *WorldManager, view_scenes: ViewScenes, stats: *RenderStats, engine_context: *EngineContext, push_constants: PushConstants, camera_view: CameraView, compute_texture: *Backend.Target, rendering_mode: RenderingMode) !void {
     const zone = Tracy.ZoneInit("Renderer::RenderWorld", @src());
     defer zone.Deinit();
 
@@ -575,7 +518,7 @@ pub fn RenderWorld(self: *Renderer, world_manager: *WorldManager, view_scenes: V
 }
 
 /// RenderWorld for only the shapes in one scene, e.g. one template out of the several open in the template editing world
-pub fn RenderScene(self: *Renderer, scene: Scene, stats: *RenderStats, engine_context: *EngineContext, push_constants: PushConstants, camera_view: CameraView, compute_texture: *ComputeOutput, rendering_mode: RenderingMode) !void {
+pub fn RenderScene(self: *Renderer, scene: Scene, stats: *RenderStats, engine_context: *EngineContext, push_constants: PushConstants, camera_view: CameraView, compute_texture: *Backend.Target, rendering_mode: RenderingMode) !void {
     const zone = Tracy.ZoneInit("Renderer::RenderScene", @src());
     defer zone.Deinit();
 
@@ -588,7 +531,7 @@ pub fn RenderScene(self: *Renderer, scene: Scene, stats: *RenderStats, engine_co
     try self.Render(engine_context, scene.mManager, view_scenes, camera_view, stats, push_constants, compute_texture, rendering_mode);
 }
 
-fn Render(self: *Renderer, engine_context: *EngineContext, world: *WorldManager, view_scenes: ViewScenes, camera_view: CameraView, stats: *RenderStats, push_constants: PushConstants, compute_texture: *ComputeOutput, rendering_mode: RenderingMode) !void {
+fn Render(self: *Renderer, engine_context: *EngineContext, world: *WorldManager, view_scenes: ViewScenes, camera_view: CameraView, stats: *RenderStats, push_constants: PushConstants, compute_texture: *Backend.Target, rendering_mode: RenderingMode) !void {
     self.mSDFPushConstants = push_constants;
     try engine_context.mSystems.RunSystem(Fill, engine_context, .{ self, world, view_scenes, camera_view, stats });
     self.mSDFShading.AddStats(stats);
@@ -958,7 +901,6 @@ fn BeginRendering(self: *Renderer, keep_allocator: std.mem.Allocator) !void {
 
     self.mR2D.StartBatch(keep_allocator);
     self.mSDFShading.Reset(keep_allocator, .ClearRetainingCapacity);
-    self.mShownCopies.clearRetainingCapacity();
 
     //NOTE: temporary just add air as the medium
     const air_mat = MediumMaterial.MediumDatabase.get(.Air);
@@ -987,13 +929,21 @@ fn DrawShape(self: *Renderer, engine_context: *EngineContext, shape: ShapeGeomet
 /// An entity's quad: the render target it shows in place of its texture when it is a viewport (DisplayComponent)
 fn DrawEntityQuad(self: *Renderer, buffers: *Renderer2D.RenderBuffers, engine_context: *EngineContext, entity: Entity, transform: *const TransformComponent, quad: ShapeComponent.Quad, surface: *const SurfaceComponent, canvas: ?OverlayCanvas.CanvasTransform, mask: u32, masks: *const ShapeGeometry.ViewMasks) !void {
     //a quad showing a player's view samples its render target instead of its texture
-    const shown = if (entity.GetComponent(DisplayComponent)) |viewport| try Viewports.ShownTarget(engine_context, viewport.*) else null;
-    if (shown) |target| try self.mShownCopies.append(engine_context.Keep(), target);
+    const shown = if (entity.GetComponent(DisplayComponent)) |viewport| try self.ShownTexture(engine_context, viewport.*) else null;
     try self.mR2D.DrawQuad(buffers, engine_context, transform, quad, surface, shown, canvas, mask, masks, &self.mSDFShading);
 }
 
+/// What a viewport quad samples in place of its texture: its player's render target, by the id the backend shows it with
+/// in this render (Backend.ShownId). Null while the player has no target to show
+fn ShownTexture(self: *Renderer, engine_context: *EngineContext, viewport: DisplayComponent) !?Renderer2D.ShownTexture {
+    const target = Viewports.ShownTarget(viewport) orelse return null;
+    const id = try self.mBackend.ShownId(engine_context, target) orelse return null;
+    return .{ .Id = id, .Width = target.GetWidth(), .Height = target.GetHeight() };
+}
+
 /// Which compile of the shader a pass runs: the heatmap one while it's shown, otherwise the lean one unless the pass has
-/// merges or marched shapes. Only right once the pass's shapes are sorted (SetBuffers), for the direct count
+/// merges or marched shapes. Only right once the layer is finished (Renderer2D.FinishTree, FinishView), for the direct
+/// count
 fn PassVariant(self: *const Renderer, pipeline_kind: RenderPipeline.PipelineType) PassPlan.ShaderVariant {
     if (self.mHeatmap != null) return .Heatmap;
     return PassPlan.VariantFor(
@@ -1004,14 +954,12 @@ fn PassVariant(self: *const Renderer, pipeline_kind: RenderPipeline.PipelineType
     );
 }
 
-fn EndRendering(self: *Renderer, stats: *RenderStats, engine_context: *EngineContext, compute_texture: *ComputeOutput, rendering_mode: RenderingMode) !void {
+/// Hands the render just filled to the backend, to draw into `target`. A layer with nothing in it skips its pass, and the
+/// other pass is told what it would have done (PassPlan); with neither, `target` is only cleared
+fn EndRendering(self: *Renderer, stats: *RenderStats, engine_context: *EngineContext, target: *Backend.Target, rendering_mode: RenderingMode) !void {
     const zone = Tracy.ZoneInit("Renderer::EndRendering", @src());
     defer zone.Deinit();
 
-    self.mPlatform.PushDebugGroup("End Rendering");
-    defer self.mPlatform.PopDebugGroup();
-
-    //a layer with nothing in it skips its pass, and the other pass is told what it would have done
     const plan = PassPlan.Init(
         rendering_mode != .Game,
         rendering_mode != .Overlay,
@@ -1026,35 +974,20 @@ fn EndRendering(self: *Renderer, stats: *RenderStats, engine_context: *EngineCon
     }
 
     if (plan.ClearTo != .None) {
-        self.mPlatform.PushDebugGroup("Clear");
-        defer self.mPlatform.PopDebugGroup();
-        compute_texture.Clear(engine_context, if (plan.ClearTo == .GameBackground) PushConstants.GAME_BACKGROUND else PushConstants.OVERLAY_BACKGROUND);
+        self.mBackend.Clear(target, if (plan.ClearTo == .GameBackground) PushConstants.GAME_BACKGROUND else PushConstants.OVERLAY_BACKGROUND);
         return;
     }
 
-    //everything this render reads, copied up front in one copy pass, before either compute pass reads any of it: the
-    //render targets its quads show, as they were last drawn, into the slots they sample, then its shapes and
-    //shadings. The shadings are shared by both passes, so they go up once. Uploading between the passes instead would
-    //make the second upload wait for the first pass to finish reading
-    {
-        self.mPlatform.PushDebugGroup("Upload Buffers");
-        defer self.mPlatform.PopDebugGroup();
-        const copy_pass = self.mPlatform.BeginCopyPass();
-        defer self.mPlatform.EndCopyPass(copy_pass);
+    var data: Backend.DrawData = .{
+        .Overlay = null,
+        .Game = null,
+        .SurfShadings = self.mSDFShading.mSurfShadingBuffBase.items,
+        .MedShadings = self.mSDFShading.mMedShadingBuffBase.items,
+    };
 
-        for (self.mShownCopies.items) |shown| self.mTextureManager.CopyFromTexture(copy_pass, shown.Source, shown.Handle, shown.Width, shown.Height);
-        if (plan.Overlay) try self.mR2D.SetBuffers(stats, engine_context, copy_pass, .OverlayPipeline);
-        if (plan.Game) try self.mR2D.SetBuffers(stats, engine_context, copy_pass, .GamePipeline);
-        try self.mSDFShading.SetBuffers(engine_context, copy_pass);
-        try self.mRayQueue.Fit(engine_context, @intCast(compute_texture.GetWidth() * compute_texture.GetHeight()));
-        self.mRayQueue.Reset(copy_pass);
-    }
-
-    //====================first overlay render pipeline======================================
+    //====================first the overlay layer======================================
     if (plan.Overlay) {
-        self.mPlatform.PushDebugGroup("Draw - Overlay");
-        defer self.mPlatform.PopDebugGroup();
-
+        self.mR2D.AddStats(stats, .OverlayPipeline);
         //a copy, since the game pass below still needs the camera itself
         var overlay_push_constants = OverlayPushConstants(self.mSDFPushConstants, self.mOverlayCanvas);
         overlay_push_constants.mShapesCount = self.mR2D.GetShapeCount(.OverlayPipeline);
@@ -1074,72 +1007,38 @@ fn EndRendering(self: *Renderer, stats: *RenderStats, engine_context: *EngineCon
                 std.log.warn("Couldn't write the BVH dump: {t}", .{err});
             }
         }
-
-        self.DrawLayer(engine_context, compute_texture, &self.mOverlayPipeline, .OverlayPipeline, overlay_push_constants, true);
+        data.Overlay = self.PassData(.OverlayPipeline, overlay_push_constants);
     }
 
     //====================then the game layer, under what the overlay drew======================================
     if (plan.Game) {
-        self.mPlatform.PushDebugGroup("Draw - Game");
-        defer self.mPlatform.PopDebugGroup();
-
+        self.mR2D.AddStats(stats, .GamePipeline);
         self.mSDFPushConstants.mShapesCount = self.mR2D.GetShapeCount(.GamePipeline);
         self.mSDFPushConstants.mDirectCount = self.mR2D.GetDirectCount(.GamePipeline);
         self.mSDFPushConstants.mLightCount = self.mR2D.GetLightCount(.GamePipeline);
         self.mSDFPushConstants.mFlags = if (plan.GameUnderOverlay) PushConstants.FLAG_UNDER_OVERLAY else 0;
-        //under an overlay it reads what that pass wrote, so the texture can't be swapped for a fresh one
-        self.DrawLayer(engine_context, compute_texture, &self.mGamePipeline, .GamePipeline, self.mSDFPushConstants, !plan.GameUnderOverlay);
+        data.Game = self.PassData(.GamePipeline, self.mSDFPushConstants);
     }
+
+    try self.mBackend.Draw(engine_context, target, data);
 }
 
-/// One layer's pass: First over every pixel, then, unless it's the heatmap's, which isn't split, Overflow for the pixels
-/// First had no room to queue and as many rounds of FindNext and ColorNext as its see-through surfaces need
-/// (RayQueue.RoundsFor). Without any see-through surface no ray goes on, so First is the whole pass. Each kernel is a
-/// compute pass of its own, since each reads what the one before wrote. `cycle` is whether the first may swap in a
-/// fresh texture
-fn DrawLayer(self: *Renderer, engine_context: *EngineContext, compute_texture: *ComputeOutput, pipeline: anytype, comptime pipeline_kind: RenderPipeline.PipelineType, push_constants: PushConstants, cycle: bool) void {
-    const zone = Tracy.ZoneInit("Renderer::DrawLayer", @src());
-    defer zone.Deinit();
-    //recorded into the frame's command buffer along with every other render this frame, and the present after them
-    const cmd = self.mPlatform.GetFrameCmdBuff();
-    const layer: RayQueue.Layer = switch (pipeline_kind) {
-        .OverlayPipeline => .Overlay,
-        .GamePipeline => .Game,
+/// One layer's pass as the backend takes it (Backend.LayerData): the layer's buffers as they are, with `push_constants`
+fn PassData(self: *const Renderer, comptime pipeline_kind: RenderPipeline.PipelineType, push_constants: PushConstants) Backend.LayerData {
+    const buffers = switch (pipeline_kind) {
+        .OverlayPipeline => &self.mR2D.mOverlayData,
+        .GamePipeline => &self.mR2D.mGameData,
     };
-    const variant = self.PassVariant(pipeline_kind);
-    //the same for every kernel of the pass
-    const lights = Renderer.LightsUniform.Of(switch (pipeline_kind) {
-        .OverlayPipeline => self.mR2D.mOverlayData.mLights.items,
-        .GamePipeline => self.mR2D.mGameData.mLights.items,
-    });
-    const rounds = if (variant == .Heatmap) 0 else RayQueue.RoundsFor(self.mR2D.GetSeeThroughSurfaces(pipeline_kind));
-
-    //First, Overflow, then each round's FindNext and ColorNext
-    const steps: usize = if (rounds == 0) 1 else 2 + 2 * rounds;
-    for (0..steps) |step| {
-        const round: u32 = @intCast(step / 2);
-        const kernel: SDFPipelineKernel = if (step == 0) .First else if (step == 1) .Overflow else if (step % 2 == 0) .FindNext else .ColorNext;
-        var lists: RayQueue.Lists = switch (kernel) {
-            .First => .{ .Out = RayQueue.QueueCounter(layer, 1), .Last = @intFromBool(rounds == 0), .Overflow = RayQueue.OverflowCounter(layer) },
-            .Overflow => .{ .In = RayQueue.OverflowCounter(layer) },
-            .FindNext => .{ .In = RayQueue.QueueCounter(layer, round), .Out = RayQueue.HitCounter(layer, round) },
-            .ColorNext => .{ .In = RayQueue.HitCounter(layer, round), .Out = RayQueue.QueueCounter(layer, round + 1), .Last = @intFromBool(round == rounds) },
-        };
-        lists.Capacity = self.mRayQueue.mCapacity;
-
-        const pass = compute_texture.BeginComputePass(engine_context, cycle and step == 0, &self.mRayQueue.Buffers());
-        pipeline.Bind(pass, kernel, variant);
-        self.mR2D.BindBuffers(pass, pipeline_kind);
-        self.mSDFShading.BindBuffers(pass);
-        self.mTextureManager.BindCompute(pass);
-        pipeline.PushUniforms(cmd, push_constants);
-        pipeline.PushLists(cmd, lists);
-        pipeline.PushLights(cmd, &lights);
-        if (kernel == .First) {
-            pipeline.Dispatch(pass, @intCast(compute_texture.GetWidth()), @intCast(compute_texture.GetHeight()));
-        } else {
-            pipeline.DispatchQueued(pass, self.mRayQueue.CountersBuffer(), lists.In);
-        }
-        compute_texture.EndComputePass(pass);
-    }
+    return .{
+        .Shapes = buffers.mShapeBufferBase.items,
+        .Surfaces = buffers.mSurfaceBufferBase.items,
+        .Masks = buffers.mMaskBufferBase.items,
+        .Instrs = buffers.mPrograms.mInstrs.items,
+        .Parts = buffers.mPrograms.mParts.items,
+        .BVHNodes = buffers.mBVHNodes.items,
+        .Lights = buffers.mLights.items,
+        .PushConstants = push_constants,
+        .Variant = self.PassVariant(pipeline_kind),
+        .SeeThroughSurfaces = buffers.mSeeThroughSurfaces,
+    };
 }

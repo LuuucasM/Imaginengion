@@ -1,15 +1,13 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const Window = @import("../../Windows/Window.zig");
-const EngineContext = @import("../../Core/EngineContext.zig");
-const PushConstants = @import("../RenderPlatform.zig").PushConstants;
-const ComputeOutput = @import("../Renderer.zig").ComputeOutput;
-const StorageBufferBinding = @import("../RenderPlatform.zig").StorageBufferBinding;
-const PresentMode = @import("../RenderPlatform.zig").PresentMode;
-const Tracy = @import("../../Core/Tracy.zig");
-const ScreenFit = @import("../ScreenFit.zig");
+const Window = @import("../../../Windows/Window.zig");
+const EngineContext = @import("../../../Core/EngineContext.zig");
+const PresentMode = @import("../../Backend.zig").PresentMode;
+const SDLTarget = @import("SDLTarget.zig");
+const Tracy = @import("../../../Core/Tracy.zig");
+const ScreenFit = @import("../../ScreenFit.zig");
 
-const sdl = @import("../../Core/CImports.zig").sdl;
+const sdl = @import("../../../Core/CImports.zig").sdl;
 
 const SDLPlatform = @This();
 
@@ -158,8 +156,8 @@ pub fn EndFrame(self: *SDLPlatform) void {
 
 /// Puts the picture in the window, centered and as big as fits at its own shape: the whole window when it is the
 /// window's shape, otherwise with black around it (a game's black bars, ScreenFit)
-pub fn Present(self: SDLPlatform, compute_texture: *ComputeOutput) void {
-    const sdl_gpu_texture: *sdl.struct_SDL_GPUTexture = @ptrCast(compute_texture.GetTexture());
+pub fn Present(self: SDLPlatform, compute_texture: *SDLTarget) void {
+    const sdl_gpu_texture = compute_texture.GetTexture();
     const width: f32 = @floatFromInt(compute_texture.GetWidth());
     const height: f32 = @floatFromInt(compute_texture.GetHeight());
     const swapchain_width: u32 = @intCast(self.mSwapchainWidth);

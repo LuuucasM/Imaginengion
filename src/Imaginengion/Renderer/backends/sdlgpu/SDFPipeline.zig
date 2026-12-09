@@ -1,15 +1,13 @@
 const std = @import("std");
-const sdl = @import("../../Core/CImports.zig").sdl;
-const StorageBufferBinding = @import("../RenderPlatform.zig").StorageBufferBinding;
-const PipelineConfig = @import("../RenderPipeline.zig").PipelineConfig;
-const EngineContext = @import("../../Core/EngineContext.zig");
-const TextureFormat = @import("../../ECSComponents/AComponents.zig").Texture2D.TextureFormat;
-const PushConstants = @import("../RenderPipeline.zig").SDFPushConstants;
-const PassPlan = @import("../PassPlan.zig");
-const RayQueue = @import("../SDFRayMarcher.zig").RayQueue;
-const LightsUniform = @import("../Renderer.zig").LightsUniform;
+const sdl = @import("../../../Core/CImports.zig").sdl;
+const SDLGPUBackend = @import("SDLGPUBackend.zig");
+const EngineContext = @import("../../../Core/EngineContext.zig");
+const PushConstants = @import("../../RenderPipeline.zig").SDFPushConstants;
+const PassPlan = @import("../../PassPlan.zig");
+const RayQueue = @import("../../SDFRayMarcher.zig").RayQueue;
+const LightsUniform = @import("../../Renderer.zig").LightsUniform;
 
-const MathTypes = @import("../../Math/MathTypes.zig");
+const MathTypes = @import("../../../Math/MathTypes.zig");
 const Vec4 = MathTypes.Vec4;
 const Vec3 = MathTypes.Vec3;
 const Vec2 = MathTypes.Vec2;
@@ -73,11 +71,6 @@ fn ShaderInfo(comptime kernel: Kernel) StageInfo {
     };
 }
 
-const Config: PipelineConfig = .{
-    .color_format = .RGBA8,
-    .enable_blend = true,
-};
-
 pub fn SDFPipeline(pipeline_type: PipelineType) type {
     return struct {
         //the shaders as this build compiled them (build_shaders.zig's anonymous imports), so they always match the CPU
@@ -111,7 +104,7 @@ pub fn SDFPipeline(pipeline_type: PipelineType) type {
         mPipelines: std.EnumArray(Kernel, Pipelines),
 
         pub fn Init(self: *Self, engine_context: *EngineContext) !void {
-            const device: *sdl.SDL_GPUDevice = @ptrCast(engine_context.mRenderer.mPlatform.GetDevice());
+            const device: *sdl.SDL_GPUDevice = SDLGPUBackend.Device(engine_context);
             inline for (comptime std.enums.values(Kernel)) |kernel| {
                 inline for (comptime std.enums.values(PassPlan.ShaderVariant)) |variant| {
                     if (comptime ShaderOf(kernel, variant)) |shader| {
@@ -149,7 +142,7 @@ pub fn SDFPipeline(pipeline_type: PipelineType) type {
         }
 
         pub fn Deinit(self: *Self, engine_context: *EngineContext) void {
-            const device: *sdl.SDL_GPUDevice = @ptrCast(engine_context.mRenderer.mPlatform.GetDevice());
+            const device: *sdl.SDL_GPUDevice = SDLGPUBackend.Device(engine_context);
             _ = sdl.SDL_WaitForGPUIdle(device);
             for (&self.mPipelines.values) |*pipelines| {
                 for (&pipelines.values) |*pipeline| {

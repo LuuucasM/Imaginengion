@@ -66,7 +66,7 @@ pub fn Render(self: *TmplPreview, engine_context: *EngineContext, scene: Scene, 
     try Viewports.FitPlayerToQuad(engine_context, self.mQuad, ui_view, null);
     const render_view = self.mPlayer.GetRenderView() orelse return;
     //a quad with no size yet has nothing made to draw into
-    if (!render_view.mScreen.mComputeTexture.IsCreated()) return;
+    if (!render_view.mScreen.mTarget.IsCreated()) return;
     //the renderer adds to stats, and these are only ever this frame's preview
     self.mStats.ResetStats();
     try engine_context.mRenderer.RenderScene(
@@ -75,7 +75,7 @@ pub fn Render(self: *TmplPreview, engine_context: *EngineContext, scene: Scene, 
         engine_context,
         Renderer.BuildPushConstants(render_view.mTransform, render_view.mView),
         Renderer.CameraView.FromViewpoint(render_view.mTransform, render_view.mView, engine_context.mAppWindow.GetDisplayScale()),
-        &render_view.mScreen.mComputeTexture,
+        &render_view.mScreen.mTarget,
         .OverlayGame,
     );
 }

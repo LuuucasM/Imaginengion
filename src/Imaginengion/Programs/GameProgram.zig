@@ -540,8 +540,8 @@ fn RenderGame(engine_context: *EngineContext) !void {
     if (width < 1 or height < 1) return;
     const fitted = engine_context.mScreenFit.Fit(width, height);
     view.mView.SetViewportSize(fitted.Width, fitted.Height, fitted.FovScale);
-    try view.mScreen.mComputeTexture.Resize(engine_context, engine_context.WorldTag(view.mPlayer.mManager), fitted.Width, fitted.Height);
-    if (!view.mScreen.mComputeTexture.IsCreated()) return;
+    try view.mScreen.mTarget.Resize(engine_context, engine_context.WorldTag(view.mPlayer.mManager), fitted.Width, fitted.Height);
+    if (!view.mScreen.mTarget.IsCreated()) return;
 
     const overlays = try view.mPlayer.GetOverlayScenes(view.mPlayer.mManager.Scratch());
     try engine_context.mRenderer.RenderWorld(
@@ -551,8 +551,8 @@ fn RenderGame(engine_context: *EngineContext) !void {
         engine_context,
         Renderer.BuildPushConstants(view.mTransform, view.mView),
         Renderer.CameraView.FromViewpoint(view.mTransform, view.mView, engine_context.mAppWindow.GetDisplayScale()),
-        &view.mScreen.mComputeTexture,
+        &view.mScreen.mTarget,
         .OverlayGame,
     );
-    engine_context.mRenderer.mPlatform.Present(&view.mScreen.mComputeTexture);
+    engine_context.mRenderer.mBackend.Present(&view.mScreen.mTarget);
 }

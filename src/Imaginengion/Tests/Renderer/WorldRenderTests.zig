@@ -78,7 +78,6 @@ fn FreeCPU(renderer: *Renderer, keep_allocator: std.mem.Allocator) void {
     renderer.mR2D.mGameData.mMaskBufferBase.deinit(keep_allocator);
     renderer.mR2D.mWarnedMerges.deinit(keep_allocator);
     renderer.mSDFShading.Reset(keep_allocator, .ClearAndFree);
-    renderer.mShownCopies.deinit(keep_allocator);
 }
 
 //==================================the view and its rays==================================

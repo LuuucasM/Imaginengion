@@ -1,8 +1,5 @@
 const std = @import("std");
-const ScreenComponent = @import("../ECSComponents/Shared/ScreenComponent.zig");
 const builtin = @import("builtin");
-const SSBO = @import("../SSBOs/SSBO.zig");
-const sdl = @import("../Core/CImports.zig").sdl;
 const AssetHandle = @import("../ECSObjects/AssetHandle.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
 const RenderStats = @import("../Core/EngineStats.zig").RenderStats;
@@ -37,7 +34,6 @@ const ColliderComponent = EntityComponents.ColliderComponent;
 const AreaVisComponent = EntityComponents.AreaVisComponent;
 const ViewComponent = EntityComponents.ViewComponent;
 
-const StorageBufferBinding = @import("RenderPlatform.zig").StorageBufferBinding;
 const TextLayout = @import("TextLayout.zig");
 const CanvasTransform = @import("../Math/OverlayCanvas.zig").CanvasTransform;
 const ShapeGeometry = @import("ShapeGeometry.zig");
@@ -145,20 +141,15 @@ comptime {
 }
 
 pub const RenderBuffers = struct {
-    mShapeBuffer: SSBO = .{},
     mShapeBufferBase: std.ArrayList(ShapeData) = .empty,
 
-    mSurfaceBuffer: SSBO = .{},
     mSurfaceBufferBase: std.ArrayList(ShapeSurface) = .empty,
 
     /// The view's masks (ShapeGeometry.ViewMasks), shared by every shape under each. Uploaded as they are: a shape's
     /// MaskIndex is into them
-    mMaskBuffer: SSBO = .{},
     mMaskBufferBase: std.ArrayList(SDFProgram.MaskData) = .empty,
     /// Every program this batch runs: the masks' first, as the view made them, then each merge's (DrawMerge)
     mPrograms: SDFCompiler.Programs = .{},
-    mInstrBuffer: SSBO = .{},
-    mPartBuffer: SSBO = .{},
 
     /// How many of the shapes, from the front, are found with a ray test straight against them; the rest are marched.
     /// Every shape is direct for now. Set by FinishTree or FinishView
@@ -167,10 +158,8 @@ pub const RenderBuffers = struct {
     /// The BVH over the direct shapes: the world's tree for this layer with its texts' letter trees under their leaves
     /// (FinishTree), whose leaves' items are runs of the shapes, since they were added in its order. Empty for a view
     /// filled the old way (FinishView)
+    /// Its node count is the root's Skip, and there is no tree when there are no direct shapes
     mBVHNodes: std.ArrayList(BVH.Node) = .empty,
-    /// mBVHNodes on the GPU, uploaded with the shapes. Its node count is the root's Skip, and there is no tree when
-    /// there are no direct shapes
-    mNodeBuffer: SSBO = .{},
 
     /// How many of the shapes are quads and how many glyphs, for the stats
     mQuadCount: usize = 0,
@@ -187,39 +176,16 @@ pub const RenderBuffers = struct {
     /// (Renderer.LightsUniform), their count in the push constants
     mLights: std.ArrayList(LightData) = .empty,
 
-    /// `layer` names the layer they are for, at the front of their names ("Game layer shapes")
-    pub fn Init(self: *RenderBuffers, engine_context: *EngineContext, comptime layer: []const u8) !void {
-        self.mShapeBuffer.Init(engine_context, layer ++ " shapes", @sizeOf(ShapeData) * 100, 2, .Compute);
+    pub fn Init(self: *RenderBuffers, engine_context: *EngineContext) !void {
         self.mShapeBufferBase = try std.ArrayList(ShapeData).initCapacity(engine_context.Keep(), 100);
-
-        self.mSurfaceBuffer.Init(engine_context, layer ++ " surfaces", @sizeOf(ShapeSurface) * 100, 3, .Compute);
         self.mSurfaceBufferBase = try std.ArrayList(ShapeSurface).initCapacity(engine_context.Keep(), 100);
-
-        self.mMaskBuffer.Init(engine_context, layer ++ " masks", @sizeOf(SDFProgram.MaskData) * 16, 4, .Compute);
-
-        //a tree over 100 shapes in leaves of up to 4 is around 50 to 70 nodes
-        self.mNodeBuffer.Init(engine_context, layer ++ " BVH nodes", @sizeOf(BVH.Node) * 64, 5, .Compute);
-
-        //a one shape mask is one instruction and one part
-        self.mInstrBuffer.Init(engine_context, layer ++ " mask instructions", @sizeOf(SDFProgram.Instr) * 16, 6, .Compute);
-        self.mPartBuffer.Init(engine_context, layer ++ " mask parts", @sizeOf(SDFProgram.Part) * 16, 7, .Compute);
     }
     pub fn Deinit(self: *RenderBuffers, engine_context: *EngineContext) void {
-        self.mShapeBuffer.Deinit(engine_context);
         self.mShapeBufferBase.deinit(engine_context.Keep());
-
-        self.mSurfaceBuffer.Deinit(engine_context);
         self.mSurfaceBufferBase.deinit(engine_context.Keep());
-
-        self.mMaskBuffer.Deinit(engine_context);
         self.mMaskBufferBase.deinit(engine_context.Keep());
         self.mPrograms.Deinit(engine_context.Keep());
-        self.mInstrBuffer.Deinit(engine_context);
-        self.mPartBuffer.Deinit(engine_context);
-
         self.mBVHNodes.deinit(engine_context.Keep());
-        self.mNodeBuffer.Deinit(engine_context);
-
         self.mLights.deinit(engine_context.Keep());
     }
     pub fn Reset(self: *RenderBuffers, keep_allocator: std.mem.Allocator, reset_options: ResetOptions) void {
@@ -249,39 +215,11 @@ pub const RenderBuffers = struct {
         self.mLitShapes = 0;
         self.mDirectCount = 0;
     }
-    pub fn SetBuffers(self: *RenderBuffers, stats: *RenderStats, engine_context: *EngineContext, copy_pass: *anyopaque) !void {
-        const zone = Tracy.ZoneInit("Renderer2D::SetBuffers", @src());
-        defer zone.Deinit();
-
-        const shape_byte_size = self.mShapeBufferBase.items.len * @sizeOf(ShapeData);
-        _ = self.mShapeBuffer.SetData(engine_context, copy_pass, self.mShapeBufferBase.items.ptr, shape_byte_size, 0);
-
-        const surface_byte_size = self.mSurfaceBufferBase.items.len * @sizeOf(ShapeSurface);
-        _ = self.mSurfaceBuffer.SetData(engine_context, copy_pass, self.mSurfaceBufferBase.items.ptr, surface_byte_size, 0);
-
-        //masks and their shapes' programs
-        const mask_byte_size = self.mMaskBufferBase.items.len * @sizeOf(SDFProgram.MaskData);
-        _ = self.mMaskBuffer.SetData(engine_context, copy_pass, self.mMaskBufferBase.items.ptr, mask_byte_size, 0);
-        const instrs = self.mPrograms.mInstrs.items;
-        _ = self.mInstrBuffer.SetData(engine_context, copy_pass, instrs.ptr, instrs.len * @sizeOf(SDFProgram.Instr), 0);
-        const parts = self.mPrograms.mParts.items;
-        _ = self.mPartBuffer.SetData(engine_context, copy_pass, parts.ptr, parts.len * @sizeOf(SDFProgram.Part), 0);
-
-        //the BVH over the direct shapes
-        const node_byte_size = self.mBVHNodes.items.len * @sizeOf(BVH.Node);
-        _ = self.mNodeBuffer.SetData(engine_context, copy_pass, self.mBVHNodes.items.ptr, node_byte_size, 0);
-        //added to stats: the overlay and game passes each have their own quads and glyphs
+    /// Adds what the pass draws to stats: the overlay and game passes each have their own quads and glyphs
+    pub fn AddStats(self: RenderBuffers, stats: *RenderStats) void {
         stats.OutputQuadNum += self.mQuadCount;
         stats.OutputGlyphNum += self.mGlyphCount;
         stats.OutputMergeNum += self.mMergeCount;
-    }
-    pub fn BindBuffers(self: RenderBuffers, render_pass: *anyopaque) void {
-        self.mShapeBuffer.Bind(render_pass);
-        self.mSurfaceBuffer.Bind(render_pass);
-        self.mMaskBuffer.Bind(render_pass);
-        self.mNodeBuffer.Bind(render_pass);
-        self.mInstrBuffer.Bind(render_pass);
-        self.mPartBuffer.Bind(render_pass);
     }
 
     /// The masks every shape added after points into by its MaskIndex (ShapeGeometry.ViewMasks). First, while the
@@ -358,8 +296,8 @@ mOverlayData: RenderBuffers = .{},
 mWarnedMerges: std.AutoHashMapUnmanaged(Entity.Type, void) = .empty,
 
 pub fn Init(self: *Renderer2D, engine_context: *EngineContext) !void {
-    try self.mGameData.Init(engine_context, "Game layer");
-    try self.mOverlayData.Init(engine_context, "Overlay layer");
+    try self.mGameData.Init(engine_context);
+    try self.mOverlayData.Init(engine_context);
 }
 
 pub fn Deinit(self: *Renderer2D, engine_context: *EngineContext) void {
@@ -373,23 +311,17 @@ pub fn StartBatch(self: *Renderer2D, keep_allocator: std.mem.Allocator) void {
     self.mOverlayData.Reset(keep_allocator, .ClearRetainingCapacity);
 }
 
-pub fn SetBuffers(self: *Renderer2D, stats: *RenderStats, engine_context: *EngineContext, copy_pass: *anyopaque, pipeline_t: PipelineType) !void {
+/// Adds what a pass draws to stats, its BVH's included: once for each pass drawn
+pub fn AddStats(self: Renderer2D, stats: *RenderStats, pipeline_t: PipelineType) void {
     switch (pipeline_t) {
         .GamePipeline => {
-            try self.mGameData.SetBuffers(stats, engine_context, copy_pass);
+            self.mGameData.AddStats(stats);
             stats.GameBVH = stats.GameBVH.Bigger(BVH.Stats(self.mGameData.mBVHNodes.items));
         },
         .OverlayPipeline => {
-            try self.mOverlayData.SetBuffers(stats, engine_context, copy_pass);
+            self.mOverlayData.AddStats(stats);
             stats.OverlayBVH = stats.OverlayBVH.Bigger(BVH.Stats(self.mOverlayData.mBVHNodes.items));
         },
-    }
-}
-
-pub fn BindBuffers(self: Renderer2D, render_pass: *anyopaque, pipeline_t: PipelineType) void {
-    switch (pipeline_t) {
-        .GamePipeline => self.mGameData.BindBuffers(render_pass),
-        .OverlayPipeline => self.mOverlayData.BindBuffers(render_pass),
     }
 }
 
@@ -402,7 +334,7 @@ pub fn GetShapeCount(self: Renderer2D, pipeline_kind: PipelineType) u32 {
 }
 
 /// How many of a pass's shapes, from the front of its buffer, are found with a ray test straight against them. The
-/// rest are marched. Only right once its SetBuffers has sorted them
+/// rest are marched. Only right once the layer is finished (FinishTree, FinishView)
 pub fn GetDirectCount(self: Renderer2D, pipeline_kind: PipelineType) u32 {
     return switch (pipeline_kind) {
         .GamePipeline => self.mGameData.mDirectCount,
@@ -450,6 +382,14 @@ pub fn QuadDrawsNothing(surface: SurfaceComponent) bool {
     return surface.mBorderWidth <= 0 or surface.mBorderColor.w <= 0;
 }
 
+/// A render target a quad shows in place of its texture (DisplayComponent): the id it is sampled by (Backend.ShownId),
+/// and its size
+pub const ShownTexture = struct {
+    Id: u32,
+    Width: usize,
+    Height: usize,
+};
+
 pub fn DrawQuad(
     self: *Renderer2D,
     buffers: *RenderBuffers, //the pass it is drawn in
@@ -457,7 +397,7 @@ pub fn DrawQuad(
     transform_component: *const EntityTransformComponent,
     quad: ShapeComponent.Quad,
     surface: *const SurfaceComponent, //what it is painted with
-    shown: ?ScreenComponent.Shown, //a render target it shows in place of its texture (DisplayComponent)
+    shown: ?ShownTexture, //a render target it shows in place of its texture (DisplayComponent)
     canvas: ?CanvasTransform, //set for overlay scenes, whose transforms are in canvas units, and drawn in the overlay pass
     mask: u32, //the mask it is cut by, into `masks`, SDFProgram.NO_MASK for none
     masks: *const ShapeGeometry.ViewMasks,
@@ -475,7 +415,7 @@ pub fn DrawQuad(
 
     const lighting = SurfaceLighting.Of(surface);
     const shading_handle = if (shown) |target|
-        try shading_buff.AddSurfaceSlot(engine_context.Keep(), &surface.mTexOptions, target.Handle, target.Width, target.Height, lighting)
+        try shading_buff.AddSurfaceSlot(engine_context.Keep(), &surface.mTexOptions, target.Id, target.Width, target.Height, lighting)
     else
         try shading_buff.AddSurface(engine_context.Keep(), &surface.mTexOptions, texture_asset, lighting);
 

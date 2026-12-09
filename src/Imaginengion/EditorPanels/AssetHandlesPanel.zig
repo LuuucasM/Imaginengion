@@ -17,8 +17,6 @@ const WidgetActions = @import("../UI/WidgetActions.zig");
 const UIManager = @import("../UI/UIManager.zig");
 const AManager = @import("../ECSManagers/AManager.zig");
 const Assets = @import("../ECSComponents/AComponents.zig");
-const TextureManager = @import("../TextureManager/TextureManager.zig");
-const AtlasHandle = @import("../TextureManager/AtlasHandle.zig");
 const AudioManager = @import("../AudioManager/AudioManager.zig");
 const Bytes = @import("../Core/Allocators.zig").Bytes;
 const MathTypes = @import("../Math/MathTypes.zig");
@@ -232,12 +230,12 @@ fn WriteRow(writer: *std.Io.Writer, engine_context: *EngineContext, row: Row, to
     switch (row.Category) {
         .Textures => {
             const texture = asset_manager.GetLoadedAsset(Assets.Texture2D, id).?;
-            total.Bytes += try WriteTexture(writer, texture);
+            total.Bytes += try WriteTexture(writer, engine_context, texture);
         },
         .Fonts => {
             const font = asset_manager.GetLoadedAsset(Assets.TextAsset, id).?;
             try writer.writeAll("   atlas");
-            total.Bytes += try WriteTexture(writer, &font.mAtlas);
+            total.Bytes += try WriteTexture(writer, engine_context, &font.mAtlas);
         },
         .Sounds => {
             const sound = asset_manager.GetLoadedAsset(Assets.AudioAsset, id).?;
@@ -258,15 +256,13 @@ fn WriteRow(writer: *std.Io.Writer, engine_context: *EngineContext, row: Row, to
     }
 }
 
-/// A texture's size and the atlas slot it takes. Returns the slot's bytes
-fn WriteTexture(writer: *std.Io.Writer, texture: *Assets.Texture2D) !u64 {
-    const handle = texture.GetTextureHandle();
-    const slot_bytes = TextureManager.SlotBytes(handle);
-    try writer.print("   {d} x {d}   {d} px slot, {f}", .{
+/// A texture's size and the video memory it takes (Backend.TextureBytes). Returns those bytes
+fn WriteTexture(writer: *std.Io.Writer, engine_context: *EngineContext, texture: *Assets.Texture2D) !u64 {
+    const bytes = engine_context.mRenderer.mBackend.TextureBytes(texture.GetTextureHandle());
+    try writer.print("   {d} x {d}   {f}", .{
         texture.GetWidth(),
         texture.GetHeight(),
-        AtlasHandle.SlotSize(AtlasHandle.Class(handle)),
-        Bytes{ .mBytes = @intCast(slot_bytes) },
+        Bytes{ .mBytes = @intCast(bytes) },
     });
-    return slot_bytes;
+    return bytes;
 }

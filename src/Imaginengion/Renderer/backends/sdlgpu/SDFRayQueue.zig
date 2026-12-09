@@ -3,11 +3,12 @@
 //! for, every list's counter, and the pixels First had no room to queue. Bound read-write to every pass of a split pass, never cycled, since each kernel reads
 //! what the one before it wrote
 const std = @import("std");
-const sdl = @import("../../Core/CImports.zig").sdl;
-const EngineContext = @import("../../Core/EngineContext.zig");
-const GPUAllocator = @import("../../Core/GPUAllocator.zig");
-const RayQueue = @import("../SDFRayMarcher.zig").RayQueue;
-const Tracy = @import("../../Core/Tracy.zig");
+const sdl = @import("../../../Core/CImports.zig").sdl;
+const SDLGPUBackend = @import("SDLGPUBackend.zig");
+const EngineContext = @import("../../../Core/EngineContext.zig");
+const GPUAllocator = @import("../../../Core/GPUAllocator.zig");
+const RayQueue = @import("../../SDFRayMarcher.zig").RayQueue;
+const Tracy = @import("../../../Core/Tracy.zig");
 
 const SDFRayQueue = @This();
 
@@ -36,7 +37,7 @@ pub fn Init(self: *SDFRayQueue, engine_context: *EngineContext) !void {
         .props = 0,
     };
     self.mEmptyCounters = engine_context.mGPUAllocator.CreateTransferBuffer(engine_context, &info, GPUAllocator.ENGINE, "Ray queue counters") orelse return error.OutOfVideoMemory;
-    const device: *sdl.SDL_GPUDevice = @ptrCast(@alignCast(engine_context.mRenderer.mPlatform.GetDevice()));
+    const device: *sdl.SDL_GPUDevice = SDLGPUBackend.Device(engine_context);
     const mapped: [*]RayQueue.Counter = @ptrCast(@alignCast(sdl.SDL_MapGPUTransferBuffer(device, self.mEmptyCounters, false) orelse return error.OutOfVideoMemory));
     @memset(mapped[0..RayQueue.COUNTER_COUNT], RayQueue.Counter.empty);
     sdl.SDL_UnmapGPUTransferBuffer(device, self.mEmptyCounters);
@@ -77,7 +78,7 @@ pub fn Fit(self: *SDFRayQueue, engine_context: *EngineContext, pixels: u32) !voi
     self.mPixels = pixels;
 }
 
-/// Empties every list for a new render, in its copy pass (RenderPlatform.BeginCopyPass)
+/// Empties every list for a new render, in its copy pass (SDLPlatform.BeginCopyPass)
 pub fn Reset(self: SDFRayQueue, copy_pass: *anyopaque) void {
     const src = sdl.SDL_GPUTransferBufferLocation{ .transfer_buffer = self.mEmptyCounters, .offset = 0 };
     const dst = sdl.SDL_GPUBufferRegion{ .buffer = self.mCounters, .offset = 0, .size = RayQueue.COUNTER_COUNT * @sizeOf(RayQueue.Counter) };
@@ -85,7 +86,7 @@ pub fn Reset(self: SDFRayQueue, copy_pass: *anyopaque) void {
 }
 
 /// The buffers in the order the shaders bind them (SDFSharedData.zig's set 1, after the texture), for
-/// ComputeOutput.BeginComputePass
+/// SDLTarget.BeginComputePass
 pub fn Buffers(self: SDFRayQueue) [5]*anyopaque {
     return .{ self.mEntries.?, self.mQueued.?, self.mHits.?, self.mCounters.?, self.mOverflow.? };
 }

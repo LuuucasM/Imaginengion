@@ -12,7 +12,7 @@
 //! Each resource is made with a name saying what it is for ("Texture atlas", "Game layer shapes"), and resources of one
 //! owner, name and kind are counted together as a Group, which the Profiler window's Video memory section lists.
 //!
-//! The texture atlas is one texture array, the engine's, carved into slots (TextureManager). Each slot is counted here
+//! The texture atlas is one texture array, the engine's, carved into slots (SGTextureManager). Each slot is counted here
 //! too, on its owner: not on the owner's Counts, since the array the slots are in is already counted, but on
 //! mAtlasBytes, so a world's slots can be added up (AtlasBytesOf). Which texture is in which slot is the Asset Handles
 //! panel's to show.
@@ -121,7 +121,7 @@ pub fn AtlasBytesOf(self: *const GPUAllocator, owner: Owner) u64 {
     return self.mAtlasBytes[owner];
 }
 
-/// A slot of the texture atlas just given out (TextureManager.Register): `bytes` of the atlas, for `owner`. Only fails
+/// A slot of the texture atlas just given out (SGTextureManager.Register): `bytes` of the atlas, for `owner`. Only fails
 /// for want of memory for the record
 pub fn AtlasTook(self: *GPUAllocator, engine_context: *EngineContext, handle: u32, bytes: u64, owner: Owner) !void {
     std.debug.assert(owner < OWNER_COUNT);
@@ -287,5 +287,5 @@ fn GroupOf(self: *GPUAllocator, keep_allocator: std.mem.Allocator, owner: Owner,
 }
 
 fn Device(engine_context: *EngineContext) *sdl.SDL_GPUDevice {
-    return @ptrCast(@alignCast(engine_context.mRenderer.mPlatform.GetDevice()));
+    return @import("../Renderer/backends/sdlgpu/SDLGPUBackend.zig").Device(engine_context);
 }

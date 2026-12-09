@@ -137,7 +137,6 @@ const EventResult = @import("../Events/EventManager.zig").EventResult;
 const EditorProgram = @This();
 const Tracy = @import("../Core/Tracy.zig");
 
-const ComputeOutput = @import("../Renderer/Renderer.zig").ComputeOutput;
 
 pub const SelectedObject = union(enum) {
     entity: Entity,
@@ -373,7 +372,7 @@ pub fn Init(self: *EditorProgram, engine_context: *EngineContext, _: std.process
     self.mUVEditorPanel = try UVEditorPanel.Build(engine_context, self.mEditorUIScene);
     self.mPickingDebugPanel = try PickingDebugPanel.Build(engine_context, self.mEditorUIScene);
     //the move handles' pass, which only the editor draws
-    try engine_context.mRenderer.mHandlesPipeline.Init(engine_context);
+    try engine_context.mRenderer.mBackend.InitHandles(engine_context);
     self.mScriptsPanel = try ScriptsPanel.Build(engine_context, self.mShell.mScriptsPage);
     self.mComponentsPanel = try ComponentsPanel.Build(engine_context, self.mShell.mComponentsPage);
     self.mScenePanel = try HierarchyPanel(Scene).Build(engine_context, self.mShell.mScenesPage);
@@ -1786,8 +1785,8 @@ fn RenderEditorUI(self: *EditorProgram, engine_context: *EngineContext) !void {
     //a minimized window has nothing to draw into
     if (width < 1 or height < 1) return;
     viewpoint_component.SetViewportSize(width, height, 1);
-    try render_component.mComputeTexture.Resize(engine_context, engine_context.WorldTag(self.mEditorUIPlayer.mManager), width, height);
-    if (!render_component.mComputeTexture.IsCreated()) return;
+    try render_component.mTarget.Resize(engine_context, engine_context.WorldTag(self.mEditorUIPlayer.mManager), width, height);
+    if (!render_component.mTarget.IsCreated()) return;
 
     //F7's dump is of this render, the editor UI's, not whichever overlay pass comes first
     engine_context.mRenderer.mDumpOverlayBVH = self.mDumpBVH;
@@ -1798,10 +1797,10 @@ fn RenderEditorUI(self: *EditorProgram, engine_context: *EngineContext) !void {
         engine_context,
         Renderer.BuildPushConstants(transform_component, viewpoint_component),
         Renderer.CameraView.FromViewpoint(transform_component, viewpoint_component, engine_context.mAppWindow.GetDisplayScale()),
-        &render_component.mComputeTexture,
+        &render_component.mTarget,
         .Overlay,
     );
-    engine_context.mRenderer.mPlatform.Present(&render_component.mComputeTexture);
+    engine_context.mRenderer.mBackend.Present(&render_component.mTarget);
 }
 
 fn RenderEditorTarget(self: *EditorProgram, engine_context: *EngineContext) !void {
@@ -1816,7 +1815,7 @@ fn RenderEditorTarget(self: *EditorProgram, engine_context: *EngineContext) !voi
     const quad = self.ViewportQuadOf(engine_context, self.mEditorViewportPlayer) orelse return;
     const ui_view = self.EditorUIView(engine_context, .{ .x = 0, .y = 0 }) orelse return;
     try Viewports.FitPlayerToQuad(engine_context, quad, ui_view.CameraView, null);
-    if (!render_component.mComputeTexture.IsCreated()) return;
+    if (!render_component.mTarget.IsCreated()) return;
     try engine_context.mRenderer.RenderWorld(
         self.mActiveWorld,
         try self.ViewScenesFor(engine_context.ProgramScratch(), self.mEditorViewportPlayer, self.mActiveWorld),
@@ -1824,12 +1823,12 @@ fn RenderEditorTarget(self: *EditorProgram, engine_context: *EngineContext) !voi
         engine_context,
         Renderer.BuildPushConstants(transform_component, viewpoint_component),
         Renderer.CameraView.FromViewpoint(transform_component, viewpoint_component, engine_context.mAppWindow.GetDisplayScale()),
-        &render_component.mComputeTexture,
+        &render_component.mTarget,
         .OverlayGame,
     );
     if (self.HandlesEntity()) |entity| {
         if (self.HandlesOf(engine_context, entity)) |handles| {
-            engine_context.mRenderer.DrawTransformHandles(engine_context, &render_component.mComputeTexture, &handles.Uniform);
+            engine_context.mRenderer.DrawTransformHandles(&render_component.mTarget, &handles.Uniform);
         }
     }
 }
@@ -2024,7 +2023,7 @@ fn RenderWorldTarget(self: *EditorProgram, engine_context: *EngineContext, viewp
         const ui_view = self.EditorUIView(engine_context, .{ .x = 0, .y = 0 }) orelse continue;
         //the game's cameras: the whole of the game's screen shape shows, as it will in the game's window
         try Viewports.FitPlayerToQuad(engine_context, quad, ui_view.CameraView, engine_context.mScreenFit);
-        if (!render_component.mComputeTexture.IsCreated()) continue;
+        if (!render_component.mTarget.IsCreated()) continue;
         try engine_context.mRenderer.RenderWorld(
             self.mActiveWorld,
             try self.ViewScenesFor(scratch_allocator, view.mPlayer, self.mActiveWorld),
@@ -2032,7 +2031,7 @@ fn RenderWorldTarget(self: *EditorProgram, engine_context: *EngineContext, viewp
             engine_context,
             Renderer.BuildPushConstants(transform_component, viewpoint_component),
             Renderer.CameraView.FromViewpoint(transform_component, viewpoint_component, engine_context.mAppWindow.GetDisplayScale()),
-            &render_component.mComputeTexture,
+            &render_component.mTarget,
             .OverlayGame,
         );
     }

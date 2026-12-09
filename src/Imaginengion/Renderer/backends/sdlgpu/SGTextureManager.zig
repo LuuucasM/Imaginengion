@@ -9,12 +9,13 @@
 //! a frame is being recorded may already be in that frame's commands, so it is only let go of once the frame is
 //! submitted.
 const std = @import("std");
-const sdl = @import("../../Core/CImports.zig").sdl;
-const GPUAllocator = @import("../../Core/GPUAllocator.zig");
-const EngineContext = @import("../../Core/EngineContext.zig");
-const Tracy = @import("../../Core/Tracy.zig");
-const AtlasHandle = @import("../AtlasHandle.zig");
-const AtlasSlots = @import("../AtlasSlots.zig");
+const sdl = @import("../../../Core/CImports.zig").sdl;
+const SDLGPUBackend = @import("SDLGPUBackend.zig");
+const GPUAllocator = @import("../../../Core/GPUAllocator.zig");
+const EngineContext = @import("../../../Core/EngineContext.zig");
+const Tracy = @import("../../../Core/Tracy.zig");
+const AtlasHandle = @import("../../../TextureManager/AtlasHandle.zig");
+const AtlasSlots = @import("../../../TextureManager/AtlasSlots.zig");
 
 
 const SGTextureManager = @This();
@@ -66,7 +67,7 @@ pub fn Init(self: *SGTextureManager, engine_context: *EngineContext) !void {
 }
 
 pub fn Deinit(self: *SGTextureManager, engine_context: *EngineContext) void {
-    const device: ?*sdl.SDL_GPUDevice = @ptrCast(engine_context.mRenderer.mPlatform.GetDevice());
+    const device: ?*sdl.SDL_GPUDevice = SDLGPUBackend.Device(engine_context);
     _ = sdl.SDL_WaitForGPUIdle(device);
     self.ReleaseRetired(engine_context);
     self.mRetired.deinit(engine_context.Keep());
@@ -82,7 +83,7 @@ pub fn Deinit(self: *SGTextureManager, engine_context: *EngineContext) void {
 /// A slot for a texture `width` by `height`, its pixels copied in if given (a render target's are copied in each frame
 /// that shows it, CopyFromTexture). Grows the array a layer when it is full. The slot is counted on the GPU allocator
 /// for `owner`
-pub fn Register(self: *SGTextureManager, engine_context: *EngineContext, data: ?*anyopaque, width: usize, height: usize, owner: GPUAllocator.Owner) !u32 {
+pub fn Register(self: *SGTextureManager, engine_context: *EngineContext, data: ?*const anyopaque, width: usize, height: usize, owner: GPUAllocator.Owner) !u32 {
     const zone = Tracy.ZoneInit("SGTextureManager::Register", @src());
     defer zone.Deinit();
 
@@ -103,7 +104,7 @@ pub fn Register(self: *SGTextureManager, engine_context: *EngineContext, data: ?
     errdefer engine_context.mGPUAllocator.AtlasGave(handle);
 
     if (data) |d| {
-        const device: ?*sdl.SDL_GPUDevice = @ptrCast(engine_context.mRenderer.mPlatform.GetDevice());
+        const device: ?*sdl.SDL_GPUDevice = SDLGPUBackend.Device(engine_context);
         try self.UpdateToLayer(engine_context, device, d, width, height, AtlasHandle.Layer(handle), AtlasHandle.PixelX(handle), AtlasHandle.PixelY(handle));
     }
     return handle;
@@ -131,7 +132,7 @@ pub fn OnFrameEnd(self: *SGTextureManager, engine_context: *EngineContext) !void
 }
 
 /// Copies `width` x `height` of `source` (a GPU texture of the same RGBA8 format, from its top left corner) into the slot
-/// `texture_location` was registered with, on the GPU, in `copy_pass` (RenderPlatform.BeginCopyPass) of the frame's
+/// `texture_location` was registered with, on the GPU, in `copy_pass` (SDLPlatform.BeginCopyPass) of the frame's
 /// command buffer: after whatever drew into `source` earlier in it, and before anything that samples the slot later in it
 pub fn CopyFromTexture(self: *SGTextureManager, copy_pass: *anyopaque, source: *anyopaque, texture_location: u32, width: usize, height: usize) void {
     const zone = Tracy.ZoneInit("SGTextureManager::CopyFromTexture", @src());
@@ -149,16 +150,6 @@ pub fn CopyFromTexture(self: *SGTextureManager, copy_pass: *anyopaque, source: *
     sdl.SDL_CopyGPUTextureToTexture(@ptrCast(@alignCast(copy_pass)), &src, &dst, @intCast(width), @intCast(height), 1, false);
 }
 
-pub fn Bind(self: SGTextureManager, render_pass: *anyopaque) void {
-    const sdl_render_pass: *sdl.SDL_GPURenderPass = @ptrCast(render_pass);
-
-    const binding = sdl.SDL_GPUTextureSamplerBinding{
-        .texture = self.mTexture,
-        .sampler = self.mSampler,
-    };
-    sdl.SDL_BindGPUFragmentSamplers(sdl_render_pass, 0, &binding, 0);
-}
-
 pub fn BindCompute(self: SGTextureManager, compute_pass: *anyopaque) void {
     const sdl_compute_pass: *sdl.SDL_GPUComputePass = @ptrCast(compute_pass);
 
@@ -169,26 +160,15 @@ pub fn BindCompute(self: SGTextureManager, compute_pass: *anyopaque) void {
     sdl.SDL_BindGPUComputeSamplers(sdl_compute_pass, 0, &binding, 1);
 }
 
-pub fn GetTexture(self: SGTextureManager) *sdl.SDL_GPUTexture {
-    return self.mTexture.?;
-}
-pub fn GetSampler(self: SGTextureManager) *sdl.SDL_GPUSampler {
-    return self.mSampler.?;
+/// How many bytes the slot `texture_handle` takes, padding included
+pub fn SlotBytes(texture_handle: u32) u64 {
+    const slot_size: u64 = AtlasHandle.SlotSize(AtlasHandle.Class(texture_handle));
+    return slot_size * slot_size * 4;
 }
 
 /// How much of the atlas is in use: the slots holding a texture, by size class, and the layers the array has
-pub const Usage = struct {
-    /// the bytes of every slot holding a texture
-    UsedBytes: usize = 0,
-    /// layers the array has now, and the most it may grow to
-    Layers: usize = 0,
-    MaxLayers: usize = 0,
-    LayerBytes: usize = BYTES_PER_LAYER,
-    Classes: [AtlasHandle.CLASS_COUNT]AtlasSlots.ClassUsage = undefined,
-};
-
-pub fn GetUsage(self: *SGTextureManager) Usage {
-    var usage: Usage = .{ .Layers = self.mSlots.LayerCount(), .MaxLayers = self.mMaxLayers, .Classes = self.mSlots.Usage() };
+pub fn GetUsage(self: *const SGTextureManager) AtlasSlots.AtlasUsage {
+    var usage: AtlasSlots.AtlasUsage = .{ .Layers = self.mSlots.LayerCount(), .MaxLayers = self.mMaxLayers, .Classes = self.mSlots.Usage() };
     for (usage.Classes) |class| usage.UsedBytes += class.Used * class.SlotBytes;
     return usage;
 }
@@ -227,7 +207,7 @@ fn Resize(self: *SGTextureManager, engine_context: *EngineContext, layers: usize
 
     const old_layers = self.mSlots.LayerCount();
     if (self.mTexture) |old| {
-        const device: ?*sdl.SDL_GPUDevice = @ptrCast(engine_context.mRenderer.mPlatform.GetDevice());
+        const device: ?*sdl.SDL_GPUDevice = SDLGPUBackend.Device(engine_context);
         const cmd = sdl.SDL_AcquireGPUCommandBuffer(device) orelse return error.InitFailed;
         const copy_pass = sdl.SDL_BeginGPUCopyPass(cmd) orelse {
             _ = sdl.SDL_CancelGPUCommandBuffer(cmd);
@@ -260,7 +240,7 @@ fn ReleaseRetired(self: *SGTextureManager, engine_context: *EngineContext) void 
     self.mRetired.clearRetainingCapacity();
 }
 
-fn UpdateToLayer(self: *SGTextureManager, engine_context: *EngineContext, device: ?*sdl.SDL_GPUDevice, pixels: *anyopaque, width: usize, height: usize, layer_index: u32, offset_x: u32, offset_y: u32) !void {
+fn UpdateToLayer(self: *SGTextureManager, engine_context: *EngineContext, device: ?*sdl.SDL_GPUDevice, pixels: *const anyopaque, width: usize, height: usize, layer_index: u32, offset_x: u32, offset_y: u32) !void {
     const data_size = width * height * 4; //4 because RGBA8
 
     const transfer_info = sdl.SDL_GPUTransferBufferCreateInfo{

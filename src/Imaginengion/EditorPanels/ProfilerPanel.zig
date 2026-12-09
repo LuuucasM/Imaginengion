@@ -16,7 +16,7 @@
 //! Then the video memory tree: the driver's count of all of it at the top (PlatformUtils.VideoMemory), then what the
 //! engine made (GPUAllocator), by owner and then by what each resource is for (GPUAllocator.Group), and what it didn't
 //! (the swapchain, pipelines, the driver's own). Built again whenever a group is met for the first time. Beside it, how
-//! much of the texture atlas is in use, by size of texture (TextureManager.GetUsage).
+//! much of the texture atlas is in use, by size of texture (Backend.AtlasUsage), when the backend has one.
 //!
 //! Then the last rendered frame's stats for each world (EngineStats): what was drawn, the BVHs and how many entities
 //! there are, a folded section per world, the editor's three worlds in the editor and the Game world's in a game. And
@@ -42,7 +42,7 @@ const EngineStats = @import("../Core/EngineStats.zig");
 const BVH = @import("../Core/BVH.zig");
 const ConflictReport = @import("../ECS/ConflictReport.zig");
 const SelectedTag = @import("../ECSComponents/EComponents.zig").SelectedTag;
-const TextureManager = @import("../TextureManager/TextureManager.zig");
+const AtlasSlots = @import("../TextureManager/AtlasSlots.zig");
 
 const ProfilerPanel = @This();
 
@@ -346,7 +346,7 @@ fn UpdateVideo(self: *ProfilerPanel, engine_context: *EngineContext) !void {
 
     const driver = gpu.mDriver.Read();
     const ours = gpu.TotalBytes();
-    const atlas = engine_context.mRenderer.mTextureManager.GetUsage();
+    const atlas = engine_context.mRenderer.mBackend.AtlasUsage() orelse AtlasSlots.AtlasUsage{};
     for (self.mVideoRows.items) |row| {
         switch (row.Of) {
             .All => if (driver) |usage| {
@@ -410,8 +410,9 @@ fn BuildVideoRows(self: *ProfilerPanel, engine_context: *EngineContext) !void {
 
     //the atlas's use by size class, then by each owner that has slots in it. Which texture is where is the Asset Handles
     //panel's
+    if (engine_context.mRenderer.mBackend.AtlasUsage() == null) return;
     const atlas = try self.AddVideoRow(engine_context, tree, .Atlas, false);
-    for (0..@typeInfo(@FieldType(TextureManager.Usage, "Classes")).array.len) |class_ind| {
+    for (0..@typeInfo(@FieldType(AtlasSlots.AtlasUsage, "Classes")).array.len) |class_ind| {
         _ = try self.AddVideoRow(engine_context, atlas, .{ .AtlasBin = @intCast(class_ind) }, true);
     }
     for (0..GPUAllocator.OWNER_COUNT) |owner_ind| {

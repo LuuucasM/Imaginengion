@@ -1,7 +1,5 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const sdl = @import("../Core/CImports.zig").sdl;
-const TextureFormat = @import("../ECSComponents/AComponents.zig").Texture2D.TextureFormat;
 const EngineContext = @import("../Core/EngineContext.zig");
 const GPUAsserts = @import("../Core/GPUAsserts.zig");
 
@@ -9,11 +7,6 @@ const MathTypes = @import("../Math/MathTypes.zig");
 const Vec4 = MathTypes.Vec4;
 const Vec3 = MathTypes.Vec3;
 const Vec2 = MathTypes.Vec2;
-
-pub const PipelineConfig = struct {
-    color_format: TextureFormat,
-    enable_blend: bool = true,
-};
 
 pub const PipelineType = enum {
     GamePipeline,

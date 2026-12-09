@@ -5,6 +5,8 @@ const AssetsList = @import("../AComponents.zig").AssetsList;
 const Texture2D = @This();
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Tracy = @import("../../Core/Tracy.zig");
+const GPUAllocator = @import("../../Core/GPUAllocator.zig");
+const stb = @import("../../Core/CImports.zig").stb;
 
 const JsonUtils = @import("../../Serializer/JsonUtils.zig");
 
@@ -156,46 +158,93 @@ pub const GenDescriptor = struct {
     data: ?*anyopaque,
 };
 
-const Impl = switch (builtin.os.tag) {
-    .windows => @import("Texture2Ds/SDLGPUTexture2D.zig"),
-    else => @compileError("No texture backend for this OS"),
-};
-
 pub const Name: []const u8 = "Texture2D";
 
-_Impl: Impl = .{},
+mWidth: usize = 0,
+mHeight: usize = 0,
+/// what the shaders find it by (Backend.TextureId), handed out by the renderer when its pixels went to the GPU
+mTextureId: u32 = 0,
+/// what its alpha holds (Alpha), read when it loaded
+mAlpha: Alpha = .solid,
 
-pub fn Init(self: *Texture2D, engine_context: *EngineContext, abs_path: []const u8, rel_path: []const u8, asset_file: std.Io.File) !void {
-    try self._Impl.Init(engine_context, abs_path, rel_path, asset_file);
+/// Loads the image in `asset_file` (any format stb reads) and hands its pixels to the renderer. A loaded texture is shared
+/// by every world: the engine's
+pub fn Init(self: *Texture2D, engine_context: *EngineContext, _: []const u8, rel_path: []const u8, asset_file: std.Io.File) !void {
+    const zone = Tracy.ZoneInit("Texture2D::Init", @src());
+    defer zone.Deinit();
+    zone.Text(rel_path);
+
+    var file_reader = asset_file.reader(engine_context.Io(), &.{});
+    const contents = try file_reader.interface.allocRemaining(engine_context.Scratch(), .unlimited);
+
+    var width: c_int = 0;
+    var height: c_int = 0;
+    var channels: c_int = 0;
+    stb.stbi_set_flip_vertically_on_load(1);
+    const data = stb.stbi_load_from_memory(contents.ptr, @intCast(contents.len), &width, &height, &channels, 4);
+    defer stb.stbi_image_free(data);
+    if (data == null) {
+        std.log.err("stbi_load_from_memory unable to correctly load the data for file {s}!", .{rel_path});
+        return error.AssetInitFailed;
+    }
+    std.log.debug("Loaded file: {s} that is width: {d} height: {d}", .{ rel_path, width, height });
+
+    self.mAlpha = ReadPixels(data, @intCast(width), @intCast(height));
+    try self.Register(engine_context, data, @intCast(width), @intCast(height));
 }
+
+/// A texture made from `descriptor`'s pixels rather than loaded, the engine's
 pub fn InitGen(self: *Texture2D, engine_context: *EngineContext, descriptor: GenDescriptor) !void {
-    try self._Impl.InitGen(engine_context, descriptor);
+    const zone = Tracy.ZoneInit("Texture2D::InitGen", @src());
+    defer zone.Deinit();
+
+    self.mAlpha = GenAlpha(descriptor);
+    try self.Register(engine_context, descriptor.data, descriptor.width, descriptor.height);
 }
+
 pub fn Deinit(self: *Texture2D, engine_context: *EngineContext, _: std.mem.Allocator) void {
-    self._Impl.Deinit(engine_context);
+    engine_context.mRenderer.mBackend.UnregisterTexture(engine_context, self.mTextureId);
+    self.mTextureId = 0;
 }
+
 pub fn GetWidth(self: Texture2D) usize {
-    return self._Impl.GetWidth();
+    return self.mWidth;
 }
+
 pub fn GetHeight(self: Texture2D) usize {
-    return self._Impl.GetHeight();
+    return self.mHeight;
 }
+
 /// What the texture's alpha holds (Alpha), read when it loaded
 pub fn GetAlpha(self: Texture2D) Alpha {
-    return self._Impl.GetAlpha();
+    return self.mAlpha;
 }
+
 pub fn GetTextureHandle(self: Texture2D) u32 {
-    return self._Impl.GetTextureHandle();
+    return self.mTextureId;
 }
-pub fn GetTexture(self: Texture2D) *anyopaque {
-    return self._Impl.GetTexture();
+
+/// Hands `width` by `height` RGBA8 pixels to the renderer (Backend.RegisterTexture) for the engine
+fn Register(self: *Texture2D, engine_context: *EngineContext, pixels: ?*const anyopaque, width: usize, height: usize) !void {
+    self.mTextureId = try engine_context.mRenderer.mBackend.RegisterTexture(engine_context, pixels, width, height, GPUAllocator.ENGINE);
+    self.mWidth = width;
+    self.mHeight = height;
 }
-pub fn GetSampler(self: Texture2D) *anyopaque {
-    return self._Impl.GetSampler();
+
+/// A made texture's alpha: read off its pixels when they are 8 bit RGBA, solid when there are none to read
+fn GenAlpha(descriptor: GenDescriptor) Alpha {
+    const pixels = descriptor.data orelse return .solid;
+    if (descriptor.texture_format != .RGBA8) return .solid;
+    return Alpha.Scan(@as([*]const u8, @ptrCast(pixels))[0 .. descriptor.width * descriptor.height * 4]);
 }
-pub fn UpdateDataPath(self: *Texture2D, path: []const u8) !void {
-    try self._Impl.UpdateDataPath(path);
-}
-pub fn UpdateDataGen(self: *Texture2D, engine_context: *EngineContext, descriptor: GenDescriptor) !void {
-    try self._Impl.UpdateDataGen(engine_context, descriptor);
+
+/// What a texture loaded from a file holds in its alpha (Alpha.Scan), and where it has holes its clear pixels given
+/// their neighbours' color (BleedAlpha) before it goes to the GPU. A font's MSDF atlas loads through here too: it is
+/// written with 3 channels (TextAsset, -type msdf), so stb gives it alpha 255 and it is never bled. An atlas with a 4th
+/// channel (mtsdf) would need keeping out, since bleeding would change its distances
+fn ReadPixels(data: [*c]u8, width: usize, height: usize) Alpha {
+    const pixels = data[0 .. width * height * 4];
+    const alpha = Alpha.Scan(pixels);
+    if (alpha.HasHoles) BleedAlpha(pixels, width, height);
+    return alpha;
 }

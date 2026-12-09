@@ -79,6 +79,19 @@ pub const ClassUsage = struct {
     Pages: u32,
 };
 
+/// How much of an atlas is in use: the slots holding a texture, by size class, and the layers its array has. What a
+/// backend with an atlas reports (Backend.AtlasUsage), for the Profiler
+pub const AtlasUsage = struct {
+    /// the bytes of every slot holding a texture
+    UsedBytes: usize = 0,
+    /// layers the array has now, and the most it may grow to
+    Layers: usize = 0,
+    MaxLayers: usize = 0,
+    /// the bytes of one RGBA8 layer
+    LayerBytes: usize = @as(usize, AtlasHandle.ATLAS_SIZE) * AtlasHandle.ATLAS_SIZE * 4,
+    Classes: [AtlasHandle.CLASS_COUNT]ClassUsage = undefined,
+};
+
 mLayers: std.ArrayList(Layer) = .empty,
 mPages: [BINNED_CLASSES]std.ArrayList(Page) = @splat(.empty),
 /// how many blocks each unbinned class holds

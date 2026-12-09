@@ -3,7 +3,7 @@ const ScanCodes = InputEnums.ScanCodes;
 const MouseCodes = InputEnums.MouseCodes;
 const MouseWheelDir = InputEnums.MouseWheelDir;
 const Window = @import("../Windows/Window.zig");
-const PresentMode = @import("../Renderer/RenderPlatform.zig").PresentMode;
+const PresentMode = @import("../Renderer/Backend.zig").PresentMode;
 
 pub const EventCategories = enum {
     InputEvent,

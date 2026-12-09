@@ -7,6 +7,21 @@ const build_script = @import("build_script.zig");
 /// For a game project's build.zig, which has the engine as a dependency
 pub const ProjectBuild = build_script.ProjectBuild;
 
+/// Which renderer backend an engine build holds (src/Imaginengion/Renderer/Backend.zig switches on it). The target's
+/// (DefaultRenderBackend) unless -Drender-backend says otherwise
+pub const RenderBackend = enum {
+    /// SDL's GPU API (Renderer/backends/sdlgpu/)
+    sdlgpu,
+};
+
+/// The backend a target gets when no -Drender-backend is given: null for a target with no backend yet
+fn DefaultRenderBackend(os: std.Target.Os.Tag) ?RenderBackend {
+    return switch (os) {
+        .windows => .sdlgpu,
+        else => null,
+    };
+}
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -18,6 +33,12 @@ pub fn build(b: *std.Build) void {
             .variable_pointers,
         }),
     });
+
+    //the renderer backend this build holds: decided here from the target, before anything is built for it, so engine
+    //code never picks one by OS
+    const render_backend = b.option(RenderBackend, "render-backend", "Which renderer backend the engine holds (default: the target's)") orelse
+        DefaultRenderBackend(target.result.os.tag) orelse
+        std.process.fatal("no renderer backend for {s} yet: pass -Drender-backend=<backend>", .{@tagName(target.result.os.tag)});
 
     //==============================ENGINE MODULE===========================================================
     const engine_module_eng = MakeEngineLib(b, target, optimize, .Full);
@@ -44,6 +65,11 @@ pub fn build(b: *std.Build) void {
 
     engine_module_eng.addOptions("debug_build_options", debug_build_options);
     engine_module_script.addOptions("debug_build_options", debug_build_options);
+
+    var render_build_options = b.addOptions();
+    render_build_options.addOption(RenderBackend, "render_backend", render_backend);
+    engine_module_eng.addOptions("render_build_options", render_build_options);
+    engine_module_script.addOptions("render_build_options", render_build_options);
 
     //a game packaged to send to someone, who has no zig or engine source: its scripts are compiled into its exe (the
     //project's build gives the engine the table of them, build_script.AddScripts), and its fonts' atlases are made ahead

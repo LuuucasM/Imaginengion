@@ -12,7 +12,6 @@ const EngineContext = @import("EngineContext.zig");
 const WorldManager = @import("WorldManager.zig");
 const AssetHandle = @import("../ECSObjects/AssetHandle.zig");
 const Assets = @import("../ECSComponents/AComponents.zig");
-const TextureManager = @import("../TextureManager/TextureManager.zig");
 
 const GameMemory = @This();
 
@@ -72,10 +71,10 @@ pub fn MeasureParts(engine_context: *EngineContext, game_world: *WorldManager) !
     const asset_manager = &engine_context.mAssetManager;
     for (used.keys()) |asset_id| {
         if (asset_manager.GetLoadedAsset(Assets.Texture2D, asset_id)) |texture| {
-            parts.AssetsVideo += TextureManager.SlotBytes(texture.GetTextureHandle());
+            parts.AssetsVideo += engine_context.mRenderer.mBackend.TextureBytes(texture.GetTextureHandle());
             parts.AssetsCPU += @sizeOf(Assets.Texture2D);
         } else if (asset_manager.GetLoadedAsset(Assets.TextAsset, asset_id)) |font| {
-            parts.AssetsVideo += TextureManager.SlotBytes(font.mAtlas.GetTextureHandle());
+            parts.AssetsVideo += engine_context.mRenderer.mBackend.TextureBytes(font.mAtlas.GetTextureHandle());
             parts.AssetsCPU += @sizeOf(Assets.TextAsset);
         } else if (asset_manager.GetLoadedAsset(Assets.AudioAsset, asset_id)) |sound| {
             parts.AssetsCPU += sound.GetSamples().len * @sizeOf(f32);

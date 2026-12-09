@@ -6,6 +6,7 @@ const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
 const Entity = @import("../ECSObjects/Entity.zig");
 const CameraView = @import("Renderer.zig").CameraView;
+const Backend = @import("Backend.zig");
 const OverlayCanvas = @import("../Math/OverlayCanvas.zig");
 const ShapeGeometry = @import("ShapeGeometry.zig");
 const ScreenFit = @import("ScreenFit.zig");
@@ -27,14 +28,12 @@ pub const PixelSize = struct {
     Height: usize,
 };
 
-/// What a viewport quad samples: its player's render target, by the slot it is copied into. Null if the player has no
-/// render target to show yet
-pub fn ShownTarget(engine_context: *EngineContext, viewport: DisplayComponent) !?ScreenComponent.Shown {
-    const zone = Tracy.ZoneInit("Viewports::ShownTarget", @src());
-    defer zone.Deinit();
+/// What a viewport quad shows: its player's render target. Null if the player has no render target to show yet
+pub fn ShownTarget(viewport: DisplayComponent) ?*Backend.Target {
     if (!viewport.mPlayer.IsActive()) return null;
-    const target = viewport.mPlayer.GetComponentMut(ScreenComponent) orelse return null;
-    return try target.ShownSlot(engine_context);
+    const screen = viewport.mPlayer.GetComponentMut(ScreenComponent) orelse return null;
+    if (!screen.mTarget.IsCreated()) return null;
+    return &screen.mTarget;
 }
 
 /// How many pixels an overlay viewport quad covers when its scene is seen through `camera_view`: its laid out size in
@@ -106,5 +105,5 @@ pub fn FitPlayerToQuad(engine_context: *EngineContext, entity: Entity, camera_vi
     //with black bars the quad is already the game's shape (EditorProgram.SyncViewQuads), so this only fits the FOV
     const fitted = if (fit) |f| f.Fit(size.Width, size.Height) else ScreenFit.Fitted{ .Width = size.Width, .Height = size.Height, .FovScale = 1 };
     render_view.mView.SetViewportSize(fitted.Width, fitted.Height, fitted.FovScale);
-    try render_view.mScreen.mComputeTexture.Resize(engine_context, engine_context.WorldTag(viewport.mPlayer.mManager), fitted.Width, fitted.Height);
+    try render_view.mScreen.mTarget.Resize(engine_context, engine_context.WorldTag(viewport.mPlayer.mManager), fitted.Width, fitted.Height);
 }
