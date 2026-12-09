@@ -25,6 +25,7 @@ const Vec2 = MathTypes.Vec2;
 const Vec3 = MathTypes.Vec3;
 const Vec4 = MathTypes.Vec4;
 const Quat = MathTypes.Quat;
+const TextureCoord = @import("../../Math/SDFFunctions.zig").TextureCoord;
 
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const ShapeComponent = EntityComponents.ShapeComponent;
@@ -123,13 +124,17 @@ fn PassRay(push_constants: PushConstants, pixel: Vec2(f32)) CameraRay.Ray {
 
 //==================================tracing a pass on the CPU==================================
 
-const FakeTextures = struct {};
-const TEXTURES = FakeTextures{};
+/// The texture accessor (SDFFunctions.TextureCoord) the passes are traced with: every texture plain white, so a surface
+/// is its color
+const WhiteTextures = struct {
+    pub fn Locate(_: WhiteTextures, texture: u32, local_uv: Vec2(f32), _: u32, _: u32) TextureCoord {
+        return .{ .U = local_uv.x, .V = local_uv.y, .Texture = texture };
+    }
 
-/// Every texture is plain white, so a surface is its color
-fn FakeSample(_: *const FakeTextures, _: @Vector(3, f32), _: f32) @Vector(4, f32) {
-    return .{ 1, 1, 1, 1 };
-}
+    pub fn Sample(_: WhiteTextures, _: TextureCoord) Vec4(f32) {
+        return .{ .x = 1, .y = 1, .z = 1, .w = 1 };
+    }
+};
 
 fn PassMarcher(comptime search: SDFRayMarcher.DirectSearch) type {
     return SDFRayMarcher.RayMarcher(
@@ -142,7 +147,7 @@ fn PassMarcher(comptime search: SDFRayMarcher.DirectSearch) type {
         [*]const Renderer.SurfShadingData,
         [*]const Renderer.MedShadingData,
         SDFRayMarcher.LightList,
-        *const FakeTextures,
+        WhiteTextures,
         search,
         .full,
     );
@@ -173,7 +178,7 @@ fn TracePass(renderer: *const Renderer, buffers: *const Renderer2D.RenderBuffers
         .mCameraPosition = .FromArray(push_constants.mPosition),
         .mPixelSpread = @abs(push_constants.mRayScale[1]),
     };
-    return marcher.Trace(PassRay(push_constants, pixel), FakeSample, &TEXTURES);
+    return marcher.Trace(PassRay(push_constants, pixel), WhiteTextures{});
 }
 
 const OVERLAY_BACKGROUND: Vec4(f32) = .FromArray(PushConstants.OVERLAY_BACKGROUND);

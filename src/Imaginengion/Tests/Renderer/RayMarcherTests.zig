@@ -9,8 +9,7 @@ const Vec4 = MathTypes.Vec4;
 const Quat = MathTypes.Quat;
 const Ray = @import("../../Math/CameraRay.zig").Ray;
 const SDFFunc = @import("../../Math/SDFFunctions.zig");
-const TextureManager = @import("../../TextureManager/TextureManager.zig");
-const AtlasHandle = @import("../../TextureManager/AtlasHandle.zig");
+const TextureCoord = SDFFunc.TextureCoord;
 
 const Renderer2D = @import("../../Renderer/Renderer2D.zig");
 const ShapeData = Renderer2D.ShapeData;
@@ -40,62 +39,64 @@ const GREEN = Vec4(f32){ .x = 0, .y = 1, .z = 0, .w = 1 };
 const BLUE = Vec4(f32){ .x = 0, .y = 0, .z = 1, .w = 1 };
 const WHITE = Vec4(f32){ .x = 1, .y = 1, .z = 1, .w = 1 };
 
-//==================================the stand in texture array==================================
-
-/// Texture atlas handles at the top left of a layer, so the layer alone says which stand in texture a sample is from
-fn LayerHandle(layer: u32) u32 {
-    return AtlasHandle.Make(layer, 0, 0, 0);
-}
+//==================================the stand in textures==================================
 
 const TEX_SIZE: u32 = 64;
 /// plain white: a quad's surface comes out as its shading color
-const WHITE_HANDLE = LayerHandle(0);
+const WHITE_HANDLE: u32 = 0;
 /// a glyph atlas whose one letter covers the left half of its box, and leaves a gap on the right
-const ATLAS_HANDLE = LayerHandle(1);
+const ATLAS_HANDLE: u32 = 1;
 /// plain green: the fill a glyph's letter is painted with
-const GREEN_HANDLE = LayerHandle(2);
+const GREEN_HANDLE: u32 = 2;
 /// a red sprite across a quad's u, in four strips: clear, faint (alpha 0.25), mostly solid (0.75) and solid, the way a
 /// filtered sprite's edge fades in from its holes
-const SPRITE_HANDLE = LayerHandle(3);
+const SPRITE_HANDLE: u32 = 3;
 /// TEX_SIZE texels across u, white and black in turn from a white first, read bilinear the way the GPU's sampler does:
 /// pixel art, to see a Pixel filter's reads land on whole texels
-const CHECKER_HANDLE = LayerHandle(4);
+const CHECKER_HANDLE: u32 = 4;
 
-/// What a bilinear read of CHECKER_HANDLE gives at atlas `u`: the two texels either side blended by how far between
+/// What a bilinear read of CHECKER_HANDLE gives at `u` across it: the two texels either side blended by how far between
 /// their centers it is
-fn CheckerRead(u: f32) @Vector(4, f32) {
-    const start = TextureManager.GetTextureUV(CHECKER_HANDLE, .{ .x = 0, .y = 0 }, TEX_SIZE, TEX_SIZE).x;
-    const end = TextureManager.GetTextureUV(CHECKER_HANDLE, .{ .x = 1, .y = 0 }, TEX_SIZE, TEX_SIZE).x;
-    const t = (u - start) / (end - start) * @as(f32, TEX_SIZE) - 0.5;
+fn CheckerRead(u: f32) Vec4(f32) {
+    const t = u * @as(f32, TEX_SIZE) - 0.5;
     const texel = @floor(t);
     const f = t - texel;
     const first: f32 = if (@mod(texel, 2) == 0) 1 else 0;
     const value = first + (1 - 2 * first) * f;
-    return .{ value, value, value, 1 };
+    return .{ .x = value, .y = value, .z = value, .w = 1 };
 }
 
-const FakeTextures = struct {};
-const TEXTURES = FakeTextures{};
+/// The texture accessor (SDFFunc.TextureCoord) the marcher reads the stand in textures through: each one by its
+/// handle at its own UV, the way bindless textures are read. Locate keeps a read on the texture's own texels, which is
+/// what a read clamped to its edge gets
+const TestTextures = struct {
+    pub fn Locate(_: TestTextures, texture: u32, local_uv: Vec2(f32), width: u32, height: u32) TextureCoord {
+        return .{
+            .U = SDFFunc.InsideTexels(local_uv.x, @floatFromInt(width)),
+            .V = SDFFunc.InsideTexels(local_uv.y, @floatFromInt(height)),
+            .Texture = texture,
+        };
+    }
 
-/// What the shaders' imageSampleExplicitLod does: a color from the texture array at a UV and layer
-fn FakeSample(_: *const FakeTextures, uv_layer: @Vector(3, f32), _: f32) @Vector(4, f32) {
-    const layer: u32 = @intFromFloat(uv_layer[2]);
-    if (layer == TextureManager.GetLayerIndex(ATLAS_HANDLE)) {
-        //the letter's edge is half way across the glyph, where the atlas UV of glyph u = 0.5 is
-        const edge = TextureManager.GetTextureUV(ATLAS_HANDLE, .{ .x = 0.5, .y = 0 }, TEX_SIZE, TEX_SIZE).x;
-        return if (uv_layer[0] < edge) .{ 1, 1, 1, 1 } else .{ 0, 0, 0, 1 };
+    pub fn Sample(_: TestTextures, coord: TextureCoord) Vec4(f32) {
+        return switch (coord.Texture) {
+            //the letter's edge is half way across the glyph
+            ATLAS_HANDLE => if (coord.U < 0.5) WHITE else .{ .x = 0, .y = 0, .z = 0, .w = 1 },
+            GREEN_HANDLE => GREEN,
+            CHECKER_HANDLE => CheckerRead(coord.U),
+            SPRITE_HANDLE => if (coord.U < 0.25)
+                .{ .x = 1, .y = 0, .z = 0, .w = 0 }
+            else if (coord.U < 0.5)
+                .{ .x = 1, .y = 0, .z = 0, .w = 0.25 }
+            else if (coord.U < 0.75)
+                .{ .x = 1, .y = 0, .z = 0, .w = 0.75 }
+            else
+                RED,
+            else => WHITE,
+        };
     }
-    if (layer == TextureManager.GetLayerIndex(GREEN_HANDLE)) return GREEN.ToVector();
-    if (layer == TextureManager.GetLayerIndex(CHECKER_HANDLE)) return CheckerRead(uv_layer[0]);
-    if (layer == TextureManager.GetLayerIndex(SPRITE_HANDLE)) {
-        const u = uv_layer[0];
-        if (u < TextureManager.GetTextureUV(SPRITE_HANDLE, .{ .x = 0.25, .y = 0 }, TEX_SIZE, TEX_SIZE).x) return .{ 1, 0, 0, 0 };
-        if (u < TextureManager.GetTextureUV(SPRITE_HANDLE, .{ .x = 0.5, .y = 0 }, TEX_SIZE, TEX_SIZE).x) return .{ 1, 0, 0, 0.25 };
-        if (u < TextureManager.GetTextureUV(SPRITE_HANDLE, .{ .x = 0.75, .y = 0 }, TEX_SIZE, TEX_SIZE).x) return .{ 1, 0, 0, 0.75 };
-        return RED.ToVector();
-    }
-    return WHITE.ToVector();
-}
+};
+const TEXTURES = TestTextures{};
 
 //==================================building a scene==================================
 
@@ -307,7 +308,7 @@ fn TestMarcher(comptime search: SDFRayMarcher.DirectSearch, comptime features: S
         [*]const SurfShadingData,
         [*]const MedShadingData,
         SDFRayMarcher.LightList,
-        *const FakeTextures,
+        TestTextures,
         search,
         features,
     );
@@ -411,7 +412,7 @@ fn TraceCounted(scene: TestScene, ray: Ray, direct_count: usize, comptime search
     defer built.Deinit();
 
     var marcher = built.Marcher(search, features);
-    return .{ .Color = marcher.Trace(ray, FakeSample, &TEXTURES), .Counters = marcher.mCounters };
+    return .{ .Color = marcher.Trace(ray, TEXTURES), .Counters = marcher.mCounters };
 }
 
 /// A scene's buffers as Renderer2D uploads them, for marchers to read: the shapes and their surfaces, and the tree over
@@ -499,7 +500,7 @@ fn TraceInKernels(scene: TestScene, rays: []const Ray, capacity: u32, colors: []
     for (rays, 0..) |ray, pixel| {
         var marcher = built.Marcher(.BVH, .full);
         var state = SDFRayMarcher.RayState.Begin(ray);
-        if (!marcher.Step(&state, FakeSample, &TEXTURES) or rounds == 0) {
+        if (!marcher.Step(&state, TEXTURES) or rounds == 0) {
             colors[pixel] = marcher.Finish(state);
         } else if (queued_count < capacity) {
             const place: u32 = @intCast(queued_count);
@@ -516,7 +517,7 @@ fn TraceInKernels(scene: TestScene, rays: []const Ray, capacity: u32, colors: []
     //Overflow
     for (overflow[0..overflow_count]) |pixel| {
         var marcher = built.Marcher(.BVH, .full);
-        colors[pixel] = marcher.Trace(rays[pixel], FakeSample, &TEXTURES);
+        colors[pixel] = marcher.Trace(rays[pixel], TEXTURES);
     }
 
     for (1..rounds + 1) |round| {
@@ -525,7 +526,7 @@ fn TraceInKernels(scene: TestScene, rays: []const Ray, capacity: u32, colors: []
         for (queued[0..queued_count]) |place| {
             var marcher = built.Marcher(.BVH, .full);
             var state = entries[place].State;
-            const surface = marcher.FindSurface(state, FakeSample, &TEXTURES);
+            const surface = marcher.FindSurface(state, TEXTURES);
             if (!surface.Found) {
                 marcher.AddMiss(&state);
                 colors[entries[place].Pixel] = marcher.Finish(state);
@@ -541,7 +542,7 @@ fn TraceInKernels(scene: TestScene, rays: []const Ray, capacity: u32, colors: []
         for (hits[0..hit_count]) |place| {
             var marcher = built.Marcher(.BVH, .full);
             var state = entries[place].State;
-            if (marcher.ColorSurface(&state, entries[place].Hit.Hit(), FakeSample, &TEXTURES) and round != rounds) {
+            if (marcher.ColorSurface(&state, entries[place].Hit.Hit(), TEXTURES) and round != rounds) {
                 entries[place].State = state;
                 queued[queued_count] = place;
                 queued_count += 1;
@@ -1556,7 +1557,7 @@ fn TraceTexts(quads: []const TestShape, texts: []const TestText, shadings: []con
         .mMedShading = &[_]MedShadingData{CLEAR_MEDIUM},
         .mPerspectiveFar = FAR,
     };
-    return marcher.Trace(ray, FakeSample, &TEXTURES);
+    return marcher.Trace(ray, TEXTURES);
 }
 
 test "walking texts' letter trees hung under the world tree finds the same color as testing every letter, however the texts are turned and stretched" {
@@ -2170,7 +2171,7 @@ test "an overlay point light dims by world units, not canvas units" {
     var marcher = built.Marcher(.BVH, .full);
     marcher.mMediumScale = 0.1;
     const ray = Ray{ .Origin = .{ .x = 0, .y = 0, .z = 100 }, .Dir = .{ .x = 0, .y = 0, .z = -1 } };
-    try ExpectColor(Gray(PointLit(0.5, 1)), marcher.Trace(ray, FakeSample, &TEXTURES));
+    try ExpectColor(Gray(PointLit(0.5, 1)), marcher.Trace(ray, TEXTURES));
 }
 
 test "a lit scene split into kernels comes out the same as traced in one go" {

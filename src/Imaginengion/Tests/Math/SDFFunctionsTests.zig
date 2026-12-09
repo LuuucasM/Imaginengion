@@ -6,8 +6,6 @@ const Ray = @import("../../Math/CameraRay.zig").Ray;
 const ShapeData = @import("../../Renderer/Renderer2D.zig").ShapeData;
 const ShapeAxes = @import("../../Renderer/Renderer2D.zig").ShapeAxes;
 const Aabb = @import("../../Math/Aabb.zig");
-const TextureManager = @import("../../TextureManager/TextureManager.zig");
-const AtlasHandle = @import("../../TextureManager/AtlasHandle.zig");
 const NO_MASK = @import("../../Renderer/SDFProgram.zig").NO_MASK;
 const Vec2 = MathTypes.Vec2;
 const Vec3 = MathTypes.Vec3;
@@ -659,7 +657,7 @@ test "a tapered box's bounding box holds all eight corners and touches the furth
     }
 }
 
-//==================================texture reads (TextureUV, PixelUV)==================================
+//==================================texture reads (PixelUV)==================================
 
 /// The 0 to 1 spot along a side `size` texels long that is `texels` in from its first texel's center
 fn TexelSpot(texels: f32, size: f32) f32 {
@@ -714,17 +712,4 @@ test "PixelsPerTexel is a texel's width on the face over a screen pixel's, along
     try std.testing.expect(!std.math.isNan(none.x) and !std.math.isNan(none.y));
     const uv = SDFFunc.PixelUV(.{ .x = 0.3, .y = 0.3 }, 64, 32, none);
     try std.testing.expect(!std.math.isNan(uv.x) and !std.math.isNan(uv.y));
-}
-
-test "TextureUV keeps a read on the texture's own texels, off the padding round its slot" {
-    const handle = AtlasHandle.Make(0, 0, 1, 1);
-    const corner = SDFFunc.TextureUV(handle, .{ .x = 0, .y = 1 }, 8, 4);
-    const kept = TextureManager.GetTextureUV(handle, .{ .x = TexelSpot(0, 8), .y = TexelSpot(3, 4) }, 8, 4);
-    try std.testing.expectApproxEqAbs(kept.x, corner.x, eps);
-    try std.testing.expectApproxEqAbs(kept.y, corner.y, eps);
-    //inside the outer texels' centers nothing moves
-    const middle = SDFFunc.TextureUV(handle, .{ .x = 0.4, .y = 0.6 }, 8, 4);
-    const plain = TextureManager.GetTextureUV(handle, .{ .x = 0.4, .y = 0.6 }, 8, 4);
-    try std.testing.expectApproxEqAbs(plain.x, middle.x, eps);
-    try std.testing.expectApproxEqAbs(plain.y, middle.y, eps);
 }

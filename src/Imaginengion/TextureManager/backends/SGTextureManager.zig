@@ -16,9 +16,6 @@ const Tracy = @import("../../Core/Tracy.zig");
 const AtlasHandle = @import("../AtlasHandle.zig");
 const AtlasSlots = @import("../AtlasSlots.zig");
 
-const MathTypes = @import("../../Math/MathTypes.zig");
-const Vec2 = MathTypes.Vec2;
-const Vec3 = MathTypes.Vec3;
 
 const SGTextureManager = @This();
 
@@ -310,25 +307,4 @@ fn UpdateToLayer(self: *SGTextureManager, engine_context: *EngineContext, device
     sdl.SDL_UploadToGPUTexture(copy_pass, &src, &dst, false);
     sdl.SDL_EndGPUCopyPass(copy_pass);
     _ = sdl.SDL_SubmitGPUCommandBuffer(cmd);
-}
-
-/// The layer of the texture array a handle's texture is in
-pub fn GetLayerIndex(texture_handle: u32) usize {
-    return AtlasHandle.Layer(texture_handle);
-}
-
-/// Where in the texture array a texture's `local_uv` (0 to 1 across the texture) is: the UV in its layer, and the layer.
-/// What the shaders do with a handle
-pub fn GetTextureUV(texture_handle: u32, local_uv: Vec2(f32), tex_width: u32, tex_height: u32) Vec3(f32) {
-    const atlas_size: f32 = @floatFromInt(ATLAS_SIZE);
-    const offset_u = @as(f32, @floatFromInt(AtlasHandle.PixelX(texture_handle))) / atlas_size;
-    const offset_v = @as(f32, @floatFromInt(AtlasHandle.PixelY(texture_handle))) / atlas_size;
-
-    const scale_x: f32 = @as(f32, @floatFromInt(tex_width)) / atlas_size;
-    const scale_y: f32 = @as(f32, @floatFromInt(tex_height)) / atlas_size;
-
-    const uv_x = offset_u + local_uv.x * scale_x;
-    const uv_y = offset_v + local_uv.y * scale_y;
-
-    return .{ .x = uv_x, .y = uv_y, .z = @floatFromInt(AtlasHandle.Layer(texture_handle)) };
 }

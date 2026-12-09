@@ -17,6 +17,8 @@ pub const StoredHit = @import("Renderer/SDFRayMarcher.zig").StoredHit;
 pub const Over = @import("Renderer/SDFRayMarcher.zig").Over;
 pub const HeatColor = @import("Renderer/SDFRayMarcher.zig").HeatColor;
 pub const HeatOver = @import("Renderer/SDFRayMarcher.zig").HeatOver;
+pub const TextureCoord = @import("Math/SDFFunctions.zig").TextureCoord;
+pub const AtlasTextures = @import("TextureManager/AtlasTextures.zig");
 pub const Node = @import("Renderer/SDFRayMarcher.zig").Node;
 pub const Edge = @import("Renderer/SDFRayMarcher.zig").Edge;
 

@@ -19,7 +19,6 @@ const ProgramPartsSSBO = SDFShared.ProgramPartsSSBO;
 const SurfShadingSSBO = SDFShared.SurfShadingSSBO;
 const MedShadingSSBO = SDFShared.MedShadingSSBO;
 const OutTexture = SDFShared.OutTexture;
-const TexturesArray = SDFShared.TexturesArray;
 
 const imageRead = SDFShared.imageRead;
 
@@ -36,7 +35,7 @@ const GameRayMarcher = RayMarcherFn(
     @TypeOf(&SurfShadingSSBO.ptr),
     @TypeOf(&MedShadingSSBO.ptr),
     SDFShared.PassLights,
-    @TypeOf(TexturesArray),
+    SDFShared.AtlasTextures,
     .BVH,
     //this compile's variant (build_shaders.zig): the CPU runs the lean one for a pass with no merges and no marched
     //shapes, and the heatmap one while the editor shows the shader heatmap
@@ -75,7 +74,7 @@ fn FirstSegment(marcher: *GameRayMarcher) void {
     const ray = RayFor(global[0], global[1]);
 
     if (shader_variant.heatmap) {
-        const march_color = marcher.Trace(ray, SDFShared.imageSampleExplicitLod, TexturesArray);
+        const march_color = marcher.Trace(ray, SDFShared.AtlasTextures{});
         //the heatmap draws how much work this pixel's ray did over a dimmed copy of the picture
         const picture = @import("IM").Over(sample, march_color);
         const final_color = @import("IM").HeatOver(@import("IM").HeatColor(marcher.mCounters.OfIndex(CameraUBO.mHeatMetric), CameraUBO.mHeatRedAt), picture);

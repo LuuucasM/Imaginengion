@@ -2,9 +2,6 @@ const builtin = @import("builtin");
 const EngineContext = @import("../Core/EngineContext.zig");
 const GPUAllocator = @import("../Core/GPUAllocator.zig");
 const AtlasHandle = @import("AtlasHandle.zig");
-const MathTypes = @import("../Math/MathTypes.zig");
-const Vec2 = MathTypes.Vec2;
-const Vec3 = MathTypes.Vec3;
 
 const TextureManager = @This();
 
@@ -69,12 +66,4 @@ pub fn GetTexture(self: TextureManager) *anyopaque {
 }
 pub fn GetSampler(self: TextureManager) *anyopaque {
     return self._Impl.GetSampler();
-}
-
-pub fn GetLayerIndex(texture_handle: u32) usize {
-    return Impl.GetLayerIndex(texture_handle);
-}
-
-pub fn GetTextureUV(texture_handle: u32, local_uv: Vec2(f32), tex_width: u32, tex_height: u32) Vec3(f32) {
-    return Impl.GetTextureUV(texture_handle, local_uv, tex_width, tex_height);
 }

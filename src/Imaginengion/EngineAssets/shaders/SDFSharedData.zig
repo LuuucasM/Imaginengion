@@ -16,6 +16,8 @@ const Vec2 = @import("IM").Vec2;
 const Vec3 = @import("IM").Vec3;
 const Vec4 = @import("IM").Vec4;
 const Quat = @import("IM").Quat;
+const TextureCoord = @import("IM").TextureCoord;
+const Atlas = @import("IM").AtlasTextures;
 
 pub const Image2DArray = @SpirvType(
     .{ .image = .{
@@ -111,6 +113,19 @@ pub const LightsUBO = @extern(*addrspace(.uniform) LightsUniform, .{ .name = "Li
 pub const PassLights = extern struct {
     pub fn Get(_: PassLights, index: u32) LightData {
         return LightsUBO.Lights[index];
+    }
+};
+
+/// The texture atlas's texture accessor (SDFFunctions.TextureCoord) the marcher is handed: Locate finds a texture's
+/// spot in the atlas (TextureManager/AtlasTextures.zig), Sample reads the atlas's texture array there. Holds nothing,
+/// reading the bound texture array instead, like PassLights
+pub const AtlasTextures = extern struct {
+    pub fn Locate(_: AtlasTextures, texture: u32, local_uv: Vec2(f32), width: u32, height: u32) TextureCoord {
+        return Atlas.Locate(texture, local_uv, width, height);
+    }
+
+    pub fn Sample(_: AtlasTextures, coord: TextureCoord) Vec4(f32) {
+        return .FromVector(imageSampleExplicitLod(TexturesArray, .{ coord.U, coord.V, @floatFromInt(coord.Texture) }, 0.0));
     }
 };
 

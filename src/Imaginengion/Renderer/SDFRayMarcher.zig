@@ -10,6 +10,7 @@ const Vec4 = MathTypes.Vec4;
 const Quat = MathTypes.Quat;
 
 const SDFFunc = @import("../Math/SDFFunctions.zig");
+const TextureCoord = SDFFunc.TextureCoord;
 const RayIntersect = @import("../Math/RayIntersect.zig");
 const HitInfo = RayIntersect.HitInfo;
 const BVH = @import("../Core/BVH.zig");
@@ -98,7 +99,7 @@ pub const SurfaceHit = struct {
     Type: ShapeType,
     T: f32,
     Normal: Vec3(f32),
-    TextureUV: Vec3(f32),
+    Texture: TextureCoord,
     //which surface the hit is shaded with: usually the shape's own, but a quad's border band has its own. OWN_COLOR for
     //a merge, whose color at the hit is Color
     ShadingHandle: u32,
@@ -112,7 +113,7 @@ pub const SurfaceHit = struct {
         .Type = .None,
         .T = 0,
         .Normal = .{ .x = 0, .y = 0, .z = 0 },
-        .TextureUV = .{ .x = -1, .y = -1, .z = -1 },
+        .Texture = .none,
         .ShadingHandle = 0,
     };
 };
@@ -123,7 +124,7 @@ pub const StoredHit = extern struct {
     Type: ShapeType,
     T: f32,
     Normal: Vec3(f32),
-    TextureUV: Vec3(f32),
+    Texture: TextureCoord,
     ShadingHandle: u32,
     Color: Vec4(f32),
     Exit: u32,
@@ -134,7 +135,7 @@ pub const StoredHit = extern struct {
             .Type = hit.Type,
             .T = hit.T,
             .Normal = hit.Normal,
-            .TextureUV = hit.TextureUV,
+            .Texture = hit.Texture,
             .ShadingHandle = hit.ShadingHandle,
             .Color = hit.Color,
             .Exit = @intFromBool(hit.Exit),
@@ -148,7 +149,7 @@ pub const StoredHit = extern struct {
             .Type = self.Type,
             .T = self.T,
             .Normal = self.Normal,
-            .TextureUV = self.TextureUV,
+            .Texture = self.Texture,
             .ShadingHandle = self.ShadingHandle,
             .Color = self.Color,
             .Exit = self.Exit != 0,
@@ -637,7 +638,8 @@ pub const HOLE_ALPHA: f32 = 1.0 / 512.0;
 /// pixel covers (PixelWorld): a face seen edge on would have one pixel cover all of it
 const MIN_FACING: f32 = 0.05;
 
-pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type, comptime bvh_nodes_type: type, comptime masks_type: type, comptime instrs_type: type, comptime parts_type: type, comptime surf_shading_type: type, comptime med_shading_type: type, comptime lights_type: type, comptime textures_array_type: type, comptime direct_search: DirectSearch, comptime features: Features) type {
+/// `textures_type` is a texture accessor (SDFFunctions.TextureCoord), what every texture is found and read through
+pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type, comptime bvh_nodes_type: type, comptime masks_type: type, comptime instrs_type: type, comptime parts_type: type, comptime surf_shading_type: type, comptime med_shading_type: type, comptime lights_type: type, comptime textures_type: type, comptime direct_search: DirectSearch, comptime features: Features) type {
     return extern struct {
         const Self = @This();
 
@@ -714,33 +716,33 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
         /// Blended as it goes, keeping nothing of the surfaces already passed: everything in front so far is one Blend,
         /// which each new surface and stretch of air is added to the back of, and the background finally goes through.
         /// The same color as blending each surface Over what is behind it, back to front
-        pub fn Trace(self: *Self, ray: Ray, sample_sampler: anytype, textures_array: textures_array_type) Vec4(f32) {
+        pub fn Trace(self: *Self, ray: Ray, textures: textures_type) Vec4(f32) {
             if (features.Heatmap) self.mCounters = .{};
             var state = RayState.Begin(ray);
-            while (self.Step(&state, sample_sampler, textures_array)) {}
+            while (self.Step(&state, textures)) {}
             return self.Finish(state);
         }
 
         /// Traces `state`'s next segment and adds it: the surface it ends on, or for none the air out to the far
         /// distance. True when the ray goes on, with `state` moved on to its next segment. Kernel A's, and Trace's
-        pub fn Step(self: *Self, state: *RayState, sample_sampler: anytype, textures_array: textures_array_type) bool {
-            const surface = self.FindSurface(state.*, sample_sampler, textures_array);
+        pub fn Step(self: *Self, state: *RayState, textures: textures_type) bool {
+            const surface = self.FindSurface(state.*, textures);
             if (!surface.Found) {
                 self.AddMiss(state);
                 return false;
             }
-            return self.ColorSurface(state, surface, sample_sampler, textures_array);
+            return self.ColorSurface(state, surface, textures);
         }
 
         /// The surface `state`'s next segment ends on, if any: the direct shapes first, then the marched ones only as
         /// far as that hit, since nothing behind it can show. With no marched shapes, every pixel skips the march
         /// together. Only finds it: ColorSurface (or AddMiss, for none) is what adds it to the ray
-        pub fn FindSurface(self: *Self, state: RayState, sample_sampler: anytype, textures_array: textures_array_type) SurfaceHit {
+        pub fn FindSurface(self: *Self, state: RayState, textures: textures_type) SurfaceHit {
             self.Count(.Segments);
-            var surface = self.DirectSurface(state.Ray, state.Start, sample_sampler, textures_array);
+            var surface = self.DirectSurface(state.Ray, state.Start, textures);
             if (features.Marched and self.mDirectCount < self.mShapesCount) {
                 const limit = if (surface.Found) surface.T else self.mPerspectiveFar;
-                const marched = self.MarchedSurface(state.Ray, state.Start.Skip, limit, sample_sampler, textures_array);
+                const marched = self.MarchedSurface(state.Ray, state.Start.Skip, limit, textures);
                 if (marched.Found and marched.T < limit) surface = marched;
             }
             return surface;
@@ -750,7 +752,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
         /// True when the ray goes on through it, with `state` moved on to the segment past it: only for a surface
         /// flagged see-through that really is, while a segment is left. Through a solid's near side the ray is inside
         /// it and still has its far side to hit; past a plate or out of a solid's far side, it's done with that shape
-        pub fn ColorSurface(self: *Self, state: *RayState, surface: SurfaceHit, sample_sampler: anytype, textures_array: textures_array_type) bool {
+        pub fn ColorSurface(self: *Self, state: *RayState, surface: SurfaceHit, textures: textures_type) bool {
             const shading_flags = self.mShapes[surface.Shape].Flags;
             self.Loaded(u32);
 
@@ -758,7 +760,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
             //self), not one to a field of another
             var front = state.Front;
             front.AddMedium(self.Medium(surface.T));
-            var color = self.Lit(state.Ray, surface, shading_flags, self.SurfaceColor(surface, sample_sampler, textures_array));
+            var color = self.Lit(state.Ray, surface, shading_flags, self.SurfaceColor(surface, textures));
             //a cutout that isn't see-through is solid wherever its hit test took it: any alpha left is only the texture's
             //filtering blending a hole into its edge
             if (shading_flags & (ShapeData.FLAG_CUTOUT | ShapeData.FLAG_TRANSPARENT) == ShapeData.FLAG_CUTOUT) color.w = 1;
@@ -791,15 +793,15 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
         /// (picked by `direct_search`). A candidate is only taken as the nearest once it's checked to really be drawn
         /// (Accepts), so one cut off by its masks or in a gap in a letter is passed over within the same search and the
         /// ray goes on to whatever is behind it, without ever searching again
-        fn DirectSurface(self: *Self, ray: Ray, start: SegmentStart, sample_sampler: anytype, textures_array: textures_array_type) SurfaceHit {
+        fn DirectSurface(self: *Self, ray: Ray, start: SegmentStart, textures: textures_type) SurfaceHit {
             if (self.mDirectCount == 0) return .none;
             const nearest = switch (direct_search) {
-                .BVH => self.NearestByBVH(ray, start, sample_sampler, textures_array),
-                .Linear => self.NearestByLinearSearch(ray, start, sample_sampler, textures_array),
+                .BVH => self.NearestByBVH(ray, start, textures),
+                .Linear => self.NearestByLinearSearch(ray, start, textures),
             };
             if (nearest.Order.Shape == NO_SHAPE) return .none;
             self.LoadedForShade();
-            var surface = self.Shade(ray, nearest.Order.Shape, nearest.Hit, sample_sampler, textures_array);
+            var surface = self.Shade(ray, nearest.Order.Shape, nearest.Hit, textures);
             surface.Exit = nearest.Exit;
             return surface;
         }
@@ -823,7 +825,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
         /// Ray tests one direct shape, and makes it the nearest if a face of it is hit before the nearest so far and it is
         /// really drawn there. Only a hit that would win is checked, so a shape the search has already beaten never
         /// pays for its masks or its letter. All a search does with a shape, whichever way it found it
-        fn ConsiderShape(self: *Self, ray: Ray, shape_ind: u32, start: SegmentStart, nearest: *Candidate, sample_sampler: anytype, textures_array: textures_array_type) void {
+        fn ConsiderShape(self: *Self, ray: Ray, shape_ind: u32, start: SegmentStart, nearest: *Candidate, textures: textures_type) void {
             if (shape_ind == start.Skip) return;
             const shape: ShapeData = self.mShapes[shape_ind];
             self.Count(.ShapeTests);
@@ -834,7 +836,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
             if (!order.Before(nearest.Order)) return;
             self.Count(.AcceptChecks);
             self.LoadedForAccept(shape);
-            if (self.Accepts(ray, shape, drawn.Hit, sample_sampler, textures_array)) nearest.* = .{ .Order = order, .Hit = drawn.Hit, .Exit = drawn.Exit };
+            if (self.Accepts(ray, shape, drawn.Hit, textures)) nearest.* = .{ .Order = order, .Hit = drawn.Hit, .Exit = drawn.Exit };
         }
 
         /// The shapes of one BVH leaf, checked nearest first: each is ray tested, then the ones that beat the nearest so
@@ -842,7 +844,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
         /// after it is further away. Whatever order the leaf holds them in, a stack of shapes facing the ray costs one
         /// check, not one per shape that was nearest for a moment. Every loop over the leaf is unrolled, so each slot is
         /// read with a constant index and stays in a register: a runtime indexed array would sit in slow local memory
-        fn ConsiderLeaf(self: *Self, ray: Ray, leaf: BVHNode, start: SegmentStart, nearest: *Candidate, sample_sampler: anytype, textures_array: textures_array_type) void {
+        fn ConsiderLeaf(self: *Self, ray: Ray, leaf: BVHNode, start: SegmentStart, nearest: *Candidate, textures: textures_type) void {
             const first = leaf.FirstItem();
             const count = leaf.ItemCount();
 
@@ -878,7 +880,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
                 self.Count(.AcceptChecks);
                 self.Loaded(ShapeData);
                 self.LoadedForAccept(shape);
-                if (self.Accepts(ray, shape, drawn.Hit, sample_sampler, textures_array)) {
+                if (self.Accepts(ray, shape, drawn.Hit, textures)) {
                     nearest.* = .{ .Order = best, .Hit = drawn.Hit, .Exit = drawn.Exit };
                     return;
                 }
@@ -897,7 +899,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
         /// right one in its Info. A leaf's shapes are a run of mShapes, since the tree was built over them in that order.
         /// A text's letters are a branch like any other, its letter tree hung under the leaf that holds the text
         /// (BVH.GraftTrees)
-        fn NearestByBVH(self: *Self, ray: Ray, start: SegmentStart, sample_sampler: anytype, textures_array: textures_array_type) Candidate {
+        fn NearestByBVH(self: *Self, ray: Ray, start: SegmentStart, textures: textures_type) Candidate {
             var nearest = self.NoCandidate();
             const inv_dir = Vec3(f32).FromVector(@as(Vec3(f32).VectorT, @splat(1.0)) / ray.Dir.ToVector());
             //the farther children still to come back to, the next on top: at most one per level (BVH.MAX_GRAFTED_DEPTH)
@@ -912,7 +914,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
                 const node: BVHNode = self.mBVHNodes[node_ind];
                 self.Loaded(BVHNode);
                 if (node.IsLeaf()) {
-                    self.ConsiderLeaf(ray, node, start, &nearest, sample_sampler, textures_array);
+                    self.ConsiderLeaf(ray, node, start, &nearest, textures);
                 } else {
                     const left_ind = node_ind + 1;
                     const right_ind = node.RightChild();
@@ -953,10 +955,10 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
         }
 
         /// DirectSearch.Linear: considers every direct shape, the BVH walk's answer key
-        fn NearestByLinearSearch(self: *Self, ray: Ray, start: SegmentStart, sample_sampler: anytype, textures_array: textures_array_type) Candidate {
+        fn NearestByLinearSearch(self: *Self, ray: Ray, start: SegmentStart, textures: textures_type) Candidate {
             var nearest = self.NoCandidate();
             for (0..self.mDirectCount) |shape_ind| {
-                self.ConsiderShape(ray, @intCast(shape_ind), start, &nearest, sample_sampler, textures_array);
+                self.ConsiderShape(ray, @intCast(shape_ind), start, &nearest, textures);
             }
             return nearest;
         }
@@ -976,7 +978,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
         /// The nearest surface a ray draws among the marched shapes, stepping along it no further than `limit`. Each
         /// shape the march gets within epsilon of is checked against the shape itself, and one turned down is skipped
         /// for the rest of the segment (SkipList)
-        fn MarchedSurface(self: *Self, ray: Ray, skip_shape: u32, limit: f32, sample_sampler: anytype, textures_array: textures_array_type) SurfaceHit {
+        fn MarchedSurface(self: *Self, ray: Ray, skip_shape: u32, limit: f32, textures: textures_type) SurfaceHit {
             var skips = SkipList.Init(skip_shape);
             var dist_origin: f32 = 0;
 
@@ -998,7 +1000,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
                 self.Count(.AcceptChecks);
                 self.Loaded(ShapeData);
                 if (features.Heatmap) self.LoadedForAccept(self.mShapes[march_data.shape]);
-                const surface = self.SurfaceAt(ray, march_data.shape, sample_sampler, textures_array);
+                const surface = self.SurfaceAt(ray, march_data.shape, textures);
                 if (features.Heatmap) {
                     if (surface.Found) self.LoadedForShade();
                 }
@@ -1049,30 +1051,30 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
 
         /// Where the ray meets shape `shape_ind`, if it does in a way that's drawn: a face of a plate, and for
         /// a glyph, only where the letter covers it. Neither where its masks cut it off
-        fn SurfaceAt(self: *const Self, ray: Ray, shape_ind: u32, sample_sampler: anytype, textures_array: textures_array_type) SurfaceHit {
-            return self.SurfaceFromHit(ray, shape_ind, HitShape(features, ray, self.mShapes[shape_ind]), sample_sampler, textures_array);
+        fn SurfaceAt(self: *const Self, ray: Ray, shape_ind: u32, textures: textures_type) SurfaceHit {
+            return self.SurfaceFromHit(ray, shape_ind, HitShape(features, ray, self.mShapes[shape_ind]), textures);
         }
 
         /// SurfaceAt for a hit already found against the shape (HitShape), so the march doesn't test the ray against it
         /// twice: checked, then shaded
-        fn SurfaceFromHit(self: *const Self, ray: Ray, shape_ind: u32, hit: HitInfo, sample_sampler: anytype, textures_array: textures_array_type) SurfaceHit {
+        fn SurfaceFromHit(self: *const Self, ray: Ray, shape_ind: u32, hit: HitInfo, textures: textures_type) SurfaceHit {
             if (!IsFaceHit(hit)) return .none;
-            if (!self.Accepts(ray, self.mShapes[shape_ind], hit, sample_sampler, textures_array)) return .none;
-            return self.Shade(ray, shape_ind, hit, sample_sampler, textures_array);
+            if (!self.Accepts(ray, self.mShapes[shape_ind], hit, textures)) return .none;
+            return self.Shade(ray, shape_ind, hit, textures);
         }
 
         /// Whether a face hit on a shape is really drawn there: inside its masks, and for a glyph where its letter
         /// covers it, for a merge where its program says it is, for a cutout quad off its texture's holes. Nothing
         /// colored: what a search checks for every hit that would be its nearest. One turned down lets the ray go on to
         /// whatever is behind it
-        fn Accepts(self: *const Self, ray: Ray, shape: ShapeData, hit: HitInfo, sample_sampler: anytype, textures_array: textures_array_type) bool {
+        fn Accepts(self: *const Self, ray: Ray, shape: ShapeData, hit: HitInfo, textures: textures_type) bool {
             const hit_point = ray.Origin.AddVec(ray.Dir.MulScalar(hit.T));
             if (!self.InMasks(hit_point, shape.MaskIndex)) return false;
             return switch (shape.Type) {
-                .Quad => shape.Flags & ShapeData.FLAG_CUTOUT == 0 or self.CutoutCovers(ray, hit_point, shape, hit, sample_sampler, textures_array),
+                .Quad => shape.Flags & ShapeData.FLAG_CUTOUT == 0 or self.CutoutCovers(ray, hit_point, shape, hit, textures),
                 .Box, .Sphere, .TaperedBox => true,
                 //the coverage test needs where in the glyph's box the hit is, against its letter's atlas entry
-                .Glyph => SDFFunc.GetMSD(hit.UV, self.mSurfShading[self.mShapeSurfaces[shape.SurfaceIndex].AtlasHandle], textures_array, sample_sampler) >= 0.5,
+                .Glyph => SDFFunc.GetMSD(hit.UV, self.mSurfShading[self.mShapeSurfaces[shape.SurfaceIndex].AtlasHandle], textures) >= 0.5,
                 //the box only says where it could be: the program says whether it is there. Left out of a variant
                 //without merges (Features), along with all it calls
                 .Merge => features.Merges and SDFProgram.Eval(self.mInstrs, self.mParts, SDFProgram.MergeRange(shape), hit_point, SDFProgram.NoColor{}, {}, {}).D <= 0,
@@ -1082,19 +1084,19 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
 
         /// Whether a hit on a cutout quad (ShapeData.FLAG_CUTOUT) is off its texture's holes: its texture's alpha there
         /// at least CUTOUT_ALPHA, or for one also see-through anything above HOLE_ALPHA, so its soft edges still blend.
-        /// Its border band is a solid color, drawn over the holes. Read the way Shade reads the color (QuadTextureUV), so
+        /// Its border band is a solid color, drawn over the holes. Read the way Shade reads the color (QuadTexture), so
         /// a pixel art cutout's outline follows its texels
-        fn CutoutCovers(self: *const Self, ray: Ray, hit_point: Vec3(f32), shape: ShapeData, hit: HitInfo, sample_sampler: anytype, textures_array: textures_array_type) bool {
+        fn CutoutCovers(self: *const Self, ray: Ray, hit_point: Vec3(f32), shape: ShapeData, hit: HitInfo, textures: textures_type) bool {
             const surface = self.mShapeSurfaces[shape.SurfaceIndex];
             if (SDFFunc.InIMQuadBorder(hit_point, shape, surface.BorderWidth)) return true;
             const shading = self.mSurfShading[surface.ShadingHandle];
-            const texture_uv = self.QuadTextureUV(ray, hit_point, shape, hit, shading);
+            const texture = self.QuadTexture(ray, hit_point, shape, hit, shading, textures);
             const cutoff: f32 = if (shape.Flags & ShapeData.FLAG_TRANSPARENT != 0) HOLE_ALPHA else CUTOUT_ALPHA;
-            return SampleTexture(texture_uv, sample_sampler, textures_array).w > cutoff;
+            return SampleTexture(texture, textures).w > cutoff;
         }
 
         /// The surface a hit Accepts took is shaded with: which shading, and where on its texture
-        fn Shade(self: *const Self, ray: Ray, shape_ind: u32, hit: HitInfo, sample_sampler: anytype, textures_array: textures_array_type) SurfaceHit {
+        fn Shade(self: *const Self, ray: Ray, shape_ind: u32, hit: HitInfo, textures: textures_type) SurfaceHit {
             const shape: ShapeData = self.mShapes[shape_ind];
             const surface: ShapeSurface = self.mShapeSurfaces[shape.SurfaceIndex];
             switch (shape.Type) {
@@ -1107,7 +1109,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
                             .Type = shape.Type,
                             .T = hit.T,
                             .Normal = hit.Normal,
-                            .TextureUV = SDFFunc.UNTEXTURED_UV,
+                            .Texture = .untextured,
                             .ShadingHandle = surface.BorderShadingHandle,
                         };
                     }
@@ -1119,14 +1121,14 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
                         .Type = shape.Type,
                         .T = hit.T,
                         .Normal = hit.Normal,
-                        .TextureUV = self.QuadTextureUV(ray, ray.Origin.AddVec(ray.Dir.MulScalar(hit.T)), shape, hit, texture_shading_data),
+                        .Texture = self.QuadTexture(ray, ray.Origin.AddVec(ray.Dir.MulScalar(hit.T)), shape, hit, texture_shading_data, textures),
                         .ShadingHandle = surface.ShadingHandle,
                     };
                 },
                 .Glyph => {
                     //the atlas only says where the letter is, and is shared by every glyph of that letter. What it is
-                    //painted with, the text's color and texture, is the glyph's own surface. Its UV is a spot in that
-                    //texture's texture manager slot, a different thing from where in the glyph's box the hit is
+                    //painted with, the text's color and texture, is the glyph's own surface. Its texture coord is where
+                    //on that texture, a different thing from where in the glyph's box the hit is
                     const fill_handle = surface.ShadingHandle;
                     const texture_shading_data = self.mSurfShading[fill_handle];
                     return .{
@@ -1135,7 +1137,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
                         .Type = shape.Type,
                         .T = hit.T,
                         .Normal = hit.Normal,
-                        .TextureUV = SDFFunc.TextureUV(
+                        .Texture = textures.Locate(
                             texture_shading_data.Texturehandle,
                             FilterUV(texture_shading_data, hit.UV, .{ .x = 1, .y = 1 }, ShapeHalfSize(shape), self.PixelWorld(ray, hit)),
                             texture_shading_data.TextureWidth,
@@ -1145,7 +1147,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
                     };
                 },
                 //left out of a variant without merges (Features), along with all it calls
-                .Merge => return if (features.Merges) self.ShadeMerge(ray, shape_ind, shape, surface, hit, sample_sampler, textures_array) else .none,
+                .Merge => return if (features.Merges) self.ShadeMerge(ray, shape_ind, shape, surface, hit, textures) else .none,
                 //its surface's color, untextured: a solid's faces have no UVs yet, only the face a box is entered by.
                 //The band along a box's edges, or round a sphere's outline, is the border's. Its BorderWidth is in
                 //pixels, so how wide it is here is how big a pixel is at the hit's distance from the camera: the
@@ -1164,7 +1166,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
                         .Type = shape.Type,
                         .T = hit.T,
                         .Normal = hit.Normal,
-                        .TextureUV = SDFFunc.UNTEXTURED_UV,
+                        .Texture = .untextured,
                         .ShadingHandle = if (in_band) surface.BorderShadingHandle else surface.ShadingHandle,
                     };
                 },
@@ -1173,10 +1175,10 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
         }
 
         /// Shade for a merge: its program run again, this time with each part's color, to color the hit
-        fn ShadeMerge(self: *const Self, ray: Ray, shape_ind: u32, shape: ShapeData, surface: ShapeSurface, hit: HitInfo, sample_sampler: anytype, textures_array: textures_array_type) SurfaceHit {
+        fn ShadeMerge(self: *const Self, ray: Ray, shape_ind: u32, shape: ShapeData, surface: ShapeSurface, hit: HitInfo, textures: textures_type) SurfaceHit {
             const hit_point = ray.Origin.AddVec(ray.Dir.MulScalar(hit.T));
-            const colorer = PartShader(sample_sampler){ .PixelWorld = self.PixelWorld(ray, hit) };
-            const value = SDFProgram.Eval(self.mInstrs, self.mParts, SDFProgram.MergeRange(shape), hit_point, colorer, self.mSurfShading, textures_array);
+            const colorer = PartShader{ .PixelWorld = self.PixelWorld(ray, hit) };
+            const value = SDFProgram.Eval(self.mInstrs, self.mParts, SDFProgram.MergeRange(shape), hit_point, colorer, self.mSurfShading, textures);
 
             //the band around the whole merged outline is the border's solid color
             if (surface.BorderWidth > 0 and value.D > -surface.BorderWidth) {
@@ -1186,7 +1188,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
                     .Type = shape.Type,
                     .T = hit.T,
                     .Normal = hit.Normal,
-                    .TextureUV = SDFFunc.UNTEXTURED_UV,
+                    .Texture = .untextured,
                     .ShadingHandle = surface.BorderShadingHandle,
                 };
             }
@@ -1196,7 +1198,7 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
                 .Type = shape.Type,
                 .T = hit.T,
                 .Normal = hit.Normal,
-                .TextureUV = SDFFunc.UNTEXTURED_UV,
+                .Texture = .untextured,
                 .ShadingHandle = OWN_COLOR,
                 .Color = value.Color,
             };
@@ -1205,27 +1207,25 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
         /// The colorer a merge's hit is shaded with (SDFProgram.Eval), given the surface shadings and the textures: each
         /// part painted at the hit the way a quad's surface is, its texture at its own UV tinted by its color. `PixelWorld`
         /// is the merge hit's (PixelWorld), shared by every part
-        fn PartShader(comptime sample_sampler: anytype) type {
-            return struct {
-                PixelWorld: f32,
+        const PartShader = struct {
+            PixelWorld: f32,
 
-                pub fn Color(self: @This(), _: u32, part: SDFProgram.Part, point: Vec3(f32), shadings: surf_shading_type, textures: textures_array_type) Vec4(f32) {
-                    const shading = shadings[part.Shading];
-                    const part_uv = FilterUV(shading, SDFProgram.PartUV(part, point), .{ .x = 1, .y = 1 }, .FromVector(part.Size), self.PixelWorld);
-                    const texture_uv = SDFFunc.TextureUV(shading.Texturehandle, part_uv, shading.TextureWidth, shading.TextureHeight);
-                    return Vec4(f32).FromVector(shading.Color).MulVec(SampleTexture(texture_uv, sample_sampler, textures));
-                }
-            };
-        }
+            pub fn Color(self: PartShader, _: u32, part: SDFProgram.Part, point: Vec3(f32), shadings: surf_shading_type, textures: textures_type) Vec4(f32) {
+                const shading = shadings[part.Shading];
+                const part_uv = FilterUV(shading, SDFProgram.PartUV(part, point), .{ .x = 1, .y = 1 }, .FromVector(part.Size), self.PixelWorld);
+                const texture = textures.Locate(shading.Texturehandle, part_uv, shading.TextureWidth, shading.TextureHeight);
+                return Vec4(f32).FromVector(shading.Color).MulVec(SampleTexture(texture, textures));
+            }
+        };
 
         /// Where on its texture a hit on a quad's face reads: its face UV into the part of the texture its shading shows
         /// (SurfaceUV), as that shading's Filter reads it
-        fn QuadTextureUV(self: *const Self, ray: Ray, hit_point: Vec3(f32), shape: ShapeData, hit: HitInfo, shading: SurfShading) Vec3(f32) {
+        fn QuadTexture(self: *const Self, ray: Ray, hit_point: Vec3(f32), shape: ShapeData, hit: HitInfo, shading: SurfShading, textures: textures_type) TextureCoord {
             const uv0 = Vec2(f32).FromArray(shading.TextureUV0);
             const uv_span = Vec2(f32).FromArray(shading.TextureUV1).SubVec(uv0);
             const pixel_world = self.PixelWorldAt(ray, hit_point, hit.Normal);
             const local_uv = FilterUV(shading, SDFFunc.SurfaceUV(shading, hit.UV), uv_span, ShapeHalfSize(shape), pixel_world);
-            return SDFFunc.TextureUV(shading.Texturehandle, local_uv, shading.TextureWidth, shading.TextureHeight);
+            return textures.Locate(shading.Texturehandle, local_uv, shading.TextureWidth, shading.TextureHeight);
         }
 
         /// How wide one screen pixel is, in the pass's units, on the face `ray` hit: wider the further the hit is from
@@ -1258,11 +1258,11 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
 
         /// The color of the surface a ray hit, before anything behind it shows through: its surface shading's color
         /// tinting its texture, or for a merge the color its program gave it at the hit
-        fn SurfaceColor(self: *Self, surface: SurfaceHit, sample_sampler: anytype, textures_array: textures_array_type) Vec4(f32) {
+        fn SurfaceColor(self: *Self, surface: SurfaceHit, textures: textures_type) Vec4(f32) {
             if (surface.ShadingHandle == OWN_COLOR) return surface.Color;
             self.Loaded(SurfShading);
             const material = self.mSurfShading[surface.ShadingHandle];
-            const texture_color = SampleTexture(surface.TextureUV, sample_sampler, textures_array);
+            const texture_color = SampleTexture(surface.Texture, textures);
             return Vec4(f32).FromVector(material.Color).MulVec(texture_color); // tint
         }
 
@@ -1309,12 +1309,12 @@ pub fn RayMarcher(comptime shapes_type: type, comptime shape_surfaces_type: type
             return .{ .Through = extinction.Neg().MulScalar(world_length).Exp(), .Light = scatter_amount.MulVec(SKY_COLOR) };
         }
 
-        fn SampleTexture(texture_uv: Vec3(f32), sample_sampler: anytype, textures_array: textures_array_type) Vec4(f32) {
-            //a solid color surface: the surface's color comes through as it is
-            if (texture_uv.z == SDFFunc.UNTEXTURED_UV.z) return Vec4(f32){ .x = 1.0, .y = 1.0, .z = 1.0, .w = 1.0 };
-            if (texture_uv.x < 0 or texture_uv.y < 0 or texture_uv.z < 0) return Vec4(f32){ .x = 0.0, .y = 0.0, .z = 0.0, .w = 0.0 };
-
-            return .FromVector(sample_sampler(textures_array, texture_uv.ToVector(), 0.0));
+        /// The color of `textures` at `texture`: white for a solid color surface, so its color comes through as it is,
+        /// and clear for nothing
+        fn SampleTexture(texture: TextureCoord, textures: textures_type) Vec4(f32) {
+            if (texture.IsUntextured()) return Vec4(f32){ .x = 1.0, .y = 1.0, .z = 1.0, .w = 1.0 };
+            if (texture.IsNone()) return Vec4(f32){ .x = 0.0, .y = 0.0, .z = 0.0, .w = 0.0 };
+            return textures.Sample(texture);
         }
     };
 }
