@@ -1,6 +1,5 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const UniformBuffer = @import("../UniformBuffers/UniformBuffer.zig");
 const Window = @import("../Windows/Window.zig");
 const SSBO = @import("../SSBOs/SSBO.zig");
 const GPUAsserts = @import("../Core/GPUAsserts.zig");
@@ -10,7 +9,6 @@ const Renderer3D = @import("Renderer3D.zig");
 
 const Assets = @import("../ECSComponents/AComponents.zig");
 const AssetHandle = @import("../ECSObjects/AssetHandle.zig");
-const ShaderAsset = Assets.ShaderAsset;
 const Texture2D = Assets.Texture2D;
 
 const WorldManager = @import("../Core/WorldManager.zig");
@@ -42,7 +40,6 @@ const EntityParentComponent = @import("../ECS/Components.zig").ParentComponent(E
 const EngineContext = @import("../Core/EngineContext.zig");
 const RenderStats = @import("../Core/EngineStats.zig").RenderStats;
 const Scene = @import("../ECSObjects/Scene.zig");
-const FrameBuffer = @import("../FrameBuffers/FrameBuffer.zig").FrameBuffer;
 const TextureFormat = @import("../ECSComponents/AComponents.zig").Texture2D.TextureFormat;
 const RenderPlatform = @import("RenderPlatform.zig");
 const FrameLimiter = @import("FrameLimiter.zig");
@@ -81,7 +78,6 @@ const Renderer = @This();
 
 pub const ComputeOutput = ComputeTexture(.RGBA8);
 
-//pub const OutputFrameBuffer = FrameBuffer(&[_]TextureFormat{.RGBA8}, .None, 1);
 
 pub const RenderingMode = enum {
     Overlay,

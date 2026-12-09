@@ -1,7 +1,8 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const EngineContext = @import("../Core/EngineContext.zig");
-const Stage = @import("../ECSComponents/AComponents.zig").ShaderAsset.Stage;
+/// The shader stage a storage buffer is read in
+pub const Stage = enum { Vertex, Fragment, Compute };
 const Tracy = @import("../Core/Tracy.zig");
 const SSBO = @This();
 

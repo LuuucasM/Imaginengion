@@ -158,7 +158,7 @@ pub const GenDescriptor = struct {
 
 const Impl = switch (builtin.os.tag) {
     .windows => @import("Texture2Ds/SDLGPUTexture2D.zig"),
-    else => @import("Texture2Ds/UnsupportedTexture2D.zig"),
+    else => @compileError("No texture backend for this OS"),
 };
 
 pub const Name: []const u8 = "Texture2D";

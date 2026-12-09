@@ -39,7 +39,6 @@ pub const Category = enum {
     Fonts,
     Sounds,
     Scripts,
-    Shaders,
     Themes,
     Enums,
     Objects,
@@ -52,7 +51,6 @@ pub const Category = enum {
             .Fonts => "Fonts",
             .Sounds => "Sounds",
             .Scripts => "Scripts",
-            .Shaders => "Shaders",
             .Themes => "Themes",
             .Enums => "Enums",
             .Objects => "Scenes, entities, players and game contexts",
@@ -193,7 +191,6 @@ fn CategoryOf(asset_manager: *AManager, asset_id: AssetHandle.Type) Category {
     if (ecs.HasComponent(Assets.TextAsset, asset_id)) return .Fonts;
     if (ecs.HasComponent(Assets.AudioAsset, asset_id)) return .Sounds;
     if (ecs.HasComponent(Assets.ScriptAsset, asset_id)) return .Scripts;
-    if (ecs.HasComponent(Assets.ShaderAsset, asset_id)) return .Shaders;
     if (ecs.HasComponent(Assets.ThemeAsset, asset_id)) return .Themes;
     if (ecs.HasComponent(Assets.EnumAsset, asset_id)) return .Enums;
     inline for (.{ Assets.EntityAsset, Assets.SceneAsset, Assets.PlayerAsset, Assets.GCAsset }) |object_asset| {
@@ -257,7 +254,7 @@ fn WriteRow(writer: *std.Io.Writer, engine_context: *EngineContext, row: Row, to
         },
         .Themes => try writer.print("   {d} styles", .{asset_manager.GetLoadedAsset(Assets.ThemeAsset, id).?.mStyles.count()}),
         .Enums => try writer.print("   {d} values", .{asset_manager.GetLoadedAsset(Assets.EnumAsset, id).?.mNames.items.len}),
-        .Shaders, .Objects, .NotLoaded => {},
+        .Objects, .NotLoaded => {},
     }
 }
 

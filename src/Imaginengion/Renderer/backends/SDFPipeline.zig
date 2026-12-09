@@ -3,9 +3,6 @@ const sdl = @import("../../Core/CImports.zig").sdl;
 const StorageBufferBinding = @import("../RenderPlatform.zig").StorageBufferBinding;
 const PipelineConfig = @import("../RenderPipeline.zig").PipelineConfig;
 const EngineContext = @import("../../Core/EngineContext.zig");
-const ShaderAsset = @import("../../ECSComponents/AComponents.zig").ShaderAsset;
-const StageInfo = ShaderAsset.StageInfo;
-const Stage = ShaderAsset.Stage;
 const TextureFormat = @import("../../ECSComponents/AComponents.zig").Texture2D.TextureFormat;
 const PushConstants = @import("../RenderPipeline.zig").SDFPushConstants;
 const PassPlan = @import("../PassPlan.zig");
@@ -42,6 +39,19 @@ pub const Kernel = enum {
             .Overflow => "Overflow",
         };
     }
+};
+
+/// What SDL is told a compute shader binds and how big its thread groups are
+const StageInfo = struct {
+    mNumSamplers: u32,
+    mNumROStorageTextures: u32,
+    mNumROStorageBuffers: u32,
+    mNumRWStorageTextures: u32,
+    mNumRWStorageBuffers: u32,
+    mNumUniformBuffers: u32,
+    mThreadCountX: u32,
+    mThreadCountY: u32,
+    mThreadCountZ: u32,
 };
 
 fn ShaderInfo(comptime kernel: Kernel) StageInfo {

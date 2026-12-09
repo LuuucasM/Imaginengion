@@ -1,6 +1,6 @@
 const std = @import("std");
 const sdl = @import("../Core/CImports.zig").sdl;
-const Stage = @import("../ECSComponents/Asset/ShaderAsset.zig").Stage;
+const Stage = @import("SSBO.zig").Stage;
 const GPUAllocator = @import("../Core/GPUAllocator.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
 const SDLSSBO = @This();

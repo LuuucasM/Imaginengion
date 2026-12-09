@@ -1,7 +1,4 @@
 const std = @import("std");
-const VertexArray = @import("../../VertexArrays/VertexArray.zig");
-const VertexBuffer = @import("../../VertexBuffers/VertexBuffer.zig");
-const IndexBuffer = @import("../../IndexBuffers/IndexBuffer.zig");
 const EngineContext = @import("../../Core/EngineContext.zig");
 const ComputeOutput = @import("../../Renderer/Renderer.zig").ComputeOutput;
 const Texture2D = @import("../AComponents.zig").Texture2D;

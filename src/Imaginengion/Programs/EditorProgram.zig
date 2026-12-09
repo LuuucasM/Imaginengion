@@ -8,8 +8,6 @@ const PushConstants = @import("../Renderer/RenderPipeline.zig").SDFPushConstants
 const RenderStats = @import("../Core/EngineStats.zig").RenderStats;
 const EngineContext = @import("../Core/EngineContext.zig");
 const Entity = @import("../ECSObjects/Entity.zig");
-const VertexArray = @import("../VertexArrays/VertexArray.zig");
-const VertexBuffer = @import("../VertexBuffers/VertexBuffer.zig");
 const Player = @import("../ECSObjects/Player.zig");
 const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 const AssetHandle = @import("../ECSObjects/AssetHandle.zig");
@@ -134,7 +132,6 @@ const PointerSystem = @import("../Pointer/PointerSystem.zig");
 const ScreenRect = @import("../Math/ScreenRect.zig");
 const Scene = @import("../ECSObjects/Scene.zig");
 const Serializer = @import("../Serializer/Serializer.zig");
-const IndexBuffer = @import("../IndexBuffers/IndexBuffer.zig");
 const EventResult = @import("../Events/EventManager.zig").EventResult;
 
 const EditorProgram = @This();

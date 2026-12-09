@@ -1,7 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Window = @import("../../Windows/Window.zig");
-const ShaderAsset = @import("../../ECSComponents/AComponents.zig").ShaderAsset;
 const EngineContext = @import("../../Core/EngineContext.zig");
 const PushConstants = @import("../RenderPlatform.zig").PushConstants;
 const ComputeOutput = @import("../Renderer.zig").ComputeOutput;

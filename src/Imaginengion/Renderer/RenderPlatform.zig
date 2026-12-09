@@ -1,10 +1,8 @@
 const std = @import("std");
-const VertexArray = @import("../VertexArrays/VertexArray.zig");
 const Window = @import("../Windows/Window.zig");
 const builtin = @import("builtin");
 const Tracy = @import("../Core/Tracy.zig");
 const Texture2D = @import("../ECSComponents/AComponents.zig").Texture2D;
-const ShaderAsset = @import("../ECSComponents/AComponents.zig").ShaderAsset;
 const EngineContext = @import("../Core/EngineContext.zig");
 const ComputeOutput = @import("Renderer.zig").ComputeOutput;
 const PushConstants = @import("RenderPipeline.zig");
@@ -16,7 +14,7 @@ pub const StorageBufferBinding = struct {
 
 const Impl = switch (builtin.os.tag) {
     .windows => @import("backends/SDLPlatform.zig"),
-    else => @import("UnsupportedContext.zig"),
+    else => @compileError("No render backend for this OS"),
 };
 
 /// How finished frames reach the window

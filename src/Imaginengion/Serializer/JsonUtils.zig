@@ -79,6 +79,7 @@ pub fn JsonFields(comptime T: type, comptime fields: anytype) type {
                         break;
                     }
                 } else {
+                    std.log.err("Unknown key '{s}' while reading a {s}", .{ key, @typeName(T) });
                     return error.UnknownField;
                 }
             }

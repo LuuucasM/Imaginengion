@@ -6,7 +6,6 @@ pub const LoadFailedTag = @import("Asset/LoadFailedTag.zig");
 pub const FileChangedTag = @import("Asset/FileChangedTag.zig");
 pub const GenMetaData = @import("Asset/GenMetaData.zig");
 pub const ScriptAsset = @import("Asset/ScriptAsset.zig");
-pub const ShaderAsset = @import("Asset/ShaderAsset.zig");
 pub const Texture2D = @import("Asset/Texture2D.zig");
 pub const TextAsset = @import("Asset/TextAsset.zig");
 pub const AudioAsset = @import("Asset/AudioAsset.zig");
@@ -33,7 +32,6 @@ pub fn ObjectAssetFor(comptime obj_t: type) type {
 pub const ComponentsList = [_]type{
     Texture2D,
     ScriptAsset,
-    ShaderAsset,
     TextAsset,
     AssetMetaData,
     FileMetaData,
@@ -54,7 +52,6 @@ pub const ComponentsList = [_]type{
 pub const EComponents = enum(16) {
     Texture2D = ListInd(&ComponentsList, Texture2D),
     ScriptAsset = ListInd(&ComponentsList, ScriptAsset),
-    ShaderAsset = ListInd(&ComponentsList, ShaderAsset),
     TextAsset = ListInd(&ComponentsList, TextAsset),
     AssetMetaData = ListInd(&ComponentsList, AssetMetaData),
     FileMetaData = ListInd(&ComponentsList, FileMetaData),
@@ -76,7 +73,6 @@ pub const EComponents = enum(16) {
 /// not one of them: it is swapped for its new build in place, keeping its instances (see ScriptAsset.Reload)
 pub const FileUpdateList = [_]type{
     Texture2D,
-    ShaderAsset,
     TextAsset,
     AudioAsset,
     ThemeAsset,

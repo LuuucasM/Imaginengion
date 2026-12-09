@@ -8,8 +8,6 @@ const Vec4 = MathTypes.Vec4;
 const ShapeData = @import("../Renderer/Renderer2D.zig").ShapeData;
 const SurfShadingData = @import("../Renderer/Renderer.zig").SurfShadingData;
 
-const TextureManager = @import("../TextureManager/TextureManager.zig");
-
 const RayIntersect = @import("RayIntersect.zig");
 const HitInfo = RayIntersect.HitInfo;
 const Aabb = @import("Aabb.zig");
@@ -313,9 +311,33 @@ pub fn opSmoothIntersection(distance_a: f32, distance_b: f32, smoothness: f32) B
     return SmoothMax(distance_a, distance_b, smoothness);
 }
 
-/// A texture UV that means "no texture, just the surface's color", for surfaces like a border that are a
-/// solid color. A real UV's layer is never negative
-pub const UNTEXTURED_UV: Vec3(f32) = .{ .x = 0, .y = 0, .z = -2 };
+/// Where on which texture a hit reads, as the textures it is read from put it (their Locate): for the texture atlas,
+/// the UV in its texture array and the layer; with bindless textures, the texture's own UV and its id. Only the
+/// textures read inside it (their Sample), so the marcher works the same over either. A texture accessor, what the
+/// marcher is handed as `textures`, has the two:
+///   Locate(textures, texture: u32, local_uv: Vec2(f32), width: u32, height: u32) TextureCoord
+///   Sample(textures, coord: TextureCoord) Vec4(f32)
+pub const TextureCoord = extern struct {
+    U: f32,
+    V: f32,
+    Texture: u32,
+
+    /// no texture, just the surface's color, for surfaces like a border that are a solid color
+    pub const untextured: TextureCoord = .{ .U = 0, .V = 0, .Texture = UNTEXTURED };
+    /// nothing to read: comes out clear (a SurfaceHit that found nothing)
+    pub const none: TextureCoord = .{ .U = 0, .V = 0, .Texture = NONE };
+
+    const UNTEXTURED: u32 = std.math.maxInt(u32);
+    const NONE: u32 = std.math.maxInt(u32) - 1;
+
+    pub fn IsUntextured(self: TextureCoord) bool {
+        return self.Texture == UNTEXTURED;
+    }
+
+    pub fn IsNone(self: TextureCoord) bool {
+        return self.Texture == NONE;
+    }
+};
 
 pub fn sdIMGlyph(point: Vec3(f32), glyph: ShapeData) f32 {
     return sdBox(ShapeLocalPoint(glyph, point), .FromVector(glyph.Size));
@@ -600,19 +622,10 @@ pub fn aabbIMTaperedBox(shape: ShapeData) Aabb {
     return front.Union(back);
 }
 
-/// A 0 to 1 position within a texture, as the texture manager's UV for that texture's slot. Kept to the centers of the
-/// texture's outermost texels, so a blended read at its edge never takes in the padding round its slot, which nothing
-/// writes and a slot used before may still hold another texture's pixels in
-pub fn TextureUV(texture_handle: u32, local_uv: Vec2(f32), tex_width: u32, tex_height: u32) Vec3(f32) {
-    const inside = Vec2(f32){
-        .x = InsideTexels(local_uv.x, @floatFromInt(tex_width)),
-        .y = InsideTexels(local_uv.y, @floatFromInt(tex_height)),
-    };
-    return TextureManager.GetTextureUV(texture_handle, inside, tex_width, tex_height);
-}
-
-/// `uv` along a side `size` texels long, kept between its first and last texel's centers
-fn InsideTexels(uv: f32, size: f32) f32 {
+/// `uv` along a side `size` texels long, kept between its first and last texel's centers: what a blended read clamped
+/// to the texture's edge reads anyway, so textures that can't rely on that (the atlas, whose slots have padding
+/// round them) keep their reads on their own texels with it
+pub fn InsideTexels(uv: f32, size: f32) f32 {
     if (!(size > 0)) return uv;
     const half_texel = 0.5 / size;
     return @min(@max(uv, half_texel), 1.0 - half_texel);
@@ -659,7 +672,7 @@ fn PixelAxis(uv: f32, size: f32, pixels_per_texel: f32) f32 {
 }
 
 /// `face_uv` (0 to 1 across a shape's face, bottom left (0, 0)) as a spot in the part of the texture the shading
-/// covers, TextureUV0 to TextureUV1. The texture still 0 to 1 over itself, TextureUV turns it into its slot
+/// covers, TextureUV0 to TextureUV1. The texture still 0 to 1 over itself; the textures' Locate finds it from there
 pub fn SurfaceUV(shading_data: SurfShadingData, face_uv: Vec2(f32)) Vec2(f32) {
     //uv0 + (uv1 - uv0) * t. multiplying after the add instead gives uv1 * t, which for a glyph samples everything
     //from the atlas corner to the glyph and paints a patch of other glyphs into this one's box
@@ -670,11 +683,12 @@ pub fn SurfaceUV(shading_data: SurfShadingData, face_uv: Vec2(f32)) Vec2(f32) {
 /// `glyph_uv` is where in the glyph's box, from rayIMGlyph. TextureUV0/1 are the glyph's
 /// bottom-left and top-right in the atlas: textures load flipped so v runs bottom up, the same as
 /// the font json's yOrigin bottom, and the same as glyph_uv.
-pub fn GetMSD(glyph_uv: Vec2(f32), atlas_shading_data: SurfShadingData, textures_array: anytype, sample_sampler: anytype) f32 {
+/// `textures` is the texture accessor (TextureCoord) the font's atlas texture is read through.
+pub fn GetMSD(glyph_uv: Vec2(f32), atlas_shading_data: SurfShadingData, textures: anytype) f32 {
     const raw_uv = SurfaceUV(atlas_shading_data, glyph_uv);
-    const sample_uv = TextureManager.GetTextureUV(atlas_shading_data.Texturehandle, raw_uv, atlas_shading_data.TextureWidth, atlas_shading_data.TextureHeight);
-    const msd = sample_sampler(textures_array, sample_uv.ToVector(), 0.0);
-    return Median(msd[0], msd[1], msd[2]);
+    const coord = textures.Locate(atlas_shading_data.Texturehandle, raw_uv, atlas_shading_data.TextureWidth, atlas_shading_data.TextureHeight);
+    const msd = textures.Sample(coord);
+    return Median(msd.x, msd.y, msd.z);
 }
 
 fn Median(a: f32, b: f32, c: f32) f32 {
