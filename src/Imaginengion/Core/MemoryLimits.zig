@@ -7,7 +7,8 @@
 //!     once a pass at its end). Checked as Keep memory is taken, and at the end of each pass
 //!   - Video: what the driver counts the game holding (PlatformUtils.VideoMemory: the engine's textures and buffers, the
 //!     swapchain, pipelines, the driver's own), or what the engine made where the driver can't be asked. Checked before
-//!     each GPU resource is made (GPUAllocator), the texture atlas growing a layer too
+//!     memory is taken from the driver (GPUCounts.CheckVideo: each SDL_GPU resource, the texture atlas
+//!     growing a layer, each Vulkan memory chunk)
 const std = @import("std");
 const options = @import("game_build_options");
 

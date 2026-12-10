@@ -3,7 +3,7 @@
 //! bindless, without the bindless resources SDL's GPU API doesn't have. Where each texture goes is AtlasSlots'.
 //!
 //! The array grows a layer at a time as it fills, with no budget of its own: it is one of the GPU's users like any other,
-//! held to a game's video memory limit with the rest (GPUAllocator, MemoryLimits), only ever as many layers as a handle
+//! held to a game's video memory limit with the rest (GPUCounts, MemoryLimits), only ever as many layers as a handle
 //! can name (mMaxLayers). It gives back the free layers at its end once there are a few (OnFrameEnd). Either way it is
 //! made again at its new size with every layer kept copied across on the GPU, to the same layer, so no handle changes. An array replaced while
 //! a frame is being recorded may already be in that frame's commands, so it is only let go of once the frame is
@@ -11,7 +11,8 @@
 const std = @import("std");
 const sdl = @import("../../../Core/CImports.zig").sdl;
 const SDLGPUBackend = @import("SDLGPUBackend.zig");
-const GPUAllocator = @import("../../../Core/GPUAllocator.zig");
+const GPUCounts = @import("../../../Core/GPUCounts.zig");
+const SDLResources = @import("SDLResources.zig");
 const EngineContext = @import("../../../Core/EngineContext.zig");
 const Tracy = @import("../../../Core/Tracy.zig");
 const AtlasHandle = @import("../../../TextureManager/AtlasHandle.zig");
@@ -58,7 +59,7 @@ pub fn Init(self: *SGTextureManager, engine_context: *EngineContext) !void {
         .padding2 = 0,
         .props = 0,
     };
-    self.mSampler = engine_context.mGPUAllocator.CreateSampler(engine_context, &sampler_info, GPUAllocator.ENGINE, "Texture atlas") orelse {
+    self.mSampler = SDLResources.CreateSampler(engine_context, &sampler_info, GPUCounts.ENGINE, "Texture atlas") orelse {
         std.log.err("TextureAtlasManager: SDL_CreateGPUSampler failed — {s}", .{sdl.SDL_GetError()});
         return error.InitFailed;
     };
@@ -73,8 +74,8 @@ pub fn Deinit(self: *SGTextureManager, engine_context: *EngineContext) void {
     self.mRetired.deinit(engine_context.Keep());
     self.mSlots.Deinit(engine_context.Keep());
 
-    if (self.mSampler) |s| engine_context.mGPUAllocator.ReleaseSampler(engine_context, s);
-    if (self.mTexture) |t| engine_context.mGPUAllocator.ReleaseTexture(engine_context, t);
+    if (self.mSampler) |s| SDLResources.ReleaseSampler(engine_context, s);
+    if (self.mTexture) |t| SDLResources.ReleaseTexture(engine_context, t);
 
     self.mTexture = null;
     self.mSampler = null;
@@ -83,7 +84,7 @@ pub fn Deinit(self: *SGTextureManager, engine_context: *EngineContext) void {
 /// A slot for a texture `width` by `height`, its pixels copied in if given (a render target's are copied in each frame
 /// that shows it, CopyFromTexture). Grows the array a layer when it is full. The slot is counted on the GPU allocator
 /// for `owner`
-pub fn Register(self: *SGTextureManager, engine_context: *EngineContext, data: ?*const anyopaque, width: usize, height: usize, owner: GPUAllocator.Owner) !u32 {
+pub fn Register(self: *SGTextureManager, engine_context: *EngineContext, data: ?*const anyopaque, width: usize, height: usize, owner: GPUCounts.Owner) !u32 {
     const zone = Tracy.ZoneInit("SGTextureManager::Register", @src());
     defer zone.Deinit();
 
@@ -100,8 +101,8 @@ pub fn Register(self: *SGTextureManager, engine_context: *EngineContext, data: ?
     };
     errdefer self.mSlots.Free(handle);
     const slot_size: u64 = AtlasHandle.SlotSize(class);
-    try engine_context.mGPUAllocator.AtlasTook(engine_context, handle, slot_size * slot_size * 4, owner);
-    errdefer engine_context.mGPUAllocator.AtlasGave(handle);
+    try engine_context.mGPUCounts.AtlasTook(engine_context, handle, slot_size * slot_size * 4, owner);
+    errdefer engine_context.mGPUCounts.AtlasGave(handle);
 
     if (data) |d| {
         const device: ?*sdl.SDL_GPUDevice = SDLGPUBackend.Device(engine_context);
@@ -112,7 +113,7 @@ pub fn Register(self: *SGTextureManager, engine_context: *EngineContext, data: ?
 
 pub fn Unregister(self: *SGTextureManager, engine_context: *EngineContext, texture_location: u32) void {
     std.debug.assert(AtlasHandle.Layer(texture_location) < self.mSlots.LayerCount());
-    engine_context.mGPUAllocator.AtlasGave(texture_location);
+    engine_context.mGPUCounts.AtlasGave(texture_location);
     self.mSlots.Free(texture_location);
 }
 
@@ -199,11 +200,11 @@ fn Resize(self: *SGTextureManager, engine_context: *EngineContext, layers: usize
         .props = 0,
     };
     //the atlas every texture and shown render target is copied into, shared by every world: the engine's
-    const texture = engine_context.mGPUAllocator.CreateTexture(engine_context, &texture_info, GPUAllocator.ENGINE, "Texture atlas") orelse {
+    const texture = SDLResources.CreateTexture(engine_context, &texture_info, GPUCounts.ENGINE, "Texture atlas") orelse {
         std.log.err("TextureAtlasManager: SDL_CreateGPUTexture failed — {s}", .{sdl.SDL_GetError()});
         return error.InitFailed;
     };
-    errdefer engine_context.mGPUAllocator.ReleaseTexture(engine_context, texture);
+    errdefer SDLResources.ReleaseTexture(engine_context, texture);
 
     const old_layers = self.mSlots.LayerCount();
     if (self.mTexture) |old| {
@@ -222,7 +223,7 @@ fn Resize(self: *SGTextureManager, engine_context: *EngineContext, layers: usize
         _ = sdl.SDL_SubmitGPUCommandBuffer(cmd);
 
         switch (release_old) {
-            .Now => engine_context.mGPUAllocator.ReleaseTexture(engine_context, old),
+            .Now => SDLResources.ReleaseTexture(engine_context, old),
             .AfterFrame => try self.mRetired.append(engine_context.Keep(), old),
         }
     }
@@ -236,7 +237,7 @@ fn Resize(self: *SGTextureManager, engine_context: *EngineContext, layers: usize
 }
 
 fn ReleaseRetired(self: *SGTextureManager, engine_context: *EngineContext) void {
-    for (self.mRetired.items) |texture| engine_context.mGPUAllocator.ReleaseTexture(engine_context, texture);
+    for (self.mRetired.items) |texture| SDLResources.ReleaseTexture(engine_context, texture);
     self.mRetired.clearRetainingCapacity();
 }
 
@@ -249,8 +250,8 @@ fn UpdateToLayer(self: *SGTextureManager, engine_context: *EngineContext, device
         .props = 0,
     };
 
-    const transfer_buf = engine_context.mGPUAllocator.CreateTransferBuffer(engine_context, &transfer_info, GPUAllocator.ENGINE, "Texture atlas") orelse return error.UpdateFailed;
-    defer engine_context.mGPUAllocator.ReleaseTransferBuffer(engine_context, transfer_buf);
+    const transfer_buf = SDLResources.CreateTransferBuffer(engine_context, &transfer_info, GPUCounts.ENGINE, "Texture atlas") orelse return error.UpdateFailed;
+    defer SDLResources.ReleaseTransferBuffer(engine_context, transfer_buf);
 
     const mapped = sdl.SDL_MapGPUTransferBuffer(device, transfer_buf, false) orelse return error.InitFailed;
     @memcpy(

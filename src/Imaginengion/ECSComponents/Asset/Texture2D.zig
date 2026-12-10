@@ -5,7 +5,7 @@ const AssetsList = @import("../AComponents.zig").AssetsList;
 const Texture2D = @This();
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Tracy = @import("../../Core/Tracy.zig");
-const GPUAllocator = @import("../../Core/GPUAllocator.zig");
+const GPUCounts = @import("../../Core/GPUCounts.zig");
 const stb = @import("../../Core/CImports.zig").stb;
 
 const JsonUtils = @import("../../Serializer/JsonUtils.zig");
@@ -226,7 +226,7 @@ pub fn GetTextureHandle(self: Texture2D) u32 {
 
 /// Hands `width` by `height` RGBA8 pixels to the renderer (Backend.RegisterTexture) for the engine
 fn Register(self: *Texture2D, engine_context: *EngineContext, pixels: ?*const anyopaque, width: usize, height: usize) !void {
-    self.mTextureId = try engine_context.mRenderer.mBackend.RegisterTexture(engine_context, pixels, width, height, GPUAllocator.ENGINE);
+    self.mTextureId = try engine_context.mRenderer.mBackend.RegisterTexture(engine_context, pixels, width, height, GPUCounts.ENGINE);
     self.mWidth = width;
     self.mHeight = height;
 }

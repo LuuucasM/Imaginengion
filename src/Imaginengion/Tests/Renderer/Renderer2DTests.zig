@@ -51,7 +51,7 @@ test "a texture's alpha is read as solid, holes, part see-through, or both" {
 
 test "a clear pixel next to visible ones takes their color, weighted by their alpha, and keeps its alpha" {
     //3 by 3: a solid red center, a faint blue on its right, everything else clear black
-    var rgba = [_]u8{0} ** (9 * 4);
+    var rgba: [9 * 4]u8 = @splat(0);
     rgba[4 * 4 ..][0..4].* = .{ 255, 0, 0, 255 };
     rgba[5 * 4 ..][0..4].* = .{ 0, 0, 255, 85 };
     Texture2D.BleedAlpha(&rgba, 3, 3);

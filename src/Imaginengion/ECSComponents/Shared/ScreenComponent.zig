@@ -1,7 +1,7 @@
 const std = @import("std");
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Backend = @import("../../Renderer/Backend.zig");
-const GPUAllocator = @import("../../Core/GPUAllocator.zig");
+const GPUCounts = @import("../../Core/GPUCounts.zig");
 
 const ScreenComponent = @This();
 
@@ -25,7 +25,7 @@ pub fn Clone(_: *const ScreenComponent, _: *EngineContext, _: std.mem.Allocator)
 }
 
 /// `owner` is the world of the player it is on (EngineContext.WorldTag), who its GPU image is for
-pub fn SetViewportSize(self: *ScreenComponent, engine_context: *EngineContext, owner: GPUAllocator.Owner, width: usize, height: usize) !void {
+pub fn SetViewportSize(self: *ScreenComponent, engine_context: *EngineContext, owner: GPUCounts.Owner, width: usize, height: usize) !void {
     try self.mTarget.Resize(engine_context, owner, width, height);
 }
 

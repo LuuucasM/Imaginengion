@@ -5,7 +5,8 @@ const std = @import("std");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Allocators = @import("../../Core/Allocators.zig");
-const GPUAllocator = @import("../../Core/GPUAllocator.zig");
+const GPUCounts = @import("../../Core/GPUCounts.zig");
+const SDLResources = @import("../../Renderer/backends/sdlgpu/SDLResources.zig");
 const CAllocators = @import("../../Core/CAllocators.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
 const Scene = @import("../../ECSObjects/Scene.zig");
@@ -138,24 +139,24 @@ test "a GPU texture's size is its texels for every level, layer and sample" {
     info.layer_count_or_depth = 1;
     info.num_levels = 1;
     info.sample_count = sdl.SDL_GPU_SAMPLECOUNT_1;
-    try std.testing.expectEqual(@as(u64, 64 * 32 * 4), GPUAllocator.TextureBytes(&info));
+    try std.testing.expectEqual(@as(u64, 64 * 32 * 4), SDLResources.TextureBytes(&info));
 
     //every level is half as wide and high, down to 1
     info.num_levels = 3;
-    try std.testing.expectEqual(@as(u64, (64 * 32 + 32 * 16 + 16 * 8) * 4), GPUAllocator.TextureBytes(&info));
+    try std.testing.expectEqual(@as(u64, (64 * 32 + 32 * 16 + 16 * 8) * 4), SDLResources.TextureBytes(&info));
 
     //an array's layers and each sample count too
     info.num_levels = 1;
     info.type = sdl.SDL_GPU_TEXTURETYPE_2D_ARRAY;
     info.layer_count_or_depth = 3;
     info.sample_count = sdl.SDL_GPU_SAMPLECOUNT_4;
-    try std.testing.expectEqual(@as(u64, 64 * 32 * 4 * 3 * 4), GPUAllocator.TextureBytes(&info));
+    try std.testing.expectEqual(@as(u64, 64 * 32 * 4 * 3 * 4), SDLResources.TextureBytes(&info));
 }
 
 test "nothing on the GPU to start with, for any owner" {
-    var gpu: GPUAllocator = .{};
-    for (0..GPUAllocator.OWNER_COUNT) |owner| {
-        try std.testing.expectEqual(GPUAllocator.Counts{}, gpu.CountsOf(@intCast(owner)));
+    var gpu: GPUCounts = .{};
+    for (0..GPUCounts.OWNER_COUNT) |owner| {
+        try std.testing.expectEqual(GPUCounts.Counts{}, gpu.CountsOf(@intCast(owner)));
     }
     gpu.Deinit(std.testing.allocator);
 }
@@ -312,7 +313,7 @@ test "a C library's memory is counted on its node as it takes, grows, shrinks an
 }
 
 test "the driver's count of video memory is read on Windows, and set beside the engine's own" {
-    var gpu: GPUAllocator = .{};
+    var gpu: GPUCounts = .{};
     defer gpu.Deinit(std.testing.allocator);
     const usage = gpu.mDriver.Read();
     if (@import("builtin").os.tag == .windows) {
@@ -328,7 +329,7 @@ test "the driver's count of video memory is read on Windows, and set beside the 
 }
 
 test "a texture atlas slot is counted on its owner, apart from what the owner holds itself" {
-    var gpu: GPUAllocator = .{};
+    var gpu: GPUCounts = .{};
     const engine_context = try std.heap.page_allocator.create(EngineContext);
     defer std.heap.page_allocator.destroy(engine_context);
     engine_context.* = .{};
@@ -340,7 +341,7 @@ test "a texture atlas slot is counted on its owner, apart from what the owner ho
     try gpu.AtlasTook(engine_context, 1, 1000, 2);
     try gpu.AtlasTook(engine_context, 2, 1000, 2);
     try std.testing.expectEqual(2000, gpu.AtlasBytesOf(2));
-    try std.testing.expectEqual(0, gpu.AtlasBytesOf(GPUAllocator.ENGINE));
+    try std.testing.expectEqual(0, gpu.AtlasBytesOf(GPUCounts.ENGINE));
     //the atlas's own texture is what is on the GPU: a slot isn't counted again on its owner
     try std.testing.expectEqual(0, gpu.CountsOf(2).Bytes);
     try std.testing.expectEqual(0, gpu.TotalBytes());

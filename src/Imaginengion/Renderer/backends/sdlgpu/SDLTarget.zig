@@ -7,7 +7,8 @@ const std = @import("std");
 const sdl = @import("../../../Core/CImports.zig").sdl;
 const EngineContext = @import("../../../Core/EngineContext.zig");
 const Tracy = @import("../../../Core/Tracy.zig");
-const GPUAllocator = @import("../../../Core/GPUAllocator.zig");
+const GPUCounts = @import("../../../Core/GPUCounts.zig");
+const SDLResources = @import("SDLResources.zig");
 const SDLGPUBackend = @import("SDLGPUBackend.zig");
 const SGTextureManager = @import("SGTextureManager.zig");
 
@@ -18,15 +19,15 @@ pub const empty: SDLTarget = .{};
 mTexture: ?*sdl.SDL_GPUTexture = null,
 mWidth: usize = 0,
 mHeight: usize = 0,
-/// who the GPU texture is made for (GPUAllocator.Owner), given by Init and Resize
-mOwner: GPUAllocator.Owner = GPUAllocator.ENGINE,
+/// who the GPU texture is made for (GPUCounts.Owner), given by Init and Resize
+mOwner: GPUCounts.Owner = GPUCounts.ENGINE,
 /// The atlas slot a quad showing this target samples (ShownSlot), and the size it was made for: null until something
 /// shows the target, and made again once the target changes size
 mShownSlot: ?u32 = null,
 mShownWidth: usize = 0,
 mShownHeight: usize = 0,
 
-pub fn Init(self: *SDLTarget, engine_context: *EngineContext, owner: GPUAllocator.Owner, width: usize, height: usize) !void {
+pub fn Init(self: *SDLTarget, engine_context: *EngineContext, owner: GPUCounts.Owner, width: usize, height: usize) !void {
     self.mWidth = width;
     self.mHeight = height;
     self.mOwner = owner;
@@ -38,8 +39,8 @@ pub fn Deinit(self: *SDLTarget, engine_context: *EngineContext) void {
     self.Destroy(engine_context);
 }
 
-/// `owner` is who the texture is for (GPUAllocator.Owner): the world of the player it draws
-pub fn Resize(self: *SDLTarget, engine_context: *EngineContext, owner: GPUAllocator.Owner, width: usize, height: usize) !void {
+/// `owner` is who the texture is for (GPUCounts.Owner): the world of the player it draws
+pub fn Resize(self: *SDLTarget, engine_context: *EngineContext, owner: GPUCounts.Owner, width: usize, height: usize) !void {
     if (width < 1 or height < 1 or width > 8192 or height > 8192 or (width == self.mWidth and height == self.mHeight)) return;
     self.mWidth = width;
     self.mHeight = height;
@@ -140,8 +141,8 @@ pub fn GetHeight(self: SDLTarget) usize {
     return self.mHeight;
 }
 
-/// Who its GPU memory is for (GPUAllocator.Owner): the world of the player it draws
-pub fn GetOwner(self: SDLTarget) GPUAllocator.Owner {
+/// Who its GPU memory is for (GPUCounts.Owner): the world of the player it draws
+pub fn GetOwner(self: SDLTarget) GPUCounts.Owner {
     return self.mOwner;
 }
 
@@ -161,12 +162,12 @@ fn Create(self: *SDLTarget, engine_context: *EngineContext) !void {
         .sample_count = sdl.SDL_GPU_SAMPLECOUNT_1, // storage images: no MSAA
         .props = 0,
     };
-    self.mTexture = engine_context.mGPUAllocator.CreateTexture(engine_context, &info, self.mOwner, "Render target") orelse return error.CreateComputeTexture;
+    self.mTexture = SDLResources.CreateTexture(engine_context, &info, self.mOwner, "Render target") orelse return error.CreateComputeTexture;
 }
 
 fn Destroy(self: *SDLTarget, engine_context: *EngineContext) void {
     if (self.mTexture) |t| {
-        engine_context.mGPUAllocator.ReleaseTexture(engine_context, t);
+        SDLResources.ReleaseTexture(engine_context, t);
         self.mTexture = null;
     }
 }

@@ -52,7 +52,7 @@ pub const Baseline = struct {
 /// afresh each time, from what the objects hold now
 pub fn MeasureParts(engine_context: *EngineContext, game_world: *WorldManager) !Parts {
     const scratch_allocator = engine_context.Scratch();
-    const gpu = &engine_context.mGPUAllocator;
+    const gpu = &engine_context.mGPUCounts;
     const owner = engine_context.WorldTag(game_world);
     var parts: Parts = .{
         .WorldCPU = @intCast(game_world.mMemory.Totals().Bytes()),

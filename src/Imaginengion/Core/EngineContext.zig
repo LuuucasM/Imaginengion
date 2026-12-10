@@ -41,7 +41,7 @@ const PointerSystem = @import("../Pointer/PointerSystem.zig");
 pub const WorldEventCallback = WorldManager.EventManagerT.EventCallback;
 
 const Allocators = @import("Allocators.zig");
-const GPUAllocator = @import("GPUAllocator.zig");
+const GPUCounts = @import("GPUCounts.zig");
 const MakeIoVTable = @import("Ios.zig").MakeIoVTable;
 const JobGroup = @import("JobGroup.zig");
 const FileDialogs = @import("../PlatformUtils/FileDialogs.zig");
@@ -131,8 +131,9 @@ mTargetPlatforms: TargetPlatforms = .{},
 mScreenFit: ScreenFit = .{},
 mInputManager: InputManager = .empty,
 mRenderer: Renderer = .{},
-/// Every GPU texture, buffer and sampler the engine makes goes through here, labelled with its owner (GPUAllocator)
-mGPUAllocator: GPUAllocator = .{},
+/// What every GPU texture, buffer and sampler the engine makes takes, counted per owner by the backend that made it
+/// (GPUCounts)
+mGPUCounts: GPUCounts = .{},
 
 mSystemEventManager: WindowEventManager = .empty,
 /// What the pointer does to entities, sent by mPointerSystem (see Events/PointerEventData.zig)
@@ -252,7 +253,7 @@ pub fn DeInit(self: *EngineContext) void {
 
     self.mRenderer.Deinit(self);
     //after everything that holds GPU resources has let go of them
-    self.mGPUAllocator.Deinit(self.Keep());
+    self.mGPUCounts.Deinit(self.Keep());
 
     self.mAppWindow.Deinit();
 

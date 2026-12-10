@@ -95,6 +95,9 @@ test {
     _ = @import("Tests/Core/AllocatorCountsTests.zig");
     _ = @import("Tests/Core/TargetPlatformsTests.zig");
     _ = @import("Tests/Renderer/ScreenFitTests.zig");
+    _ = @import("Tests/Renderer/VulkanChoicesTests.zig");
+    _ = @import("Tests/Renderer/TLSFTests.zig");
+    _ = @import("Tests/Renderer/VulkanMemoryTests.zig");
     _ = @import("Tests/Core/GameMemoryTests.zig");
     _ = @import("Tests/Core/ProjectTests.zig");
     _ = @import("Tests/Programs/GameProgramTests.zig");

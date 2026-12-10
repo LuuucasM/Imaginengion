@@ -1,11 +1,12 @@
 const std = @import("std");
 const sdl = @import("../../../Core/CImports.zig").sdl;
 const SDLGPUBackend = @import("SDLGPUBackend.zig");
-const GPUAllocator = @import("../../../Core/GPUAllocator.zig");
+const GPUCounts = @import("../../../Core/GPUCounts.zig");
+const SDLResources = @import("SDLResources.zig");
 const EngineContext = @import("../../../Core/EngineContext.zig");
 const SDLSSBO = @This();
 
-/// What it is for, shown with its GPU memory (GPUAllocator.Group)
+/// What it is for, shown with its GPU memory (GPUCounts.Group)
 mName: []const u8,
 mSize: usize,
 mSlot: usize,
@@ -35,13 +36,12 @@ pub fn Init(self: *SDLSSBO, engine_context: *EngineContext, name: []const u8, si
 }
 
 pub fn Deinit(self: *SDLSSBO, engine_context: *EngineContext) void {
-    const gpu = &engine_context.mGPUAllocator;
     if (self.mBuffer) |buf| {
-        gpu.ReleaseBuffer(engine_context, buf);
+        SDLResources.ReleaseBuffer(engine_context, buf);
         self.mBuffer = null;
     }
     if (self.mTransferBuff) |tb| {
-        gpu.ReleaseTransferBuffer(engine_context, tb);
+        SDLResources.ReleaseTransferBuffer(engine_context, tb);
         self.mTransferBuff = null;
     }
 }
@@ -62,14 +62,14 @@ pub fn SetData(self: *SDLSSBO, engine_context: *EngineContext, copy_pass: *anyop
     //mSize and mTransferSize are capacities: growing at least doubles them, so data that grows a little every render
     //makes new buffers O(log n) times rather than every render
     if (size + offset > self.mSize) {
-        if (self.mBuffer) |buf| engine_context.mGPUAllocator.ReleaseBuffer(engine_context, buf);
+        if (self.mBuffer) |buf| SDLResources.ReleaseBuffer(engine_context, buf);
         self.mSize = @max(size + offset, self.mSize * 2);
         self.mBuffer = CreateBuffer(engine_context, self.mName, self.mSize);
         resize = true;
     }
 
     if (size > self.mTransferSize) {
-        if (self.mTransferBuff) |tb| engine_context.mGPUAllocator.ReleaseTransferBuffer(engine_context, tb);
+        if (self.mTransferBuff) |tb| SDLResources.ReleaseTransferBuffer(engine_context, tb);
         self.mTransferSize = @max(size, self.mTransferSize * 2);
         self.mTransferBuff = CreateTransferBuffer(engine_context, self.mName, self.mTransferSize);
     }
@@ -109,14 +109,14 @@ pub fn GetBinding(self: SDLSSBO) usize {
 }
 
 /// A storage buffer the compute kernels read. The usage is what SDL puts the buffer back to between passes.
-/// The renderer's, so the engine's (GPUAllocator)
+/// The renderer's, so the engine's (GPUCounts)
 fn CreateBuffer(engine_context: *EngineContext, name: []const u8, size: usize) ?*sdl.SDL_GPUBuffer {
     const buffer_info = sdl.SDL_GPUBufferCreateInfo{
         .usage = sdl.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
         .size = @intCast(size),
         .props = 0,
     };
-    const buffer = engine_context.mGPUAllocator.CreateBuffer(engine_context, &buffer_info, GPUAllocator.ENGINE, name);
+    const buffer = SDLResources.CreateBuffer(engine_context, &buffer_info, GPUCounts.ENGINE, name);
     std.debug.assert(buffer != null);
     return buffer;
 }
@@ -127,7 +127,7 @@ fn CreateTransferBuffer(engine_context: *EngineContext, name: []const u8, size: 
         .size = @intCast(size),
         .props = 0,
     };
-    const buffer = engine_context.mGPUAllocator.CreateTransferBuffer(engine_context, &info, GPUAllocator.ENGINE, name);
+    const buffer = SDLResources.CreateTransferBuffer(engine_context, &info, GPUCounts.ENGINE, name);
     std.debug.assert(buffer != null);
     return buffer;
 }

@@ -14,7 +14,7 @@
 //! whenever a node comes or goes.
 //!
 //! Then the video memory tree: the driver's count of all of it at the top (PlatformUtils.VideoMemory), then what the
-//! engine made (GPUAllocator), by owner and then by what each resource is for (GPUAllocator.Group), and what it didn't
+//! engine made (GPUCounts), by owner and then by what each resource is for (GPUCounts.Group), and what it didn't
 //! (the swapchain, pipelines, the driver's own). Built again whenever a group is met for the first time. Beside it, how
 //! much of the texture atlas is in use, by size of texture (Backend.AtlasUsage), when the backend has one.
 //!
@@ -35,7 +35,7 @@ const UIManager = @import("../UI/UIManager.zig");
 const LayoutItemComponent = @import("../ECSComponents/EComponents.zig").LayoutItemComponent;
 const Vec2 = @import("../Math/MathTypes.zig").Vec2;
 const MemoryNode = @import("../Core/Allocators.zig").MemoryNode;
-const GPUAllocator = @import("../Core/GPUAllocator.zig");
+const GPUCounts = @import("../Core/GPUCounts.zig");
 const Bytes = @import("../Core/Allocators.zig").Bytes;
 const TargetPlatforms = @import("../Core/TargetPlatforms.zig");
 const EngineStats = @import("../Core/EngineStats.zig");
@@ -92,15 +92,17 @@ const VideoRowOf = union(enum) {
     Ours,
     /// what it didn't: the driver's count less the engine's
     Rest,
-    Owner: GPUAllocator.Owner,
-    /// a GPUAllocator.Group, by its index
+    /// the chunks a backend takes from the driver and hands out pieces of itself (GPUCounts.Chunks)
+    Chunks,
+    Owner: GPUCounts.Owner,
+    /// a GPUCounts.Group, by its index
     Group: u32,
     /// how much of the texture atlas is in use
     Atlas,
     /// one size class's use of it (AtlasHandle), by the class
     AtlasBin: u8,
     /// what one owner's slots take of it
-    AtlasOwner: GPUAllocator.Owner,
+    AtlasOwner: GPUCounts.Owner,
 };
 
 /// A video memory tree node's row
@@ -136,7 +138,7 @@ mVideoContent: Entity = .uninit,
 /// Made the first time the window is open, and again when a GPU resource group is met for the first time
 mVideoTree: ?Entity = null,
 mVideoRows: std.ArrayList(VideoRow) = .empty,
-/// How many groups GPUAllocator had when the video rows were built
+/// How many groups GPUCounts had when the video rows were built
 mVideoGroups: usize = 0,
 /// Which owners had atlas slots when the video rows were built, a bit each
 mVideoAtlasOwners: u32 = 0,
@@ -341,7 +343,7 @@ const BudgetKind = enum { CPU, Video };
 fn UpdateVideo(self: *ProfilerPanel, engine_context: *EngineContext) !void {
     const platforms = &engine_context.mTargetPlatforms;
     try self.SetBudgetLine(engine_context, self.mVideoBudget, .Video, platforms.mLastUsage, platforms.Target().mVideoMemoryMB);
-    const gpu = &engine_context.mGPUAllocator;
+    const gpu = &engine_context.mGPUCounts;
     if (self.mVideoTree == null or self.mVideoGroups != gpu.mGroups.items.len or self.mVideoAtlasOwners != AtlasOwners(gpu)) try self.BuildVideoRows(engine_context);
 
     const driver = gpu.mDriver.Read();
@@ -358,6 +360,10 @@ fn UpdateVideo(self: *ProfilerPanel, engine_context: *EngineContext) !void {
                 });
             } else try SetLine(engine_context, row.Title, "Video memory   {f}   (the driver's count can't be read here)", .{Bytes{ .mBytes = @intCast(ours) }}),
             .Ours => try SetLine(engine_context, row.Title, "Made by the engine   {f}", .{Bytes{ .mBytes = @intCast(ours) }}),
+            .Chunks => {
+                const chunks = gpu.mChunks orelse GPUCounts.Chunks{};
+                try SetLine(engine_context, row.Title, "GPU memory chunks   {f} held, {f} of it handed out", .{ Bytes{ .mBytes = @intCast(chunks.Held) }, Bytes{ .mBytes = @intCast(chunks.HandedOut) } });
+            },
             .Rest => if (driver) |usage| {
                 try SetLine(engine_context, row.Title, "Not made by the engine: the swapchain, pipelines, the driver's own   {f}", .{
                     Bytes{ .mBytes = @as(i64, @intCast(usage.Used + usage.Shared)) - @as(i64, @intCast(ours)) },
@@ -387,7 +393,7 @@ fn UpdateVideo(self: *ProfilerPanel, engine_context: *EngineContext) !void {
 
 /// Everything at the top, folded, with what the engine made under it, by owner and then by group, and what it didn't
 fn BuildVideoRows(self: *ProfilerPanel, engine_context: *EngineContext) !void {
-    const gpu = &engine_context.mGPUAllocator;
+    const gpu = &engine_context.mGPUCounts;
     if (self.mVideoTree) |tree| try Widgets.Remove(engine_context, tree, &.{});
     self.mVideoRows.clearRetainingCapacity();
     const tree = try Widgets.Tree(engine_context, .{ .Entity = self.mVideoContent });
@@ -397,8 +403,8 @@ fn BuildVideoRows(self: *ProfilerPanel, engine_context: *EngineContext) !void {
 
     const all = try self.AddVideoRow(engine_context, tree, .All, false);
     const ours = try self.AddVideoRow(engine_context, all, .Ours, false);
-    for (0..GPUAllocator.OWNER_COUNT) |owner_ind| {
-        const owner: GPUAllocator.Owner = @intCast(owner_ind);
+    for (0..GPUCounts.OWNER_COUNT) |owner_ind| {
+        const owner: GPUCounts.Owner = @intCast(owner_ind);
         var owner_row: ?Entity = null;
         for (gpu.mGroups.items, 0..) |group, group_ind| {
             if (group.Owner != owner) continue;
@@ -406,6 +412,7 @@ fn BuildVideoRows(self: *ProfilerPanel, engine_context: *EngineContext) !void {
             _ = try self.AddVideoRow(engine_context, owner_row.?, .{ .Group = @intCast(group_ind) }, true);
         }
     }
+    if (gpu.mChunks != null) _ = try self.AddVideoRow(engine_context, ours, .Chunks, true);
     _ = try self.AddVideoRow(engine_context, all, .Rest, true);
 
     //the atlas's use by size class, then by each owner that has slots in it. Which texture is where is the Asset Handles
@@ -415,16 +422,16 @@ fn BuildVideoRows(self: *ProfilerPanel, engine_context: *EngineContext) !void {
     for (0..@typeInfo(@FieldType(AtlasSlots.AtlasUsage, "Classes")).array.len) |class_ind| {
         _ = try self.AddVideoRow(engine_context, atlas, .{ .AtlasBin = @intCast(class_ind) }, true);
     }
-    for (0..GPUAllocator.OWNER_COUNT) |owner_ind| {
+    for (0..GPUCounts.OWNER_COUNT) |owner_ind| {
         if (self.mVideoAtlasOwners & (@as(u32, 1) << @intCast(owner_ind)) == 0) continue;
         _ = try self.AddVideoRow(engine_context, atlas, .{ .AtlasOwner = @intCast(owner_ind) }, true);
     }
 }
 
 /// The owners with slots in the texture atlas, a bit each
-fn AtlasOwners(gpu: *const GPUAllocator) u32 {
+fn AtlasOwners(gpu: *const GPUCounts) u32 {
     var owners: u32 = 0;
-    for (0..GPUAllocator.OWNER_COUNT) |owner_ind| {
+    for (0..GPUCounts.OWNER_COUNT) |owner_ind| {
         if (gpu.AtlasBytesOf(@intCast(owner_ind)) > 0) owners |= @as(u32, 1) << @intCast(owner_ind);
     }
     return owners;
@@ -440,8 +447,8 @@ fn AddVideoRow(self: *ProfilerPanel, engine_context: *EngineContext, parent: Ent
     return fold.Content orelse fold.Node;
 }
 
-fn OwnerName(owner: GPUAllocator.Owner) []const u8 {
-    if (owner == GPUAllocator.ENGINE) return "Engine (shared)";
+fn OwnerName(owner: GPUCounts.Owner) []const u8 {
+    if (owner == GPUCounts.ENGINE) return "Engine (shared)";
     return EngineContext.WorldName(owner);
 }
 

@@ -1,5 +1,5 @@
 //! What the GPU driver says the application holds, as Windows' video memory manager counts it (DXGI's
-//! QueryVideoMemoryInfo), whatever API made it: everything GPUAllocator counts, plus what it can't see, the swapchain's
+//! QueryVideoMemoryInfo), whatever API made it: everything GPUCounts counts, plus what it can't see, the swapchain's
 //! images, pipelines and shaders, and the driver's own. So the gap between the two is what the engine doesn't make by
 //! hand. Windows only, through DXGI's COM interfaces: Read gives null elsewhere, or if DXGI can't be reached.
 //! SDL doesn't say which adapter it picked, so the one this process uses the most video memory on is taken as it.

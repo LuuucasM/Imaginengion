@@ -6,7 +6,8 @@ const std = @import("std");
 const sdl = @import("../../../Core/CImports.zig").sdl;
 const SDLGPUBackend = @import("SDLGPUBackend.zig");
 const EngineContext = @import("../../../Core/EngineContext.zig");
-const GPUAllocator = @import("../../../Core/GPUAllocator.zig");
+const GPUCounts = @import("../../../Core/GPUCounts.zig");
+const SDLResources = @import("SDLResources.zig");
 const RayQueue = @import("../../SDFRayMarcher.zig").RayQueue;
 const Tracy = @import("../../../Core/Tracy.zig");
 
@@ -36,7 +37,7 @@ pub fn Init(self: *SDFRayQueue, engine_context: *EngineContext) !void {
         .size = counters_size,
         .props = 0,
     };
-    self.mEmptyCounters = engine_context.mGPUAllocator.CreateTransferBuffer(engine_context, &info, GPUAllocator.ENGINE, "Ray queue counters") orelse return error.OutOfVideoMemory;
+    self.mEmptyCounters = SDLResources.CreateTransferBuffer(engine_context, &info, GPUCounts.ENGINE, "Ray queue counters") orelse return error.OutOfVideoMemory;
     const device: *sdl.SDL_GPUDevice = SDLGPUBackend.Device(engine_context);
     const mapped: [*]RayQueue.Counter = @ptrCast(@alignCast(sdl.SDL_MapGPUTransferBuffer(device, self.mEmptyCounters, false) orelse return error.OutOfVideoMemory));
     @memset(mapped[0..RayQueue.COUNTER_COUNT], RayQueue.Counter.empty);
@@ -44,12 +45,11 @@ pub fn Init(self: *SDFRayQueue, engine_context: *EngineContext) !void {
 }
 
 pub fn Deinit(self: *SDFRayQueue, engine_context: *EngineContext) void {
-    const gpu = &engine_context.mGPUAllocator;
     inline for (.{ &self.mEntries, &self.mQueued, &self.mHits, &self.mCounters, &self.mOverflow }) |buffer| {
-        if (buffer.*) |b| gpu.ReleaseBuffer(engine_context, b);
+        if (buffer.*) |b| SDLResources.ReleaseBuffer(engine_context, b);
         buffer.* = null;
     }
-    if (self.mEmptyCounters) |tb| gpu.ReleaseTransferBuffer(engine_context, tb);
+    if (self.mEmptyCounters) |tb| SDLResources.ReleaseTransferBuffer(engine_context, tb);
     self.mEmptyCounters = null;
     self.mCapacity = 0;
     self.mPixels = 0;
@@ -63,9 +63,8 @@ pub fn Fit(self: *SDFRayQueue, engine_context: *EngineContext, pixels: u32) !voi
     const zone = Tracy.ZoneInit("SDFRayQueue::Fit", @src());
     defer zone.Deinit();
 
-    const gpu = &engine_context.mGPUAllocator;
     inline for (.{ &self.mEntries, &self.mQueued, &self.mHits, &self.mOverflow }) |buffer| {
-        if (buffer.*) |b| gpu.ReleaseBuffer(engine_context, b);
+        if (buffer.*) |b| SDLResources.ReleaseBuffer(engine_context, b);
         buffer.* = null;
     }
     self.mCapacity = 0;
@@ -103,5 +102,5 @@ fn CreateBuffer(engine_context: *EngineContext, name: []const u8, size: u32, usa
         .size = size,
         .props = 0,
     };
-    return engine_context.mGPUAllocator.CreateBuffer(engine_context, &info, GPUAllocator.ENGINE, name);
+    return SDLResources.CreateBuffer(engine_context, &info, GPUCounts.ENGINE, name);
 }

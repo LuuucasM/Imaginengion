@@ -8,7 +8,7 @@ const std = @import("std");
 const sdl = @import("../../../Core/CImports.zig").sdl;
 const EngineContext = @import("../../../Core/EngineContext.zig");
 const Tracy = @import("../../../Core/Tracy.zig");
-const GPUAllocator = @import("../../../Core/GPUAllocator.zig");
+const GPUCounts = @import("../../../Core/GPUCounts.zig");
 const BVH = @import("../../../Core/BVH.zig");
 const Window = @import("../../../Windows/Window.zig");
 const AtlasSlots = @import("../../../TextureManager/AtlasSlots.zig");
@@ -27,6 +27,7 @@ const Kernel = SDFPipelines.Kernel;
 const HandlesPipeline = @import("HandlesPipeline.zig");
 const SDFRayQueue = @import("SDFRayQueue.zig");
 const SSBO = @import("SDLGPUSSBO.zig");
+const SDLResources = @import("SDLResources.zig");
 pub const Target = @import("SDLTarget.zig");
 
 const SDLGPUBackend = @This();
@@ -80,6 +81,8 @@ const ShownCopy = struct {
 };
 
 mPlatform: SDLPlatform = .{},
+/// What each texture and buffer it made was counted as on GPUCounts (SDLResources), by address
+mResources: SDLResources = .{},
 mAtlas: SGTextureManager = .{},
 mOverlayPipeline: SDFPipeline(.Overlay) = .empty,
 mGamePipeline: SDFPipeline(.Game) = .empty,
@@ -101,7 +104,7 @@ pub fn Of(engine_context: *EngineContext) *SDLGPUBackend {
     return &engine_context.mRenderer.mBackend._Impl;
 }
 
-/// The device every SDL_GPU call takes, for the backend's own files (and GPUAllocator, SDL's until it is rewritten)
+/// The device every SDL_GPU call takes, for the backend's own files (and SDLResources)
 pub fn Device(engine_context: *EngineContext) *sdl.SDL_GPUDevice {
     return Of(engine_context).mPlatform.mDevice;
 }
@@ -132,6 +135,8 @@ pub fn Deinit(self: *SDLGPUBackend, engine_context: *EngineContext) void {
     self.mGameBuffers.Deinit(engine_context);
     self.mOverlayBuffers.Deinit(engine_context);
     self.mPlatform.Deinit(&engine_context.mAppWindow);
+    //last: everything it made is let go of by now, so anything left was never released
+    self.mResources.Deinit(engine_context.Keep());
 }
 
 //==================================frames==================================
@@ -156,7 +161,7 @@ pub fn Present(self: *SDLGPUBackend, target: *Target) void {
 
 //==================================textures==================================
 
-pub fn RegisterTexture(self: *SDLGPUBackend, engine_context: *EngineContext, pixels: ?*const anyopaque, width: usize, height: usize, owner: GPUAllocator.Owner) !Backend.TextureId {
+pub fn RegisterTexture(self: *SDLGPUBackend, engine_context: *EngineContext, pixels: ?*const anyopaque, width: usize, height: usize, owner: GPUCounts.Owner) !Backend.TextureId {
     return self.mAtlas.Register(engine_context, pixels, width, height, owner);
 }
 

@@ -8,7 +8,7 @@ const std = @import("std");
 const render_build_options = @import("render_build_options");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
-const GPUAllocator = @import("../Core/GPUAllocator.zig");
+const GPUCounts = @import("../Core/GPUCounts.zig");
 const BVH = @import("../Core/BVH.zig");
 const Window = @import("../Windows/Window.zig");
 const AtlasSlots = @import("../TextureManager/AtlasSlots.zig");
@@ -23,6 +23,7 @@ const Backend = @This();
 
 const Impl = switch (render_build_options.render_backend) {
     .sdlgpu => @import("backends/sdlgpu/SDLGPUBackend.zig"),
+    .vulkan => @import("backends/vulkan/VulkanBackend.zig"),
 };
 
 /// A texture as the shaders find it, handed out by RegisterTexture and ShownId. What it means is the backend's (an atlas
@@ -123,7 +124,7 @@ pub fn Present(self: *Backend, target: *Target) void {
 
 /// A texture `width` by `height`, its RGBA8 pixels copied in (bottom row first) if given, counted on the GPU allocator for
 /// `owner`. error.TextureTooLarge for one bigger than the backend takes
-pub fn RegisterTexture(self: *Backend, engine_context: *EngineContext, pixels: ?*const anyopaque, width: usize, height: usize, owner: GPUAllocator.Owner) !TextureId {
+pub fn RegisterTexture(self: *Backend, engine_context: *EngineContext, pixels: ?*const anyopaque, width: usize, height: usize, owner: GPUCounts.Owner) !TextureId {
     return self._Impl.RegisterTexture(engine_context, pixels, width, height, owner);
 }
 

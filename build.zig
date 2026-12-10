@@ -12,6 +12,8 @@ pub const ProjectBuild = build_script.ProjectBuild;
 pub const RenderBackend = enum {
     /// SDL's GPU API (Renderer/backends/sdlgpu/)
     sdlgpu,
+    /// Vulkan itself (Renderer/backends/vulkan/), being built: it opens the window and runs frames, and draws nothing yet
+    vulkan,
 };
 
 /// The backend a target gets when no -Drender-backend is given: null for a target with no backend yet
