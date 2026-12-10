@@ -1,7 +1,8 @@
 //! The Vulkan backend (Backend.zig), being built in steps (.claude/notes/vulkan-backend-plan.md). What it does so far:
-//! the device (VulkanDevice), the window's images (VulkanSwapchain), frames, and GPU memory (VulkanMemory: GPU Keep and
-//! the frame ring), which render targets take their images from. It draws nothing yet: Present fills the window with
-//! one colour, textures are ids with nothing behind them, and Draw, Clear and the handles do nothing.
+//! the device (VulkanDevice), the window's images (VulkanSwapchain), frames, GPU memory (VulkanMemory: GPU Keep, the
+//! frame ring and the upload room), and the bindless texture table (VulkanTextures), which textures and render targets
+//! have their images in. It draws nothing yet: Present fills the window with one colour, and Draw and Clear only record
+//! what a render needs before it draws (the copies of targets it shows of itself).
 //!
 //! Frames: FRAMES_IN_FLIGHT of them, each with its own command pool and buffer and "acquired" semaphore, taken in turn.
 //! One timeline semaphore counts every submit, and each frame remembers the count its last submit signals, so whether
@@ -19,6 +20,7 @@ const TransformHandles = @import("../../TransformHandles.zig");
 const VulkanDevice = @import("VulkanDevice.zig");
 const VulkanSwapchain = @import("VulkanSwapchain.zig");
 pub const VulkanMemory = @import("VulkanMemory.zig");
+const VulkanTextures = @import("VulkanTextures.zig");
 const Vk = @import("Vk.zig");
 const c = Vk.c;
 pub const Target = @import("VulkanTarget.zig");
@@ -52,6 +54,7 @@ const Current = struct {
 mDevice: VulkanDevice = .{},
 mSwapchain: VulkanSwapchain = .{},
 mMemory: VulkanMemory = .{},
+mTextures: VulkanTextures = .{},
 mFrames: [FRAMES_IN_FLIGHT]Frame = @splat(.{}),
 /// Counts every submit: the GPU sets it to a submit's number once it's done with it
 mTimeline: c.VkSemaphore = null,
@@ -60,8 +63,6 @@ mSubmitted: u64 = 0,
 /// The frame BeginFrame takes next
 mFrameIndex: u32 = 0,
 mCurrent: ?Current = null,
-/// The id RegisterTexture hands out next, until textures are real (step 4)
-mNextTextureId: Backend.TextureId = 0,
 
 /// The engine's Vulkan backend, for the backend's own files that are only handed the engine context
 pub fn Of(engine_context: *EngineContext) *VulkanBackend {
@@ -74,6 +75,7 @@ pub fn Init(self: *VulkanBackend, engine_context: *EngineContext) !void {
     try self.mDevice.Init(engine_context.Scratch(), window);
     try self.mSwapchain.Init(&self.mDevice, PixelSize(window));
     try self.mMemory.Init(&self.mDevice, &engine_context.mGPUCounts, engine_context.Keep(), FRAMES_IN_FLIGHT);
+    try self.mTextures.Init(&self.mDevice, engine_context.Keep());
 
     const device = &self.mDevice;
     const timeline_type = c.VkSemaphoreTypeCreateInfo{
@@ -116,6 +118,8 @@ pub fn Deinit(self: *VulkanBackend, engine_context: *EngineContext) void {
         //done with before they go
         if (self.mCurrent != null) self.EndFrame(engine_context) catch {};
         device.WaitIdle();
+        //before the memory: what textures were left frees its Keep blocks
+        self.mTextures.Deinit();
         self.mMemory.Deinit();
         for (&self.mFrames) |*frame| {
             if (frame.mAcquired != null) device.mFns.vkDestroySemaphore(device.mDevice, frame.mAcquired, null);
@@ -147,6 +151,7 @@ pub fn BeginFrame(self: *VulkanBackend, window: *Window) bool {
     Vk.Check(device.mFns.vkGetSemaphoreCounterValue(device.mDevice, self.mTimeline, &done), "reading the frame timeline") catch return false;
     //what was freed and waited for the GPU goes, whether or not a frame starts
     self.mMemory.Collect(done);
+    self.mTextures.Collect(done);
     if (done < frame.mDoneAt) return false;
 
     const size = PixelSize(@ptrCast(window.GetNativeWindow()));
@@ -195,6 +200,9 @@ pub fn EndFrame(self: *VulkanBackend, _: *EngineContext) !void {
 
     //a frame that put nothing in the window shows black, as an image that was never drawn into can hold anything
     if (!current.Cleared) self.ClearWindow(.{ 0, 0, 0, 1 });
+    //uploads and new images made since anything was last recorded go in this submit, as their memory expects
+    self.mTextures.Flush(frame.mCmd);
+    self.mTextures.DropShownCopies();
     const image = self.mSwapchain.mImages[current.Image];
     Barrier(device, frame.mCmd, image, .{
         .srcStageMask = c.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
@@ -259,7 +267,7 @@ pub fn Present(self: *VulkanBackend, target: *Target) void {
 /// Fills the frame's window image with `color`, leaving it ready to copy into
 fn ClearWindow(self: *VulkanBackend, color: [4]f32) void {
     const device = &self.mDevice;
-    const cmd = self.mFrames[self.mFrameIndex].mCmd;
+    const cmd = self.FrameCmd();
     const current = &self.mCurrent.?;
     const image = self.mSwapchain.mImages[current.Image];
     if (!current.Cleared) {
@@ -279,41 +287,21 @@ fn ClearWindow(self: *VulkanBackend, color: [4]f32) void {
     current.Cleared = true;
 }
 
-/// The stages, accesses and layouts of one image barrier
-const BarrierInfo = struct {
-    srcStageMask: c.VkPipelineStageFlags2,
-    srcAccessMask: c.VkAccessFlags2,
-    dstStageMask: c.VkPipelineStageFlags2,
-    dstAccessMask: c.VkAccessFlags2,
-    oldLayout: c.VkImageLayout,
-    newLayout: c.VkImageLayout,
-};
+/// The frame's command buffer, with what new images need done recorded first (VulkanTextures.Flush), so anything
+/// recorded after can read them. Only between BeginFrame and EndFrame
+fn FrameCmd(self: *VulkanBackend) c.VkCommandBuffer {
+    const cmd = self.mFrames[self.mFrameIndex].mCmd;
+    self.mTextures.Flush(cmd);
+    return cmd;
+}
 
 /// A barrier over all of `image` (one colour level and layer), moving it between layouts
-fn Barrier(device: *VulkanDevice, cmd: c.VkCommandBuffer, image: c.VkImage, info: BarrierInfo) void {
-    const barrier = c.VkImageMemoryBarrier2{
-        .sType = c.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-        .srcStageMask = info.srcStageMask,
-        .srcAccessMask = info.srcAccessMask,
-        .dstStageMask = info.dstStageMask,
-        .dstAccessMask = info.dstAccessMask,
-        .oldLayout = info.oldLayout,
-        .newLayout = info.newLayout,
-        .srcQueueFamilyIndex = c.VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = c.VK_QUEUE_FAMILY_IGNORED,
-        .image = image,
-        .subresourceRange = WholeImage(),
-    };
-    const dependency = c.VkDependencyInfo{
-        .sType = c.VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-        .imageMemoryBarrierCount = 1,
-        .pImageMemoryBarriers = &barrier,
-    };
-    device.mFns.vkCmdPipelineBarrier2(cmd, &dependency);
+fn Barrier(device: *VulkanDevice, cmd: c.VkCommandBuffer, image: c.VkImage, info: VulkanTextures.BarrierInfo) void {
+    VulkanTextures.PipelineBarrier(device, cmd, &.{VulkanTextures.ImageBarrier(image, info)});
 }
 
 fn WholeImage() c.VkImageSubresourceRange {
-    return .{ .aspectMask = c.VK_IMAGE_ASPECT_COLOR_BIT, .baseMipLevel = 0, .levelCount = 1, .baseArrayLayer = 0, .layerCount = 1 };
+    return VulkanTextures.WholeImage();
 }
 
 /// The window's size in pixels, which its images are made at
@@ -324,18 +312,20 @@ fn PixelSize(window: *c.SDL_Window) VulkanSwapchain.Size {
     return .{ .Width = @intCast(@max(width, 0)), .Height = @intCast(@max(height, 0)) };
 }
 
-//==================================textures (step 4)==================================
+//==================================textures==================================
 
-/// An id with no texture behind it yet: shaders see nothing until step 4 gives each its image
-pub fn RegisterTexture(self: *VulkanBackend, _: *EngineContext, _: ?*const anyopaque, _: usize, _: usize, _: GPUCounts.Owner) !Backend.TextureId {
-    defer self.mNextTextureId += 1;
-    return self.mNextTextureId;
+/// An image of its own in the texture table, its pixels copied in with the frame's next commands. Its id is its place
+pub fn RegisterTexture(self: *VulkanBackend, _: *EngineContext, pixels: ?*const anyopaque, width: usize, height: usize, owner: GPUCounts.Owner) !Backend.TextureId {
+    return self.mTextures.Register(&self.mMemory, pixels, width, height, owner);
 }
 
-pub fn UnregisterTexture(_: *VulkanBackend, _: *EngineContext, _: Backend.TextureId) void {}
+pub fn UnregisterTexture(self: *VulkanBackend, _: *EngineContext, id: Backend.TextureId) void {
+    self.mTextures.Unregister(&self.mMemory, id);
+}
 
-pub fn TextureBytes(_: *const VulkanBackend, _: Backend.TextureId) u64 {
-    return 0;
+/// The bytes its image takes in GPU memory, padding included
+pub fn TextureBytes(self: *const VulkanBackend, id: Backend.TextureId) u64 {
+    return self.mTextures.TextureBytes(id);
 }
 
 /// No atlas: textures are their own images here
@@ -343,15 +333,28 @@ pub fn AtlasUsage(_: *const VulkanBackend) ?AtlasSlots.AtlasUsage {
     return null;
 }
 
-pub fn ShownId(_: *VulkanBackend, _: *EngineContext, _: *Target) !?Backend.TextureId {
-    return null;
+/// The target's own place in the table, read where it is: what it was last drawn with, as the GPU runs the frame's
+/// renders in order. A render showing the target it draws into (`drawing_into`) reads its copy instead, copied at the
+/// render's start, so it shows the previous picture rather than half of the one being drawn
+pub fn ShownId(self: *VulkanBackend, engine_context: *EngineContext, target: *Target, drawing_into: ?*const Target) !?Backend.TextureId {
+    if (!target.IsCreated()) return null;
+    if (drawing_into != target) return target.mPicture.Slot;
+    const copy = try target.ShownCopy(engine_context);
+    try self.mTextures.AddShownCopy(target.mPicture, copy);
+    return copy.Slot;
 }
 
 //==================================drawing (step 5)==================================
 
-pub fn Clear(_: *VulkanBackend, _: *Target, _: [4]f32) void {}
+/// Only what a render records before it draws so far: the copies of targets it shows of itself
+pub fn Clear(self: *VulkanBackend, _: *Target, _: [4]f32) void {
+    self.mTextures.RecordShownCopies(self.FrameCmd());
+}
 
-pub fn Draw(_: *VulkanBackend, _: *EngineContext, _: *Target, _: Backend.DrawData) !void {}
+/// Only what a render records before it draws so far: the copies of targets it shows of itself
+pub fn Draw(self: *VulkanBackend, _: *EngineContext, _: *Target, _: Backend.DrawData) !void {
+    self.mTextures.RecordShownCopies(self.FrameCmd());
+}
 
 pub fn InitHandles(_: *VulkanBackend, _: *EngineContext) !void {}
 

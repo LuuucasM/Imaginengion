@@ -1,5 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
+const render_build_options = @import("render_build_options");
 const PushConstants = @import("IM").PushConstants;
 const ShapeData = @import("IM").ShapeData;
 const ShapeSurface = @import("IM").ShapeSurface;
@@ -18,6 +19,7 @@ const Vec4 = @import("IM").Vec4;
 const Quat = @import("IM").Quat;
 const TextureCoord = @import("IM").TextureCoord;
 const Atlas = @import("IM").AtlasTextures;
+const Bindless = @import("IM").BindlessTextures;
 
 pub const Image2DArray = @SpirvType(
     .{ .image = .{
@@ -47,6 +49,21 @@ pub const Image2D = @SpirvType(
 
 pub const Sampler2DArray = @SpirvType(.{ .sampled_image = Image2DArray });
 
+/// One texture of the bindless table (BindlessTextures), read with its sampler
+pub const SampledImage2D = @SpirvType(
+    .{ .image = .{
+        .usage = .{ .sampled = f32 },
+        .format = .rgba8unorm,
+        .dim = .@"2d",
+        .depth = .unknown,
+        .access = .unknown,
+        .arrayed = false,
+        .multisampled = false,
+    } },
+);
+pub const Sampler2D = @SpirvType(.{ .sampled_image = SampledImage2D });
+const TextureTableArray = @SpirvType(.{ .runtime_array = Sampler2D });
+
 const ShapesArray = @SpirvType(.{ .runtime_array = ShapeData });
 pub const ShapesBuf = extern struct { ptr: ShapesArray };
 
@@ -72,6 +89,9 @@ const MedShadingArray = @SpirvType(.{ .runtime_array = MedShadingData });
 pub const MedShadingBuf = extern struct { ptr: MedShadingArray };
 
 pub const TexturesArray = @extern(*addrspace(.constant) Sampler2DArray, .{ .name = "Textures", .decoration = .{ .descriptor = .{ .set = 0, .binding = 0 } } });
+/// The Vulkan backend's bindless texture table (VulkanTextures): every texture and shown render target, by its id. A set
+/// of its own after SDL_GPU's three
+pub const TextureTable = @extern(*addrspace(.constant) TextureTableArray, .{ .name = "TextureTable", .decoration = .{ .descriptor = .{ .set = 3, .binding = 0 } } });
 
 pub const SurfShadingSSBO = @extern(*addrspace(.storage_buffer) SurfShadingBuf, .{ .name = "SurfShadingSSBO", .decoration = .{ .descriptor = .{ .set = 0, .binding = 1 } } });
 pub const MedShadingSSBO = @extern(*addrspace(.storage_buffer) MedShadingBuf, .{ .name = "MedShadingSSBO", .decoration = .{ .descriptor = .{ .set = 0, .binding = 2 } } });
@@ -128,6 +148,49 @@ pub const AtlasTextures = extern struct {
         return .FromVector(imageSampleExplicitLod(TexturesArray, .{ coord.U, coord.V, @floatFromInt(coord.Texture) }, 0.0));
     }
 };
+
+/// The bindless texture table's texture accessor (SDFFunctions.TextureCoord) the marcher is handed, on the Vulkan
+/// backend: Locate keeps the texture's own UV and its id (TextureManager/BindlessTextures.zig), Sample reads the table at
+/// that id. Holds nothing, reading the bound table instead, like AtlasTextures
+pub const BindlessTextures = extern struct {
+    pub fn Locate(_: BindlessTextures, texture: u32, local_uv: Vec2(f32), width: u32, height: u32) TextureCoord {
+        return Bindless.Locate(texture, local_uv, width, height);
+    }
+
+    pub fn Sample(_: BindlessTextures, coord: TextureCoord) Vec4(f32) {
+        return .FromVector(SampleTable(coord.Texture, .{ coord.U, coord.V }));
+    }
+};
+
+/// The texture accessor the kernels read textures through: the one of the backend the shaders are built for
+pub const Textures = switch (render_build_options.render_backend) {
+    .sdlgpu => AtlasTextures,
+    .vulkan => BindlessTextures,
+};
+
+/// Texture `id` of the table at `uv`, its top level. Neighbouring pixels may read different textures, so the id, the
+/// table entry it picks and the texture loaded from it are all marked NonUniform, as Vulkan asks of an index that
+/// differs across a group of threads. Inline SPIR-V for the marks, like std.spirv.specConst
+fn SampleTable(id: u32, uv: @Vector(2, f32)) @Vector(4, f32) {
+    return asm volatile (
+        \\%nu_id   = OpCopyObject %u32 %id
+        \\           OpDecorate %nu_id NonUniform
+        \\%ptr     = OpAccessChain %ptr_ty %table %nu_id
+        \\           OpDecorate %ptr NonUniform
+        \\%texture = OpLoad %SampledImage %ptr
+        \\           OpDecorate %texture NonUniform
+        \\%ret     = OpImageSampleExplicitLod %Result %texture %uv Lod %lod
+        : [ret] "" (-> @Vector(4, f32)),
+        : [u32] "t" (u32),
+          [id] "" (id),
+          [ptr_ty] "t" (*addrspace(.constant) Sampler2D),
+          [table] "" (TextureTable),
+          [SampledImage] "t" (Sampler2D),
+          [Result] "t" (@Vector(4, f32)),
+          [uv] "" (uv),
+          [lod] "" (@as(f32, 0.0)),
+    );
+}
 
 /// Adds `value` to the u32 at `ptr` in a storage buffer, as one step no other thread's add can come between, and gives
 /// back what it held before

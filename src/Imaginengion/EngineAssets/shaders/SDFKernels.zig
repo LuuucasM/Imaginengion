@@ -25,7 +25,7 @@ pub const Finished = fn (pixel: u32, color: Vec4(f32)) void;
 pub fn TraceFirst(marcher: anytype, ray: Ray, pixel: u32) ?Vec4(f32) {
     const lists = SDFShared.ListsUBO.*;
     var state = RayState.Begin(ray);
-    if (!marcher.Step(&state, SDFShared.AtlasTextures{}) or lists.Last != 0) return marcher.Finish(state);
+    if (!marcher.Step(&state, SDFShared.Textures{}) or lists.Last != 0) return marcher.Finish(state);
 
     const counter = &Counters.ptr[lists.Out];
     const place = SDFShared.atomicAdd(&counter.Count, 1);
@@ -52,7 +52,7 @@ pub fn TraceOverflow(marcher: anytype, comptime ray_for: fn (x: u32, y: u32) Ray
     if (i >= Counters.ptr[lists.In].Count) return;
 
     const pixel = SDFShared.OverflowSSBO.ptr[i];
-    finished(pixel, marcher.Trace(ray_for(RayQueue.PixelX(pixel), RayQueue.PixelY(pixel)), SDFShared.AtlasTextures{}));
+    finished(pixel, marcher.Trace(ray_for(RayQueue.PixelX(pixel), RayQueue.PixelY(pixel)), SDFShared.Textures{}));
 }
 
 /// Kernel B: finds the next surface of each ray queued for this round (Lists.In), one thread each. One that ends on
@@ -65,7 +65,7 @@ pub fn FindNext(marcher: anytype, comptime finished: Finished) void {
 
     const place = SDFShared.QueuedSSBO.ptr[i];
     var state = Entries.ptr[place].State;
-    const surface = marcher.FindSurface(state, SDFShared.AtlasTextures{});
+    const surface = marcher.FindSurface(state, SDFShared.Textures{});
     if (!surface.Found) {
         marcher.AddMiss(&state);
         finished(Entries.ptr[place].Pixel, marcher.Finish(state));
@@ -90,7 +90,7 @@ pub fn ColorNext(marcher: anytype, comptime finished: Finished) void {
     const place = SDFShared.HitsSSBO.ptr[i];
     const entry = Entries.ptr[place];
     var state = entry.State;
-    if (marcher.ColorSurface(&state, entry.Hit.Hit(), SDFShared.AtlasTextures{}) and lists.Last == 0) {
+    if (marcher.ColorSurface(&state, entry.Hit.Hit(), SDFShared.Textures{}) and lists.Last == 0) {
         Entries.ptr[place].State = state;
         const counter = &Counters.ptr[lists.Out];
         const at = SDFShared.atomicAdd(&counter.Count, 1);

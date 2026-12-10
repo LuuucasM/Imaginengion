@@ -12,7 +12,8 @@ pub const ProjectBuild = build_script.ProjectBuild;
 pub const RenderBackend = enum {
     /// SDL's GPU API (Renderer/backends/sdlgpu/)
     sdlgpu,
-    /// Vulkan itself (Renderer/backends/vulkan/), being built: it opens the window and runs frames, and draws nothing yet
+    /// Vulkan itself (Renderer/backends/vulkan/), being built: it opens the window, runs frames and holds textures, and
+    /// draws nothing yet
     vulkan,
 };
 
@@ -27,20 +28,28 @@ fn DefaultRenderBackend(os: std.Target.Os.Tag) ?RenderBackend {
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    const spirv_target = b.resolveTargetQuery(.{
-        .cpu_arch = .spirv32,
-        .os_tag = .vulkan,
-        .cpu_model = .{ .explicit = &std.Target.spirv.cpu.vulkan_v1_2 },
-        .cpu_features_add = std.Target.spirv.featureSet(&.{
-            .variable_pointers,
-        }),
-    });
-
     //the renderer backend this build holds: decided here from the target, before anything is built for it, so engine
     //code never picks one by OS
     const render_backend = b.option(RenderBackend, "render-backend", "Which renderer backend the engine holds (default: the target's)") orelse
         DefaultRenderBackend(target.result.os.tag) orelse
         std.process.fatal("no renderer backend for {s} yet: pass -Drender-backend=<backend>", .{@tagName(target.result.os.tag)});
+
+    const spirv_target = b.resolveTargetQuery(.{
+        .cpu_arch = .spirv32,
+        .os_tag = .vulkan,
+        .cpu_model = .{ .explicit = &std.Target.spirv.cpu.vulkan_v1_2 },
+        //the Vulkan backend's shaders read the bindless texture table. Only theirs: a shader built with these features
+        //declares them whether it uses them or not, and the device then has to have them turned on
+        .cpu_features_add = switch (render_backend) {
+            .sdlgpu => std.Target.spirv.featureSet(&.{.variable_pointers}),
+            .vulkan => std.Target.spirv.featureSet(&.{
+                .variable_pointers,
+                .runtime_descriptor_array,
+                .shader_non_uniform,
+                .sampled_image_array_non_uniform_indexing,
+            }),
+        },
+    });
 
     //==============================ENGINE MODULE===========================================================
     const engine_module_eng = MakeEngineLib(b, target, optimize, .Full);
@@ -93,6 +102,7 @@ pub fn build(b: *std.Build) void {
     game_build_options.addOption([]const u8, "budget_platform", b.option([]const u8, "budget_platform", "the platform whose memory budgets a game is held to") orelse "");
     game_build_options.addOption(u32, "budget_cpu_mb", b.option(u32, "budget_cpu_mb", "a game's CPU memory limit in MB, 0 for none") orelse 0);
     game_build_options.addOption(u32, "budget_video_mb", b.option(u32, "budget_video_mb", "a game's video memory limit in MB, 0 for none") orelse 0);
+    game_build_options.addOption(u32, "budget_scratch_mb", b.option(u32, "budget_scratch_mb", "a game's GPU scratch size in MB, never grown, 0 for none") orelse 0);
     engine_module_eng.addOptions("game_build_options", game_build_options);
     var script_build_options = b.addOptions();
     script_build_options.addOption(bool, "packaged_game", false);
@@ -101,6 +111,7 @@ pub fn build(b: *std.Build) void {
     script_build_options.addOption([]const u8, "budget_platform", "");
     script_build_options.addOption(u32, "budget_cpu_mb", 0);
     script_build_options.addOption(u32, "budget_video_mb", 0);
+    script_build_options.addOption(u32, "budget_scratch_mb", 0);
     engine_module_script.addOptions("game_build_options", script_build_options);
 
     var compute_build_options = b.addOptions();
@@ -109,7 +120,7 @@ pub fn build(b: *std.Build) void {
     //=======================================END OPTIONS========================================================
 
     //=========================================SHADER STEP=========================================
-    build_shaders.BuildShader(b, engine_module_shader, spirv_target, shader_optimize, engine_module_eng);
+    build_shaders.BuildShader(b, engine_module_shader, spirv_target, shader_optimize, engine_module_eng, render_build_options);
     //=========================================END SHADER STEP=====================================
 
     //=========================================SCRIPT STEP=========================================

@@ -5,6 +5,8 @@
 //!   - CPU: what is held now, every Keep allocation of every node of the memory tree, the C libraries' too (gHeldBytes,
 //!     kept as they are taken and freed), and what the last pass of the loop took of Scratch (gLastPassScratch, measured
 //!     once a pass at its end). Checked as Keep memory is taken, and at the end of each pass
+//!   - GPU scratch: the size of the GPU's per-frame memory (the Vulkan backend's scratch buffer: the frames' parts and
+//!     the upload room), taken at that size when the game starts and never grown. A frame needing more stops the game
 //!   - Video: what the driver counts the game holding (PlatformUtils.VideoMemory: the engine's textures and buffers, the
 //!     swapchain, pipelines, the driver's own), or what the engine made where the driver can't be asked. Checked before
 //!     memory is taken from the driver (GPUCounts.CheckVideo: each SDL_GPU resource, the texture atlas
@@ -21,6 +23,8 @@ pub const PLATFORM: []const u8 = options.budget_platform;
 /// The budgets, in bytes, 0 for none
 pub const CPU_LIMIT: u64 = @as(u64, options.budget_cpu_mb) * BYTES_PER_MB;
 pub const VIDEO_LIMIT: u64 = @as(u64, options.budget_video_mb) * BYTES_PER_MB;
+/// The GPU scratch buffer's size in bytes, part of the video budget, 0 for none: then it starts small and grows
+pub const SCRATCH_LIMIT: u64 = @as(u64, options.budget_scratch_mb) * BYTES_PER_MB;
 
 /// Every Keep byte held now, every node's added up (Allocators.Counts)
 pub var gHeldBytes: std.atomic.Value(i64) = .init(0);
@@ -52,6 +56,17 @@ pub fn CheckVideo(in_use: u64, bytes: u64, what: []const u8) void {
         in_use / BYTES_PER_MB,
         bytes / BYTES_PER_MB,
         what,
+    });
+}
+
+/// A frame needs more of the GPU scratch buffer than its parts hold: `asked` more bytes, `used` already taken this frame
+pub fn ScratchOver(used: u64, asked: u64, part_size: u64) noreturn {
+    std.debug.panic("GPU scratch memory over {s}'s {d} MB budget: a frame needed {d} KB more after taking {d} KB of its {d} KB", .{
+        PLATFORM,
+        SCRATCH_LIMIT / BYTES_PER_MB,
+        asked / 1024,
+        used / 1024,
+        part_size / 1024,
     });
 }
 

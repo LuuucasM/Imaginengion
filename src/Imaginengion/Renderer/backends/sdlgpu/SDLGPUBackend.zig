@@ -178,8 +178,9 @@ pub fn AtlasUsage(self: *const SDLGPUBackend) ?AtlasSlots.AtlasUsage {
     return self.mAtlas.GetUsage();
 }
 
-/// The target's own atlas slot (SDLTarget.ShownSlot), copied into by the render being filled before it samples it
-pub fn ShownId(self: *SDLGPUBackend, engine_context: *EngineContext, target: *Target) !?Backend.TextureId {
+/// The target's own atlas slot (SDLTarget.ShownSlot), copied into by the render being filled before it samples it, so
+/// even a render drawing into the target it shows reads the previous picture (`drawing_into` doesn't matter)
+pub fn ShownId(self: *SDLGPUBackend, engine_context: *EngineContext, target: *Target, _: ?*const Target) !?Backend.TextureId {
     const slot = try target.ShownSlot(engine_context, &self.mAtlas) orelse return null;
     try self.mShownCopies.append(engine_context.Keep(), .{ .Source = target.GetTexture(), .Slot = slot, .Width = target.GetWidth(), .Height = target.GetHeight() });
     return slot;

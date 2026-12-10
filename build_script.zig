@@ -203,6 +203,7 @@ pub fn ProjectBuild(b: *std.Build) void {
         .budget_platform = budget.Name,
         .budget_cpu_mb = budget.CPUMemoryMB,
         .budget_video_mb = budget.VideoMemoryMB,
+        .budget_scratch_mb = PlatformBudgets.ClampScratchMB(budget.ScratchMB, budget.VideoMemoryMB),
     });
 
     const check_step = b.step("check", "Check that the project's files compile");
@@ -227,7 +228,7 @@ fn PickBudget(b: *std.Build, wanted: ?[]const u8) PlatformBudgets.Platform {
         error.UnknownPlatform => std.debug.panic("The project has no target platform called {s} (see Project Settings > Target platforms)", .{wanted.?}),
         else => std.debug.panic("{s} could not be read: {s}", .{ PlatformBudgets.FILE, @errorName(err) }),
     };
-    std.log.info("The game is held to {s}'s budgets: {d} MB CPU memory, {d} MB video memory", .{ platform.Name, platform.CPUMemoryMB, platform.VideoMemoryMB });
+    std.log.info("The game is held to {s}'s budgets: {d} MB CPU memory, {d} MB video memory, {d} MB of it GPU scratch", .{ platform.Name, platform.CPUMemoryMB, platform.VideoMemoryMB, PlatformBudgets.ClampScratchMB(platform.ScratchMB, platform.VideoMemoryMB) });
     return platform;
 }
 

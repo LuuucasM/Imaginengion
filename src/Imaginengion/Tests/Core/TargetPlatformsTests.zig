@@ -5,6 +5,7 @@ const std = @import("std");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const TargetPlatforms = @import("../../Core/TargetPlatforms.zig");
+const PlatformBudgets = @import("../../GameBuild/PlatformBudgets.zig");
 
 const MB: u64 = 1024 * 1024;
 
@@ -76,6 +77,7 @@ test "the platforms are saved to their settings and read back, the target by its
     platforms.SetName(1, "Switch 2");
     platforms.SetCPUMemoryMB(1, 3072);
     platforms.SetVideoMemoryMB(1, 1024);
+    platforms.SetScratchMB(1, 48);
     platforms.SetTarget(1);
 
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
@@ -91,6 +93,8 @@ test "the platforms are saved to their settings and read back, the target by its
     try std.testing.expectEqualStrings("Switch 2", loaded.GetName(loaded.mTarget));
     try std.testing.expectEqual(3072, loaded.Target().mCPUMemoryMB);
     try std.testing.expectEqual(1024, loaded.Target().mVideoMemoryMB);
+    try std.testing.expectEqual(48, loaded.Target().mScratchMB);
+    try std.testing.expectEqual(PlatformBudgets.DEFAULT_SCRATCH_MB, loaded.Get(0).mScratchMB);
 
     //settings with no platforms leave a new project's
     var scanner_empty = std.json.Scanner.initCompleteInput(engine_context.Scratch(), "{}");

@@ -1,5 +1,5 @@
 //! The Vulkan backend's GPU memory: GPU Keep (VulkanKeep, one per kind of memory and Kind, which hand out KeepBlks) and
-//! GPU Scratch (VulkanScratch, the frame ring, which hands out ScratchBlks). Every allocation gives a block of its kind's
+//! GPU Scratch (VulkanScratch: the frame ring, which hands out ScratchBlks, and the upload room, Upload). Every allocation gives a block of its kind's
 //! own type, carrying the number of the allocator that gave it (mKeeps' index, or SCRATCH_ID), so a KeepBlk is freed and
 //! resized on its own: it finds its allocator through Current, the backend's one VulkanMemory. Main thread only, and
 //! engine code only: a script DLL carries its own copy of the engine and none of this is made in it.
@@ -149,6 +149,62 @@ pub fn StartFrame(self: *VulkanMemory, part: u32) void {
     self.mScratch.StartFrame(part);
 }
 
+/// Where an upload's bytes go on their way into an image: the CPU writes `Bytes`, and a copy reads `Buffer` at `Offset`
+pub const Staging = struct {
+    Buffer: c.VkBuffer,
+    Offset: u64,
+    Mapped: [*]u8,
+    Size: u64,
+
+    pub fn Bytes(self: Staging) []u8 {
+        return self.Mapped[0..self.Size];
+    }
+};
+
+/// `size` bytes for an upload that is copied out of in the next submit: the frame being filled's, or the next frame's
+/// when none is. The upload room's (GPU Scratch), or a buffer of its own in system RAM when the room has no space that
+/// big free. Nothing to free: either goes once the GPU is done with that submit
+pub fn Upload(self: *VulkanMemory, size: u64) !Staging {
+    if (try self.mScratch.Upload(self, size, self.mNextSubmit)) |blk| {
+        return .{ .Buffer = blk.Buffer, .Offset = blk.Offset, .Mapped = blk.Mapped.?, .Size = size };
+    }
+    return self.OwnUpload(size);
+}
+
+/// An upload's buffer of its own, in memory the CPU writes and the GPU reads over the bus (not the small window of its
+/// own memory the scratch buffer is in), let go of once the GPU is done with the next submit
+fn OwnUpload(self: *VulkanMemory, size: u64) !Staging {
+    const device = self.mDevice;
+    const buffer_info = c.VkBufferCreateInfo{
+        .sType = c.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .size = size,
+        .usage = c.VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        .sharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
+    };
+    var buffer: c.VkBuffer = null;
+    try Vk.Check(device.mFns.vkCreateBuffer(device.mDevice, &buffer_info, null, &buffer), "making an upload buffer");
+    errdefer device.mFns.vkDestroyBuffer(device.mDevice, buffer, null);
+    device.SetName(c.VK_OBJECT_TYPE_BUFFER, buffer, "Upload");
+
+    var needs: c.VkMemoryRequirements = undefined;
+    device.mFns.vkGetBufferMemoryRequirements(device.mDevice, buffer, &needs);
+    const coherent = c.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | c.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    const memory_type = self.FindType(needs.memoryTypeBits, coherent, c.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) orelse return error.VulkanNoMemoryType;
+    const device_memory = try self.TakeFromDriver(memory_type, needs.size, "Uploads");
+    errdefer self.GiveToDriver(device_memory);
+    try Vk.Check(device.mFns.vkBindBufferMemory(device.mDevice, buffer, device_memory, 0), "binding an upload buffer");
+    var mapped: ?*anyopaque = null;
+    try Vk.Check(device.mFns.vkMapMemory(device.mDevice, device_memory, 0, c.VK_WHOLE_SIZE, 0, &mapped), "mapping an upload buffer");
+    std.log.info("Vulkan: an upload of {d} KB has no room in the upload room, so it gets a buffer of its own", .{size / 1024});
+
+    //counted while it is made; gone from the counts at once, like a freed Keep block, though it waits for the GPU
+    self.mCounts.Took(self.mScratch.mUploadGroup, needs.size);
+    self.mCounts.Gave(self.mScratch.mUploadGroup, needs.size);
+    self.Later(.{ .Buffer = buffer });
+    self.Later(.{ .Memory = device_memory });
+    return .{ .Buffer = buffer, .Offset = 0, .Mapped = @ptrCast(mapped.?), .Size = size };
+}
+
 /// Lets go of `thing` once the GPU is done with every submit sent so far and the one being filled. If even the list's
 /// own memory can't be had, waits for the GPU and lets go of it now
 pub fn Later(self: *VulkanMemory, thing: Thing) void {
@@ -159,11 +215,13 @@ pub fn Later(self: *VulkanMemory, thing: Thing) void {
     };
 }
 
-/// Lets go of everything waiting whose submit the GPU has finished: the frame timeline reads `done`
+/// Lets go of everything waiting whose submit the GPU has finished, the upload room's space too: the frame timeline
+/// reads `done`
 pub fn Collect(self: *VulkanMemory, done: u64) void {
     const ready = self.mWaiting.Ready(done);
     for (ready) |entry| self.LetGo(entry.Thing);
     self.mWaiting.Drop(ready.len);
+    self.mScratch.Collect(done);
 }
 
 /// The memory type among `type_bits` (vkGet*MemoryRequirements) that has every `want` property and no `avoid` one, or

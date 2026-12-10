@@ -20,6 +20,7 @@ pub const INSTANCE_FNS = [_][]const u8{
     "vkDestroyInstance",
     "vkEnumeratePhysicalDevices",
     "vkGetPhysicalDeviceProperties",
+    "vkGetPhysicalDeviceProperties2",
     "vkGetPhysicalDeviceMemoryProperties",
     "vkGetPhysicalDeviceFeatures2",
     "vkGetPhysicalDeviceQueueFamilyProperties",
@@ -76,6 +77,17 @@ pub const DEVICE_FNS = [_][]const u8{
     "vkBindImageMemory",
     "vkCreateImageView",
     "vkDestroyImageView",
+    //the bindless texture table and uploads (VulkanTextures)
+    "vkCreateSampler",
+    "vkDestroySampler",
+    "vkCreateDescriptorSetLayout",
+    "vkDestroyDescriptorSetLayout",
+    "vkCreateDescriptorPool",
+    "vkDestroyDescriptorPool",
+    "vkAllocateDescriptorSets",
+    "vkUpdateDescriptorSets",
+    "vkCmdCopyBufferToImage",
+    "vkCmdCopyImage",
 };
 
 pub const LoaderFns = Table(&LOADER_FNS);

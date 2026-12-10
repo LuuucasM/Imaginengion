@@ -12,8 +12,8 @@ const VulkanDevice = @This();
 const VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation";
 
 /// What a GPU must be able to do, by the struct vulkan.h has it in. Today's shaders need the first ones (8/16 bit
-/// integers, variable pointers), bindless textures (step 4) the descriptor indexing ones, the frames timeline semaphores
-/// and synchronization2. All are asked for at once, so a GPU that lacks one is turned away here, not later
+/// integers, variable pointers), bindless textures the descriptor indexing ones (VulkanTextures: a table written while
+/// earlier frames still run), the frames timeline semaphores and synchronization2. All are asked for at once, so a GPU that lacks one is turned away here, not later
 const NEEDED_10 = [_][]const u8{"shaderInt16"};
 const NEEDED_11 = [_][]const u8{ "variablePointersStorageBuffer", "variablePointers" };
 const NEEDED_12 = [_][]const u8{
@@ -24,6 +24,7 @@ const NEEDED_12 = [_][]const u8{
     "descriptorBindingPartiallyBound",
     "descriptorBindingVariableDescriptorCount",
     "descriptorBindingSampledImageUpdateAfterBind",
+    "descriptorBindingUpdateUnusedWhilePending",
 };
 const NEEDED_13 = [_][]const u8{"synchronization2"};
 
@@ -79,6 +80,8 @@ mSurface: c.VkSurfaceKHR = null,
 mPhysical: c.VkPhysicalDevice = null,
 /// The picked GPU's properties (its limits: the alignments GPU memory keeps to) and kinds of memory
 mProperties: c.VkPhysicalDeviceProperties = std.mem.zeroes(c.VkPhysicalDeviceProperties),
+/// Its Vulkan 1.2 limits: how big the bindless texture table can be (VulkanTextures)
+mProperties12: c.VkPhysicalDeviceVulkan12Properties = std.mem.zeroes(c.VkPhysicalDeviceVulkan12Properties),
 mMemoryProps: c.VkPhysicalDeviceMemoryProperties = std.mem.zeroes(c.VkPhysicalDeviceMemoryProperties),
 mDevice: c.VkDevice = null,
 /// The device's functions, which everything else in the backend calls
@@ -300,6 +303,10 @@ fn PickGPU(self: *VulkanDevice, scratch: std.mem.Allocator) !void {
     self.mQueueFamily = families[picked];
     self.mProperties = properties[picked];
     self.mInstanceFns.vkGetPhysicalDeviceMemoryProperties(self.mPhysical, &self.mMemoryProps);
+    self.mProperties12 = .{ .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES };
+    var properties2 = c.VkPhysicalDeviceProperties2{ .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &self.mProperties12 };
+    self.mInstanceFns.vkGetPhysicalDeviceProperties2(self.mPhysical, &properties2);
+    self.mProperties12.pNext = null;
 
     const props = &properties[picked];
     std.log.info("Vulkan: {s} ({s}), Vulkan {d}.{d}.{d}", .{

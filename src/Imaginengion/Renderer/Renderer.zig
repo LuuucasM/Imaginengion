@@ -411,6 +411,8 @@ mSDFShading: ShadingBuffers = .{},
 /// The world's screen space this render's overlay shapes are in (Fill), which the overlay pass looks at from
 /// the camera as seen from there (OverlayPushConstants). Null when they were placed in world space (FillView)
 mOverlayCanvas: ?OverlayCanvas.CanvasTransform = null,
+/// The target the render being filled draws into, for the quads that show a target (Backend.ShownId)
+mDrawingInto: ?*const Backend.Target = null,
 
 pub fn Init(self: *Renderer, engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("Renderer::Init", @src());
@@ -533,6 +535,8 @@ pub fn RenderScene(self: *Renderer, scene: Scene, stats: *RenderStats, engine_co
 
 fn Render(self: *Renderer, engine_context: *EngineContext, world: *WorldManager, view_scenes: ViewScenes, camera_view: CameraView, stats: *RenderStats, push_constants: PushConstants, compute_texture: *Backend.Target, rendering_mode: RenderingMode) !void {
     self.mSDFPushConstants = push_constants;
+    self.mDrawingInto = compute_texture;
+    defer self.mDrawingInto = null;
     try engine_context.mSystems.RunSystem(Fill, engine_context, .{ self, world, view_scenes, camera_view, stats });
     self.mSDFShading.AddStats(stats);
     try self.EndRendering(stats, engine_context, compute_texture, rendering_mode);
@@ -937,7 +941,7 @@ fn DrawEntityQuad(self: *Renderer, buffers: *Renderer2D.RenderBuffers, engine_co
 /// in this render (Backend.ShownId). Null while the player has no target to show
 fn ShownTexture(self: *Renderer, engine_context: *EngineContext, viewport: DisplayComponent) !?Renderer2D.ShownTexture {
     const target = Viewports.ShownTarget(viewport) orelse return null;
-    const id = try self.mBackend.ShownId(engine_context, target) orelse return null;
+    const id = try self.mBackend.ShownId(engine_context, target, self.mDrawingInto) orelse return null;
     return .{ .Id = id, .Width = target.GetWidth(), .Height = target.GetHeight() };
 }
 

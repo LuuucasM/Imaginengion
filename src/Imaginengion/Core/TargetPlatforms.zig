@@ -1,4 +1,5 @@
-//! The platforms a project's game is made for, each with a budget of CPU memory and of video memory, and the one the
+//! The platforms a project's game is made for, each with a budget of CPU memory and of video memory, the part of the
+//! video memory that is GPU scratch (taken whole when a game starts, MemoryLimits.SCRATCH_LIMIT), and the one the
 //! editor checks against now (the target). Kept per project, in ProjectSettings/Platforms.json (see Project.zig); a new
 //! project has one, PC, with budgets roomy enough that nothing is near them until they are set.
 //!
@@ -44,10 +45,17 @@ pub const Platform = struct {
     /// budgets, in MB
     mCPUMemoryMB: u32 = 0,
     mVideoMemoryMB: u32 = 0,
+    /// of the video budget, the GPU scratch a game takes when it starts
+    mScratchMB: u32 = 0,
 };
 
 /// What a new project has
-const DEFAULT_PLATFORM = Platform{ .mName = Name.Of(PlatformBudgets.DEFAULT_NAME), .mCPUMemoryMB = PlatformBudgets.DEFAULT_CPU_MB, .mVideoMemoryMB = PlatformBudgets.DEFAULT_VIDEO_MB };
+const DEFAULT_PLATFORM = Platform{
+    .mName = Name.Of(PlatformBudgets.DEFAULT_NAME),
+    .mCPUMemoryMB = PlatformBudgets.DEFAULT_CPU_MB,
+    .mVideoMemoryMB = PlatformBudgets.DEFAULT_VIDEO_MB,
+    .mScratchMB = PlatformBudgets.DEFAULT_SCRATCH_MB,
+};
 
 /// What the game is using, to set against a budget, and what it is made of
 pub const Usage = struct {
@@ -118,6 +126,14 @@ pub fn SetCPUMemoryMB(self: *TargetPlatforms, index: usize, mb: u32) void {
 pub fn SetVideoMemoryMB(self: *TargetPlatforms, index: usize, mb: u32) void {
     std.debug.assert(index < self.mCount);
     self.mPlatforms[index].mVideoMemoryMB = mb;
+    self.mVersion +%= 1;
+}
+
+/// The GPU scratch budget, as given: the Project Settings window keeps what is typed to what it can be
+/// (PlatformBudgets.ClampScratchMB), and so does a game's build, against the video budget it has then
+pub fn SetScratchMB(self: *TargetPlatforms, index: usize, mb: u32) void {
+    std.debug.assert(index < self.mCount);
+    self.mPlatforms[index].mScratchMB = mb;
     self.mVersion +%= 1;
 }
 
@@ -226,7 +242,7 @@ const SettingsFile = PlatformBudgets.File;
 pub fn SaveProjectSettings(self: *TargetPlatforms, _: *EngineContext, write_stream: *std.json.Stringify) !void {
     var platforms: [MAX_PLATFORMS]SettingsPlatform = undefined;
     for (platforms[0..self.mCount], self.mPlatforms[0..self.mCount]) |*saved, *platform| {
-        saved.* = .{ .Name = platform.mName.Text(), .CPUMemoryMB = platform.mCPUMemoryMB, .VideoMemoryMB = platform.mVideoMemoryMB };
+        saved.* = .{ .Name = platform.mName.Text(), .CPUMemoryMB = platform.mCPUMemoryMB, .VideoMemoryMB = platform.mVideoMemoryMB, .ScratchMB = platform.mScratchMB };
     }
     try write_stream.write(SettingsFile{ .Platforms = platforms[0..self.mCount], .Target = self.Target().mName.Text() });
 }
@@ -242,7 +258,12 @@ pub fn LoadProjectSettings(self: *TargetPlatforms, engine_context: *EngineContex
     if (settings.Platforms.len == 0) return;
     self.mCount = @min(settings.Platforms.len, MAX_PLATFORMS);
     for (settings.Platforms[0..self.mCount], 0..) |saved, index| {
-        self.mPlatforms[index] = .{ .mName = Name.Of(if (saved.Name.len > 0) saved.Name else "Platform"), .mCPUMemoryMB = saved.CPUMemoryMB, .mVideoMemoryMB = saved.VideoMemoryMB };
+        self.mPlatforms[index] = .{
+            .mName = Name.Of(if (saved.Name.len > 0) saved.Name else "Platform"),
+            .mCPUMemoryMB = saved.CPUMemoryMB,
+            .mVideoMemoryMB = saved.VideoMemoryMB,
+            .mScratchMB = saved.ScratchMB,
+        };
         if (std.mem.eql(u8, saved.Name, settings.Target)) self.mTarget = index;
     }
     self.mVersion +%= 1;

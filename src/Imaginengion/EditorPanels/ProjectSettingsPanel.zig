@@ -22,6 +22,7 @@ const Widgets = @import("../UI/Widgets.zig");
 const WidgetActions = @import("../UI/WidgetActions.zig");
 const UIManager = @import("../UI/UIManager.zig");
 const TargetPlatforms = @import("../Core/TargetPlatforms.zig");
+const PlatformBudgets = @import("../GameBuild/PlatformBudgets.zig");
 const ScreenFit = @import("../Renderer/ScreenFit.zig");
 const PointerDroppedEvent = @import("../Events/PointerEventData.zig").PointerDroppedEvent;
 const EntityUIEvent = @import("../Events/UIEventData.zig").EntityEvent;
@@ -77,6 +78,7 @@ const PlatformRow = struct {
     Name: Entity = .uninit,
     CPU: Entity = .uninit,
     Video: Entity = .uninit,
+    Scratch: Entity = .uninit,
     Remove: Entity = .uninit,
 };
 
@@ -143,7 +145,7 @@ pub fn Build(engine_context: *EngineContext, scene: Scene) !ProjectSettingsPanel
     self.mExtraSpaceHelp = try Widgets.Label(engine_context, .{ .Entity = content }, "");
 
     _ = try Widgets.Separator(engine_context, .{ .Entity = content });
-    _ = try Widgets.Label(engine_context, .{ .Entity = content }, "Target platforms: memory budgets in MB, the game's memory checked against the target's");
+    _ = try Widgets.Label(engine_context, .{ .Entity = content }, "Target platforms: memory budgets in MB, the game's memory checked against the target's. CPU, video, and the GPU scratch part of video (per-frame data and uploads), which the game takes when it starts");
     for (&self.mPlatforms) |*platform| platform.* = try PlatformRowOf(engine_context, content);
     self.mAddPlatform = try Widgets.Button(engine_context, .{ .Entity = content }, "Add Platform");
 
@@ -171,12 +173,15 @@ fn PlatformRowOf(engine_context: *EngineContext, parent: Entity) !PlatformRow {
     cpu.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = BUDGET_WIDTH };
     const video = try Widgets.TextField(engine_context, .{ .Entity = row }, "");
     video.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = BUDGET_WIDTH };
+    const scratch = try Widgets.TextField(engine_context, .{ .Entity = row }, "");
+    scratch.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = BUDGET_WIDTH };
     return .{
         .Row = row,
         .Target = target,
         .Name = UIManager.LabelOf(name).?,
         .CPU = UIManager.LabelOf(cpu).?,
         .Video = UIManager.LabelOf(video).?,
+        .Scratch = UIManager.LabelOf(scratch).?,
         .Remove = try Widgets.Button(engine_context, .{ .Entity = row }, "Remove"),
     };
 }
@@ -236,6 +241,7 @@ fn ShowPlatforms(self: *ProjectSettingsPanel, engine_context: *EngineContext) !v
         try WidgetActions.SetText(engine_context, row.Name, platforms.GetName(index));
         try WidgetActions.SetText(engine_context, row.CPU, try std.fmt.bufPrint(&number, "{d}", .{platform.mCPUMemoryMB}));
         try WidgetActions.SetText(engine_context, row.Video, try std.fmt.bufPrint(&number, "{d}", .{platform.mVideoMemoryMB}));
+        try WidgetActions.SetText(engine_context, row.Scratch, try std.fmt.bufPrint(&number, "{d}", .{platform.mScratchMB}));
     }
     self.mShownPlatforms = platforms.mVersion;
 }
@@ -353,13 +359,21 @@ fn SubmitPlatform(self: *ProjectSettingsPanel, engine_context: *EngineContext, f
         const text = (field.GetComponent(TextComponent) orelse return false).mText.items;
         if (field.Eq(row.Name)) {
             platforms.SetName(index, text);
-        } else if (field.Eq(row.CPU) or field.Eq(row.Video)) {
+        } else if (field.Eq(row.CPU) or field.Eq(row.Video) or field.Eq(row.Scratch)) {
             const mb = std.fmt.parseUnsigned(u32, std.mem.trim(u8, text, " \t"), 10) catch {
                 std.log.warn("A budget is a whole number of MB, not {s}", .{text});
                 self.mShownPlatforms = null;
                 return true;
             };
-            if (field.Eq(row.CPU)) platforms.SetCPUMemoryMB(index, mb) else platforms.SetVideoMemoryMB(index, mb);
+            if (field.Eq(row.CPU)) {
+                platforms.SetCPUMemoryMB(index, mb);
+            } else if (field.Eq(row.Video)) {
+                platforms.SetVideoMemoryMB(index, mb);
+            } else {
+                const kept = PlatformBudgets.ClampScratchMB(mb, platforms.Get(index).mVideoMemoryMB);
+                if (kept != mb) std.log.warn("GPU scratch is at least {d} MB and part of the video budget, so it is {d} MB", .{ PlatformBudgets.MIN_SCRATCH_MB, kept });
+                platforms.SetScratchMB(index, kept);
+            }
         } else continue;
         self.mShownPlatforms = null;
         return true;

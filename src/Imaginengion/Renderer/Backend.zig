@@ -142,10 +142,11 @@ pub fn AtlasUsage(self: *const Backend) ?AtlasSlots.AtlasUsage {
     return self._Impl.AtlasUsage();
 }
 
-/// The id a quad samples to show `target` in the render being filled, showing what the target was last drawn with. Null
-/// while the target has no image, or when the backend can't show it
-pub fn ShownId(self: *Backend, engine_context: *EngineContext, target: *Target) !?TextureId {
-    return self._Impl.ShownId(engine_context, target);
+/// The id a quad samples to show `target` in the render being filled, showing what the target was last drawn with. The
+/// render draws into `drawing_into`, which may be `target` itself (a camera that sees a screen showing it): then it shows
+/// the picture from before this render. Null while the target has no image, or when the backend can't show it
+pub fn ShownId(self: *Backend, engine_context: *EngineContext, target: *Target, drawing_into: ?*const Target) !?TextureId {
+    return self._Impl.ShownId(engine_context, target, drawing_into);
 }
 
 //==================================drawing==================================
