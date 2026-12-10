@@ -131,6 +131,8 @@ mMemoryNote: Entity = .uninit,
 /// The game's memory against the target platform's budgets (TargetPlatforms), under each memory section's note
 mCPUBudget: Entity = .uninit,
 mVideoBudget: Entity = .uninit,
+/// The game's GPU Scratch against the target platform's Scratch MB, under the video budget
+mScratchBudget: Entity = .uninit,
 /// Which program it is in: what the budget lines are of
 mShows: Shows = .Editor,
 /// The Video memory section's content, where its tree goes
@@ -188,6 +190,7 @@ pub fn Build(engine_context: *EngineContext, scene: Scene, shows: Shows) !Profil
         .mCPUBudget = try Widgets.Label(engine_context, .{ .Entity = memory.Content.? }, ""),
         .mVideoContent = video.Content.?,
         .mVideoBudget = try Widgets.Label(engine_context, .{ .Entity = video.Content.? }, ""),
+        .mScratchBudget = try Widgets.Label(engine_context, .{ .Entity = video.Content.? }, ""),
         .mShows = shows,
     };
 
@@ -338,11 +341,31 @@ fn SetBudgetLine(self: *ProfilerPanel, engine_context: *EngineContext, label: En
 
 const BudgetKind = enum { CPU, Video };
 
+/// The most GPU Scratch one of the game's frames took, against what a frame of a game gets with the target platform's
+/// Scratch MB
+fn SetScratchLine(engine_context: *EngineContext, label: Entity) !void {
+    const platforms = &engine_context.mTargetPlatforms;
+    const scratch = platforms.mLastUsage.Scratch orelse {
+        try WidgetActions.SetText(engine_context, label, "GPU scratch: measured only on the Vulkan renderer");
+        return;
+    };
+    const percent = if (scratch.Room == 0) 0 else 100 * scratch.Peak / scratch.Room;
+    try SetLine(engine_context, label, "GPU scratch ({s}): the most a frame took {f} of the {f} a frame gets ({d} MB Scratch MB), {d}%{s}", .{
+        platforms.GetName(platforms.mTarget),
+        Bytes{ .mBytes = @intCast(scratch.Peak) },
+        Bytes{ .mBytes = @intCast(scratch.Room) },
+        platforms.Target().mScratchMB,
+        percent,
+        if (scratch.Peak > scratch.Room) ", over" else "",
+    });
+}
+
 /// The video memory tree's rows: built again if a group was met since, then the numbers on each. It is small, so every
 /// row is refreshed whether it can be seen or not
 fn UpdateVideo(self: *ProfilerPanel, engine_context: *EngineContext) !void {
     const platforms = &engine_context.mTargetPlatforms;
     try self.SetBudgetLine(engine_context, self.mVideoBudget, .Video, platforms.mLastUsage, platforms.Target().mVideoMemoryMB);
+    try SetScratchLine(engine_context, self.mScratchBudget);
     const gpu = &engine_context.mGPUCounts;
     if (self.mVideoTree == null or self.mVideoGroups != gpu.mGroups.items.len or self.mVideoAtlasOwners != AtlasOwners(gpu)) try self.BuildVideoRows(engine_context);
 

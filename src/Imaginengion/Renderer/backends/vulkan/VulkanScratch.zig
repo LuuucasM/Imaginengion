@@ -77,6 +77,58 @@ pub const Parts = struct {
     }
 };
 
+/// How much GPU Scratch renders took in a frame, by the owner of what they drew into (GPUCounts.Owner), and the most one
+/// frame has taken: an owner's (a game world's, set against the Scratch MB a game of it would have) or all of a frame's
+pub const ScratchUse = struct {
+    /// The most owners it keeps apart: past that, only the whole frame's is counted
+    pub const MAX_OWNERS = 16;
+
+    const Entry = struct {
+        Owner: GPUCounts.Owner,
+        Frame: u64 = 0,
+        Peak: u64 = 0,
+    };
+
+    Entries: [MAX_OWNERS]Entry = undefined,
+    Count: usize = 0,
+    /// the whole frame's so far, and the most a whole frame has taken
+    Frame: u64 = 0,
+    Peak: u64 = 0,
+
+    /// A render into `owner`'s target took `bytes`
+    pub fn Add(self: *ScratchUse, owner: GPUCounts.Owner, bytes: u64) void {
+        self.Frame += bytes;
+        for (self.Entries[0..self.Count]) |*entry| {
+            if (entry.Owner == owner) {
+                entry.Frame += bytes;
+                return;
+            }
+        }
+        if (self.Count == MAX_OWNERS) return;
+        self.Entries[self.Count] = .{ .Owner = owner, .Frame = bytes };
+        self.Count += 1;
+    }
+
+    /// The frame is done: what it took counts towards the peaks, and the next starts at nothing
+    pub fn EndFrame(self: *ScratchUse) void {
+        for (self.Entries[0..self.Count]) |*entry| {
+            entry.Peak = @max(entry.Peak, entry.Frame);
+            entry.Frame = 0;
+        }
+        self.Peak = @max(self.Peak, self.Frame);
+        self.Frame = 0;
+    }
+
+    /// The most a finished frame's renders into `owner`'s targets took, or a whole frame for null
+    pub fn PeakOf(self: *const ScratchUse, owner: ?GPUCounts.Owner) u64 {
+        const wanted = owner orelse return self.Peak;
+        for (self.Entries[0..self.Count]) |entry| {
+            if (entry.Owner == wanted) return entry.Peak;
+        }
+        return 0;
+    }
+};
+
 /// The part size a ring of parts `part_size` big grows to for a block `needed` bytes big: double, until it fits
 pub fn GrownPartSize(part_size: u64, needed: u64) u64 {
     var size = part_size * 2;
@@ -157,6 +209,8 @@ mGroup: u32 = 0,
 mUploadGroup: u32 = 0,
 /// Taken at a set size (MemoryLimits.SCRATCH_LIMIT), never grown
 mFixed: bool = false,
+/// How much of its part the frame being filled has taken so far, alignment included, carried on through a Grow
+mFrameTaken: u64 = 0,
 
 /// A buffer of `part_count` parts and the upload room, for `memory`'s device: at a game's set size, or with parts of
 /// START_PART_SIZE
@@ -186,16 +240,22 @@ pub fn Deinit(self: *VulkanScratch, memory: *VulkanMemory) void {
 /// The frame whose part is `part` starts filling it. Only once the GPU is done with that part's last frame
 pub fn StartFrame(self: *VulkanScratch, part: u32) void {
     self.mParts.Start(part);
+    self.mFrameTaken = 0;
 }
 
 /// `size` bytes of the frame being filled
 pub fn Alloc(self: *VulkanScratch, memory: *VulkanMemory, size: u64) !ScratchBlk {
     std.debug.assert(size > 0);
-    const offset = self.mParts.Take(size, self.mAlignment) orelse blk: {
-        if (self.mFixed) MemoryLimits.ScratchOver(self.mParts.Used, size, self.mParts.PartSize);
-        try self.Grow(memory, size);
-        break :blk self.mParts.Take(size, self.mAlignment).?;
-    };
+    const used = self.mParts.Used;
+    if (self.mParts.Take(size, self.mAlignment)) |offset| {
+        self.mFrameTaken += self.mParts.Used - used;
+        return self.Block(offset, size);
+    }
+    if (self.mFixed) MemoryLimits.ScratchOver(self.mParts.Used, size, self.mParts.PartSize);
+    try self.Grow(memory, size);
+    //the frame carries on from the start of the new part
+    const offset = self.mParts.Take(size, self.mAlignment).?;
+    self.mFrameTaken += self.mParts.Used;
     return self.Block(offset, size);
 }
 

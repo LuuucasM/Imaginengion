@@ -16,6 +16,7 @@ const Backend = @import("../../Backend.zig");
 const Renderer = @import("../../Renderer.zig");
 const Renderer2D = @import("../../Renderer2D.zig");
 const SDFProgram = @import("../../SDFProgram.zig");
+const PassPlan = @import("../../PassPlan.zig");
 const RayQueue = @import("../../SDFRayMarcher.zig").RayQueue;
 const TransformHandles = @import("../../TransformHandles.zig");
 
@@ -23,7 +24,6 @@ const SDLPlatform = @import("SDLPlatform.zig");
 const SGTextureManager = @import("SGTextureManager.zig");
 const SDFPipelines = @import("SDFPipeline.zig");
 const SDFPipeline = SDFPipelines.SDFPipeline;
-const Kernel = SDFPipelines.Kernel;
 const HandlesPipeline = @import("HandlesPipeline.zig");
 const SDFRayQueue = @import("SDFRayQueue.zig");
 const SSBO = @import("SDLGPUSSBO.zig");
@@ -245,11 +245,17 @@ pub fn DrawHandles(self: *SDLGPUBackend, target: *Target, uniform: *const Transf
     self.mHandlesPipeline.Draw(self.mPlatform.GetFrameCmdBuff(), target, uniform);
 }
 
-/// One layer's pass: First over every pixel, then, unless it's the heatmap's, which isn't split, Overflow for the pixels
-/// First had no room to queue and as many rounds of FindNext and ColorNext as its see-through surfaces need
-/// (RayQueue.RoundsFor). Without any see-through surface no ray goes on, so First is the whole pass. Each kernel is a
-/// compute pass of its own, since each reads what the one before wrote. `cycle` is whether the first may swap in a
-/// fresh texture
+/// No GPU Scratch here: SDL_GPU keeps each render's data in buffers of its own
+pub fn ScratchPeak(_: *const SDLGPUBackend, _: ?GPUCounts.Owner) ?u64 {
+    return null;
+}
+
+pub fn ScratchFrameRoom(_: *const SDLGPUBackend, _: u32) ?u64 {
+    return null;
+}
+
+/// One layer's pass: its kernels in order (PassPlan.StepOf), each a compute pass of its own, since each reads what the
+/// one before wrote. `cycle` is whether the first may swap in a fresh texture
 fn DrawLayer(self: *SDLGPUBackend, target: *Target, pipeline: anytype, buffers: *const LayerBuffers, layer_kind: RayQueue.Layer, layer: Backend.LayerData, cycle: bool) void {
     const zone = Tracy.ZoneInit("SDLGPUBackend::DrawLayer", @src());
     defer zone.Deinit();
@@ -257,34 +263,22 @@ fn DrawLayer(self: *SDLGPUBackend, target: *Target, pipeline: anytype, buffers: 
     const cmd = self.mPlatform.GetFrameCmdBuff();
     //the same for every kernel of the pass
     const lights = Renderer.LightsUniform.Of(layer.Lights);
-    const rounds = if (layer.Variant == .Heatmap) 0 else RayQueue.RoundsFor(layer.SeeThroughSurfaces);
 
-    //First, Overflow, then each round's FindNext and ColorNext
-    const steps: usize = if (rounds == 0) 1 else 2 + 2 * rounds;
-    for (0..steps) |step| {
-        const round: u32 = @intCast(step / 2);
-        const kernel: Kernel = if (step == 0) .First else if (step == 1) .Overflow else if (step % 2 == 0) .FindNext else .ColorNext;
-        var lists: RayQueue.Lists = switch (kernel) {
-            .First => .{ .Out = RayQueue.QueueCounter(layer_kind, 1), .Last = @intFromBool(rounds == 0), .Overflow = RayQueue.OverflowCounter(layer_kind) },
-            .Overflow => .{ .In = RayQueue.OverflowCounter(layer_kind) },
-            .FindNext => .{ .In = RayQueue.QueueCounter(layer_kind, round), .Out = RayQueue.HitCounter(layer_kind, round) },
-            .ColorNext => .{ .In = RayQueue.HitCounter(layer_kind, round), .Out = RayQueue.QueueCounter(layer_kind, round + 1), .Last = @intFromBool(round == rounds) },
-        };
-        lists.Capacity = self.mRayQueue.mCapacity;
-
+    for (0..PassPlan.KernelCount(layer.Variant, layer.SeeThroughSurfaces)) |step| {
+        const kernel_step = PassPlan.StepOf(step, layer.Variant, layer.SeeThroughSurfaces, layer_kind, self.mRayQueue.mCapacity);
         const pass = target.BeginComputePass(cmd, cycle and step == 0, &self.mRayQueue.Buffers());
-        pipeline.Bind(pass, kernel, layer.Variant);
+        pipeline.Bind(pass, kernel_step.Kernel, layer.Variant);
         buffers.Bind(pass);
         self.mSurfShadings.Bind(pass);
         self.mMedShadings.Bind(pass);
         self.mAtlas.BindCompute(pass);
         pipeline.PushUniforms(cmd, layer.PushConstants);
-        pipeline.PushLists(cmd, lists);
+        pipeline.PushLists(cmd, kernel_step.Lists);
         pipeline.PushLights(cmd, &lights);
-        if (kernel == .First) {
+        if (kernel_step.Kernel == .First) {
             pipeline.Dispatch(pass, @intCast(target.GetWidth()), @intCast(target.GetHeight()));
         } else {
-            pipeline.DispatchQueued(pass, self.mRayQueue.CountersBuffer(), lists.In);
+            pipeline.DispatchQueued(pass, self.mRayQueue.CountersBuffer(), kernel_step.Lists.In);
         }
         Target.EndComputePass(pass);
     }

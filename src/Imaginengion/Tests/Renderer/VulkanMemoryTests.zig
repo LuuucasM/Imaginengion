@@ -53,6 +53,35 @@ test "waiting things go once the GPU is done with their submit, oldest first" {
     try std.testing.expectEqual(0, list.Count());
 }
 
+test "GPU scratch use keeps each owner's most in a frame, and a whole frame's" {
+    var use = VulkanScratch.ScratchUse{};
+    use.Add(1, 100);
+    use.Add(2, 50);
+    use.Add(1, 20);
+    //nothing counts until the frame is done
+    try std.testing.expectEqual(0, use.PeakOf(1));
+    use.EndFrame();
+    try std.testing.expectEqual(120, use.PeakOf(1));
+    try std.testing.expectEqual(50, use.PeakOf(2));
+    try std.testing.expectEqual(170, use.PeakOf(null));
+
+    //a smaller frame leaves the peaks
+    use.Add(1, 10);
+    use.EndFrame();
+    try std.testing.expectEqual(120, use.PeakOf(1));
+    try std.testing.expectEqual(170, use.PeakOf(null));
+    //an owner that never drew took nothing
+    try std.testing.expectEqual(0, use.PeakOf(7));
+}
+
+test "GPU scratch use past the most owners it keeps apart still counts towards the whole frame" {
+    var use = VulkanScratch.ScratchUse{};
+    for (0..VulkanScratch.ScratchUse.MAX_OWNERS + 1) |owner| use.Add(@intCast(owner), 10);
+    use.EndFrame();
+    try std.testing.expectEqual(10 * (VulkanScratch.ScratchUse.MAX_OWNERS + 1), use.PeakOf(null));
+    try std.testing.expectEqual(0, use.PeakOf(VulkanScratch.ScratchUse.MAX_OWNERS));
+}
+
 test "every part of GPU memory compiles, the parts nothing calls yet too (buffers, Resize, the ring's growth)" {
     std.testing.refAllDecls(VulkanMemory);
     std.testing.refAllDecls(VulkanMemory.KeepBlk);

@@ -93,6 +93,29 @@ pub fn Place(inner_width: f32, inner_height: f32, outer_width: f32, outer_height
     };
 }
 
+/// Where a picture goes in a window, in whole pixels
+pub const WindowRect = struct {
+    X: u32,
+    Y: u32,
+    Width: u32,
+    Height: u32,
+    /// it fills the window, so nothing around it needs clearing: a picture within a pixel of the window's shape
+    /// (rounding, or the window mid resize) is stretched over all of it, rather than leaving a line of black at its edge
+    Covers: bool,
+};
+
+/// Where a `width` by `height` picture goes in a `window_width` by `window_height` window: centered and as big as fits at
+/// its own shape (Place), rounded to pixels and kept inside the window. What is around it is the black bars
+pub fn InWindow(width: u32, height: u32, window_width: u32, window_height: u32) WindowRect {
+    const placed = Place(@floatFromInt(width), @floatFromInt(height), @floatFromInt(window_width), @floatFromInt(window_height));
+    const x: u32 = @min(window_width, @as(u32, @intFromFloat(@round(placed.X))));
+    const y: u32 = @min(window_height, @as(u32, @intFromFloat(@round(placed.Y))));
+    const w: u32 = @min(window_width - x, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(width)) * placed.Scale))));
+    const h: u32 = @min(window_height - y, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(height)) * placed.Scale))));
+    if (w + 1 >= window_width and h + 1 >= window_height) return .{ .X = 0, .Y = 0, .Width = window_width, .Height = window_height, .Covers = true };
+    return .{ .X = x, .Y = y, .Width = w, .Height = h, .Covers = false };
+}
+
 /// Sets the game's shape. A side of 0 becomes 1, one over MAX_SIDE becomes MAX_SIDE
 pub fn SetShape(self: *ScreenFit, width: u32, height: u32) void {
     const w = std.math.clamp(width, 1, MAX_SIDE);

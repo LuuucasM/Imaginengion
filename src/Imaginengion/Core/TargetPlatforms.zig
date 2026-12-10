@@ -64,6 +64,15 @@ pub const Usage = struct {
     Parts: GameMemory.Parts = .{},
     /// the engine itself: in the editor, the baseline a game recorded, null until one has; in a game, the rest
     Baseline: ?Baseline = null,
+    /// the GPU Scratch the game's frames take against what a frame gets, null where the renderer can't tell (SDL_GPU)
+    Scratch: ?ScratchUsage = null,
+};
+
+/// The most GPU Scratch one of the game's frames took (Backend.ScratchPeak), and what one frame of a game gets with the
+/// target platform's Scratch MB (Backend.ScratchFrameRoom)
+pub const ScratchUsage = struct {
+    Peak: u64,
+    Room: u64,
 };
 
 /// The engine's own memory in a game, beyond the game's parts
@@ -83,6 +92,7 @@ mLastUsage: Usage = .{},
 /// Whether the last Check found each budget gone over, so it warns once when it goes over, not every time
 mOverCPU: bool = false,
 mOverVideo: bool = false,
+mOverScratch: bool = false,
 /// The engine's baseline a game built with -Dstats recorded in the project (GameMemory.BASELINE_FILE), null until one
 /// has. Read again every so often (RefreshBaseline), so a game run while the editor is open is picked up
 mRecorded: ?Baseline = null,
@@ -181,7 +191,23 @@ pub fn GameUsage(engine_context: *EngineContext, parts: GameMemory.Parts) Usage 
     const gpu = &engine_context.mGPUCounts;
     const cpu: u64 = @intCast(engine_context._Internal.Memory.Root().Totals().Bytes());
     const video = if (gpu.mDriver.Read()) |driver| driver.Used + driver.Shared else gpu.TotalBytes();
-    return .{ .CPU = cpu, .Video = video, .Parts = parts, .Baseline = .{ .CPU = cpu -| parts.CPU(), .Video = video -| parts.Video() } };
+    return .{
+        .CPU = cpu,
+        .Video = video,
+        .Parts = parts,
+        .Baseline = .{ .CPU = cpu -| parts.CPU(), .Video = video -| parts.Video() },
+        //all of a frame's renders are the game's
+        .Scratch = engine_context.mTargetPlatforms.ScratchUsageOf(engine_context, null),
+    };
+}
+
+/// The GPU Scratch `owner`'s renders took at most in a frame (a whole frame's for null), against what a game's frame
+/// gets with the target platform's Scratch MB. Null where the renderer has no GPU Scratch (SDL_GPU)
+pub fn ScratchUsageOf(self: *const TargetPlatforms, engine_context: *EngineContext, owner: ?GPUCounts.Owner) ?ScratchUsage {
+    const backend = &engine_context.mRenderer.mBackend;
+    const peak = backend.ScratchPeak(owner) orelse return null;
+    const room = backend.ScratchFrameRoom(self.Target().mScratchMB) orelse return null;
+    return .{ .Peak = peak, .Room = room };
 }
 
 /// When the recorded baseline was measured, "" if there is none
@@ -211,6 +237,13 @@ pub fn Check(self: *TargetPlatforms, usage: Usage) void {
     const target = self.Target();
     CheckOne(&self.mOverCPU, "CPU memory", target, usage.CPU, target.mCPUMemoryMB);
     CheckOne(&self.mOverVideo, "Video memory", target, usage.Video, target.mVideoMemoryMB);
+    if (usage.Scratch) |scratch| {
+        const now_over = scratch.Peak > scratch.Room;
+        if (now_over and !self.mOverScratch) {
+            std.log.warn("GPU scratch is over {s}'s Scratch MB: a frame took {d} KB, and with {d} MB a frame gets {d} KB", .{ target.mName.Text(), scratch.Peak / 1024, target.mScratchMB, scratch.Room / 1024 });
+        }
+        self.mOverScratch = now_over;
+    }
 }
 
 fn CheckOne(over: *bool, what: []const u8, target: *const Platform, bytes: u64, budget_mb: u32) void {

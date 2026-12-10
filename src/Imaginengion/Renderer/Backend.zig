@@ -170,3 +170,17 @@ pub fn InitHandles(self: *Backend, engine_context: *EngineContext) !void {
 pub fn DrawHandles(self: *Backend, target: *Target, uniform: *const TransformHandles.Uniform) void {
     self._Impl.DrawHandles(target, uniform);
 }
+
+//==================================GPU Scratch==================================
+
+/// The most GPU Scratch one frame's renders into `owner`'s targets have taken, or a whole frame's for null. Null on a
+/// backend with no GPU Scratch (SDL_GPU)
+pub fn ScratchPeak(self: *const Backend, owner: ?GPUCounts.Owner) ?u64 {
+    return self._Impl.ScratchPeak(owner);
+}
+
+/// The GPU Scratch one frame of a game gets with a platform's Scratch MB of `scratch_mb` (its frame's part of the
+/// buffer). Null on a backend with no GPU Scratch
+pub fn ScratchFrameRoom(self: *const Backend, scratch_mb: u32) ?u64 {
+    return self._Impl.ScratchFrameRoom(scratch_mb);
+}

@@ -126,4 +126,8 @@ test "every part of the Vulkan textures compiles" {
     //not VulkanTarget, which reaches the backend through the engine and so only compiles in a Vulkan build
     std.testing.refAllDecls(@import("../../Renderer/backends/vulkan/VulkanTextures.zig"));
     std.testing.refAllDecls(TextureSlots);
+    //and the drawing's own files, which are only handed what they use
+    std.testing.refAllDecls(@import("../../Renderer/backends/vulkan/VulkanPipelines.zig"));
+    std.testing.refAllDecls(@import("../../Renderer/backends/vulkan/VulkanRayQueue.zig"));
+    std.testing.refAllDecls(@import("../../Renderer/backends/vulkan/VulkanFrameSets.zig"));
 }

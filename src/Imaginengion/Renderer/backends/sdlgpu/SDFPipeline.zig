@@ -17,27 +17,8 @@ pub const PipelineType = enum {
     Game,
 };
 
-/// The kernels a layer's pass is split into (RayQueue, SDFKernels.zig)
-pub const Kernel = enum {
-    /// a ray per pixel, its first segment traced, and queued if it goes on
-    First,
-    /// the next surface of each queued ray
-    FindNext,
-    /// each hit FindNext found colored, and its ray queued again if it goes on
-    ColorNext,
-    /// the pixels First had no room to queue, each traced in one go
-    Overflow,
-
-    /// The name build_shaders.zig gives this kernel's compiles after the variant's
-    fn Suffix(self: Kernel) []const u8 {
-        return switch (self) {
-            .First => "",
-            .FindNext => "FindNext",
-            .ColorNext => "ColorNext",
-            .Overflow => "Overflow",
-        };
-    }
-};
+/// The kernels a layer's pass is split into
+pub const Kernel = PassPlan.Kernel;
 
 /// What SDL is told a compute shader binds and how big its thread groups are
 const StageInfo = struct {
@@ -65,8 +46,8 @@ fn ShaderInfo(comptime kernel: Kernel) StageInfo {
         //the camera, the queue's lists the dispatch uses (RayQueue.Lists), and the pass's lights (LightsUniform)
         .mNumUniformBuffers = 3,
         //First runs a thread per pixel, the others one per queued ray or hit
-        .mThreadCountX = if (kernel == .First) 8 else RayQueue.GROUP_SIZE,
-        .mThreadCountY = if (kernel == .First) 8 else 1,
+        .mThreadCountX = if (kernel == .First) PassPlan.FIRST_GROUP_SIZE else RayQueue.GROUP_SIZE,
+        .mThreadCountY = if (kernel == .First) PassPlan.FIRST_GROUP_SIZE else 1,
         .mThreadCountZ = 1,
     };
 }
@@ -75,22 +56,14 @@ pub fn SDFPipeline(pipeline_type: PipelineType) type {
     return struct {
         //the shaders as this build compiled them (build_shaders.zig's anonymous imports), so they always match the CPU
         //side's structs. `zig build shaders` still writes copies to EngineAssets/shaders/ for inspecting
-        const ShaderName = switch (pipeline_type) {
-            .Overlay => "SDFComputeOverlay",
-            .Game => "SDFComputeGame",
+        const LAYER: RayQueue.Layer = switch (pipeline_type) {
+            .Overlay => .Overlay,
+            .Game => .Game,
         };
 
-        /// The compile of `kernel` for `variant` (PassPlan.ShaderVariant), the way build_shaders.zig names them: the
-        /// layer's name, the variant's, then the kernel's. Null for one that isn't compiled: the heatmap's pass isn't
-        /// split, so it has only a First
+        /// The compile of `kernel` for `variant` (PassPlan.ShaderName), null for one that isn't compiled
         fn ShaderOf(comptime kernel: Kernel, comptime variant: PassPlan.ShaderVariant) ?[]const u8 {
-            if (variant == .Heatmap and kernel != .First) return null;
-            const variant_name = switch (variant) {
-                .Full => "",
-                .Lean => "Lean",
-                .Heatmap => "Heatmap",
-            };
-            return @embedFile(ShaderName ++ variant_name ++ comptime kernel.Suffix());
+            return if (comptime PassPlan.ShaderName(LAYER, kernel, variant)) |name| @embedFile(name) else null;
         }
 
         const Self = @This();

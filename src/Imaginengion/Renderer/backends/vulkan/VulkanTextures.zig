@@ -89,7 +89,7 @@ mDevice: *const VulkanDevice = undefined,
 mCPU: std.mem.Allocator = undefined,
 mLayout: c.VkDescriptorSetLayout = null,
 mPool: c.VkDescriptorPool = null,
-/// The table, bound by every kernel (step 5) at SET
+/// The table, bound by every kernel at SET (VulkanBackend.DrawLayer)
 mSet: c.VkDescriptorSet = null,
 /// The one sampler of every place: linear, clamped to the edge, the top level only (pixel art's sharp filter is the
 /// shaders' own math)
@@ -500,7 +500,8 @@ pub fn PipelineBarrier(device: *const VulkanDevice, cmd: c.VkCommandBuffer, barr
     device.mFns.vkCmdPipelineBarrier2(cmd, &dependency);
 }
 
-fn MemoryBarrier(device: *const VulkanDevice, cmd: c.VkCommandBuffer, barrier: c.VkMemoryBarrier2) void {
+/// Records one memory barrier: over every buffer and image, for ones that stay in their layout
+pub fn MemoryBarrier(device: *const VulkanDevice, cmd: c.VkCommandBuffer, barrier: c.VkMemoryBarrier2) void {
     const dependency = c.VkDependencyInfo{
         .sType = c.VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
         .memoryBarrierCount = 1,

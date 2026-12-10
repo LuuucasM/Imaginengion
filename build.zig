@@ -12,13 +12,13 @@ pub const ProjectBuild = build_script.ProjectBuild;
 pub const RenderBackend = enum {
     /// SDL's GPU API (Renderer/backends/sdlgpu/)
     sdlgpu,
-    /// Vulkan itself (Renderer/backends/vulkan/), being built: it opens the window, runs frames and holds textures, and
-    /// draws nothing yet
+    /// Vulkan itself (Renderer/backends/vulkan/), being built (.claude/notes/vulkan-backend-plan.md): it draws
+    /// everything SDL_GPU's does, and becomes Windows' backend once it is checked
     vulkan,
 };
 
 /// The backend a target gets when no -Drender-backend is given: null for a target with no backend yet
-fn DefaultRenderBackend(os: std.Target.Os.Tag) ?RenderBackend {
+pub fn DefaultRenderBackend(os: std.Target.Os.Tag) ?RenderBackend {
     return switch (os) {
         .windows => .sdlgpu,
         else => null,

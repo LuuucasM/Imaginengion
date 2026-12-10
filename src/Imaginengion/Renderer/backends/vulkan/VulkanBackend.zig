@@ -1,8 +1,13 @@
-//! The Vulkan backend (Backend.zig), being built in steps (.claude/notes/vulkan-backend-plan.md). What it does so far:
-//! the device (VulkanDevice), the window's images (VulkanSwapchain), frames, GPU memory (VulkanMemory: GPU Keep, the
-//! frame ring and the upload room), and the bindless texture table (VulkanTextures), which textures and render targets
-//! have their images in. It draws nothing yet: Present fills the window with one colour, and Draw and Clear only record
-//! what a render needs before it draws (the copies of targets it shows of itself).
+//! The Vulkan backend (Backend.zig), being built in steps (.claude/notes/vulkan-backend-plan.md): the device
+//! (VulkanDevice), the window's images (VulkanSwapchain), frames, GPU memory (VulkanMemory: GPU Keep, the frame ring and
+//! the upload room), the bindless texture table (VulkanTextures), which textures and render targets have their images
+//! in, and drawing: each layer's pass as its kernels (VulkanPipelines, PassPlan.StepOf) over the shared ray queue
+//! (VulkanRayQueue), reading the render's data where it was written in the frame's GPU Scratch, through sets made for
+//! the frame (VulkanFrameSets).
+//!
+//! Every command of a frame goes in its one command buffer, in the order the engine asks: renders, then the window's
+//! picture. A render starts after everything recorded before it (one barrier), and each of its kernels after the one
+//! before (another), as each reads what the one before wrote. Render targets stay in GENERAL throughout.
 //!
 //! Frames: FRAMES_IN_FLIGHT of them, each with its own command pool and buffer and "acquired" semaphore, taken in turn.
 //! One timeline semaphore counts every submit, and each frame remembers the count its last submit signals, so whether
@@ -16,11 +21,20 @@ const GPUCounts = @import("../../../Core/GPUCounts.zig");
 const Window = @import("../../../Windows/Window.zig");
 const AtlasSlots = @import("../../../TextureManager/AtlasSlots.zig");
 const Backend = @import("../../Backend.zig");
+const Renderer = @import("../../Renderer.zig");
+const PassPlan = @import("../../PassPlan.zig");
+const ScreenFit = @import("../../ScreenFit.zig");
+const RayQueue = @import("../../SDFRayMarcher.zig").RayQueue;
 const TransformHandles = @import("../../TransformHandles.zig");
 const VulkanDevice = @import("VulkanDevice.zig");
 const VulkanSwapchain = @import("VulkanSwapchain.zig");
 pub const VulkanMemory = @import("VulkanMemory.zig");
 const VulkanTextures = @import("VulkanTextures.zig");
+const VulkanScratch = @import("VulkanScratch.zig");
+const VulkanPipelines = @import("VulkanPipelines.zig");
+const VulkanRayQueue = @import("VulkanRayQueue.zig");
+const VulkanFrameSets = @import("VulkanFrameSets.zig");
+const Region = VulkanFrameSets.Region;
 const Vk = @import("Vk.zig");
 const c = Vk.c;
 pub const Target = @import("VulkanTarget.zig");
@@ -31,8 +45,9 @@ const VulkanBackend = @This();
 /// to screen stays what it was
 const FRAMES_IN_FLIGHT = 2;
 
-/// What Present fills the window with until the backend draws (step 5)
-const STAND_IN_COLOR = [4]f32{ 0.12, 0.14, 0.19, 1.0 };
+/// The least a block of a render's data takes in GPU Scratch: a descriptor can't point at nothing, so an empty list
+/// still takes this much
+const MIN_PUT: u64 = 16;
 
 const Frame = struct {
     mPool: c.VkCommandPool = null,
@@ -47,14 +62,22 @@ const Frame = struct {
 const Current = struct {
     /// the window image it draws into
     Image: u32,
-    /// it was cleared, so the image is ready to copy into (TRANSFER_DST_OPTIMAL)
-    Cleared: bool = false,
+    /// the image is ready to copy into (TRANSFER_DST_OPTIMAL)
+    Ready: bool = false,
+    /// something was put in it: a picture, or a clear
+    Written: bool = false,
 };
 
 mDevice: VulkanDevice = .{},
 mSwapchain: VulkanSwapchain = .{},
 mMemory: VulkanMemory = .{},
 mTextures: VulkanTextures = .{},
+mPipelines: VulkanPipelines = .{},
+mRayQueue: VulkanRayQueue = .{},
+mFrameSets: VulkanFrameSets = .{},
+/// How much GPU Scratch renders took a frame, by the owner of their target, for the editor to set against a game's
+/// Scratch MB (ScratchPeak)
+mScratchUse: VulkanScratch.ScratchUse = .{},
 mFrames: [FRAMES_IN_FLIGHT]Frame = @splat(.{}),
 /// Counts every submit: the GPU sets it to a submit's number once it's done with it
 mTimeline: c.VkSemaphore = null,
@@ -76,6 +99,9 @@ pub fn Init(self: *VulkanBackend, engine_context: *EngineContext) !void {
     try self.mSwapchain.Init(&self.mDevice, PixelSize(window));
     try self.mMemory.Init(&self.mDevice, &engine_context.mGPUCounts, engine_context.Keep(), FRAMES_IN_FLIGHT);
     try self.mTextures.Init(&self.mDevice, engine_context.Keep());
+    try self.mPipelines.Init(&self.mDevice, self.mTextures.mLayout, engine_context.Keep());
+    try self.mRayQueue.Init(&self.mMemory);
+    self.mFrameSets.Init(&self.mDevice, engine_context.Keep(), FRAMES_IN_FLIGHT);
 
     const device = &self.mDevice;
     const timeline_type = c.VkSemaphoreTypeCreateInfo{
@@ -118,7 +144,10 @@ pub fn Deinit(self: *VulkanBackend, engine_context: *EngineContext) void {
         //done with before they go
         if (self.mCurrent != null) self.EndFrame(engine_context) catch {};
         device.WaitIdle();
-        //before the memory: what textures were left frees its Keep blocks
+        self.mFrameSets.Deinit();
+        self.mPipelines.Deinit();
+        //before the memory: the queue and what textures were left free their Keep blocks
+        self.mRayQueue.Deinit(&self.mMemory);
         self.mTextures.Deinit();
         self.mMemory.Deinit();
         for (&self.mFrames) |*frame| {
@@ -186,8 +215,9 @@ pub fn BeginFrame(self: *VulkanBackend, window: *Window) bool {
         .flags = c.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
     };
     Vk.Check(device.mFns.vkBeginCommandBuffer(frame.mCmd, &begin_info), "starting a frame's command buffer") catch {};
-    //the GPU is done with this frame's part of the ring too
+    //the GPU is done with this frame's part of the ring too, and its sets
     self.mMemory.StartFrame(self.mFrameIndex);
+    self.mFrameSets.StartFrame(self.mFrameIndex);
     self.mCurrent = .{ .Image = image };
     return true;
 }
@@ -199,7 +229,8 @@ pub fn EndFrame(self: *VulkanBackend, _: *EngineContext) !void {
     defer self.mCurrent = null;
 
     //a frame that put nothing in the window shows black, as an image that was never drawn into can hold anything
-    if (!current.Cleared) self.ClearWindow(.{ 0, 0, 0, 1 });
+    if (!current.Written) self.ClearWindow(.{ 0, 0, 0, 1 });
+    self.mScratchUse.EndFrame();
     //uploads and new images made since anything was last recorded go in this submit, as their memory expects
     self.mTextures.Flush(frame.mCmd);
     self.mTextures.DropShownCopies();
@@ -258,33 +289,63 @@ pub fn EndFrame(self: *VulkanBackend, _: *EngineContext) !void {
     }
 }
 
-/// Puts `target`'s picture in the window. For now (until step 5 draws) it fills the window with one colour
+/// Puts `target`'s picture in the window, centered and as big as fits at its own shape: the whole window when it is the
+/// window's shape, otherwise with black around it (a game's black bars, ScreenFit.InWindow). A copy, nearest pixel
 pub fn Present(self: *VulkanBackend, target: *Target) void {
-    _ = target;
-    self.ClearWindow(STAND_IN_COLOR);
+    //nothing to show: the frame ends black
+    if (!target.IsCreated()) return;
+    const device = &self.mDevice;
+    const cmd = self.FrameCmd();
+    device.BeginLabel(cmd, "Present");
+    defer device.EndLabel(cmd);
+    const extent = self.mSwapchain.mExtent;
+    const rect = ScreenFit.InWindow(target.mPicture.Width, target.mPicture.Height, extent.width, extent.height);
+    if (rect.Width == 0 or rect.Height == 0) return;
+    //the clear is what the bars are
+    if (rect.Covers) self.ReadyWindow(cmd) else self.ClearWindow(.{ 0, 0, 0, 1 });
+    //the picture finished, and the window's clear, before the copy
+    AfterEverything(device, cmd, c.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, c.VK_ACCESS_2_TRANSFER_READ_BIT | c.VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    const layers = c.VkImageSubresourceLayers{ .aspectMask = c.VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1 };
+    const blit = c.VkImageBlit{
+        .srcSubresource = layers,
+        .srcOffsets = .{ .{ .x = 0, .y = 0, .z = 0 }, .{ .x = @intCast(target.mPicture.Width), .y = @intCast(target.mPicture.Height), .z = 1 } },
+        .dstSubresource = layers,
+        .dstOffsets = .{
+            .{ .x = @intCast(rect.X), .y = @intCast(rect.Y), .z = 0 },
+            .{ .x = @intCast(rect.X + rect.Width), .y = @intCast(rect.Y + rect.Height), .z = 1 },
+        },
+    };
+    const image = self.mSwapchain.mImages[self.mCurrent.?.Image];
+    device.mFns.vkCmdBlitImage(cmd, target.mPicture.Image, c.VK_IMAGE_LAYOUT_GENERAL, image, c.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, c.VK_FILTER_NEAREST);
+    self.mCurrent.?.Written = true;
 }
 
 /// Fills the frame's window image with `color`, leaving it ready to copy into
 fn ClearWindow(self: *VulkanBackend, color: [4]f32) void {
     const device = &self.mDevice;
     const cmd = self.FrameCmd();
-    const current = &self.mCurrent.?;
-    const image = self.mSwapchain.mImages[current.Image];
-    if (!current.Cleared) {
-        //what it held before doesn't matter, and the frame's semaphore wait (EndFrame) is at this stage
-        Barrier(device, cmd, image, .{
-            .srcStageMask = c.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-            .srcAccessMask = 0,
-            .dstStageMask = c.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-            .dstAccessMask = c.VK_ACCESS_2_TRANSFER_WRITE_BIT,
-            .oldLayout = c.VK_IMAGE_LAYOUT_UNDEFINED,
-            .newLayout = c.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        });
-    }
+    self.ReadyWindow(cmd);
+    const image = self.mSwapchain.mImages[self.mCurrent.?.Image];
     const clear_value = c.VkClearColorValue{ .float32 = color };
     const range = WholeImage();
     device.mFns.vkCmdClearColorImage(cmd, image, c.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear_value, 1, &range);
-    current.Cleared = true;
+    self.mCurrent.?.Written = true;
+}
+
+/// The frame's window image into TRANSFER_DST_OPTIMAL, the first time anything goes in it this frame
+fn ReadyWindow(self: *VulkanBackend, cmd: c.VkCommandBuffer) void {
+    const current = &self.mCurrent.?;
+    if (current.Ready) return;
+    //what it held before doesn't matter, and the frame's semaphore wait (EndFrame) is at this stage
+    Barrier(&self.mDevice, cmd, self.mSwapchain.mImages[current.Image], .{
+        .srcStageMask = c.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+        .srcAccessMask = 0,
+        .dstStageMask = c.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+        .dstAccessMask = c.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        .oldLayout = c.VK_IMAGE_LAYOUT_UNDEFINED,
+        .newLayout = c.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+    });
+    current.Ready = true;
 }
 
 /// The frame's command buffer, with what new images need done recorded first (VulkanTextures.Flush), so anything
@@ -344,18 +405,201 @@ pub fn ShownId(self: *VulkanBackend, engine_context: *EngineContext, target: *Ta
     return copy.Slot;
 }
 
-//==================================drawing (step 5)==================================
+//==================================drawing==================================
 
-/// Only what a render records before it draws so far: the copies of targets it shows of itself
-pub fn Clear(self: *VulkanBackend, _: *Target, _: [4]f32) void {
-    self.mTextures.RecordShownCopies(self.FrameCmd());
+/// Fills the whole target with `color`, for a render with nothing to draw
+pub fn Clear(self: *VulkanBackend, target: *Target, color: [4]f32) void {
+    //nothing is drawn, so nothing reads what it shows
+    self.mTextures.DropShownCopies();
+    if (!target.IsCreated()) return;
+    const device = &self.mDevice;
+    const cmd = self.FrameCmd();
+    device.BeginLabel(cmd, "Clear");
+    defer device.EndLabel(cmd);
+    AfterEverything(device, cmd, c.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, c.VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    const clear_value = c.VkClearColorValue{ .float32 = color };
+    const range = WholeImage();
+    device.mFns.vkCmdClearColorImage(cmd, target.mPicture.Image, c.VK_IMAGE_LAYOUT_GENERAL, &clear_value, 1, &range);
 }
 
-/// Only what a render records before it draws so far: the copies of targets it shows of itself
-pub fn Draw(self: *VulkanBackend, _: *EngineContext, _: *Target, _: Backend.DrawData) !void {
-    self.mTextures.RecordShownCopies(self.FrameCmd());
+/// One render: after everything before it in the frame, the targets it shows of itself copied, the queue emptied, then
+/// the overlay layer's pass, and the game layer's under it
+pub fn Draw(self: *VulkanBackend, _: *EngineContext, target: *Target, data: Backend.DrawData) !void {
+    const zone = Tracy.ZoneInit("VulkanBackend::Draw", @src());
+    defer zone.Deinit();
+    std.debug.assert(target.IsCreated());
+    const device = &self.mDevice;
+    const cmd = self.FrameCmd();
+    device.BeginLabel(cmd, "Draw");
+    defer device.EndLabel(cmd);
+    const taken = self.mMemory.mScratch.mFrameTaken;
+    defer self.mScratchUse.Add(target.mOwner, self.mMemory.mScratch.mFrameTaken - taken);
+
+    //other renders earlier in the frame, which this one may read (a target it shows) or draw over (its own target, the
+    //queue), and the uploads and new images it may read
+    AfterEverything(device, cmd, c.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, c.VK_ACCESS_2_MEMORY_READ_BIT | c.VK_ACCESS_2_MEMORY_WRITE_BIT);
+    self.mTextures.RecordShownCopies(cmd);
+    try self.mRayQueue.Fit(&self.mMemory, target.mPicture.Width * target.mPicture.Height);
+    self.mRayQueue.Reset(device, cmd);
+    VulkanTextures.MemoryBarrier(device, cmd, .{
+        .sType = c.VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+        .srcStageMask = c.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+        .srcAccessMask = c.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        .dstStageMask = KERNEL_STAGES,
+        .dstAccessMask = KERNEL_ACCESSES,
+    });
+
+    //what both layers' passes read: the shadings, and the target and queue
+    const shadings = [2]Region{ try self.Put(data.SurfShadings), try self.Put(data.MedShadings) };
+    const target_set = try self.mFrameSets.Make(self.mPipelines.mTargetLayout);
+    self.mFrameSets.WriteStorageImage(target_set, 0, target.mPicture.View);
+    var queue: [VulkanPipelines.QUEUE_BUFFERS]Region = undefined;
+    for (&queue, self.mRayQueue.Buffers()) |*region, buffer| region.* = .{ .Buffer = buffer.Buffer, .Offset = 0, .Range = buffer.Size };
+    self.mFrameSets.WriteBuffers(target_set, 1, c.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &queue);
+
+    if (data.Overlay) |layer| try self.DrawLayer(cmd, target, target_set, .Overlay, layer, shadings, "Draw - Overlay");
+    //under an overlay it reads what that pass wrote, which the barrier after each kernel waits for
+    if (data.Game) |layer| try self.DrawLayer(cmd, target, target_set, .Game, layer, shadings, "Draw - Game");
 }
 
-pub fn InitHandles(_: *VulkanBackend, _: *EngineContext) !void {}
+/// One layer's pass: its data written where the shaders read it, then its kernels in order (PassPlan.StepOf), each
+/// after the one before. First runs a thread per pixel, the rest as many as the counters the one before counted up say
+fn DrawLayer(self: *VulkanBackend, cmd: c.VkCommandBuffer, target: *const Target, target_set: c.VkDescriptorSet, layer_kind: RayQueue.Layer, layer: Backend.LayerData, shadings: [2]Region, comptime label: [:0]const u8) !void {
+    const zone = Tracy.ZoneInit("VulkanBackend::DrawLayer", @src());
+    defer zone.Deinit();
+    const device = &self.mDevice;
+    const frame_sets = &self.mFrameSets;
+    device.BeginLabel(cmd, label);
+    defer device.EndLabel(cmd);
 
-pub fn DrawHandles(_: *VulkanBackend, _: *Target, _: *const TransformHandles.Uniform) void {}
+    const data_set = try frame_sets.Make(self.mPipelines.mDataLayout);
+    const regions = [VulkanPipelines.DATA_BUFFERS]Region{
+        shadings[0],
+        shadings[1],
+        try self.Put(layer.Shapes),
+        try self.Put(layer.Surfaces),
+        try self.Put(layer.Masks),
+        try self.Put(layer.BVHNodes),
+        try self.Put(layer.Instrs),
+        try self.Put(layer.Parts),
+    };
+    frame_sets.WriteBuffers(data_set, 1, c.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &regions);
+
+    //every kernel's lists one after another, as far apart as a uniform's offsets have to be, each kernel bound at its own
+    const count = PassPlan.KernelCount(layer.Variant, layer.SeeThroughSurfaces);
+    const stride = std.mem.alignForward(u64, @sizeOf(RayQueue.Lists), device.mProperties.limits.minUniformBufferOffsetAlignment);
+    const lists = try self.mMemory.Scratch(stride * count);
+    for (0..count) |step| {
+        const step_lists = PassPlan.StepOf(step, layer.Variant, layer.SeeThroughSurfaces, layer_kind, self.mRayQueue.mCapacity).Lists;
+        @memcpy(lists.Bytes()[step * stride ..][0..@sizeOf(RayQueue.Lists)], std.mem.asBytes(&step_lists));
+    }
+    const uniform_set = try frame_sets.Make(self.mPipelines.mUniformLayout);
+    frame_sets.WriteBuffers(uniform_set, 0, c.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &.{try self.PutOne(layer.PushConstants)});
+    frame_sets.WriteBuffers(uniform_set, 1, c.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, &.{.{ .Buffer = lists.Buffer, .Offset = lists.Offset, .Range = @sizeOf(RayQueue.Lists) }});
+    frame_sets.WriteBuffers(uniform_set, 2, c.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &.{try self.PutOne(Renderer.LightsUniform.Of(layer.Lights))});
+
+    //every kernel shares the layout, so these stay bound from one to the next
+    const layout = self.mPipelines.mLayout;
+    const sets = [_]c.VkDescriptorSet{ data_set, target_set };
+    device.mFns.vkCmdBindDescriptorSets(cmd, c.VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, sets.len, &sets, 0, null);
+    device.mFns.vkCmdBindDescriptorSets(cmd, c.VK_PIPELINE_BIND_POINT_COMPUTE, layout, VulkanTextures.SET, 1, &self.mTextures.mSet, 0, null);
+    for (0..count) |step| {
+        const kernel = PassPlan.StepOf(step, layer.Variant, layer.SeeThroughSurfaces, layer_kind, self.mRayQueue.mCapacity);
+        device.mFns.vkCmdBindPipeline(cmd, c.VK_PIPELINE_BIND_POINT_COMPUTE, self.mPipelines.Get(layer_kind, kernel.Kernel, layer.Variant));
+        const offset: u32 = @intCast(step * stride);
+        device.mFns.vkCmdBindDescriptorSets(cmd, c.VK_PIPELINE_BIND_POINT_COMPUTE, layout, 2, 1, &uniform_set, 1, &offset);
+        if (kernel.Kernel == .First) {
+            device.mFns.vkCmdDispatch(cmd, DivCeil(target.mPicture.Width, PassPlan.FIRST_GROUP_SIZE), DivCeil(target.mPicture.Height, PassPlan.FIRST_GROUP_SIZE), 1);
+        } else {
+            device.mFns.vkCmdDispatchIndirect(cmd, self.mRayQueue.Counters(), kernel.Lists.In * @sizeOf(RayQueue.Counter));
+        }
+        //the next kernel reads what this one wrote, and its group counts from the counters it counted up
+        VulkanTextures.MemoryBarrier(device, cmd, .{
+            .sType = c.VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+            .srcStageMask = c.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .srcAccessMask = c.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+            .dstStageMask = KERNEL_STAGES,
+            .dstAccessMask = KERNEL_ACCESSES,
+        });
+    }
+}
+
+pub fn InitHandles(self: *VulkanBackend, engine_context: *EngineContext) !void {
+    try self.mPipelines.InitHandles(engine_context.Keep());
+}
+
+/// Paints `uniform`'s handles over `target`, after whatever drew it: a thread per pixel of the uniform's rectangle.
+/// Nothing happens before InitHandles, or for an empty rectangle
+pub fn DrawHandles(self: *VulkanBackend, target: *Target, uniform: *const TransformHandles.Uniform) void {
+    if (self.mPipelines.mHandles == null or !target.IsCreated() or uniform.RectWidth == 0 or uniform.RectHeight == 0) return;
+    self.RecordHandles(target, uniform) catch |err| std.log.err("Vulkan: the move handles couldn't be drawn: {s}", .{@errorName(err)});
+}
+
+fn RecordHandles(self: *VulkanBackend, target: *Target, uniform: *const TransformHandles.Uniform) !void {
+    const device = &self.mDevice;
+    const cmd = self.FrameCmd();
+    device.BeginLabel(cmd, "Draw - Transform Handles");
+    defer device.EndLabel(cmd);
+    const taken = self.mMemory.mScratch.mFrameTaken;
+    defer self.mScratchUse.Add(target.mOwner, self.mMemory.mScratch.mFrameTaken - taken);
+
+    //it paints over what the render before it drew
+    AfterEverything(device, cmd, c.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, c.VK_ACCESS_2_SHADER_STORAGE_READ_BIT | c.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    const target_set = try self.mFrameSets.Make(self.mPipelines.mTargetLayout);
+    self.mFrameSets.WriteStorageImage(target_set, 0, target.mPicture.View);
+    const uniform_set = try self.mFrameSets.Make(self.mPipelines.mHandlesUniformLayout);
+    self.mFrameSets.WriteBuffers(uniform_set, 0, c.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &.{try self.PutOne(uniform.*)});
+    device.mFns.vkCmdBindPipeline(cmd, c.VK_PIPELINE_BIND_POINT_COMPUTE, self.mPipelines.mHandles);
+    const sets = [_]c.VkDescriptorSet{ target_set, uniform_set };
+    device.mFns.vkCmdBindDescriptorSets(cmd, c.VK_PIPELINE_BIND_POINT_COMPUTE, self.mPipelines.mHandlesLayout, 1, sets.len, &sets, 0, null);
+    device.mFns.vkCmdDispatch(cmd, DivCeil(uniform.RectWidth, TransformHandles.GROUP_SIZE), DivCeil(uniform.RectHeight, TransformHandles.GROUP_SIZE), 1);
+}
+
+//==================================GPU Scratch use==================================
+
+/// The most GPU Scratch one frame's renders into `owner`'s targets took (a whole frame's for null)
+pub fn ScratchPeak(self: *const VulkanBackend, owner: ?GPUCounts.Owner) ?u64 {
+    return self.mScratchUse.PeakOf(owner);
+}
+
+/// The GPU Scratch one frame of a game gets with a Scratch MB of `scratch_mb`: its part of the buffer
+pub fn ScratchFrameRoom(self: *const VulkanBackend, scratch_mb: u32) ?u64 {
+    return VulkanScratch.SetPartSize(@as(u64, scratch_mb) * 1024 * 1024, FRAMES_IN_FLIGHT, self.mMemory.mScratch.mAlignment);
+}
+
+//==================================helpers==================================
+
+/// What a kernel waits for of the one before: its writes to the target and queue, and the counters it dispatches from
+const KERNEL_STAGES = c.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | c.VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
+const KERNEL_ACCESSES = c.VK_ACCESS_2_SHADER_STORAGE_READ_BIT | c.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | c.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
+
+/// A barrier after everything recorded before it in the frame, before `stages`' `accesses`
+fn AfterEverything(device: *const VulkanDevice, cmd: c.VkCommandBuffer, stages: c.VkPipelineStageFlags2, accesses: c.VkAccessFlags2) void {
+    VulkanTextures.MemoryBarrier(device, cmd, .{
+        .sType = c.VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+        .srcStageMask = c.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+        .srcAccessMask = c.VK_ACCESS_2_MEMORY_WRITE_BIT,
+        .dstStageMask = stages,
+        .dstAccessMask = accesses,
+    });
+}
+
+/// `items` as they are into the frame's GPU Scratch, where the shaders read them. At least MIN_PUT bytes
+fn Put(self: *VulkanBackend, items: anytype) !Region {
+    return self.PutBytes(std.mem.sliceAsBytes(items));
+}
+
+/// One `value` into the frame's GPU Scratch (Put)
+fn PutOne(self: *VulkanBackend, value: anytype) !Region {
+    return self.PutBytes(std.mem.asBytes(&value));
+}
+
+fn PutBytes(self: *VulkanBackend, bytes: []const u8) !Region {
+    const block = try self.mMemory.Scratch(@max(bytes.len, MIN_PUT));
+    @memcpy(block.Bytes()[0..bytes.len], bytes);
+    return .{ .Buffer = block.Buffer, .Offset = block.Offset, .Range = block.Size };
+}
+
+fn DivCeil(value: u32, divisor: u32) u32 {
+    return (value + divisor - 1) / divisor;
+}

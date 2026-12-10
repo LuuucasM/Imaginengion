@@ -147,6 +147,19 @@ pub fn SetName(self: *const VulkanDevice, object_type: c.VkObjectType, handle: a
     _ = debug_fns.vkSetDebugUtilsObjectNameEXT(self.mDevice, &info);
 }
 
+/// Starts a named stretch of `cmd`'s commands, which validation messages and GPU captures name the commands in by. Does
+/// nothing without VK_EXT_debug_utils, so in every release build. Ended by EndLabel
+pub fn BeginLabel(self: *const VulkanDevice, cmd: c.VkCommandBuffer, name: [:0]const u8) void {
+    const debug_fns = self.mDebugFns orelse return;
+    const label = c.VkDebugUtilsLabelEXT{ .sType = c.VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT, .pLabelName = name.ptr };
+    debug_fns.vkCmdBeginDebugUtilsLabelEXT(cmd, &label);
+}
+
+pub fn EndLabel(self: *const VulkanDevice, cmd: c.VkCommandBuffer) void {
+    const debug_fns = self.mDebugFns orelse return;
+    debug_fns.vkCmdEndDebugUtilsLabelEXT(cmd);
+}
+
 /// The best GPU that can be used, by its index in `candidates`: a discrete one over an integrated one, over a virtual
 /// one, over a software one. The first of equals. Null when none can be used
 pub fn Pick(candidates: []const Candidate) ?usize {

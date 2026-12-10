@@ -1647,7 +1647,10 @@ fn CheckBudgets(self: *EditorProgram, engine_context: *EngineContext) !void {
     if (self.mSinceBudgetCheck < BUDGET_CHECK_SECONDS) return;
     self.mSinceBudgetCheck = 0;
     const game_world = if (self.mEditorState == .Play) &engine_context.mSimulateWorld else &engine_context.mGameWorld;
-    platforms.Check(platforms.EditorUsage(try GameMemory.MeasureParts(engine_context, game_world)));
+    var usage = platforms.EditorUsage(try GameMemory.MeasureParts(engine_context, game_world));
+    //the renders into the game world's targets are the game's
+    usage.Scratch = platforms.ScratchUsageOf(engine_context, engine_context.WorldTag(game_world));
+    platforms.Check(usage);
 }
 
 fn UpdateShell(self: *EditorProgram, engine_context: *EngineContext) !void {

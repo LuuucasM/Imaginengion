@@ -39,6 +39,8 @@ pub const DEBUG_FNS = [_][]const u8{
     "vkCreateDebugUtilsMessengerEXT",
     "vkDestroyDebugUtilsMessengerEXT",
     "vkSetDebugUtilsObjectNameEXT",
+    "vkCmdBeginDebugUtilsLabelEXT",
+    "vkCmdEndDebugUtilsLabelEXT",
 };
 
 /// A device's functions
@@ -88,6 +90,20 @@ pub const DEVICE_FNS = [_][]const u8{
     "vkUpdateDescriptorSets",
     "vkCmdCopyBufferToImage",
     "vkCmdCopyImage",
+    //drawing: the kernels' pipelines, their per-frame sets, dispatches, and the window's picture
+    "vkCreateShaderModule",
+    "vkDestroyShaderModule",
+    "vkCreatePipelineLayout",
+    "vkDestroyPipelineLayout",
+    "vkCreateComputePipelines",
+    "vkDestroyPipeline",
+    "vkResetDescriptorPool",
+    "vkCmdBindPipeline",
+    "vkCmdBindDescriptorSets",
+    "vkCmdDispatch",
+    "vkCmdDispatchIndirect",
+    "vkCmdUpdateBuffer",
+    "vkCmdBlitImage",
 };
 
 pub const LoaderFns = Table(&LOADER_FNS);

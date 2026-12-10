@@ -101,7 +101,7 @@ fn Make(self: *VulkanSwapchain, device: *VulkanDevice, size: Size) !void {
         .imageColorSpace = self.mFormat.colorSpace,
         .imageExtent = extent,
         .imageArrayLayers = 1,
-        //cleared into and, from step 5, the render target blitted into it
+        //cleared into, and the render target blitted into it (VulkanBackend.Present)
         .imageUsage = c.VK_IMAGE_USAGE_TRANSFER_DST_BIT,
         .imageSharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
         .preTransform = caps.currentTransform,

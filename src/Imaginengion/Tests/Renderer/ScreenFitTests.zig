@@ -63,6 +63,20 @@ test "a picture placed in an area is centered and as big as fits" {
     try std.testing.expectApproxEqAbs(150, scaled.Y, eps);
 }
 
+test "a picture in the window is placed in whole pixels, with bars where it isn't the window's shape" {
+    //a 16:9 picture in a 16:10 window: as wide as the window, bars above and below
+    const bars = ScreenFit.InWindow(1600, 900, 1920, 1200);
+    try std.testing.expect(!bars.Covers);
+    try std.testing.expectEqual(ScreenFit.WindowRect{ .X = 0, .Y = 60, .Width = 1920, .Height = 1080, .Covers = false }, bars);
+
+    //the window's own shape covers it all
+    try std.testing.expectEqual(ScreenFit.WindowRect{ .X = 0, .Y = 0, .Width = 1600, .Height = 900, .Covers = true }, ScreenFit.InWindow(1600, 900, 1600, 900));
+}
+
+test "a picture within a pixel of the window's shape is stretched over all of it, not left with a line of black" {
+    try std.testing.expectEqual(ScreenFit.WindowRect{ .X = 0, .Y = 0, .Width = 101, .Height = 100, .Covers = true }, ScreenFit.InWindow(100, 100, 101, 100));
+}
+
 test "the game's shape is kept to whole sides from 1 to MAX_SIDE" {
     var fit = ScreenFit{};
     const version = fit.mVersion;

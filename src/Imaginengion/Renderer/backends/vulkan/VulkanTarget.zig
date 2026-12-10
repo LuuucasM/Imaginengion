@@ -1,8 +1,8 @@
 //! A render target on the Vulkan backend (Backend.Target): an RGBA8 image in GPU Keep memory (VulkanMemory), counted on
 //! its owner as "Render target", made again at each new size. Its picture has a place in the texture table from when it
 //! is made (VulkanTextures), which a quad showing it reads, in GENERAL, the layout it is drawn into in. A render that
-//! shows its own target reads its copy instead (ShownCopy), a second image made the first time that happens. Nothing
-//! draws into it yet (step 5).
+//! shows its own target reads its copy instead (ShownCopy), a second image made the first time that happens. The kernels
+//! draw into it as a storage image (VulkanBackend.Draw), and Present copies it into the window.
 //! The image is made by the first Init or Resize with a usable size, never by making the struct (`empty`), so a script,
 //! which carries its own copy of the engine code it calls and none of the GPU, can make the component holding one
 const std = @import("std");
