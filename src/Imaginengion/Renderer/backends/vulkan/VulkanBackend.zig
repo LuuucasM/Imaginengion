@@ -584,6 +584,14 @@ fn RecordHandles(self: *VulkanBackend, target: *Target, uniform: *const Transfor
     device.mFns.vkCmdDispatch(cmd, DivCeil(uniform.RectWidth, TransformHandles.GROUP_SIZE), DivCeil(uniform.RectHeight, TransformHandles.GROUP_SIZE), 1);
 }
 
+//==================================video memory==================================
+
+/// From VK_EXT_memory_budget (VulkanMemory.DriverUsage), null on a GPU without it. Its use is the application's on
+/// some drivers (NVIDIA's: what Windows counts, whatever made it) and only Vulkan's memory on others (AMD's)
+pub fn DriverVideo(self: *const VulkanBackend) ?GPUCounts.DriverUsage {
+    return self.mMemory.DriverUsage();
+}
+
 //==================================GPU times==================================
 
 pub fn GPUTimes(self: *const VulkanBackend) ?Backend.GPUTiming {

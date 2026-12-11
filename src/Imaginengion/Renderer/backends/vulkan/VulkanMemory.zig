@@ -7,8 +7,13 @@
 //! Nothing the GPU may still be reading goes at once. Later puts it on the waiting list with the number of the next
 //! submit, and Collect, run as each frame begins (VulkanBackend.BeginFrame), lets go of everything whose submit the GPU
 //! has finished, oldest first. A freed KeepBlk's range waits there, and so do the image or buffer that sat in it.
+//!
+//! What the driver says the application holds, the engine's memory and everything else, is DriverUsage's, from
+//! VK_EXT_memory_budget: each heap's use and budget, added up by whether the heap is the GPU's own memory.
 const std = @import("std");
 const GPUCounts = @import("../../../Core/GPUCounts.zig");
+const MemoryLimits = @import("../../../Core/MemoryLimits.zig");
+const Tracy = @import("../../../Core/Tracy.zig");
 const VulkanDevice = @import("VulkanDevice.zig");
 const VulkanKeep = @import("VulkanKeep.zig");
 const VulkanScratch = @import("VulkanScratch.zig");
@@ -241,7 +246,8 @@ pub fn FindType(self: *const VulkanMemory, type_bits: u32, want: c.VkMemoryPrope
 
 /// `size` bytes of memory type `memory_type` from the driver, held to a game's video limit first (`name` says what for)
 pub fn TakeFromDriver(self: *VulkanMemory, memory_type: u32, size: u64, name: []const u8) !c.VkDeviceMemory {
-    self.mCounts.CheckVideo(size, name);
+    //the driver is only asked when there is a limit: never in the editor
+    if (MemoryLimits.VIDEO_LIMIT != 0) MemoryLimits.CheckVideo(self.mCounts.InUse(self.DriverUsage()), size, name);
     const info = c.VkMemoryAllocateInfo{
         .sType = c.VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
         .allocationSize = size,
@@ -250,6 +256,33 @@ pub fn TakeFromDriver(self: *VulkanMemory, memory_type: u32, size: u64, name: []
     var device_memory: c.VkDeviceMemory = null;
     try Vk.Check(self.mDevice.mFns.vkAllocateMemory(self.mDevice.mDevice, &info, null, &device_memory), "taking GPU memory from the driver");
     return device_memory;
+}
+
+/// What the driver says the application holds in video memory now, null when the GPU has no VK_EXT_memory_budget. The
+/// driver works it out when asked, so this costs a call into it each time
+pub fn DriverUsage(self: *const VulkanMemory) ?GPUCounts.DriverUsage {
+    if (!self.mReady or !self.mDevice.mMemoryBudget) return null;
+    const zone = Tracy.ZoneInit("VulkanMemory::DriverUsage", @src());
+    defer zone.Deinit();
+    var budget = c.VkPhysicalDeviceMemoryBudgetPropertiesEXT{ .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT };
+    var props = c.VkPhysicalDeviceMemoryProperties2{ .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, .pNext = &budget };
+    self.mDevice.mInstanceFns.vkGetPhysicalDeviceMemoryProperties2(self.mDevice.mPhysical, &props);
+    const count = props.memoryProperties.memoryHeapCount;
+    return AddHeaps(props.memoryProperties.memoryHeaps[0..count], budget.heapUsage[0..count], budget.heapBudget[0..count]);
+}
+
+/// The driver's count from each heap's `usage` and `budget`: the GPU's own memory is every heap marked device local
+/// (on a GPU without memory of its own, the part of system memory set aside for it), the rest is shared. Each heap
+/// counts only what is in it (two device local heaps of an integrated GPU too), so they are added
+pub fn AddHeaps(heaps: []const c.VkMemoryHeap, usage: []const u64, budget: []const u64) GPUCounts.DriverUsage {
+    var total: GPUCounts.DriverUsage = .{};
+    for (heaps, usage, budget) |heap, used, room| {
+        if (heap.flags & c.VK_MEMORY_HEAP_DEVICE_LOCAL_BIT != 0) {
+            total.Used += used;
+            total.Budget += room;
+        } else total.Shared += used;
+    }
+    return total;
 }
 
 /// Memory back to the driver, nothing in it in use by the GPU any more

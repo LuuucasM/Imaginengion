@@ -14,7 +14,7 @@
 //! row with what it and everything under it holds now. It doesn't need the profiler running, and is built again
 //! whenever a node comes or goes.
 //!
-//! Then the video memory tree: the driver's count of all of it at the top (PlatformUtils.VideoMemory), then what the
+//! Then the video memory tree: the driver's count of all of it at the top (Backend.DriverVideo), then what the
 //! engine made (GPUCounts), by owner and then by what each resource is for (GPUCounts.Group), and what it didn't
 //! (the swapchain, pipelines, the driver's own). Built again whenever a group is met for the first time. Beside it, how
 //! much of the texture atlas is in use, by size of texture (Backend.AtlasUsage), when the backend has one.
@@ -453,7 +453,7 @@ fn UpdateVideo(self: *ProfilerPanel, engine_context: *EngineContext) !void {
     const gpu = &engine_context.mGPUCounts;
     if (self.mVideoTree == null or self.mVideoGroups != gpu.mGroups.items.len or self.mVideoAtlasOwners != AtlasOwners(gpu)) try self.BuildVideoRows(engine_context);
 
-    const driver = gpu.mDriver.Read();
+    const driver = engine_context.mRenderer.mBackend.DriverVideo();
     const ours = gpu.TotalBytes();
     const atlas = engine_context.mRenderer.mBackend.AtlasUsage() orelse AtlasSlots.AtlasUsage{};
     for (self.mVideoRows.items) |row| {

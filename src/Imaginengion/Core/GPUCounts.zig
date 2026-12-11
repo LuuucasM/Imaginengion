@@ -6,8 +6,8 @@
 //! (vulkan/VulkanScratch.zig).
 //!
 //! The sizes are what the backend knows, which on Vulkan is exact. What the driver itself says the application holds,
-//! those and everything else (the swapchain, pipelines, its own), is mDriver's (PlatformUtils.VideoMemory), and
-//! DriverLine puts the two side by side.
+//! those and everything else (the swapchain, pipelines, its own), the backend asks the driver for (Backend.DriverVideo,
+//! a DriverUsage), and the Profiler sets the two side by side.
 //!
 //! A backend with a texture atlas (TextureManager/AtlasSlots.zig; none now, the Vulkan one has no atlas) holds one
 //! texture array, the engine's, carved into slots. Each slot is counted here too, on its owner: not on the owner's
@@ -18,9 +18,6 @@
 const std = @import("std");
 const EngineContext = @import("EngineContext.zig");
 const Profiler = @import("Profiler.zig");
-const MemoryLimits = @import("MemoryLimits.zig");
-const VideoMemory = @import("../PlatformUtils/PlatformUtils.zig").VideoMemory;
-const Bytes = @import("Allocators.zig").Bytes;
 
 const GPUCounts = @This();
 
@@ -79,6 +76,16 @@ pub const Chunks = struct {
     HandedOut: u64 = 0,
 };
 
+/// What the driver says the application holds in video memory, whatever made it: the backend asks it (Backend.DriverVideo)
+pub const DriverUsage = struct {
+    /// the GPU's own memory the application holds
+    Used: u64 = 0,
+    /// how much of it the driver will let the application have before its memory starts being moved out, or allocations fail
+    Budget: u64 = 0,
+    /// system memory the GPU reads through that the application holds ("shared GPU memory")
+    Shared: u64 = 0,
+};
+
 /// Whose an atlas slot is and how big, so giving it back needs neither
 const AtlasRecord = struct {
     mOwner: Owner,
@@ -95,8 +102,6 @@ mAtlasRecords: std.AutoHashMapUnmanaged(u32, AtlasRecord) = .empty,
 mAtlasBytes: [OWNER_COUNT]u64 = @splat(0),
 /// Null until the backend sets it up (VulkanMemory), and for a backend that takes no chunks of its own
 mChunks: ?Chunks = null,
-/// The driver's own count of the application's video memory
-mDriver: VideoMemory = .{},
 
 /// Lets go of the records. A group still holding something then was never let go of, and is logged
 pub fn Deinit(self: *GPUCounts, keep_allocator: std.mem.Allocator) void {
@@ -107,7 +112,6 @@ pub fn Deinit(self: *GPUCounts, keep_allocator: std.mem.Allocator) void {
     self.mAtlasRecords.deinit(keep_allocator);
     for (self.mGroups.items) |group| keep_allocator.free(group.Name);
     self.mGroups.deinit(keep_allocator);
-    self.mDriver.Deinit();
     self.* = .{};
 }
 
@@ -142,20 +146,11 @@ pub fn TotalBytes(self: *const GPUCounts) u64 {
     return total;
 }
 
-/// A line saying what the driver counts the application's video memory as, beside what the engine made. What the engine
-/// made can sit in either the GPU's memory or shared memory, so it is set against both together
-pub fn DriverLine(self: *GPUCounts, allocator: std.mem.Allocator) ![]const u8 {
-    const usage = self.mDriver.Read() orelse return "Video memory, as the driver counts it: can't be read here";
-    const ours = self.TotalBytes();
-    const all = usage.Used + usage.Shared;
-    return std.fmt.allocPrint(allocator, "Video memory, as the driver counts it: {f} on the GPU (of a {f} budget) + {f} shared = {f}. Of it the engine's textures and buffers {f}, the rest {f} (swapchain, pipelines, the driver's own)", .{
-        Bytes{ .mBytes = @intCast(usage.Used) },
-        Bytes{ .mBytes = @intCast(usage.Budget) },
-        Bytes{ .mBytes = @intCast(usage.Shared) },
-        Bytes{ .mBytes = @intCast(all) },
-        Bytes{ .mBytes = @intCast(ours) },
-        Bytes{ .mBytes = @as(i64, @intCast(all)) - @as(i64, @intCast(ours)) },
-    });
+/// The application's video memory in use: what the driver counts it holding, `driver` (Backend.DriverVideo), or what the
+/// engine made where the driver can't be asked (null). What the engine made can sit in either the GPU's memory or shared
+/// memory, so both are added
+pub fn InUse(self: *const GPUCounts, driver: ?DriverUsage) u64 {
+    return if (driver) |usage| usage.Used + usage.Shared else self.TotalBytes();
 }
 
 /// The group of `owner`'s resources of `kind` named `name`, made if it is the first, with its own copy of the name. Only
@@ -214,13 +209,4 @@ pub fn Shrank(self: *GPUCounts, group_ind: u32, bytes: u64) void {
     const group = &self.mGroups.items[group_ind];
     group.Bytes -= bytes;
     self.mCounts[group.Owner].Bytes -= bytes;
-}
-
-/// A game's hard limit: `bytes` more for `name` against the video memory budget, with what the driver counts the game
-/// holding now, or what the engine made where it can't be asked. Nothing without a limit (the editor). Called just
-/// before memory is taken from the driver
-pub fn CheckVideo(self: *GPUCounts, bytes: u64, name: []const u8) void {
-    if (MemoryLimits.VIDEO_LIMIT == 0) return;
-    const in_use = if (self.mDriver.Read()) |driver| driver.Used + driver.Shared else self.TotalBytes();
-    MemoryLimits.CheckVideo(in_use, bytes, name);
 }

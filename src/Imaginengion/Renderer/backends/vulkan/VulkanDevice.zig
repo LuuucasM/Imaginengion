@@ -91,6 +91,9 @@ mQueue: c.VkQueue = null,
 mQueueFamily: u32 = 0,
 /// How many bits of the queue's GPU clock count (its timestamps wrap past them), 0 when it has none (VulkanTimings)
 mTimestampBits: u32 = 0,
+/// The GPU has VK_EXT_memory_budget, turned on: the driver says how much video memory the application holds
+/// (VulkanMemory.DriverUsage)
+mMemoryBudget: bool = false,
 /// SDL has the Vulkan library loaded for us, which Deinit hands back
 mLibraryLoaded: bool = false,
 
@@ -318,6 +321,7 @@ fn PickGPU(self: *VulkanDevice, scratch: std.mem.Allocator) !void {
     self.mQueueFamily = families[picked];
     self.mProperties = properties[picked];
     self.mTimestampBits = self.TimestampBits(self.mPhysical, self.mQueueFamily);
+    self.mMemoryBudget = try self.HasDeviceExtension(scratch, self.mPhysical, c.VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     self.mInstanceFns.vkGetPhysicalDeviceMemoryProperties(self.mPhysical, &self.mMemoryProps);
     self.mProperties12 = .{ .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES };
     var properties2 = c.VkPhysicalDeviceProperties2{ .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &self.mProperties12 };
@@ -341,12 +345,7 @@ fn PickGPU(self: *VulkanDevice, scratch: std.mem.Allocator) !void {
 /// Why `device` can't run the engine, null when it can, and then `family` is the queue family to use
 fn WhyUnusable(self: *VulkanDevice, scratch: std.mem.Allocator, device: c.VkPhysicalDevice, props: c.VkPhysicalDeviceProperties, family: *u32) !?[]const u8 {
     if (props.apiVersion < c.VK_API_VERSION_1_3) return "older than Vulkan 1.3";
-
-    var extension_count: u32 = 0;
-    try Vk.Check(self.mInstanceFns.vkEnumerateDeviceExtensionProperties(device, null, &extension_count, null), "listing device extensions");
-    const extensions = try scratch.alloc(c.VkExtensionProperties, extension_count);
-    try Vk.Check(self.mInstanceFns.vkEnumerateDeviceExtensionProperties(device, null, &extension_count, extensions.ptr), "listing device extensions");
-    if (!HasExtension(extensions[0..extension_count], c.VK_KHR_SWAPCHAIN_EXTENSION_NAME)) return "no VK_KHR_swapchain";
+    if (!try self.HasDeviceExtension(scratch, device, c.VK_KHR_SWAPCHAIN_EXTENSION_NAME)) return "no VK_KHR_swapchain";
 
     var features: Features = .{};
     self.mInstanceFns.vkGetPhysicalDeviceFeatures2(device, features.Link());
@@ -363,6 +362,14 @@ fn WhyUnusable(self: *VulkanDevice, scratch: std.mem.Allocator, device: c.VkPhys
     try Vk.Check(self.mInstanceFns.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, self.mSurface, &caps), "asking what the window can do");
     if (caps.supportedUsageFlags & c.VK_IMAGE_USAGE_TRANSFER_DST_BIT == 0) return "window images can't be copied into";
     return null;
+}
+
+fn HasDeviceExtension(self: *VulkanDevice, scratch: std.mem.Allocator, device: c.VkPhysicalDevice, name: []const u8) !bool {
+    var count: u32 = 0;
+    try Vk.Check(self.mInstanceFns.vkEnumerateDeviceExtensionProperties(device, null, &count, null), "listing device extensions");
+    const extensions = try scratch.alloc(c.VkExtensionProperties, count);
+    try Vk.Check(self.mInstanceFns.vkEnumerateDeviceExtensionProperties(device, null, &count, extensions.ptr), "listing device extensions");
+    return HasExtension(extensions[0..count], name);
 }
 
 /// The first queue family that does graphics (blits need it), compute and present to the window
@@ -396,14 +403,15 @@ fn MakeDevice(self: *VulkanDevice) !void {
         .queueCount = 1,
         .pQueuePriorities = &priority,
     };
-    const extensions = [_][*c]const u8{c.VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    //the budget one last, so it can be left off
+    const extensions = [_][*c]const u8{ c.VK_KHR_SWAPCHAIN_EXTENSION_NAME, c.VK_EXT_MEMORY_BUDGET_EXTENSION_NAME };
     var features = Features.Needed();
     const create_info = c.VkDeviceCreateInfo{
         .sType = c.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
         .pNext = features.Link(),
         .queueCreateInfoCount = 1,
         .pQueueCreateInfos = &queue_info,
-        .enabledExtensionCount = extensions.len,
+        .enabledExtensionCount = if (self.mMemoryBudget) extensions.len else extensions.len - 1,
         .ppEnabledExtensionNames = &extensions,
     };
     var device: c.VkDevice = null;

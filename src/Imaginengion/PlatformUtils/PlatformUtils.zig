@@ -4,9 +4,6 @@ const nfd = @import("../Core/CImports.zig").nfd;
 const windows = std.os.windows;
 const PlatformUtils = @This();
 
-/// What the GPU driver says the application holds in video memory
-pub const VideoMemory = @import("VideoMemory.zig");
-
 /// The system's file dialogs, for EngineContext.mFileDialogs: the exe's, which scripts reach through it
 pub const FILE_DIALOGS = FileDialogs{ .mOpenFile = OpenFile, .mSaveFile = SaveFile, .mOpenFolder = OpenFolder };
 const FileDialogs = @import("FileDialogs.zig");

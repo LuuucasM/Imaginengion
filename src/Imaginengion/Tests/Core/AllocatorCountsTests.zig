@@ -287,20 +287,17 @@ test "a C library's memory is counted on its node as it takes, grows, shrinks an
     try std.testing.expectEqual(0, CAllocators.gNodes.getPtr(.MiniAudio).mCounts.Read().KeepAllocs);
 }
 
-test "the driver's count of video memory is read on Windows, and set beside the engine's own" {
+test "video memory in use is the driver's count of the GPU's and shared memory, or what the engine made without one" {
     var gpu: GPUCounts = .{};
     defer gpu.Deinit(std.testing.allocator);
-    const usage = gpu.mDriver.Read();
-    if (@import("builtin").os.tag == .windows) {
-        //every adapter has a budget, even one this process hasn't touched yet
-        try std.testing.expect(usage != null);
-        try std.testing.expect(usage.?.Budget > 0);
-    } else try std.testing.expect(usage == null);
+    const group = try gpu.GroupOf(std.testing.allocator, GPUCounts.ENGINE, "Test textures", .Texture);
+    gpu.Took(group, 1000);
+    defer gpu.Gave(group, 1000);
 
-    var buffer: [512]u8 = undefined;
-    var fixed = std.heap.FixedBufferAllocator.init(&buffer);
-    const line = try gpu.DriverLine(fixed.allocator());
-    try std.testing.expect(std.mem.startsWith(u8, line, "Video memory, as the driver counts it: "));
+    //the driver's count has everything, the engine's and what it doesn't make, wherever it sits; its budget isn't use
+    try std.testing.expectEqual(5000 + 700, gpu.InUse(.{ .Used = 5000, .Budget = 1 << 30, .Shared = 700 }));
+    //a driver that can't be asked: what the engine made
+    try std.testing.expectEqual(1000, gpu.InUse(null));
 }
 
 test "a texture atlas slot is counted on its owner, apart from what the owner holds itself" {

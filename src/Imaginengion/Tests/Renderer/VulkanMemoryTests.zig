@@ -1,8 +1,33 @@
-//! The parts of the Vulkan backend's GPU memory that need no GPU: the frame ring's parts (VulkanScratch.Parts) and the
-//! waiting list that holds what the GPU may still be reading (VulkanMemory.WaitingList)
+//! The parts of the Vulkan backend's GPU memory that need no GPU: the frame ring's parts (VulkanScratch.Parts), the
+//! waiting list that holds what the GPU may still be reading (VulkanMemory.WaitingList), and the driver's count of
+//! video memory from its heaps (VulkanMemory.AddHeaps)
 const std = @import("std");
 const VulkanScratch = @import("../../Renderer/backends/vulkan/VulkanScratch.zig");
 const VulkanMemory = @import("../../Renderer/backends/vulkan/VulkanMemory.zig");
+const c = @import("../../Renderer/backends/vulkan/Vk.zig").c;
+
+const MB: u64 = 1024 * 1024;
+const DEVICE_LOCAL = c.VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
+
+test "the driver's count: device local heaps are the GPU's own memory, the rest shared" {
+    //a discrete GPU (an RTX 4060's): its memory, and system memory
+    const discrete = [_]c.VkMemoryHeap{ .{ .size = 8 * 1024 * MB, .flags = DEVICE_LOCAL }, .{ .size = 16 * 1024 * MB, .flags = 0 } };
+    const on_discrete = VulkanMemory.AddHeaps(&discrete, &.{ 66 * MB, 12 * MB }, &.{ 7188 * MB, 15162 * MB });
+    try std.testing.expectEqual(66 * MB, on_discrete.Used);
+    try std.testing.expectEqual(7188 * MB, on_discrete.Budget);
+    try std.testing.expectEqual(12 * MB, on_discrete.Shared);
+
+    //an integrated GPU (an AMD Radeon's): two device local heaps, each counting only what is in it, so both are added
+    const integrated = [_]c.VkMemoryHeap{
+        .{ .size = 256 * MB, .flags = DEVICE_LOCAL },
+        .{ .size = 15 * 1024 * MB, .flags = 0 },
+        .{ .size = 256 * MB, .flags = DEVICE_LOCAL },
+    };
+    const on_integrated = VulkanMemory.AddHeaps(&integrated, &.{ 64 * MB, 10 * MB, 32 * MB }, &.{ 243 * MB, 14890 * MB, 243 * MB });
+    try std.testing.expectEqual(96 * MB, on_integrated.Used);
+    try std.testing.expectEqual(486 * MB, on_integrated.Budget);
+    try std.testing.expectEqual(10 * MB, on_integrated.Shared);
+}
 
 test "a frame's ring blocks are taken one after another in its own part, aligned" {
     var parts = VulkanScratch.Parts{ .PartSize = 1024, .Count = 2 };

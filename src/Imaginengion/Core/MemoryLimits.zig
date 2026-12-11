@@ -7,10 +7,10 @@
 //!     once a pass at its end). Checked as Keep memory is taken, and at the end of each pass
 //!   - GPU scratch: the size of the GPU's per-frame memory (the Vulkan backend's scratch buffer: the frames' parts and
 //!     the upload room), taken at that size when the game starts and never grown. A frame needing more stops the game
-//!   - Video: what the driver counts the game holding (PlatformUtils.VideoMemory: the engine's textures and buffers, the
-//!     swapchain, pipelines, the driver's own), or what the engine made where the driver can't be asked. Checked before
-//!     memory is taken from the driver (GPUCounts.CheckVideo: each Vulkan memory chunk, and a backend with a texture
-//!     atlas growing it a layer)
+//!   - Video: what the driver counts the game holding (Backend.DriverVideo: the engine's textures and buffers, the
+//!     swapchain, pipelines, the driver's own), or what the engine made where the driver can't be asked (GPUCounts.InUse).
+//!     Checked before memory is taken from the driver (VulkanMemory.TakeFromDriver: each Vulkan memory chunk, and a
+//!     backend with a texture atlas growing it a layer would too)
 const std = @import("std");
 const options = @import("game_build_options");
 

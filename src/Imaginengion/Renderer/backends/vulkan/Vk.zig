@@ -22,6 +22,7 @@ pub const INSTANCE_FNS = [_][]const u8{
     "vkGetPhysicalDeviceProperties",
     "vkGetPhysicalDeviceProperties2",
     "vkGetPhysicalDeviceMemoryProperties",
+    "vkGetPhysicalDeviceMemoryProperties2",
     "vkGetPhysicalDeviceFeatures2",
     "vkGetPhysicalDeviceQueueFamilyProperties",
     "vkEnumerateDeviceExtensionProperties",

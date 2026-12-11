@@ -188,9 +188,8 @@ pub fn EditorUsage(self: *const TargetPlatforms, parts: GameMemory.Parts) Usage 
 /// A game's memory, all of it: the whole application's, and the video memory the driver counts it holding (what the
 /// engine made, if the driver can't be asked). The engine's baseline is what is beyond the game's `parts`
 pub fn GameUsage(engine_context: *EngineContext, parts: GameMemory.Parts) Usage {
-    const gpu = &engine_context.mGPUCounts;
     const cpu: u64 = @intCast(engine_context._Internal.Memory.Root().Totals().Bytes());
-    const video = if (gpu.mDriver.Read()) |driver| driver.Used + driver.Shared else gpu.TotalBytes();
+    const video = engine_context.mGPUCounts.InUse(engine_context.mRenderer.mBackend.DriverVideo());
     return .{
         .CPU = cpu,
         .Video = video,

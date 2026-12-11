@@ -197,6 +197,15 @@ pub fn DrawHandles(self: *Backend, target: *Target, uniform: *const TransformHan
     self._Impl.DrawHandles(target, uniform);
 }
 
+//==================================video memory==================================
+
+/// What the driver says the application holds in video memory now: the engine's textures and buffers, and what the
+/// engine doesn't make itself (the swapchain, pipelines, the driver's own). Null when the driver can't be asked. Asks it
+/// each call, so it is called when the number is wanted, not kept
+pub fn DriverVideo(self: *const Backend) ?GPUCounts.DriverUsage {
+    return self._Impl.DriverVideo();
+}
+
 //==================================GPU times==================================
 
 /// How the backend's timing of the GPU went
