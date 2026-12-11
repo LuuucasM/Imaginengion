@@ -140,7 +140,8 @@ fn Make(self: *VulkanSwapchain, device: *VulkanDevice, size: Size) !void {
     std.log.info("Vulkan: window images {d}x{d}, {d} of them, {s}", .{ extent.width, extent.height, image_count, @tagName(self.mMode) });
 }
 
-/// B8G8R8A8_UNORM in sRGB colour space, like SDL_GPU's SDR windows, or else R8G8B8A8_UNORM. Null for neither
+/// B8G8R8A8_UNORM in sRGB colour space (what the old SDL_GPU backend's SDR windows were), or else R8G8B8A8_UNORM. Null
+/// for neither
 pub fn ChooseFormat(formats: []const c.VkSurfaceFormatKHR) ?c.VkSurfaceFormatKHR {
     for ([_]c.VkFormat{ c.VK_FORMAT_B8G8R8A8_UNORM, c.VK_FORMAT_R8G8B8A8_UNORM }) |wanted| {
         for (formats) |format| {
@@ -179,7 +180,7 @@ fn ChooseAlpha(supported: c.VkCompositeAlphaFlagsKHR) c.VkCompositeAlphaFlagBits
     return c.VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
 }
 
-/// VSync waits for the screen (FIFO, which every window has), Off doesn't (IMMEDIATE), as SDL_GPU's modes did
+/// VSync waits for the screen (FIFO, which every window has), Off doesn't (IMMEDIATE), as the old SDL_GPU backend's did
 pub fn VkMode(mode: PresentMode) c.VkPresentModeKHR {
     return switch (mode) {
         .VSync => c.VK_PRESENT_MODE_FIFO_KHR,

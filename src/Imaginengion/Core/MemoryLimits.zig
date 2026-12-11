@@ -9,8 +9,8 @@
 //!     the upload room), taken at that size when the game starts and never grown. A frame needing more stops the game
 //!   - Video: what the driver counts the game holding (PlatformUtils.VideoMemory: the engine's textures and buffers, the
 //!     swapchain, pipelines, the driver's own), or what the engine made where the driver can't be asked. Checked before
-//!     memory is taken from the driver (GPUCounts.CheckVideo: each SDL_GPU resource, the texture atlas
-//!     growing a layer, each Vulkan memory chunk)
+//!     memory is taken from the driver (GPUCounts.CheckVideo: each Vulkan memory chunk, and a backend with a texture
+//!     atlas growing it a layer)
 const std = @import("std");
 const options = @import("game_build_options");
 

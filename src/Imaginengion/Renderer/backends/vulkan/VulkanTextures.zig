@@ -26,7 +26,7 @@ const VulkanTextures = @This();
 
 /// The most places the table has; fewer if the GPU can't take that many
 pub const MAX_SLOTS: u32 = 16384;
-/// The descriptor set the table is, the one after the three SDL_GPU's layout has (read-only, read-write, uniforms)
+/// The descriptor set the table is, the one after the kernels' other three (read-only, read-write, uniforms)
 pub const SET: u32 = 3;
 /// Descriptors of other kinds a kernel may use besides the table, left out of the GPU's limit on all of them
 const OTHER_DESCRIPTORS: u32 = 64;

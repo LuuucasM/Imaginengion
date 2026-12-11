@@ -2,18 +2,17 @@
 //! (Allocators.Counts): each owner (a world, or the engine for what every world shares) and each Group, the resources of
 //! one owner made for one thing ("Game layer shapes", a world's render targets). Nothing is made here: a backend makes
 //! its textures, buffers and memory and tells this what they took (Took, Gave), so it works the same for any backend.
-//! SDL_GPU's go through sdlgpu/SDLResources.zig; the Vulkan backend's GPU Keep counts each block it hands out
-//! (vulkan/VulkanKeep.zig), and its frame ring (vulkan/VulkanScratch.zig).
+//! The Vulkan backend's GPU Keep counts each block it hands out (vulkan/VulkanKeep.zig), and its frame ring
+//! (vulkan/VulkanScratch.zig).
 //!
-//! The sizes are what the backend knows: SDL doesn't say, so SDLResources works them out from what was asked for (a bit
-//! under what the driver really uses); Vulkan does, so its are exact. What the driver itself says the application
-//! holds, those and everything else (the swapchain, pipelines, its own), is mDriver's (PlatformUtils.VideoMemory), and
+//! The sizes are what the backend knows, which on Vulkan is exact. What the driver itself says the application holds,
+//! those and everything else (the swapchain, pipelines, its own), is mDriver's (PlatformUtils.VideoMemory), and
 //! DriverLine puts the two side by side.
 //!
-//! The texture atlas is one texture array, the engine's, carved into slots (SGTextureManager). Each slot is counted here
-//! too, on its owner: not on the owner's Counts, since the array the slots are in is already counted, but on
-//! mAtlasBytes, so a world's slots can be added up (AtlasBytesOf). Which texture is in which slot is the Asset Handles
-//! panel's to show.
+//! A backend with a texture atlas (TextureManager/AtlasSlots.zig; none now, the Vulkan one has no atlas) holds one
+//! texture array, the engine's, carved into slots. Each slot is counted here too, on its owner: not on the owner's
+//! Counts, since the array the slots are in is already counted, but on mAtlasBytes, so a world's slots can be added up
+//! (AtlasBytesOf). Which texture is in which slot is the Asset Handles panel's to show.
 //!
 //! Main thread only, like the renderer. Engine code only: a script DLL never reaches GPU memory.
 const std = @import("std");
@@ -94,7 +93,7 @@ mGroups: std.ArrayList(Group) = .empty,
 mAtlasRecords: std.AutoHashMapUnmanaged(u32, AtlasRecord) = .empty,
 /// Each owner's atlas slots' bytes, at its Owner number
 mAtlasBytes: [OWNER_COUNT]u64 = @splat(0),
-/// Null for a backend that takes no chunks (SDL_GPU)
+/// Null until the backend sets it up (VulkanMemory), and for a backend that takes no chunks of its own
 mChunks: ?Chunks = null,
 /// The driver's own count of the application's video memory
 mDriver: VideoMemory = .{},
@@ -121,7 +120,8 @@ pub fn AtlasBytesOf(self: *const GPUCounts, owner: Owner) u64 {
     return self.mAtlasBytes[owner];
 }
 
-/// A slot of the texture atlas just given out (SGTextureManager.Register): `bytes` of the atlas, for `owner`. Only fails
+/// A slot of the texture atlas just given out (a backend with an atlas registering a texture, AtlasSlots.zig): `bytes`
+/// of the atlas, for `owner`. Only fails
 /// for want of memory for the record
 pub fn AtlasTook(self: *GPUCounts, engine_context: *EngineContext, handle: u32, bytes: u64, owner: Owner) !void {
     std.debug.assert(owner < OWNER_COUNT);

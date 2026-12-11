@@ -1,9 +1,10 @@
 //! The Vulkan backend's compute pipelines: one per compile of each layer's kernels (PassPlan.ShaderName), made at Init,
 //! and the editor's move handles (InitHandles, so a game never makes it). They run the SPIR-V this build compiled
-//! (build_shaders.zig's anonymous imports), the same the SDL_GPU backend runs, so their descriptors are where SDL_GPU's
-//! layout puts them, with the texture table after:
+//! (build_shaders.zig's anonymous imports). Their descriptors are where the old SDL_GPU backend's layout put them (read-
+//! only, read-write, uniforms), with the texture table after:
 //! - set 0, one per layer of a render: the eight read-only storage buffers at bindings 1-8 (surface and medium
-//!   shadings, shapes, shape surfaces, masks, BVH nodes, mask instructions and parts). Binding 0 is SDL_GPU's atlas
+//!   shadings, shapes, shape surfaces, masks, BVH nodes, mask instructions and parts). Binding 0 is the texture atlas's
+//!   array (SDFSharedData.TexturesArray), for a backend with an atlas: unused here
 //! - set 1, one per render: the target as a storage image at 0, the ray queue's five buffers at 1-5 (VulkanRayQueue)
 //! - set 2, one per layer of a render: the camera (0), the dispatch's lists (1) and the lights (2), uniform buffers. The
 //!   lists are dynamic, so each kernel of the pass binds the same set at its own offset

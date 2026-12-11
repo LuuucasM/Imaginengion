@@ -15,6 +15,26 @@
 //!
 //! Layers are added and taken off the end by the texture manager (AddLayer, RemoveLayers), which grows and shrinks the
 //! GPU texture to match. CPU only, no GPU needed.
+//!
+//! No backend has an atlas now: the Vulkan one gives each texture an image of its own in a bindless table. A backend
+//! without bindless textures (a D3D11-class one, .claude/notes/vulkan-backend-plan.md) would have one, as the SDL_GPU
+//! backend did (its SGTextureManager, in git before step 7 of that plan). What it holds and does:
+//! - One RGBA8 texture array, ATLAS_SIZE square layers, shared by every world, that every texture and shown render
+//!   target is copied into, so a shader finds any of them from one u32 (AtlasHandle) instead of binding it. A linear,
+//!   clamp-to-edge sampler beside it. The shaders read it through SDFSharedData.AtlasTextures (set 0, binding 0),
+//!   built with that accessor as SDFSharedData.Textures.
+//! - Registering a texture: its class (AtlasHandle.ClassOf, too big an error), a slot from Alloc, and when there's none
+//!   a layer more (AddLayer) and the array remade, up to MAX_LAYERS; the slot counted for the texture's owner
+//!   (GPUCounts.AtlasTook with AtlasHandle.SlotBytes, AtlasGave when unregistered); the pixels uploaded to the slot's
+//!   layer at AtlasHandle.PixelX/PixelY. Its handle is the texture's id (Backend.TextureId) and SlotBytes its size.
+//! - A shown render target: a slot of its own, its picture copied in on the GPU each frame that shows it.
+//! - No budget of its own: it grows a layer at a time as it fills, held to a game's video memory limit with the rest
+//!   of the GPU's users (GPUCounts, MemoryLimits). Once a frame, after it is submitted, it gives back the free layers at
+//!   its end (TrailingFreeLayers, RemoveLayers), keeping one spare so the next texture doesn't grow it straight back.
+//! - Growing or shrinking remakes the array at its new size with every kept layer copied across on the GPU to the same
+//!   layer, so no handle changes. An array replaced while a frame is being recorded may already be in that frame's
+//!   commands, so it is let go of only after the frame is submitted (and done on the GPU).
+//! - How full it is for the Profiler: Backend.AtlasUsage, UsageOf here.
 const std = @import("std");
 const AtlasHandle = @import("AtlasHandle.zig");
 
@@ -203,8 +223,7 @@ pub fn Usage(self: AtlasSlots) [AtlasHandle.CLASS_COUNT]ClassUsage {
     var usage: [AtlasHandle.CLASS_COUNT]ClassUsage = undefined;
     for (&usage, 0..) |*class_usage, class_ind| {
         const class: u32 = @intCast(class_ind);
-        const slot_size: usize = AtlasHandle.SlotSize(class);
-        class_usage.* = .{ .MaxSize = AtlasHandle.MaxTextureSize(class), .Used = 0, .Capacity = 0, .SlotBytes = slot_size * slot_size * 4, .Pages = 0 };
+        class_usage.* = .{ .MaxSize = AtlasHandle.MaxTextureSize(class), .Used = 0, .Capacity = 0, .SlotBytes = @intCast(AtlasHandle.ClassBytes(class)), .Pages = 0 };
         if (class < BINNED_CLASSES) {
             for (self.mPages[class].items) |page| class_usage.Used += page.mUsed;
             class_usage.Pages = @intCast(self.mPages[class].items.len);
@@ -214,6 +233,14 @@ pub fn Usage(self: AtlasSlots) [AtlasHandle.CLASS_COUNT]ClassUsage {
             class_usage.Capacity = class_usage.Used;
         }
     }
+    return usage;
+}
+
+/// How much of the atlas is in use, as a backend with one reports it (Backend.AtlasUsage): every class's use, the
+/// bytes of the slots holding a texture, and the layers it has against the `max_layers` it may grow to
+pub fn UsageOf(self: AtlasSlots, max_layers: usize) AtlasUsage {
+    var usage: AtlasUsage = .{ .Layers = self.LayerCount(), .MaxLayers = max_layers, .Classes = self.Usage() };
+    for (usage.Classes) |class| usage.UsedBytes += class.Used * class.SlotBytes;
     return usage;
 }
 

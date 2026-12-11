@@ -5,7 +5,6 @@ const ScriptImports = @import("src/Imaginengion/Scripts/ScriptImports.zig");
 const EngineFiles = @import("src/Imaginengion/GameBuild/EngineFiles.zig");
 const ProjectWalk = @import("src/Imaginengion/GameBuild/ProjectWalk.zig");
 const PlatformBudgets = @import("src/Imaginengion/GameBuild/PlatformBudgets.zig");
-const EngineBuild = @import("build.zig");
 
 /// `zig build script -Dscript_path=<file> -Dscript_name=<name> [-Dproject_path=<folder>]`: builds one script into
 /// zig-out/bin/<name>.dll. The script file is only its variables, hooks and event handlers; the DLL's root is generated
@@ -195,14 +194,8 @@ pub fn ProjectBuild(b: *std.Build) void {
     //the platform whose memory budgets the game is held to, crashing if it goes over (Core/MemoryLimits.zig)
     const wanted_platform = b.option([]const u8, "platform", "Which target platform's memory budgets the game is held to (the project's target if not given)");
     const budget = PickBudget(b, wanted_platform);
-    //the renderer the engine is built with: the target's, unless -Drender-backend picks another, on the command line
-    //only, as a project never picks its renderer (for trying a backend before it becomes the target's)
-    const render_backend = b.option(EngineBuild.RenderBackend, "render-backend", "Which renderer backend the game's engine holds (default: the target's)") orelse
-        EngineBuild.DefaultRenderBackend(target.result.os.tag) orelse
-        std.process.fatal("no renderer backend for {s} yet: pass -Drender-backend=<backend>", .{@tagName(target.result.os.tag)});
     const engine = b.dependency("GameEngine", .{
         .target = target,
-        .@"render-backend" = render_backend,
         .optimize = optimize,
         .@"packaged-game" = true,
         .stats = stats,

@@ -7,48 +7,22 @@ const build_script = @import("build_script.zig");
 /// For a game project's build.zig, which has the engine as a dependency
 pub const ProjectBuild = build_script.ProjectBuild;
 
-/// Which renderer backend an engine build holds (src/Imaginengion/Renderer/Backend.zig switches on it). The target's
-/// (DefaultRenderBackend) unless -Drender-backend says otherwise
-pub const RenderBackend = enum {
-    /// SDL's GPU API (Renderer/backends/sdlgpu/)
-    sdlgpu,
-    /// Vulkan itself (Renderer/backends/vulkan/), being built (.claude/notes/vulkan-backend-plan.md): it draws
-    /// everything SDL_GPU's does, and becomes Windows' backend once it is checked
-    vulkan,
-};
-
-/// The backend a target gets when no -Drender-backend is given: null for a target with no backend yet
-pub fn DefaultRenderBackend(os: std.Target.Os.Tag) ?RenderBackend {
-    return switch (os) {
-        .windows => .sdlgpu,
-        else => null,
-    };
-}
-
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    //the renderer backend this build holds: decided here from the target, before anything is built for it, so engine
-    //code never picks one by OS
-    const render_backend = b.option(RenderBackend, "render-backend", "Which renderer backend the engine holds (default: the target's)") orelse
-        DefaultRenderBackend(target.result.os.tag) orelse
-        std.process.fatal("no renderer backend for {s} yet: pass -Drender-backend=<backend>", .{@tagName(target.result.os.tag)});
-
     const spirv_target = b.resolveTargetQuery(.{
         .cpu_arch = .spirv32,
         .os_tag = .vulkan,
         .cpu_model = .{ .explicit = &std.Target.spirv.cpu.vulkan_v1_2 },
-        //the Vulkan backend's shaders read the bindless texture table. Only theirs: a shader built with these features
-        //declares them whether it uses them or not, and the device then has to have them turned on
-        .cpu_features_add = switch (render_backend) {
-            .sdlgpu => std.Target.spirv.featureSet(&.{.variable_pointers}),
-            .vulkan => std.Target.spirv.featureSet(&.{
-                .variable_pointers,
-                .runtime_descriptor_array,
-                .shader_non_uniform,
-                .sampled_image_array_non_uniform_indexing,
-            }),
-        },
+        //the shaders read textures through the Vulkan backend's bindless table (SDFSharedData.Textures). A shader built
+        //with these features declares them whether it uses them or not, and the device then has to have them turned on
+        //(VulkanDevice), so a backend with an atlas would build its shaders without the last three
+        .cpu_features_add = std.Target.spirv.featureSet(&.{
+            .variable_pointers,
+            .runtime_descriptor_array,
+            .shader_non_uniform,
+            .sampled_image_array_non_uniform_indexing,
+        }),
     });
 
     //==============================ENGINE MODULE===========================================================
@@ -76,11 +50,6 @@ pub fn build(b: *std.Build) void {
 
     engine_module_eng.addOptions("debug_build_options", debug_build_options);
     engine_module_script.addOptions("debug_build_options", debug_build_options);
-
-    var render_build_options = b.addOptions();
-    render_build_options.addOption(RenderBackend, "render_backend", render_backend);
-    engine_module_eng.addOptions("render_build_options", render_build_options);
-    engine_module_script.addOptions("render_build_options", render_build_options);
 
     //a game packaged to send to someone, who has no zig or engine source: its scripts are compiled into its exe (the
     //project's build gives the engine the table of them, build_script.AddScripts), and its fonts' atlases are made ahead
@@ -120,7 +89,7 @@ pub fn build(b: *std.Build) void {
     //=======================================END OPTIONS========================================================
 
     //=========================================SHADER STEP=========================================
-    build_shaders.BuildShader(b, engine_module_shader, spirv_target, shader_optimize, engine_module_eng, render_build_options);
+    build_shaders.BuildShader(b, engine_module_shader, spirv_target, shader_optimize, engine_module_eng);
     //=========================================END SHADER STEP=====================================
 
     //=========================================SCRIPT STEP=========================================

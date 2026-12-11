@@ -110,6 +110,26 @@ test "a full atlas asks for a layer, and the free layers at the end can be taken
     try std.testing.expectEqual(1, slots.LayerCount());
 }
 
+test "a slot's bytes are its class's, and the atlas's use adds up the slots holding a texture" {
+    var slots: AtlasSlots = .{};
+    defer slots.Deinit(allocator);
+    try slots.AddLayer(allocator);
+
+    const small = (try slots.Alloc(allocator, ClassOfSlot(64))).?;
+    const big = (try slots.Alloc(allocator, ClassOfSlot(1024))).?;
+    try std.testing.expectEqual(@as(u64, 64 * 64 * 4), AtlasHandle.SlotBytes(small));
+    try std.testing.expectEqual(@as(u64, 1024 * 1024 * 4), AtlasHandle.SlotBytes(big));
+
+    const usage = slots.UsageOf(AtlasHandle.MAX_LAYERS);
+    try std.testing.expectEqual(1, usage.Layers);
+    try std.testing.expectEqual(AtlasHandle.MAX_LAYERS, usage.MaxLayers);
+    try std.testing.expectEqual(64 * 64 * 4 + 1024 * 1024 * 4, usage.UsedBytes);
+
+    slots.Free(small);
+    slots.Free(big);
+    try std.testing.expectEqual(0, slots.UsageOf(AtlasHandle.MAX_LAYERS).UsedBytes);
+}
+
 test "slots of every size handed out at random never overlap, and all come back when freed" {
     var slots: AtlasSlots = .{};
     defer slots.Deinit(allocator);

@@ -328,7 +328,7 @@ pub fn Update(self: *ProfilerPanel, engine_context: *EngineContext, profiler: *c
 fn UpdateGPU(self: *ProfilerPanel, engine_context: *EngineContext) !void {
     const gpu = self.mGPUProfiler;
     const timing = engine_context.mRenderer.mBackend.GPUTimes() orelse {
-        try WidgetActions.SetText(engine_context, self.mGPUNote, "The GPU: measured only on the Vulkan renderer, on a GPU with a clock");
+        try WidgetActions.SetText(engine_context, self.mGPUNote, "The GPU: not measured, this GPU has no clock for it");
         return;
     };
     if (!gpu.IsRunning()) {
@@ -432,10 +432,7 @@ const BudgetKind = enum { CPU, Video };
 /// Scratch MB
 fn SetScratchLine(engine_context: *EngineContext, label: Entity) !void {
     const platforms = &engine_context.mTargetPlatforms;
-    const scratch = platforms.mLastUsage.Scratch orelse {
-        try WidgetActions.SetText(engine_context, label, "GPU scratch: measured only on the Vulkan renderer");
-        return;
-    };
+    const scratch = platforms.mLastUsage.Scratch;
     const percent = if (scratch.Room == 0) 0 else 100 * scratch.Peak / scratch.Room;
     try SetLine(engine_context, label, "GPU scratch ({s}): the most a frame took {f} of the {f} a frame gets ({d} MB Scratch MB), {d}%{s}", .{
         platforms.GetName(platforms.mTarget),

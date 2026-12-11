@@ -2,7 +2,9 @@
 //! QueryVideoMemoryInfo), whatever API made it: everything GPUCounts counts, plus what it can't see, the swapchain's
 //! images, pipelines and shaders, and the driver's own. So the gap between the two is what the engine doesn't make by
 //! hand. Windows only, through DXGI's COM interfaces: Read gives null elsewhere, or if DXGI can't be reached.
-//! SDL doesn't say which adapter it picked, so the one this process uses the most video memory on is taken as it.
+//! The Vulkan backend picks the GPU itself (VulkanDevice) but doesn't tell this which adapter that is, so the one this
+//! process uses the most video memory on is taken as it. (Later: ask Vulkan instead, VK_EXT_memory_budget, now that
+//! the backend holds the VkPhysicalDevice that SDL_GPU used to hide.)
 const std = @import("std");
 const builtin = @import("builtin");
 

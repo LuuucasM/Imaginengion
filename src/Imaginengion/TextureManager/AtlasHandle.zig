@@ -55,6 +55,18 @@ pub fn SlotSize(class: u32) u32 {
     return CELL << @intCast(class);
 }
 
+/// How many bytes a slot of `class` takes in the RGBA8 array, padding included
+pub fn ClassBytes(class: u32) u64 {
+    const slot_size: u64 = SlotSize(class);
+    return slot_size * slot_size * 4;
+}
+
+/// How many bytes the slot `handle` takes, padding included: what a backend with an atlas gives as a texture's size
+/// (Backend.TextureBytes) and counts for its owner (GPUCounts.AtlasTook)
+pub fn SlotBytes(handle: u32) u64 {
+    return ClassBytes(Class(handle));
+}
+
 /// The biggest texture a slot of `class` takes, either way
 pub fn MaxTextureSize(class: u32) u32 {
     return SlotSize(class) - 2 * PADDING;

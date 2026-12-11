@@ -306,13 +306,14 @@ pub fn build(b: *std.Build) void {
             .SDL_DEFAULT_ASSERT_LEVEL_CONFIGURED = false,
             .SDL_DEFAULT_ASSERT_LEVEL = null,
             //Imaginengion: the parts of SDL the engine never calls are compiled out: audio (miniaudio plays sound),
-            //SDL_Renderer (the engine draws through SDL_GPU), camera, haptic, sensor and dialog (nativefiledialog).
+            //SDL_Renderer and SDL_GPU (the engine draws through Vulkan itself, SDL only loading it and making the
+            //window's surface), camera, haptic, sensor and dialog (nativefiledialog).
             //Their core files stay in the source list as stubs, so every SDL function still exists and only says
             //"not built with support". Their drivers are switched off below and left out of the Windows file list.
             //Joystick and HIDAPI stay for gamepads
             .SDL_AUDIO_DISABLED = true,
             .SDL_VIDEO_DISABLED = false,
-            .SDL_GPU_DISABLED = false,
+            .SDL_GPU_DISABLED = true,
             .SDL_RENDER_DISABLED = true,
             .SDL_CAMERA_DISABLED = true,
             .SDL_JOYSTICK_DISABLED = false,
@@ -503,9 +504,9 @@ pub fn build(b: *std.Build) void {
             .SDL_VIDEO_VULKAN = windows or linux or macos,
             .SDL_VIDEO_METAL = macos,
             .SDL_GPU_D3D11 = false,
-            .SDL_GPU_D3D12 = windows,
-            .SDL_GPU_VULKAN = windows or linux or macos,
-            .SDL_GPU_METAL = macos,
+            .SDL_GPU_D3D12 = false,
+            .SDL_GPU_VULKAN = false,
+            .SDL_GPU_METAL = false,
             .SDL_GPU_PRIVATE = false,
             .SDL_POWER_ANDROID = false,
             .SDL_POWER_LINUX = linux,
@@ -981,8 +982,6 @@ pub fn build(b: *std.Build) void {
                 "src/video/offscreen/SDL_offscreenvideo.c",
                 "src/video/offscreen/SDL_offscreenvulkan.c",
                 "src/video/offscreen/SDL_offscreenwindow.c",
-                "src/gpu/d3d12/SDL_gpu_d3d12.c",
-                "src/gpu/vulkan/SDL_gpu_vulkan.c",
                 "src/main/generic/SDL_sysmain_callbacks.c",
             },
         });
@@ -1135,7 +1134,6 @@ pub fn build(b: *std.Build) void {
                 "src/video/offscreen/SDL_offscreenvideo.c",
                 "src/video/offscreen/SDL_offscreenvulkan.c",
                 "src/video/offscreen/SDL_offscreenwindow.c",
-                "src/gpu/vulkan/SDL_gpu_vulkan.c",
                 "src/sensor/dummy/SDL_dummysensor.c",
                 "src/main/generic/SDL_sysmain_callbacks.c",
             },
@@ -1218,7 +1216,6 @@ pub fn build(b: *std.Build) void {
                 "src/video/cocoa/SDL_cocoavulkan.m",
                 "src/video/cocoa/SDL_cocoawindow.m",
                 "src/render/metal/SDL_render_metal.m",
-                "src/gpu/metal/SDL_gpu_metal.m",
                 "src/tray/cocoa/SDL_tray.m",
                 "src/thread/pthread/SDL_systhread.c",
                 "src/thread/pthread/SDL_sysmutex.c",
@@ -1234,7 +1231,6 @@ pub fn build(b: *std.Build) void {
                 "src/video/offscreen/SDL_offscreenvideo.c",
                 "src/video/offscreen/SDL_offscreenvulkan.c",
                 "src/video/offscreen/SDL_offscreenwindow.c",
-                "src/gpu/vulkan/SDL_gpu_vulkan.c",
                 "src/sensor/dummy/SDL_dummysensor.c",
                 "src/main/generic/SDL_sysmain_callbacks.c",
             },

@@ -442,8 +442,8 @@ pub fn SetPresentMode(self: *Renderer, engine_context: *EngineContext, present_m
 /// has to say it's time, the window can't be minimized, and a window image has to be free to draw into. A frame taken
 /// here holds its image and command buffer from now on, so the pass has to render it and EndFrame. False with no
 /// renderer (before Init, or in a test).
-/// Taking the image is the only way to know: SDL has no call that says whether it would hand one out. Checking GPU
-/// fences instead was tried and measured worse (2026-12-02, see SDLPlatform.BeginFrame)
+/// The backend asks without waiting (VulkanBackend.BeginFrame: is the frame slot's last use done on the GPU, then a
+/// window image with no timeout), so a pass that can't render goes on without one
 pub fn AcquireFrame(self: *Renderer, engine_context: *EngineContext, now: i96) bool {
     if (!self.mReady) return false;
     if (!self.mFrameLimiter.IsDue(now)) return false;

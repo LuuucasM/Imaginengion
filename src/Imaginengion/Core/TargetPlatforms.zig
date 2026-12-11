@@ -64,15 +64,15 @@ pub const Usage = struct {
     Parts: GameMemory.Parts = .{},
     /// the engine itself: in the editor, the baseline a game recorded, null until one has; in a game, the rest
     Baseline: ?Baseline = null,
-    /// the GPU Scratch the game's frames take against what a frame gets, null where the renderer can't tell (SDL_GPU)
-    Scratch: ?ScratchUsage = null,
+    /// the GPU Scratch the game's frames take against what a frame gets
+    Scratch: ScratchUsage = .{},
 };
 
 /// The most GPU Scratch one of the game's frames took (Backend.ScratchPeak), and what one frame of a game gets with the
 /// target platform's Scratch MB (Backend.ScratchFrameRoom)
 pub const ScratchUsage = struct {
-    Peak: u64,
-    Room: u64,
+    Peak: u64 = 0,
+    Room: u64 = 0,
 };
 
 /// The engine's own memory in a game, beyond the game's parts
@@ -202,12 +202,10 @@ pub fn GameUsage(engine_context: *EngineContext, parts: GameMemory.Parts) Usage 
 }
 
 /// The GPU Scratch `owner`'s renders took at most in a frame (a whole frame's for null), against what a game's frame
-/// gets with the target platform's Scratch MB. Null where the renderer has no GPU Scratch (SDL_GPU)
-pub fn ScratchUsageOf(self: *const TargetPlatforms, engine_context: *EngineContext, owner: ?GPUCounts.Owner) ?ScratchUsage {
+/// gets with the target platform's Scratch MB
+pub fn ScratchUsageOf(self: *const TargetPlatforms, engine_context: *EngineContext, owner: ?GPUCounts.Owner) ScratchUsage {
     const backend = &engine_context.mRenderer.mBackend;
-    const peak = backend.ScratchPeak(owner) orelse return null;
-    const room = backend.ScratchFrameRoom(self.Target().mScratchMB) orelse return null;
-    return .{ .Peak = peak, .Room = room };
+    return .{ .Peak = backend.ScratchPeak(owner), .Room = backend.ScratchFrameRoom(self.Target().mScratchMB) };
 }
 
 /// When the recorded baseline was measured, "" if there is none
@@ -237,13 +235,12 @@ pub fn Check(self: *TargetPlatforms, usage: Usage) void {
     const target = self.Target();
     CheckOne(&self.mOverCPU, "CPU memory", target, usage.CPU, target.mCPUMemoryMB);
     CheckOne(&self.mOverVideo, "Video memory", target, usage.Video, target.mVideoMemoryMB);
-    if (usage.Scratch) |scratch| {
-        const now_over = scratch.Peak > scratch.Room;
-        if (now_over and !self.mOverScratch) {
-            std.log.warn("GPU scratch is over {s}'s Scratch MB: a frame took {d} KB, and with {d} MB a frame gets {d} KB", .{ target.mName.Text(), scratch.Peak / 1024, target.mScratchMB, scratch.Room / 1024 });
-        }
-        self.mOverScratch = now_over;
+    const scratch = usage.Scratch;
+    const now_over = scratch.Peak > scratch.Room;
+    if (now_over and !self.mOverScratch) {
+        std.log.warn("GPU scratch is over {s}'s Scratch MB: a frame took {d} KB, and with {d} MB a frame gets {d} KB", .{ target.mName.Text(), scratch.Peak / 1024, target.mScratchMB, scratch.Room / 1024 });
     }
+    self.mOverScratch = now_over;
 }
 
 fn CheckOne(over: *bool, what: []const u8, target: *const Platform, bytes: u64, budget_mb: u32) void {

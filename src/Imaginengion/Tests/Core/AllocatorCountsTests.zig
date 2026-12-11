@@ -6,7 +6,6 @@ const std = @import("std");
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Allocators = @import("../../Core/Allocators.zig");
 const GPUCounts = @import("../../Core/GPUCounts.zig");
-const SDLResources = @import("../../Renderer/backends/sdlgpu/SDLResources.zig");
 const CAllocators = @import("../../Core/CAllocators.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
 const Scene = @import("../../ECSObjects/Scene.zig");
@@ -127,30 +126,6 @@ test "byte counts are shown in the largest unit they fill" {
     try std.testing.expectEqualStrings("1.5 KB", try std.fmt.bufPrint(&buffer, "{f}", .{Allocators.Bytes{ .mBytes = 1536 }}));
     try std.testing.expectEqualStrings("3.0 MB", try std.fmt.bufPrint(&buffer, "{f}", .{Allocators.Bytes{ .mBytes = 3 * 1024 * 1024 }}));
     try std.testing.expectEqualStrings("-2.0 KB", try std.fmt.bufPrint(&buffer, "{f}", .{Allocators.Bytes{ .mBytes = -2048 }}));
-}
-
-test "a GPU texture's size is its texels for every level, layer and sample" {
-    const sdl = @import("../../Core/CImports.zig").sdl;
-    var info = std.mem.zeroes(sdl.SDL_GPUTextureCreateInfo);
-    info.type = sdl.SDL_GPU_TEXTURETYPE_2D;
-    info.format = sdl.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    info.width = 64;
-    info.height = 32;
-    info.layer_count_or_depth = 1;
-    info.num_levels = 1;
-    info.sample_count = sdl.SDL_GPU_SAMPLECOUNT_1;
-    try std.testing.expectEqual(@as(u64, 64 * 32 * 4), SDLResources.TextureBytes(&info));
-
-    //every level is half as wide and high, down to 1
-    info.num_levels = 3;
-    try std.testing.expectEqual(@as(u64, (64 * 32 + 32 * 16 + 16 * 8) * 4), SDLResources.TextureBytes(&info));
-
-    //an array's layers and each sample count too
-    info.num_levels = 1;
-    info.type = sdl.SDL_GPU_TEXTURETYPE_2D_ARRAY;
-    info.layer_count_or_depth = 3;
-    info.sample_count = sdl.SDL_GPU_SAMPLECOUNT_4;
-    try std.testing.expectEqual(@as(u64, 64 * 32 * 4 * 3 * 4), SDLResources.TextureBytes(&info));
 }
 
 test "nothing on the GPU to start with, for any owner" {

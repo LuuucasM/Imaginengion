@@ -29,8 +29,7 @@ const single_shaders = .{
     .{ "TransformHandles", "src/Imaginengion/EngineAssets/shaders/TransformHandles.zig", "transform_handles" },
 };
 
-/// `render_build_options` says the backend the shaders are built for: they read textures its way (SDFSharedData.Textures)
-pub fn BuildShader(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, engine_module_eng: *std.Build.Module, render_build_options: *std.Build.Step.Options) void {
+pub fn BuildShader(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, engine_module_eng: *std.Build.Module) void {
     const shaders_step = b.step("shaders", "Build all SPIR-V shaders");
 
     const base_module = b.createModule(.{
@@ -41,9 +40,6 @@ pub fn BuildShader(b: *std.Build, module: *std.Build.Module, target: std.Build.R
             .{ .name = "IM", .module = module },
         },
     });
-    //the kernels take SDFSharedData.zig by its path too, so their own modules need the options as well
-    const render_options_module = render_build_options.createModule();
-    base_module.addImport("render_build_options", render_options_module);
 
     inline for (shaders) |s| {
         const single_step = b.step(s[2], "Build " ++ s[0] ++ " only");
@@ -67,7 +63,6 @@ pub fn BuildShader(b: *std.Build, module: *std.Build.Module, target: std.Build.R
                         .{ .name = "SDFSharedData", .module = base_module },
                         .{ .name = "IM", .module = module },
                         .{ .name = "shader_variant", .module = variant_options.createModule() },
-                        .{ .name = "render_build_options", .module = render_options_module },
                     },
                 }),
                 //release modes would otherwise pick LLVM, which has no Vulkan compute entry points (spirv_kernel)
@@ -96,7 +91,6 @@ pub fn BuildShader(b: *std.Build, module: *std.Build.Module, target: std.Build.R
                 .imports = &.{
                     .{ .name = "SDFSharedData", .module = base_module },
                     .{ .name = "IM", .module = module },
-                    .{ .name = "render_build_options", .module = render_options_module },
                 },
             }),
             .use_llvm = false,

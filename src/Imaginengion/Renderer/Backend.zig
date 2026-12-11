@@ -2,10 +2,10 @@
 //! renderer fills each render on the CPU (shapes, their BVH, masks and programs, shadings, lights, the camera) and hands
 //! it over in one DrawData; everything about getting it drawn is the backend's: buffers and uploads, pipelines, the
 //! kernels and ray queue rounds, barriers, and how a shader finds a texture. Textures are only ids to everything else.
-//! Which backend runs is picked when the engine is built: build.zig's -Drender-backend, the target's by default (Impl).
+//! The backend is Vulkan's (backends/vulkan/, Impl). A second one (a D3D11-class one for older laptops,
+//! .claude/notes/vulkan-backend-plan.md) would make Impl a choice again, made at build time or at startup.
 //! The rest of the engine reaches it as engine_context.mRenderer.mBackend, for textures, render targets and the present
 const std = @import("std");
-const render_build_options = @import("render_build_options");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
 const GPUCounts = @import("../Core/GPUCounts.zig");
@@ -21,10 +21,7 @@ const TransformHandles = @import("TransformHandles.zig");
 
 const Backend = @This();
 
-const Impl = switch (render_build_options.render_backend) {
-    .sdlgpu => @import("backends/sdlgpu/SDLGPUBackend.zig"),
-    .vulkan => @import("backends/vulkan/VulkanBackend.zig"),
-};
+const Impl = @import("backends/vulkan/VulkanBackend.zig");
 
 /// A texture as the shaders find it, handed out by RegisterTexture and ShownId. What it means is the backend's (an atlas
 /// handle, a bindless slot), so nothing else reads inside it
@@ -165,7 +162,8 @@ pub fn TextureBytes(self: *const Backend, id: TextureId) u64 {
     return self._Impl.TextureBytes(id);
 }
 
-/// How much of the backend's texture atlas is in use, null for a backend without one
+/// How much of the backend's texture atlas is in use, null for a backend without one (Vulkan's: its textures are images
+/// of their own in a bindless table). What a backend with an atlas holds and reports is in TextureManager/AtlasSlots.zig
 pub fn AtlasUsage(self: *const Backend) ?AtlasSlots.AtlasUsage {
     return self._Impl.AtlasUsage();
 }
@@ -207,7 +205,7 @@ pub const GPUTiming = struct {
     Missed: u32,
 };
 
-/// Null when the backend can't time the GPU's work (SDL_GPU, a GPU with no clock); otherwise it does while
+/// Null when the backend can't time the GPU's work (a GPU with no clock); otherwise it does while
 /// Profiler.gGPU runs, filling it
 pub fn GPUTimes(self: *const Backend) ?GPUTiming {
     return self._Impl.GPUTimes();
@@ -215,14 +213,14 @@ pub fn GPUTimes(self: *const Backend) ?GPUTiming {
 
 //==================================GPU Scratch==================================
 
-/// The most GPU Scratch one frame's renders into `owner`'s targets have taken, or a whole frame's for null. Null on a
-/// backend with no GPU Scratch (SDL_GPU)
-pub fn ScratchPeak(self: *const Backend, owner: ?GPUCounts.Owner) ?u64 {
+/// The most GPU Scratch one frame's renders into `owner`'s targets have taken, or a whole frame's for null. Every
+/// backend puts a frame's data in a GPU Scratch of its own and measures it
+pub fn ScratchPeak(self: *const Backend, owner: ?GPUCounts.Owner) u64 {
     return self._Impl.ScratchPeak(owner);
 }
 
 /// The GPU Scratch one frame of a game gets with a platform's Scratch MB of `scratch_mb` (its frame's part of the
-/// buffer). Null on a backend with no GPU Scratch
-pub fn ScratchFrameRoom(self: *const Backend, scratch_mb: u32) ?u64 {
+/// buffer)
+pub fn ScratchFrameRoom(self: *const Backend, scratch_mb: u32) u64 {
     return self._Impl.ScratchFrameRoom(scratch_mb);
 }

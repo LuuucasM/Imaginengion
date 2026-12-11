@@ -43,8 +43,8 @@ pub const Target = @import("VulkanTarget.zig");
 
 const VulkanBackend = @This();
 
-/// How many frames the CPU can record while the GPU still runs earlier ones: SDL_GPU's number, so the delay from input
-/// to screen stays what it was
+/// How many frames the CPU can record while the GPU still runs earlier ones: the old SDL_GPU backend's number, so the
+/// delay from input to screen stayed what it was
 const FRAMES_IN_FLIGHT = 2;
 
 /// The least a block of a render's data takes in GPU Scratch: a descriptor can't point at nothing, so an empty list
@@ -408,7 +408,7 @@ pub fn TextureBytes(self: *const VulkanBackend, id: Backend.TextureId) u64 {
     return self.mTextures.TextureBytes(id);
 }
 
-/// No atlas: textures are their own images here
+/// No atlas: textures are their own images here (a backend with one: TextureManager/AtlasSlots.zig)
 pub fn AtlasUsage(_: *const VulkanBackend) ?AtlasSlots.AtlasUsage {
     return null;
 }
@@ -594,12 +594,12 @@ pub fn GPUTimes(self: *const VulkanBackend) ?Backend.GPUTiming {
 //==================================GPU Scratch use==================================
 
 /// The most GPU Scratch one frame's renders into `owner`'s targets took (a whole frame's for null)
-pub fn ScratchPeak(self: *const VulkanBackend, owner: ?GPUCounts.Owner) ?u64 {
+pub fn ScratchPeak(self: *const VulkanBackend, owner: ?GPUCounts.Owner) u64 {
     return self.mScratchUse.PeakOf(owner);
 }
 
 /// The GPU Scratch one frame of a game gets with a Scratch MB of `scratch_mb`: its part of the buffer
-pub fn ScratchFrameRoom(self: *const VulkanBackend, scratch_mb: u32) ?u64 {
+pub fn ScratchFrameRoom(self: *const VulkanBackend, scratch_mb: u32) u64 {
     return VulkanScratch.SetPartSize(@as(u64, scratch_mb) * 1024 * 1024, FRAMES_IN_FLIGHT, self.mMemory.mScratch.mAlignment);
 }
 

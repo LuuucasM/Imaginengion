@@ -70,35 +70,24 @@ test "the profiler window shows a row per node under its parent's, with numbers 
         try std.testing.expect(own.KeepBytes >= 0);
     }
 
-    //the video memory tree: everything, what the engine made, and what it didn't, then the texture atlas's use, a row
-    //for each size of texture
-    try std.testing.expectEqual(@as(usize, 11), panel.mVideoRows.items.len);
+    //the video memory tree: everything, what the engine made, and what it didn't. No texture atlas rows: they are only
+    //for a backend with an atlas (Backend.AtlasUsage), and the Vulkan one has none
+    try std.testing.expectEqual(@as(usize, 3), panel.mVideoRows.items.len);
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mVideoRows.items[0].Title), "Video memory   "));
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mVideoRows.items[1].Title), "Made by the engine   "));
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mVideoRows.items[2].Title), "Not made by the engine"));
-    //no atlas made here: none of it in use
-    try std.testing.expectEqualStrings("Texture atlas in use   0 B in slots holding a texture   the array 0 layers (0 B)", TextOf(panel.mVideoRows.items[3].Title));
-    try std.testing.expectEqualStrings("Up to 60 px   0 B in 0 slots   0 free in 0 pages of 8 x 8", TextOf(panel.mVideoRows.items[4].Title));
     //a group met since gets its owner's row and its own under what the engine made, on the next refresh
-    const atlas_group = try engine_context.mGPUCounts.GroupOf(engine_context.Keep(), GPUCounts.ENGINE, "Texture atlas", .Texture);
-    engine_context.mGPUCounts.Took(atlas_group, 4096);
-    engine_context.mGPUCounts.Shrank(atlas_group, 2048);
+    const group = try engine_context.mGPUCounts.GroupOf(engine_context.Keep(), GPUCounts.ENGINE, "Textures", .Texture);
+    engine_context.mGPUCounts.Took(group, 4096);
+    engine_context.mGPUCounts.Shrank(group, 2048);
     engine_context.mDT = Scheduler.STATS_REFRESH_SECONDS;
     engine_context.mScheduler.BeginLoop(engine_context, 0, &.{});
     try panel.Update(engine_context, &profiler);
-    try std.testing.expectEqual(@as(usize, 13), panel.mVideoRows.items.len);
+    try std.testing.expectEqual(@as(usize, 5), panel.mVideoRows.items.len);
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mVideoRows.items[2].Title), "Engine (shared)   "));
-    try std.testing.expectEqualStrings("Texture atlas   2.0 KB   peak 4.0 KB   texture x1", TextOf(panel.mVideoRows.items[3].Title));
-    //the atlas's slots are listed under the atlas as a total for each owner that has any
-    try engine_context.mGPUCounts.AtlasTook(engine_context, 7, 64 * 64 * 4, GPUCounts.ENGINE);
-    try panel.Update(engine_context, &profiler);
-    try std.testing.expectEqual(@as(usize, 14), panel.mVideoRows.items.len);
-    try std.testing.expectEqualStrings("Engine (shared)   16.0 KB", TextOf(panel.mVideoRows.items[13].Title));
-    engine_context.mGPUCounts.AtlasGave(7);
-    try panel.Update(engine_context, &profiler);
-    try std.testing.expectEqual(@as(usize, 13), panel.mVideoRows.items.len);
+    try std.testing.expectEqualStrings("Textures   2.0 KB   peak 4.0 KB   texture x1", TextOf(panel.mVideoRows.items[3].Title));
     //let go of, so nothing is left held at the end
-    engine_context.mGPUCounts.Gave(atlas_group, 2048);
+    engine_context.mGPUCounts.Gave(group, 2048);
 
     try profiler.Start(engine_context.Keep(), std.testing.io);
     defer profiler.Stop();

@@ -1,6 +1,5 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const render_build_options = @import("render_build_options");
 const PushConstants = @import("IM").PushConstants;
 const ShapeData = @import("IM").ShapeData;
 const ShapeSurface = @import("IM").ShapeSurface;
@@ -88,9 +87,11 @@ pub const SurfShadingBuf = extern struct { ptr: SurfShadingArray };
 const MedShadingArray = @SpirvType(.{ .runtime_array = MedShadingData });
 pub const MedShadingBuf = extern struct { ptr: MedShadingArray };
 
+/// The texture atlas's array, for a backend with an atlas (TextureManager/AtlasSlots.zig): read only through
+/// AtlasTextures, so a shader built for the bindless table doesn't have it
 pub const TexturesArray = @extern(*addrspace(.constant) Sampler2DArray, .{ .name = "Textures", .decoration = .{ .descriptor = .{ .set = 0, .binding = 0 } } });
 /// The Vulkan backend's bindless texture table (VulkanTextures): every texture and shown render target, by its id. A set
-/// of its own after SDL_GPU's three
+/// of its own after the other three (read-only, read-write, uniforms)
 pub const TextureTable = @extern(*addrspace(.constant) TextureTableArray, .{ .name = "TextureTable", .decoration = .{ .descriptor = .{ .set = 3, .binding = 0 } } });
 
 pub const SurfShadingSSBO = @extern(*addrspace(.storage_buffer) SurfShadingBuf, .{ .name = "SurfShadingSSBO", .decoration = .{ .descriptor = .{ .set = 0, .binding = 1 } } });
@@ -136,9 +137,9 @@ pub const PassLights = extern struct {
     }
 };
 
-/// The texture atlas's texture accessor (SDFFunctions.TextureCoord) the marcher is handed: Locate finds a texture's
-/// spot in the atlas (TextureManager/AtlasTextures.zig), Sample reads the atlas's texture array there. Holds nothing,
-/// reading the bound texture array instead, like PassLights
+/// The texture atlas's texture accessor (SDFFunctions.TextureCoord), for a backend with an atlas: Locate finds a
+/// texture's spot in the atlas (TextureManager/AtlasTextures.zig), Sample reads the atlas's texture array there. Holds
+/// nothing, reading the bound texture array instead, like PassLights. No backend has an atlas now (Textures)
 pub const AtlasTextures = extern struct {
     pub fn Locate(_: AtlasTextures, texture: u32, local_uv: Vec2(f32), width: u32, height: u32) TextureCoord {
         return Atlas.Locate(texture, local_uv, width, height);
@@ -162,11 +163,9 @@ pub const BindlessTextures = extern struct {
     }
 };
 
-/// The texture accessor the kernels read textures through: the one of the backend the shaders are built for
-pub const Textures = switch (render_build_options.render_backend) {
-    .sdlgpu => AtlasTextures,
-    .vulkan => BindlessTextures,
-};
+/// The texture accessor the kernels read textures through: the Vulkan backend's bindless table. A backend with an atlas
+/// instead (TextureManager/AtlasSlots.zig) would have the shaders built for it a second time with AtlasTextures here
+pub const Textures = BindlessTextures;
 
 /// Texture `id` of the table at `uv`, its top level. Neighbouring pixels may read different textures, so the id, the
 /// table entry it picks and the texture loaded from it are all marked NonUniform, as Vulkan asks of an index that
