@@ -1,13 +1,42 @@
 //! The parts of the Vulkan backend's GPU memory that need no GPU: the frame ring's parts (VulkanScratch.Parts), the
-//! waiting list that holds what the GPU may still be reading (VulkanMemory.WaitingList), and the driver's count of
-//! video memory from its heaps (VulkanMemory.AddHeaps)
+//! waiting list that holds what the GPU may still be reading (VulkanMemory.WaitingList), the driver's count of
+//! video memory from its heaps (VulkanMemory.AddHeaps), and the ray queue's layout in the pass memory
+//! (VulkanRayQueue.LayoutFor)
 const std = @import("std");
 const VulkanScratch = @import("../../Renderer/backends/vulkan/VulkanScratch.zig");
 const VulkanMemory = @import("../../Renderer/backends/vulkan/VulkanMemory.zig");
+const VulkanRayQueue = @import("../../Renderer/backends/vulkan/VulkanRayQueue.zig");
+const RayQueue = @import("../../Renderer/SDFRayMarcher.zig").RayQueue;
 const c = @import("../../Renderer/backends/vulkan/Vk.zig").c;
 
 const MB: u64 = 1024 * 1024;
 const DEVICE_LOCAL = c.VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
+
+test "the ray queue's parts sit one after another in the pass memory, each where a storage buffer may begin" {
+    const pixels: u32 = 1600 * 900;
+    const alignment: u64 = 256;
+    const layout = VulkanRayQueue.LayoutFor(pixels, alignment);
+    try std.testing.expectEqual(RayQueue.Capacity(pixels), layout.Capacity);
+    try std.testing.expectEqual(@as(u64, layout.Capacity) * @sizeOf(RayQueue.Entry), layout.Sizes.get(.Entries));
+    try std.testing.expectEqual(@as(u64, pixels) * 4, layout.Sizes.get(.Overflow));
+
+    //the first at the start, each after the one before it, none overlapping, at the alignment
+    try std.testing.expectEqual(0, layout.Offsets.get(.Entries));
+    var end: u64 = 0;
+    for (std.enums.values(VulkanRayQueue.Which)) |which| {
+        const offset = layout.Offsets.get(which);
+        try std.testing.expect(offset % alignment == 0);
+        try std.testing.expect(offset >= end);
+        try std.testing.expect(offset - end < alignment);
+        end = offset + layout.Sizes.get(which);
+    }
+    try std.testing.expectEqual(end, layout.Total);
+
+    //an odd size before a part pushes it to the next multiple
+    const small = VulkanRayQueue.LayoutFor(10, alignment);
+    try std.testing.expectEqual(0, small.Offsets.get(.Hits) % alignment);
+    try std.testing.expect(small.Offsets.get(.Hits) >= small.Offsets.get(.Queued) + small.Sizes.get(.Queued));
+}
 
 test "the driver's count: device local heaps are the GPU's own memory, the rest shared" {
     //a discrete GPU (an RTX 4060's): its memory, and system memory

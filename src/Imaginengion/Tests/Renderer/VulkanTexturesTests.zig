@@ -129,5 +129,6 @@ test "every part of the Vulkan textures compiles" {
     //and the drawing's own files, which are only handed what they use
     std.testing.refAllDecls(@import("../../Renderer/backends/vulkan/VulkanPipelines.zig"));
     std.testing.refAllDecls(@import("../../Renderer/backends/vulkan/VulkanRayQueue.zig"));
+    std.testing.refAllDecls(@import("../../Renderer/backends/vulkan/VulkanPassMemory.zig"));
     std.testing.refAllDecls(@import("../../Renderer/backends/vulkan/VulkanFrameSets.zig"));
 }

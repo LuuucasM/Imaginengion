@@ -1,9 +1,9 @@
 //! The Vulkan backend (Backend.zig), being built in steps (.claude/notes/vulkan-backend-plan.md): the device
 //! (VulkanDevice), the window's images (VulkanSwapchain), frames, GPU memory (VulkanMemory: GPU Keep, the frame ring and
 //! the upload room), the bindless texture table (VulkanTextures), which textures and render targets have their images
-//! in, and drawing: each layer's pass as its kernels (VulkanPipelines, PassPlan.StepOf) over the shared ray queue
-//! (VulkanRayQueue), reading the render's data where it was written in the frame's GPU Scratch, through sets made for
-//! the frame (VulkanFrameSets). While the Profiler's GPU tree runs, the GPU times its own work (VulkanTimings).
+//! in, and drawing: each layer's pass as its kernels (VulkanPipelines, PassPlan.StepOf) over the ray queue
+//! (VulkanRayQueue, laid out in the pass memory each render: VulkanPassMemory), reading the render's data where it was
+//! written in the frame's GPU Scratch, through sets made for the frame (VulkanFrameSets). While the Profiler's GPU tree runs, the GPU times its own work (VulkanTimings).
 //!
 //! Every command of a frame goes in its one command buffer, in the order the engine asks: renders, then the window's
 //! picture. A render starts after everything recorded before it (one barrier), and each of its kernels after the one
@@ -34,6 +34,7 @@ const VulkanTextures = @import("VulkanTextures.zig");
 const VulkanScratch = @import("VulkanScratch.zig");
 const VulkanPipelines = @import("VulkanPipelines.zig");
 const VulkanRayQueue = @import("VulkanRayQueue.zig");
+const VulkanPassMemory = @import("VulkanPassMemory.zig");
 const VulkanFrameSets = @import("VulkanFrameSets.zig");
 const VulkanTimings = @import("VulkanTimings.zig");
 const Region = VulkanFrameSets.Region;
@@ -75,6 +76,8 @@ mSwapchain: VulkanSwapchain = .{},
 mMemory: VulkanMemory = .{},
 mTextures: VulkanTextures = .{},
 mPipelines: VulkanPipelines = .{},
+/// What only one step of a frame needs (VulkanPassMemory): today a render's ray queue
+mPassMemory: VulkanPassMemory = .{},
 mRayQueue: VulkanRayQueue = .{},
 mFrameSets: VulkanFrameSets = .{},
 mTimings: VulkanTimings = .{},
@@ -106,7 +109,6 @@ pub fn Init(self: *VulkanBackend, engine_context: *EngineContext) !void {
     try self.mPipelines.Init(&self.mDevice, self.mTextures.mLayout, engine_context.Keep(), engine_context.mJobPool);
     //a long time means the driver had them to compile, not cached from an earlier run
     std.log.info("Vulkan: the kernels' pipelines took {d} ms to make", .{pipelines_start.untilNow(engine_context.Io(), .awake).toMilliseconds()});
-    try self.mRayQueue.Init(&self.mMemory);
     self.mFrameSets.Init(&self.mDevice, engine_context.Keep(), FRAMES_IN_FLIGHT);
     try self.mTimings.Init(&self.mDevice, FRAMES_IN_FLIGHT);
 
@@ -154,8 +156,8 @@ pub fn Deinit(self: *VulkanBackend, engine_context: *EngineContext) void {
         self.mTimings.Deinit();
         self.mFrameSets.Deinit();
         self.mPipelines.Deinit();
-        //before the memory: the queue and what textures were left free their Keep blocks
-        self.mRayQueue.Deinit(&self.mMemory);
+        //before the memory: the pass memory and what textures were left free their Keep blocks
+        self.mPassMemory.Deinit(&self.mMemory);
         self.mTextures.Deinit();
         self.mMemory.Deinit();
         for (&self.mFrames) |*frame| {
@@ -465,7 +467,7 @@ pub fn Draw(self: *VulkanBackend, _: *EngineContext, target: *Target, name: Back
     //queue), and the uploads and new images it may read
     AfterEverything(device, cmd, c.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, c.VK_ACCESS_2_MEMORY_READ_BIT | c.VK_ACCESS_2_MEMORY_WRITE_BIT);
     self.mTextures.RecordShownCopies(cmd);
-    try self.mRayQueue.Fit(&self.mMemory, target.mPicture.Width * target.mPicture.Height);
+    try self.mRayQueue.Fit(&self.mPassMemory, &self.mMemory, target.mPicture.Width * target.mPicture.Height);
     self.mRayQueue.Reset(device, cmd);
     VulkanTextures.MemoryBarrier(device, cmd, .{
         .sType = c.VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
@@ -479,9 +481,7 @@ pub fn Draw(self: *VulkanBackend, _: *EngineContext, target: *Target, name: Back
     const shadings = [2]Region{ try self.Put(data.SurfShadings), try self.Put(data.MedShadings) };
     const target_set = try self.mFrameSets.Make(self.mPipelines.mTargetLayout);
     self.mFrameSets.WriteStorageImage(target_set, 0, target.mPicture.View);
-    var queue: [VulkanPipelines.QUEUE_BUFFERS]Region = undefined;
-    for (&queue, self.mRayQueue.Buffers()) |*region, buffer| region.* = .{ .Buffer = buffer.Buffer, .Offset = 0, .Range = buffer.Size };
-    self.mFrameSets.WriteBuffers(target_set, 1, c.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &queue);
+    self.mFrameSets.WriteBuffers(target_set, 1, c.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &self.mRayQueue.Regions());
 
     if (data.Overlay) |layer| try self.DrawLayer(cmd, target, target_set, .Overlay, layer, shadings, "Draw - Overlay");
     //under an overlay it reads what that pass wrote, which the barrier after each kernel waits for
@@ -518,7 +518,7 @@ fn DrawLayer(self: *VulkanBackend, cmd: c.VkCommandBuffer, target: *const Target
     const stride = std.mem.alignForward(u64, @sizeOf(RayQueue.Lists), device.mProperties.limits.minUniformBufferOffsetAlignment);
     const lists = try self.mMemory.Scratch(stride * count);
     for (0..count) |step| {
-        const step_lists = PassPlan.StepOf(step, layer.Variant, layer.SeeThroughSurfaces, layer_kind, self.mRayQueue.mCapacity).Lists;
+        const step_lists = PassPlan.StepOf(step, layer.Variant, layer.SeeThroughSurfaces, layer_kind, self.mRayQueue.mLayout.Capacity).Lists;
         @memcpy(lists.Bytes()[step * stride ..][0..@sizeOf(RayQueue.Lists)], std.mem.asBytes(&step_lists));
     }
     const uniform_set = try frame_sets.Make(self.mPipelines.mUniformLayout);
@@ -532,7 +532,7 @@ fn DrawLayer(self: *VulkanBackend, cmd: c.VkCommandBuffer, target: *const Target
     device.mFns.vkCmdBindDescriptorSets(cmd, c.VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, sets.len, &sets, 0, null);
     device.mFns.vkCmdBindDescriptorSets(cmd, c.VK_PIPELINE_BIND_POINT_COMPUTE, layout, VulkanTextures.SET, 1, &self.mTextures.mSet, 0, null);
     for (0..count) |step| {
-        const kernel = PassPlan.StepOf(step, layer.Variant, layer.SeeThroughSurfaces, layer_kind, self.mRayQueue.mCapacity);
+        const kernel = PassPlan.StepOf(step, layer.Variant, layer.SeeThroughSurfaces, layer_kind, self.mRayQueue.mLayout.Capacity);
         self.mTimings.BeginKernel(cmd, kernel.Kernel);
         device.mFns.vkCmdBindPipeline(cmd, c.VK_PIPELINE_BIND_POINT_COMPUTE, self.mPipelines.Get(layer_kind, kernel.Kernel, layer.Variant));
         const offset: u32 = @intCast(step * stride);
@@ -540,7 +540,8 @@ fn DrawLayer(self: *VulkanBackend, cmd: c.VkCommandBuffer, target: *const Target
         if (kernel.Kernel == .First) {
             device.mFns.vkCmdDispatch(cmd, DivCeil(target.mPicture.Width, PassPlan.FIRST_GROUP_SIZE), DivCeil(target.mPicture.Height, PassPlan.FIRST_GROUP_SIZE), 1);
         } else {
-            device.mFns.vkCmdDispatchIndirect(cmd, self.mRayQueue.Counters(), kernel.Lists.In * @sizeOf(RayQueue.Counter));
+            const counter = self.mRayQueue.CounterAt(kernel.Lists.In);
+            device.mFns.vkCmdDispatchIndirect(cmd, counter.Buffer, counter.Offset);
         }
         self.mTimings.End(cmd);
         //the next kernel reads what this one wrote, and its group counts from the counters it counted up
