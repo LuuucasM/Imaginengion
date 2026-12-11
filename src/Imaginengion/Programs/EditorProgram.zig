@@ -402,14 +402,16 @@ pub fn Init(self: *EditorProgram, engine_context: *EngineContext, _: std.process
     self.mActiveWorld = &engine_context.mGameWorld;
     self.mActiveWorldType = .Game;
 
-    //from the first pass of the loop on, for the Profiler window
+    //from the first pass of the loop on, for the Profiler window, and the GPU's work from the first frame on
     try Profiler.gMain.Start(engine_context.ProgramKeep(), engine_context.Io());
+    try Profiler.gGPU.Start(engine_context.ProgramKeep(), engine_context.Io());
 }
 
 pub fn Deinit(self: *EditorProgram, engine_context: *EngineContext) void {
     const zone = Tracy.ZoneInit("EditorProgram::Deinit", @src());
     defer zone.Deinit();
     Profiler.gMain.Stop();
+    Profiler.gGPU.Stop();
     self.mProfilerPanel.Deinit(engine_context.ProgramKeep());
     self.mAssetHandlesPanel.Deinit(engine_context.ProgramKeep());
     //open template windows save on the way out, the same as their X does
@@ -1795,6 +1797,7 @@ fn RenderEditorUI(self: *EditorProgram, engine_context: *EngineContext) !void {
     engine_context.mRenderer.mDumpOverlayBVH = self.mDumpBVH;
     self.mDumpBVH = false;
     try engine_context.mRenderer.RenderScene(
+        .EditorUI,
         self.mEditorUIScene,
         &engine_context.mEngineStats.EditorWorldStats.mRenderStats,
         engine_context,
@@ -1820,6 +1823,7 @@ fn RenderEditorTarget(self: *EditorProgram, engine_context: *EngineContext) !voi
     try Viewports.FitPlayerToQuad(engine_context, quad, ui_view.CameraView, null);
     if (!render_component.mTarget.IsCreated()) return;
     try engine_context.mRenderer.RenderWorld(
+        .SceneView,
         self.mActiveWorld,
         try self.ViewScenesFor(engine_context.ProgramScratch(), self.mEditorViewportPlayer, self.mActiveWorld),
         self.ActiveRenderStats(engine_context),
@@ -2028,6 +2032,7 @@ fn RenderWorldTarget(self: *EditorProgram, engine_context: *EngineContext, viewp
         try Viewports.FitPlayerToQuad(engine_context, quad, ui_view.CameraView, engine_context.mScreenFit);
         if (!render_component.mTarget.IsCreated()) continue;
         try engine_context.mRenderer.RenderWorld(
+            if (viewport_type == .ViewportPanel) .Viewport else .Play,
             self.mActiveWorld,
             try self.ViewScenesFor(scratch_allocator, view.mPlayer, self.mActiveWorld),
             self.ActiveRenderStats(engine_context),

@@ -509,18 +509,18 @@ pub fn BuildPushConstants(transform_component: *const TransformComponent, viewpo
 pub const ViewScenes = ShapeGeometry.ViewScenes;
 
 /// Draws what `view_scenes` shows of the world through the camera into compute_texture, and fills in stats with
-/// what it drew
-pub fn RenderWorld(self: *Renderer, world_manager: *WorldManager, view_scenes: ViewScenes, stats: *RenderStats, engine_context: *EngineContext, push_constants: PushConstants, camera_view: CameraView, compute_texture: *Backend.Target, rendering_mode: RenderingMode) !void {
+/// what it drew. `name` is what the render is, for the Profiler's GPU times
+pub fn RenderWorld(self: *Renderer, name: Backend.RenderName, world_manager: *WorldManager, view_scenes: ViewScenes, stats: *RenderStats, engine_context: *EngineContext, push_constants: PushConstants, camera_view: CameraView, compute_texture: *Backend.Target, rendering_mode: RenderingMode) !void {
     const zone = Tracy.ZoneInit("Renderer::RenderWorld", @src());
     defer zone.Deinit();
 
     //the screen each overlay is drawn on is what its layout fits into
     try engine_context.mSystems.RunSystem(LayoutSystem.RecordViewArea, engine_context, .{ world_manager, view_scenes.Overlays, camera_view });
-    try self.Render(engine_context, world_manager, view_scenes, camera_view, stats, push_constants, compute_texture, rendering_mode);
+    try self.Render(engine_context, name, world_manager, view_scenes, camera_view, stats, push_constants, compute_texture, rendering_mode);
 }
 
 /// RenderWorld for only the shapes in one scene, e.g. one template out of the several open in the template editing world
-pub fn RenderScene(self: *Renderer, scene: Scene, stats: *RenderStats, engine_context: *EngineContext, push_constants: PushConstants, camera_view: CameraView, compute_texture: *Backend.Target, rendering_mode: RenderingMode) !void {
+pub fn RenderScene(self: *Renderer, name: Backend.RenderName, scene: Scene, stats: *RenderStats, engine_context: *EngineContext, push_constants: PushConstants, camera_view: CameraView, compute_texture: *Backend.Target, rendering_mode: RenderingMode) !void {
     const zone = Tracy.ZoneInit("Renderer::RenderScene", @src());
     defer zone.Deinit();
 
@@ -530,16 +530,16 @@ pub fn RenderScene(self: *Renderer, scene: Scene, stats: *RenderStats, engine_co
         .OverlayLayer => .{ .Game = .None, .Overlays = &scene_id },
     };
     try engine_context.mSystems.RunSystem(LayoutSystem.RecordViewArea, engine_context, .{ scene.mManager, view_scenes.Overlays, camera_view });
-    try self.Render(engine_context, scene.mManager, view_scenes, camera_view, stats, push_constants, compute_texture, rendering_mode);
+    try self.Render(engine_context, name, scene.mManager, view_scenes, camera_view, stats, push_constants, compute_texture, rendering_mode);
 }
 
-fn Render(self: *Renderer, engine_context: *EngineContext, world: *WorldManager, view_scenes: ViewScenes, camera_view: CameraView, stats: *RenderStats, push_constants: PushConstants, compute_texture: *Backend.Target, rendering_mode: RenderingMode) !void {
+fn Render(self: *Renderer, engine_context: *EngineContext, name: Backend.RenderName, world: *WorldManager, view_scenes: ViewScenes, camera_view: CameraView, stats: *RenderStats, push_constants: PushConstants, compute_texture: *Backend.Target, rendering_mode: RenderingMode) !void {
     self.mSDFPushConstants = push_constants;
     self.mDrawingInto = compute_texture;
     defer self.mDrawingInto = null;
     try engine_context.mSystems.RunSystem(Fill, engine_context, .{ self, world, view_scenes, camera_view, stats });
     self.mSDFShading.AddStats(stats);
-    try self.EndRendering(stats, engine_context, compute_texture, rendering_mode);
+    try self.EndRendering(stats, engine_context, compute_texture, name, rendering_mode);
 }
 
 /// Fills both passes' shapes from the world's trees (WorldBVH), refit to where everything is this frame: one shape for
@@ -960,7 +960,7 @@ fn PassVariant(self: *const Renderer, pipeline_kind: RenderPipeline.PipelineType
 
 /// Hands the render just filled to the backend, to draw into `target`. A layer with nothing in it skips its pass, and the
 /// other pass is told what it would have done (PassPlan); with neither, `target` is only cleared
-fn EndRendering(self: *Renderer, stats: *RenderStats, engine_context: *EngineContext, target: *Backend.Target, rendering_mode: RenderingMode) !void {
+fn EndRendering(self: *Renderer, stats: *RenderStats, engine_context: *EngineContext, target: *Backend.Target, name: Backend.RenderName, rendering_mode: RenderingMode) !void {
     const zone = Tracy.ZoneInit("Renderer::EndRendering", @src());
     defer zone.Deinit();
 
@@ -978,7 +978,7 @@ fn EndRendering(self: *Renderer, stats: *RenderStats, engine_context: *EngineCon
     }
 
     if (plan.ClearTo != .None) {
-        self.mBackend.Clear(target, if (plan.ClearTo == .GameBackground) PushConstants.GAME_BACKGROUND else PushConstants.OVERLAY_BACKGROUND);
+        self.mBackend.Clear(target, name, if (plan.ClearTo == .GameBackground) PushConstants.GAME_BACKGROUND else PushConstants.OVERLAY_BACKGROUND);
         return;
     }
 
@@ -1024,7 +1024,7 @@ fn EndRendering(self: *Renderer, stats: *RenderStats, engine_context: *EngineCon
         data.Game = self.PassData(.GamePipeline, self.mSDFPushConstants);
     }
 
-    try self.mBackend.Draw(engine_context, target, data);
+    try self.mBackend.Draw(engine_context, target, name, data);
 }
 
 /// One layer's pass as the backend takes it (Backend.LayerData): the layer's buffers as they are, with `push_constants`

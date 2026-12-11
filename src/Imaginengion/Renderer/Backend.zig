@@ -43,6 +43,34 @@ pub const PresentMode = enum {
     Off,
 };
 
+/// What a render is, named by the code that asks for it, so the Profiler's GPU tree can tell renders apart: renders with
+/// the same name in a frame share its row
+pub const RenderName = enum {
+    /// the editor's own UI, filling the window
+    EditorUI,
+    /// the editor camera's view of the world being edited
+    SceneView,
+    /// the game's cameras in the editor's viewport, while playing
+    Viewport,
+    /// the game's cameras in the play preview
+    Play,
+    /// a template window's preview
+    TemplatePreview,
+    /// a game's cameras, in a game
+    Game,
+
+    pub fn Title(self: RenderName) [:0]const u8 {
+        return switch (self) {
+            .EditorUI => "Editor UI",
+            .SceneView => "Scene view",
+            .Viewport => "Viewport",
+            .Play => "Play",
+            .TemplatePreview => "Template preview",
+            .Game => "Game",
+        };
+    }
+};
+
 /// One layer's pass, all of it on the CPU, good until the Draw it is handed to returns
 pub const LayerData = struct {
     /// the shapes the pass looks for, in its BVH's order, and what only a hit one needs (by each shape's SurfaceIndex)
@@ -151,14 +179,14 @@ pub fn ShownId(self: *Backend, engine_context: *EngineContext, target: *Target, 
 
 //==================================drawing==================================
 
-/// Fills all of `target` with `color`, for a render with nothing to draw
-pub fn Clear(self: *Backend, target: *Target, color: [4]f32) void {
-    self._Impl.Clear(target, color);
+/// Fills all of `target` with `color`, for a render named `name` with nothing to draw
+pub fn Clear(self: *Backend, target: *Target, name: RenderName, color: [4]f32) void {
+    self._Impl.Clear(target, name, color);
 }
 
-/// Draws a render into `target`: its overlay layer then its game layer under it, every pixel written
-pub fn Draw(self: *Backend, engine_context: *EngineContext, target: *Target, data: DrawData) !void {
-    try self._Impl.Draw(engine_context, target, data);
+/// Draws a render named `name` into `target`: its overlay layer then its game layer under it, every pixel written
+pub fn Draw(self: *Backend, engine_context: *EngineContext, target: *Target, name: RenderName, data: DrawData) !void {
+    try self._Impl.Draw(engine_context, target, name, data);
 }
 
 /// Makes what DrawHandles needs, which only the editor draws
@@ -169,6 +197,20 @@ pub fn InitHandles(self: *Backend, engine_context: *EngineContext) !void {
 /// Paints the editor's move handles (TransformHandles) over what a render already drew into `target`
 pub fn DrawHandles(self: *Backend, target: *Target, uniform: *const TransformHandles.Uniform) void {
     self._Impl.DrawHandles(target, uniform);
+}
+
+//==================================GPU times==================================
+
+/// How the backend's timing of the GPU went
+pub const GPUTiming = struct {
+    /// pieces of the last frame timed that weren't, the frame out of timestamps
+    Missed: u32,
+};
+
+/// Null when the backend can't time the GPU's work (SDL_GPU, a GPU with no clock); otherwise it does while
+/// Profiler.gGPU runs, filling it
+pub fn GPUTimes(self: *const Backend) ?GPUTiming {
+    return self._Impl.GPUTimes();
 }
 
 //==================================GPU Scratch==================================

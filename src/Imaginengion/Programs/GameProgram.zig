@@ -545,6 +545,7 @@ fn RenderGame(engine_context: *EngineContext) !void {
 
     const overlays = try view.mPlayer.GetOverlayScenes(view.mPlayer.mManager.Scratch());
     try engine_context.mRenderer.RenderWorld(
+        .Game,
         &engine_context.mGameWorld,
         .{ .Overlays = overlays.items },
         &engine_context.mEngineStats.GameWorldStats.mRenderStats,

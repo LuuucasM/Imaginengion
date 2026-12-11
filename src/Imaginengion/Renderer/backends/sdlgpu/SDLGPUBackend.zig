@@ -188,14 +188,14 @@ pub fn ShownId(self: *SDLGPUBackend, engine_context: *EngineContext, target: *Ta
 
 //==================================drawing==================================
 
-pub fn Clear(self: *SDLGPUBackend, target: *Target, color: [4]f32) void {
+pub fn Clear(self: *SDLGPUBackend, target: *Target, _: Backend.RenderName, color: [4]f32) void {
     self.mShownCopies.clearRetainingCapacity();
     self.mPlatform.PushDebugGroup("Clear");
     defer self.mPlatform.PopDebugGroup();
     target.Clear(self.mPlatform.GetFrameCmdBuff(), color);
 }
 
-pub fn Draw(self: *SDLGPUBackend, engine_context: *EngineContext, target: *Target, data: Backend.DrawData) !void {
+pub fn Draw(self: *SDLGPUBackend, engine_context: *EngineContext, target: *Target, _: Backend.RenderName, data: Backend.DrawData) !void {
     const zone = Tracy.ZoneInit("SDLGPUBackend::Draw", @src());
     defer zone.Deinit();
     self.mPlatform.PushDebugGroup("Draw");
@@ -243,6 +243,11 @@ pub fn DrawHandles(self: *SDLGPUBackend, target: *Target, uniform: *const Transf
     self.mPlatform.PushDebugGroup("Draw - Transform Handles");
     defer self.mPlatform.PopDebugGroup();
     self.mHandlesPipeline.Draw(self.mPlatform.GetFrameCmdBuff(), target, uniform);
+}
+
+/// SDL_GPU has no timestamps
+pub fn GPUTimes(_: *const SDLGPUBackend) ?Backend.GPUTiming {
+    return null;
 }
 
 /// No GPU Scratch here: SDL_GPU keeps each render's data in buffers of its own

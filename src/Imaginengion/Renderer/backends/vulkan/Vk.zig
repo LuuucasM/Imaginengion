@@ -104,6 +104,11 @@ pub const DEVICE_FNS = [_][]const u8{
     "vkCmdDispatchIndirect",
     "vkCmdUpdateBuffer",
     "vkCmdBlitImage",
+    "vkCreateQueryPool",
+    "vkDestroyQueryPool",
+    "vkCmdResetQueryPool",
+    "vkCmdWriteTimestamp2",
+    "vkGetQueryPoolResults",
 };
 
 pub const LoaderFns = Table(&LOADER_FNS);

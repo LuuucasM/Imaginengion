@@ -297,3 +297,33 @@ test "a time is shown in the unit that fits it" {
     try Expect.Shows("2.50 ms", 2_500 * std.time.ns_per_us);
     try Expect.Shows("1.20 s", 1_200 * std.time.ns_per_ms);
 }
+
+test "BeginAt and EndAt measure with the times given, not the clock, and EndLoop makes each set of them a pass" {
+    const profiler = try Started();
+    defer Done(profiler);
+    var frame: Profiler.Site = .{ .mName = "Frame" };
+    var pass: Profiler.Site = .{ .mName = "Pass" };
+
+    //a pass of 100 ns with two pieces of 30 and 20 inside it, then one of 300 with one of 200
+    try std.testing.expect(profiler.BeginAt(&frame, 0));
+    try std.testing.expect(profiler.BeginAt(&pass, 10));
+    profiler.EndAt(40);
+    try std.testing.expect(profiler.BeginAt(&pass, 50));
+    profiler.EndAt(70);
+    profiler.EndAt(100);
+    profiler.EndLoop();
+    try std.testing.expect(profiler.BeginAt(&frame, 1000));
+    try std.testing.expect(profiler.BeginAt(&pass, 1050));
+    profiler.EndAt(1250);
+    profiler.EndAt(1300);
+    profiler.EndLoop();
+
+    try std.testing.expectEqual(@as(usize, 2), profiler.LoopsKept());
+    var top = profiler.Children(Profiler.ROOT);
+    const frame_node = top.next().?;
+    var inside = profiler.Children(frame_node);
+    const pass_node = inside.next().?;
+    try std.testing.expectEqualSlices(u32, &.{ 100, 300 }, profiler.History(frame_node).Times.items());
+    try std.testing.expectEqualSlices(u32, &.{ 50, 200 }, profiler.History(pass_node).Times.items());
+    try std.testing.expectEqualSlices(u16, &.{ 2, 1 }, profiler.History(pass_node).Calls.items());
+}

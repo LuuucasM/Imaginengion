@@ -360,6 +360,11 @@ fn ReservePending(self: *VulkanTextures) !void {
 
 //==================================recording==================================
 
+/// Whether new images wait for Flush
+pub fn HasPending(self: *const VulkanTextures) bool {
+    return self.mPending.items.len != 0;
+}
+
 /// Records what new images need done before anything reads them: uploads copied in, first clears, layouts. Called
 /// before anything else a frame records, from the frame's command buffer `cmd`
 pub fn Flush(self: *VulkanTextures, cmd: c.VkCommandBuffer) void {

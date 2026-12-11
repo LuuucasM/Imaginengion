@@ -70,6 +70,7 @@ pub fn Render(self: *TmplPreview, engine_context: *EngineContext, scene: Scene, 
     //the renderer adds to stats, and these are only ever this frame's preview
     self.mStats.ResetStats();
     try engine_context.mRenderer.RenderScene(
+        .TemplatePreview,
         scene,
         &self.mStats,
         engine_context,

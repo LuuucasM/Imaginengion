@@ -6,7 +6,8 @@
 //! (every node above them open) are refreshed, when the scheduler says the stats are due (Scheduler.STATS_REFRESH_SECONDS):
 //! a line that changes is laid out and drawn again, and letters are shapes the renderer has to draw, so a
 //! folded part of the tree costs nothing. A node that starts a world's part of the tree (Profiler.StartsWorld) has the
-//! world's name in front, and the line above the tree adds up each world's time.
+//! world's name in front, and the line above the tree adds up each world's time. Under it, the same for the GPU's work
+//! (Profiler.gGPU), a rendered frame a pass, on a backend that times it (Backend.GPUTimes).
 //!
 //! Beside it, in a section of its own, the memory tree (Allocators.MemoryNode): Application at the top, then the engine
 //! and the program, then the worlds and the engine's managers, then their ECSs and each ECS's component arrays, each
@@ -84,6 +85,72 @@ const Row = struct {
     Title: Entity,
 };
 
+/// One profiler's tree in the Time section, a row per node, added as the profiler meets them
+const ZoneTree = struct {
+    /// where the tree goes, made with the window so the tree's place in the section is kept for it
+    Content: Entity = .uninit,
+    /// made the first time it's refreshed with the profiler running
+    Tree: ?Entity = null,
+    /// a row per profiler node, at the node's index. The root's is never used: its children go straight in the tree
+    Rows: std.ArrayList(Row) = .empty,
+
+    fn Update(self: *ZoneTree, engine_context: *EngineContext, profiler: *const Profiler) !void {
+        try self.AddRows(engine_context, profiler);
+        try self.Refresh(engine_context, profiler);
+    }
+
+    /// The row of each node met since the last refresh, under its parent's row. Nodes come after their parents, so the
+    /// parent's row is always there already. Every row starts folded
+    fn AddRows(self: *ZoneTree, engine_context: *EngineContext, profiler: *const Profiler) !void {
+        const keep_allocator = engine_context.ProgramKeep();
+        if (self.Tree == null) {
+            //the root's row is the tree itself, so the top nodes go in it like any other node goes in its parent's content
+            const tree = try Widgets.Tree(engine_context, .{ .Entity = self.Content });
+            self.Tree = tree;
+            try self.Rows.append(keep_allocator, .{ .Node = .{ .Node = tree, .Header = tree, .Content = tree }, .Title = .uninit });
+        }
+        for (self.Rows.items.len..profiler.NodeCount()) |node_ind| {
+            const node: Profiler.NodeIndex = @intCast(node_ind);
+            const parent = profiler.GetNode(node).mParent;
+            const fold = try Widgets.TreeNode(engine_context, .{ .Entity = self.Rows.items[parent].Node.Content.? }, try Title(engine_context, profiler, node), .{
+                .Open = false,
+            });
+            try self.Rows.append(keep_allocator, .{ .Node = fold, .Title = UIManager.LabelOf(fold.Header).? });
+        }
+    }
+
+    /// The numbers on every row whose parents are all open
+    fn Refresh(self: *ZoneTree, engine_context: *EngineContext, profiler: *const Profiler) !void {
+        const rows = self.Rows.items;
+        const shown = try engine_context.ProgramScratch().alloc(bool, rows.len);
+        shown[Profiler.ROOT] = true;
+        for (rows[1..], 1..) |row, node_ind| {
+            const parent = profiler.GetNode(@intCast(node_ind)).mParent;
+            shown[node_ind] = shown[parent] and (parent == Profiler.ROOT or !IsFolded(rows[parent]));
+            if (!shown[node_ind]) continue;
+
+            const node: Profiler.NodeIndex = @intCast(node_ind);
+            const summary = profiler.Summarize(node);
+            var inside: i96 = 0;
+            var children = profiler.Children(node);
+            while (children.next()) |child| inside += profiler.Average(child).toNanoseconds();
+            const own: std.Io.Duration = .fromNanoseconds(@max(0, summary.Avg.toNanoseconds() - inside));
+            try SetLine(engine_context, row.Title, "{s}   {f} / {f} / {f}   own {f}   x{d:.1}", .{
+                try Title(engine_context, profiler, node),
+                Profiler.Time{ .mDuration = summary.Avg },
+                Profiler.Time{ .mDuration = summary.P99 },
+                Profiler.Time{ .mDuration = summary.Max },
+                Profiler.Time{ .mDuration = own },
+                summary.Calls,
+            });
+        }
+    }
+
+    fn Deinit(self: *ZoneTree, keep_allocator: std.mem.Allocator) void {
+        self.Rows.deinit(keep_allocator);
+    }
+};
+
 /// What a row of the video memory tree is for
 const VideoRowOf = union(enum) {
     /// everything, as the driver counts it
@@ -123,8 +190,6 @@ const MemoryRow = struct {
 mWindow: Entity = .uninit,
 /// Above the sections: frames drawn and passes of the loop a second
 mRates: Entity = .uninit,
-/// The Time section's content, where the time tree goes
-mContent: Entity = .uninit,
 /// The Memory section's content, its note and the memory tree
 mMemoryContent: Entity = .uninit,
 mMemoryNote: Entity = .uninit,
@@ -150,14 +215,18 @@ mMemoryTree: ?Entity = null,
 mMemoryRows: std.ArrayList(MemoryRow) = .empty,
 /// Allocators.gTreeVersion when the memory rows were built
 mMemoryVersion: u32 = 0,
-/// The line above the tree saying what the numbers are
+/// The line above the loop's tree saying what the numbers are
 mNote: Entity = .uninit,
 /// Under it, how long each world takes a pass (Profiler.WorldAverage)
 mWorlds: Entity = .uninit,
-/// Made the first time the window is open with the profiler running
-mTree: ?Entity = null,
-/// A row per profiler node, at the node's index. The root's is never used: its children go straight in the tree
-mRows: std.ArrayList(Row) = .empty,
+/// The loop's tree (Profiler.gMain, or the profiler Update is given)
+mLoop: ZoneTree = .{},
+/// The line above the GPU's tree saying what its numbers are, or why there are none
+mGPUNote: Entity = .uninit,
+/// The GPU's tree, a rendered frame a pass
+mGPU: ZoneTree = .{},
+/// The profiler the GPU's tree shows (tests give their own)
+mGPUProfiler: *const Profiler = &Profiler.gGPU,
 /// The Rendering section: a folded section of lines for each world it shows (Shows)
 mGame: WorldLines = undefined,
 mEditor: ?WorldLines = null,
@@ -182,9 +251,11 @@ pub fn Build(engine_context: *EngineContext, scene: Scene, shows: Shows) !Profil
     var self = ProfilerPanel{
         .mWindow = window.Window,
         .mRates = rates,
-        .mContent = time.Content.?,
         .mNote = try Widgets.Label(engine_context, .{ .Entity = time.Content.? }, ""),
         .mWorlds = try Widgets.Label(engine_context, .{ .Entity = time.Content.? }, ""),
+        .mLoop = .{ .Content = try Widgets.Column(engine_context, .{ .Entity = time.Content.? }) },
+        .mGPUNote = try Widgets.Label(engine_context, .{ .Entity = time.Content.? }, ""),
+        .mGPU = .{ .Content = try Widgets.Column(engine_context, .{ .Entity = time.Content.? }) },
         .mMemoryContent = memory.Content.?,
         .mMemoryNote = try Widgets.Label(engine_context, .{ .Entity = memory.Content.? }, "Held now, everything under each included: total (structs and what they hold), held, of it its own, the structs' own bytes, allocations, Scratch taken the last pass"),
         .mCPUBudget = try Widgets.Label(engine_context, .{ .Entity = memory.Content.? }, ""),
@@ -207,7 +278,8 @@ pub fn Build(engine_context: *EngineContext, scene: Scene, shows: Shows) !Profil
 }
 
 pub fn Deinit(self: *ProfilerPanel, keep_allocator: std.mem.Allocator) void {
-    self.mRows.deinit(keep_allocator);
+    self.mLoop.Deinit(keep_allocator);
+    self.mGPU.Deinit(keep_allocator);
     self.mMemoryRows.deinit(keep_allocator);
     self.mVideoRows.deinit(keep_allocator);
 }
@@ -244,15 +316,30 @@ pub fn Update(self: *ProfilerPanel, engine_context: *EngineContext, profiler: *c
     if (self.mSimulate) |lines| try SetWorld(engine_context, lines, stats.LastSimulateWorldStats);
     try self.SetConflicts(engine_context, &engine_context.mTransactions.mConflicts);
 
-    if (!profiler.IsRunning()) {
-        try WidgetActions.SetText(engine_context, self.mNote, "Not measuring");
+    if (profiler.IsRunning()) {
+        try SetLine(engine_context, self.mNote, "A pass of the loop, over the last {d}: average, 99th percentile, worst, own time (without the zones inside), times run", .{profiler.LoopsKept()});
+        try self.SetWorlds(engine_context, profiler);
+        try self.mLoop.Update(engine_context, profiler);
+    } else try WidgetActions.SetText(engine_context, self.mNote, "Not measuring");
+    try self.UpdateGPU(engine_context);
+}
+
+/// The GPU's tree: how long its work takes a rendered frame, on a backend that times it
+fn UpdateGPU(self: *ProfilerPanel, engine_context: *EngineContext) !void {
+    const gpu = self.mGPUProfiler;
+    const timing = engine_context.mRenderer.mBackend.GPUTimes() orelse {
+        try WidgetActions.SetText(engine_context, self.mGPUNote, "The GPU: measured only on the Vulkan renderer, on a GPU with a clock");
+        return;
+    };
+    if (!gpu.IsRunning()) {
+        try WidgetActions.SetText(engine_context, self.mGPUNote, "The GPU: not measuring");
         return;
     }
-    try SetLine(engine_context, self.mNote, "A pass of the loop, over the last {d}: average, 99th percentile, worst, own time (without the zones inside), times run", .{profiler.LoopsKept()});
-
-    try self.SetWorlds(engine_context, profiler);
-    try self.AddRows(engine_context, profiler);
-    try self.Refresh(engine_context, profiler);
+    var line: std.Io.Writer.Allocating = .init(engine_context.ProgramScratch());
+    try line.writer.print("The GPU, a rendered frame over the last {d}: average, 99th percentile, worst, own time (without the pieces inside), times run", .{gpu.LoopsKept()});
+    if (timing.Missed > 0) try line.writer.print(". The last frame ran out of timestamps: {d} pieces not timed", .{timing.Missed});
+    try WidgetActions.SetText(engine_context, self.mGPUNote, line.written());
+    try self.mGPU.Update(engine_context, gpu);
 }
 
 /// The memory tree's rows: built again if a node came or went, then the numbers on every row that can be seen
@@ -501,53 +588,6 @@ fn RanOn(profiler: *const Profiler, world: Profiler.World) bool {
 fn Title(engine_context: *EngineContext, profiler: *const Profiler, node: Profiler.NodeIndex) ![]const u8 {
     if (!profiler.StartsWorld(node)) return profiler.Name(node);
     return try std.fmt.allocPrint(engine_context.ProgramScratch(), "[{s}] {s}", .{ EngineContext.WorldName(profiler.GetNode(node).mWorld), profiler.Name(node) });
-}
-
-/// The row of each node met since the last refresh, under its parent's row. Nodes come after their parents, so the
-/// parent's row is always there already. Every row starts folded
-fn AddRows(self: *ProfilerPanel, engine_context: *EngineContext, profiler: *const Profiler) !void {
-    const keep_allocator = engine_context.ProgramKeep();
-    if (self.mTree == null) {
-        //the root's row is the tree itself, so the top nodes go in it like any other node goes in its parent's content
-        const tree = try Widgets.Tree(engine_context, .{ .Entity = self.mContent });
-        self.mTree = tree;
-        try self.mRows.append(keep_allocator, .{ .Node = .{ .Node = tree, .Header = tree, .Content = tree }, .Title = .uninit });
-    }
-    for (self.mRows.items.len..profiler.NodeCount()) |node_ind| {
-        const node: Profiler.NodeIndex = @intCast(node_ind);
-        const parent = profiler.GetNode(node).mParent;
-        const fold = try Widgets.TreeNode(engine_context, .{ .Entity = self.mRows.items[parent].Node.Content.? }, try Title(engine_context, profiler, node), .{
-            .Open = false,
-        });
-        try self.mRows.append(keep_allocator, .{ .Node = fold, .Title = UIManager.LabelOf(fold.Header).? });
-    }
-}
-
-/// The numbers on every row whose parents are all open
-fn Refresh(self: *ProfilerPanel, engine_context: *EngineContext, profiler: *const Profiler) !void {
-    const rows = self.mRows.items;
-    const shown = try engine_context.ProgramScratch().alloc(bool, rows.len);
-    shown[Profiler.ROOT] = true;
-    for (rows[1..], 1..) |row, node_ind| {
-        const parent = profiler.GetNode(@intCast(node_ind)).mParent;
-        shown[node_ind] = shown[parent] and (parent == Profiler.ROOT or !IsFolded(rows[parent]));
-        if (!shown[node_ind]) continue;
-
-        const node: Profiler.NodeIndex = @intCast(node_ind);
-        const summary = profiler.Summarize(node);
-        var inside: i96 = 0;
-        var children = profiler.Children(node);
-        while (children.next()) |child| inside += profiler.Average(child).toNanoseconds();
-        const own: std.Io.Duration = .fromNanoseconds(@max(0, summary.Avg.toNanoseconds() - inside));
-        try SetLine(engine_context, row.Title, "{s}   {f} / {f} / {f}   own {f}   x{d:.1}", .{
-            try Title(engine_context, profiler, node),
-            Profiler.Time{ .mDuration = summary.Avg },
-            Profiler.Time{ .mDuration = summary.P99 },
-            Profiler.Time{ .mDuration = summary.Max },
-            Profiler.Time{ .mDuration = own },
-            summary.Calls,
-        });
-    }
 }
 
 fn IsFolded(row: Row) bool {

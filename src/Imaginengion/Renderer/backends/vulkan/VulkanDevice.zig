@@ -89,6 +89,8 @@ mFns: Vk.DeviceFns = undefined,
 /// The one queue, and the family it is from
 mQueue: c.VkQueue = null,
 mQueueFamily: u32 = 0,
+/// How many bits of the queue's GPU clock count (its timestamps wrap past them), 0 when it has none (VulkanTimings)
+mTimestampBits: u32 = 0,
 /// SDL has the Vulkan library loaded for us, which Deinit hands back
 mLibraryLoaded: bool = false,
 
@@ -315,6 +317,7 @@ fn PickGPU(self: *VulkanDevice, scratch: std.mem.Allocator) !void {
     self.mPhysical = devices[picked];
     self.mQueueFamily = families[picked];
     self.mProperties = properties[picked];
+    self.mTimestampBits = self.TimestampBits(self.mPhysical, self.mQueueFamily);
     self.mInstanceFns.vkGetPhysicalDeviceMemoryProperties(self.mPhysical, &self.mMemoryProps);
     self.mProperties12 = .{ .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES };
     var properties2 = c.VkPhysicalDeviceProperties2{ .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &self.mProperties12 };
@@ -375,6 +378,14 @@ fn QueueFamily(self: *VulkanDevice, device: c.VkPhysicalDevice) ?u32 {
         if (presents == c.VK_TRUE) return @intCast(i);
     }
     return null;
+}
+
+/// How many bits of queue family `family`'s GPU clock count, 0 for none
+fn TimestampBits(self: *VulkanDevice, device: c.VkPhysicalDevice, family: u32) u32 {
+    var families: [16]c.VkQueueFamilyProperties = undefined;
+    var count: u32 = families.len;
+    self.mInstanceFns.vkGetPhysicalDeviceQueueFamilyProperties(device, &count, &families);
+    return if (family < count) families[family].timestampValidBits else 0;
 }
 
 fn MakeDevice(self: *VulkanDevice) !void {

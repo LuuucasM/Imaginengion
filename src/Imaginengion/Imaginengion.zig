@@ -99,6 +99,7 @@ test {
     _ = @import("Tests/Renderer/TLSFTests.zig");
     _ = @import("Tests/Renderer/VulkanMemoryTests.zig");
     _ = @import("Tests/Renderer/VulkanTexturesTests.zig");
+    _ = @import("Tests/Renderer/VulkanTimingsTests.zig");
     _ = @import("Tests/Core/GameMemoryTests.zig");
     _ = @import("Tests/Core/ProjectTests.zig");
     _ = @import("Tests/Programs/GameProgramTests.zig");

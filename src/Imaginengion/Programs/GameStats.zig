@@ -34,15 +34,17 @@ mShowing: ?Player = null,
 /// The most the engine took beyond the game's parts over the run, written into the project at the end (Deinit)
 mPeakBaseline: TargetPlatforms.Baseline = .{},
 
-/// Starts the profiler, whose numbers it shows. Its memory is the program's, not the game's
+/// Starts the profilers, the loop's and the GPU's, whose numbers it shows. Their memory is the program's, not the game's
 pub fn Start(engine_context: *EngineContext) !void {
     try Profiler.gMain.Start(engine_context.ProgramKeep(), engine_context.Io());
+    try Profiler.gGPU.Start(engine_context.ProgramKeep(), engine_context.Io());
 }
 
 pub fn Deinit(self: *GameStats, engine_context: *EngineContext) void {
     self.RecordBaseline(engine_context);
     self.mPanel.Deinit(engine_context.ProgramKeep());
     Profiler.gMain.Stop();
+    Profiler.gGPU.Stop();
 }
 
 /// Whether a key press is Ctrl+Shift+TOGGLE_KEY: once a press, not again while it is held

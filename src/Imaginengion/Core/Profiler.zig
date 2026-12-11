@@ -13,6 +13,10 @@
 //!
 //! Script DLLs compile their own copy of this file with a gMain of their own that is never started, so their zones
 //! cost a check and nothing more.
+//!
+//! gGPU is a second one, for the GPU's work: the backend times it on the GPU, and once a frame is done there it gives
+//! that frame's pieces here as zones with the GPU's times (BeginAt/EndAt), then ends a "loop" (EndLoop). So its history
+//! is a rendered frame an entry, not a pass of the loop.
 const std = @import("std");
 const CircularHistory = @import("CircularHistory.zig").CircularHistory;
 
@@ -33,6 +37,8 @@ pub const NO_WORLD: World = 0;
 
 /// The one the engine's zones measure into (Tracy.ZoneInit)
 pub var gMain: Profiler = .{};
+/// The GPU's work, a rendered frame a pass (the backend fills it, with BeginAt/EndAt)
+pub var gGPU: Profiler = .{};
 
 /// One place in the code that starts a zone: ZoneInit keeps one per call site, so a node is told apart by which Site
 /// it is. Changed only by the measured thread
@@ -135,6 +141,16 @@ fn IsMeasuredThread(self: *const Profiler) bool {
 
 /// A zone at `site` starts. False when it isn't measured (not started, another thread), and then End mustn't be called
 pub fn Begin(self: *Profiler, site: *Site) bool {
+    return self.BeginWith(site, null);
+}
+
+/// Begin for a zone that started at `at` nanoseconds, on a clock of the caller's (the GPU's), instead of now. Its End
+/// is EndAt, on the same clock
+pub fn BeginAt(self: *Profiler, site: *Site, at: u64) bool {
+    return self.BeginWith(site, at);
+}
+
+fn BeginWith(self: *Profiler, site: *Site, at: ?u64) bool {
     const storage = self.mStorage orelse return false;
     if (std.Thread.getCurrentId() != self.mThread) return false;
     if (self.mDepth == MAX_DEPTH) {
@@ -142,13 +158,24 @@ pub fn Begin(self: *Profiler, site: *Site) bool {
         return true;
     }
     const parent = if (self.mDepth == 0) ROOT else storage.mStack[self.mDepth - 1].mNode;
-    storage.mStack[self.mDepth] = .{ .mNode = self.NodeFor(storage, parent, site), .mStart = self.Now() };
+    //the clock read after the node is found, so finding it isn't in the zone's time
+    const node = self.NodeFor(storage, parent, site);
+    storage.mStack[self.mDepth] = .{ .mNode = node, .mStart = at orelse self.Now() };
     self.mDepth += 1;
     return true;
 }
 
 /// The zone begun last ends
 pub fn End(self: *Profiler) void {
+    self.EndWith(null);
+}
+
+/// The zone begun last (BeginAt) ends at `at`, on the clock it began on
+pub fn EndAt(self: *Profiler, at: u64) void {
+    self.EndWith(at);
+}
+
+fn EndWith(self: *Profiler, at: ?u64) void {
     const storage = self.mStorage orelse return;
     if (self.mTooDeep > 0) {
         self.mTooDeep -= 1;
@@ -159,7 +186,7 @@ pub fn End(self: *Profiler) void {
     const open = storage.mStack[self.mDepth];
     const node = &storage.mNodes[open.mNode];
     node.mCalls += 1;
-    if (!IsFolded(storage, self.mDepth)) node.mNanoseconds += self.Now() -| open.mStart;
+    if (!IsFolded(storage, self.mDepth)) node.mNanoseconds += (at orelse self.Now()) -| open.mStart;
 }
 
 /// Once at the end of each pass of the loop: every node's time and calls this pass go into its history, and start

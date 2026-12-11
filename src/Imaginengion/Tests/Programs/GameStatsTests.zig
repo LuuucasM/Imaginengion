@@ -71,8 +71,8 @@ test "Ctrl+Shift+F12 shows the profiler window over the game, kept over the game
     engine_context.mDT = Scheduler.STATS_REFRESH_SECONDS;
     engine_context.mScheduler.BeginLoop(engine_context, 0, &.{});
     try stats.Update(engine_context, &profiler);
-    try std.testing.expectEqual(@as(usize, 3), stats.mPanel.mRows.items.len);
-    const loop_row = stats.mPanel.mRows.items[1].Title.GetComponent(TextComponent).?.mText.items;
+    try std.testing.expectEqual(@as(usize, 3), stats.mPanel.mLoop.Rows.items.len);
+    const loop_row = stats.mPanel.mLoop.Rows.items[1].Title.GetComponent(TextComponent).?.mText.items;
     try std.testing.expect(std.mem.startsWith(u8, loop_row, "Loop   "));
     try std.testing.expect(stats.mPanel.mMemoryRows.items.len > 1);
     //its rows are the Game world's

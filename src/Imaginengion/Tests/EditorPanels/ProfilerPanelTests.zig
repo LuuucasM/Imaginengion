@@ -47,7 +47,7 @@ test "the profiler window shows a row per node under its parent's, with numbers 
     //not running: it says so, and has no tree
     try panel.Update(engine_context, &profiler);
     try std.testing.expectEqualStrings("Not measuring", TextOf(panel.mNote));
-    try std.testing.expect(panel.mTree == null);
+    try std.testing.expect(panel.mLoop.Tree == null);
     //the memory tree shows all the same: the engine's node at the top here (no Application), the editor world under it
     try std.testing.expect(panel.mMemoryTree != null);
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mMemoryRows.items[0].Title), "Engine   "));
@@ -116,15 +116,15 @@ test "the profiler window shows a row per node under its parent's, with numbers 
     try panel.Update(engine_context, &profiler);
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mNote), "A pass of the loop, over the last 1:"));
     //the root's row and one for each node
-    try std.testing.expectEqual(@as(usize, 3), panel.mRows.items.len);
+    try std.testing.expectEqual(@as(usize, 3), panel.mLoop.Rows.items.len);
     //the top node's row always has numbers; called once a pass. It starts folded, so the one under it has none yet
-    try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mRows.items[1].Title), "Loop   "));
-    try std.testing.expect(std.mem.endsWith(u8, TextOf(panel.mRows.items[1].Title), "x1.0"));
-    try std.testing.expectEqualStrings("Inner", TextOf(panel.mRows.items[2].Title));
+    try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mLoop.Rows.items[1].Title), "Loop   "));
+    try std.testing.expect(std.mem.endsWith(u8, TextOf(panel.mLoop.Rows.items[1].Title), "x1.0"));
+    try std.testing.expectEqualStrings("Inner", TextOf(panel.mLoop.Rows.items[2].Title));
     //opened, the row under it gets its numbers on the next refresh
-    try WidgetActions.Fold(engine_context, panel.mRows.items[1].Node.Content.?, .uninit);
+    try WidgetActions.Fold(engine_context, panel.mLoop.Rows.items[1].Node.Content.?, .uninit);
     try panel.Update(engine_context, &profiler);
-    try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mRows.items[2].Title), "Inner   "));
+    try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mLoop.Rows.items[2].Title), "Inner   "));
 
     //a node met later gets its row on the next refresh, under its parent's
     var later: Profiler.Site = .{ .mName = "Later" };
@@ -136,9 +136,9 @@ test "the profiler window shows a row per node under its parent's, with numbers 
     profiler.End();
     profiler.EndLoop();
     try panel.Update(engine_context, &profiler);
-    try std.testing.expectEqual(@as(usize, 4), panel.mRows.items.len);
+    try std.testing.expectEqual(@as(usize, 4), panel.mLoop.Rows.items.len);
     //Inner starts folded, so the row under it is left as it was made
-    try std.testing.expectEqualStrings("Later", TextOf(panel.mRows.items[3].Title));
+    try std.testing.expectEqualStrings("Later", TextOf(panel.mLoop.Rows.items[3].Title));
 
     //a zone run on a world has the world's name in front, and the line above the tree adds up its time
     var run: Profiler.Site = .{ .mName = "Run" };
@@ -150,7 +150,7 @@ test "the profiler window shows a row per node under its parent's, with numbers 
     profiler.End();
     profiler.EndLoop();
     try panel.Update(engine_context, &profiler);
-    try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mRows.items[4].Title), "[Game] Run   "));
+    try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mLoop.Rows.items[4].Title), "[Game] Run   "));
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mWorlds), "Each world, a pass on average: Game "));
 }
 
