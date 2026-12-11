@@ -102,7 +102,10 @@ pub fn Init(self: *VulkanBackend, engine_context: *EngineContext) !void {
     try self.mSwapchain.Init(&self.mDevice, PixelSize(window));
     try self.mMemory.Init(&self.mDevice, &engine_context.mGPUCounts, engine_context.Keep(), FRAMES_IN_FLIGHT);
     try self.mTextures.Init(&self.mDevice, engine_context.Keep());
-    try self.mPipelines.Init(&self.mDevice, self.mTextures.mLayout, engine_context.Keep());
+    const pipelines_start = std.Io.Timestamp.now(engine_context.Io(), .awake);
+    try self.mPipelines.Init(&self.mDevice, self.mTextures.mLayout, engine_context.Keep(), engine_context.mJobPool);
+    //a long time means the driver had them to compile, not cached from an earlier run
+    std.log.info("Vulkan: the kernels' pipelines took {d} ms to make", .{pipelines_start.untilNow(engine_context.Io(), .awake).toMilliseconds()});
     try self.mRayQueue.Init(&self.mMemory);
     self.mFrameSets.Init(&self.mDevice, engine_context.Keep(), FRAMES_IN_FLIGHT);
     try self.mTimings.Init(&self.mDevice, FRAMES_IN_FLIGHT);
