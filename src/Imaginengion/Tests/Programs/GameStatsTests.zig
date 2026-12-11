@@ -72,9 +72,10 @@ test "Ctrl+Shift+F12 shows the profiler window over the game, kept over the game
     engine_context.mScheduler.BeginLoop(engine_context, 0, &.{});
     try stats.Update(engine_context, &profiler);
     try std.testing.expectEqual(@as(usize, 3), stats.mPanel.mLoop.Rows.items.len);
-    const loop_row = stats.mPanel.mLoop.Rows.items[1].Title.GetComponent(TextComponent).?.mText.items;
+    const loop_row = stats.mPanel.mLoop.Rows.items[1].?.Title.GetComponent(TextComponent).?.mText.items;
     try std.testing.expect(std.mem.startsWith(u8, loop_row, "Loop   "));
-    try std.testing.expect(stats.mPanel.mMemoryRows.items.len > 1);
+    //the memory tree has its top row, the rest made as rows are opened
+    try std.testing.expectEqual(@as(usize, 1), stats.mPanel.mMemoryRows.items.len);
     //its rows are the Game world's
     try std.testing.expectEqual(world, stats.mPanel.mWindow.mManager);
 

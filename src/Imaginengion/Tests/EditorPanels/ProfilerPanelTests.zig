@@ -16,9 +16,18 @@ const GPUCounts = @import("../../Core/GPUCounts.zig");
 const EditorShell = @import("../../Programs/EditorShell.zig");
 const SelectedTag = @import("../../ECSComponents/EComponents.zig").SelectedTag;
 const WidgetActions = @import("../../UI/WidgetActions.zig");
+const MemoryNode = @import("../../Core/Allocators.zig").MemoryNode;
 
 fn TextOf(label: Entity) []const u8 {
     return label.GetComponent(TextComponent).?.mText.items;
+}
+
+fn ExpectNothingNegative(node: *const MemoryNode) !void {
+    const own = node.mCounts.Read();
+    if (own.KeepBytes < 0) std.debug.print("{s} holds {d} bytes\n", .{ node.mName, own.KeepBytes });
+    try std.testing.expect(own.KeepBytes >= 0);
+    var children = node.Children();
+    while (children.next()) |child| try ExpectNothingNegative(child);
 }
 
 test "the profiler window shows a row per node under its parent's, with numbers on the rows that can be seen" {
@@ -51,24 +60,21 @@ test "the profiler window shows a row per node under its parent's, with numbers 
     //the memory tree shows all the same: the engine's node at the top here (no Application), the editor world under it
     try std.testing.expect(panel.mMemoryTree != null);
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mMemoryRows.items[0].Title), "Engine   "));
+    //every row starts folded, and the rows under one are only made once it is opened
+    try std.testing.expectEqual(@as(usize, 1), panel.mMemoryRows.items.len);
+    try WidgetActions.Fold(engine_context, panel.mMemoryRows.items[0].Fold.Content.?, .uninit);
+    //made on the next pass, with their numbers, whether or not the stats are due
+    try panel.Update(engine_context, &profiler);
     var editor_row: ?usize = null;
     for (panel.mMemoryRows.items, 0..) |row, row_ind| {
         if (row.Node == &engine_context.mEditorWorld.mMemory) editor_row = row_ind;
+        //only the top row's children: nothing under them until they are opened too
+        try std.testing.expect(row_ind == 0 or row.Parent == 0);
     }
     try std.testing.expectEqual(@as(?usize, 0), panel.mMemoryRows.items[editor_row.?].Parent);
-    //every row starts folded, so the row under the top one has no numbers until the top one is opened
-    try std.testing.expect(!std.mem.startsWith(u8, TextOf(panel.mMemoryRows.items[editor_row.?].Title), "Editor   "));
-    try WidgetActions.Fold(engine_context, panel.mMemoryRows.items[0].Fold.Content.?, .uninit);
-    engine_context.mDT = Scheduler.STATS_REFRESH_SECONDS;
-    engine_context.mScheduler.BeginLoop(engine_context, 0, &.{});
-    try panel.Update(engine_context, &profiler);
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mMemoryRows.items[editor_row.?].Title), "Editor   "));
-    //every row's own count is at or above nothing: what is taken through a node is freed through it (styles included)
-    for (panel.mMemoryRows.items) |row| {
-        const own = row.Node.mCounts.Read();
-        if (own.KeepBytes < 0) std.debug.print("{s} holds {d} bytes\n", .{ row.Node.mName, own.KeepBytes });
-        try std.testing.expect(own.KeepBytes >= 0);
-    }
+    //every node's own count is at or above nothing: what is taken through a node is freed through it (styles included)
+    try ExpectNothingNegative(panel.mMemoryRows.items[0].Node);
 
     //the video memory tree: everything, what the engine made, and what it didn't. No texture atlas rows: they are only
     //for a backend with an atlas (Backend.AtlasUsage), and the Vulkan one has none
@@ -107,13 +113,13 @@ test "the profiler window shows a row per node under its parent's, with numbers 
     //the root's row and one for each node
     try std.testing.expectEqual(@as(usize, 3), panel.mLoop.Rows.items.len);
     //the top node's row always has numbers; called once a pass. It starts folded, so the one under it has none yet
-    try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mLoop.Rows.items[1].Title), "Loop   "));
-    try std.testing.expect(std.mem.endsWith(u8, TextOf(panel.mLoop.Rows.items[1].Title), "x1.0"));
-    try std.testing.expectEqualStrings("Inner", TextOf(panel.mLoop.Rows.items[2].Title));
-    //opened, the row under it gets its numbers on the next refresh
-    try WidgetActions.Fold(engine_context, panel.mLoop.Rows.items[1].Node.Content.?, .uninit);
+    try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mLoop.Rows.items[1].?.Title), "Loop   "));
+    try std.testing.expect(std.mem.endsWith(u8, TextOf(panel.mLoop.Rows.items[1].?.Title), "x1.0"));
+    try std.testing.expect(panel.mLoop.Rows.items[2] == null);
+    //opened, the row under it is made with its numbers on the next pass
+    try WidgetActions.Fold(engine_context, panel.mLoop.Rows.items[1].?.Node.Content.?, .uninit);
     try panel.Update(engine_context, &profiler);
-    try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mLoop.Rows.items[2].Title), "Inner   "));
+    try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mLoop.Rows.items[2].?.Title), "Inner   "));
 
     //a node met later gets its row on the next refresh, under its parent's
     var later: Profiler.Site = .{ .mName = "Later" };
@@ -126,8 +132,8 @@ test "the profiler window shows a row per node under its parent's, with numbers 
     profiler.EndLoop();
     try panel.Update(engine_context, &profiler);
     try std.testing.expectEqual(@as(usize, 4), panel.mLoop.Rows.items.len);
-    //Inner starts folded, so the row under it is left as it was made
-    try std.testing.expectEqualStrings("Later", TextOf(panel.mLoop.Rows.items[3].Title));
+    //Inner starts folded, so the row under it isn't made yet
+    try std.testing.expect(panel.mLoop.Rows.items[3] == null);
 
     //a zone run on a world has the world's name in front, and the line above the tree adds up its time
     var run: Profiler.Site = .{ .mName = "Run" };
@@ -139,7 +145,7 @@ test "the profiler window shows a row per node under its parent's, with numbers 
     profiler.End();
     profiler.EndLoop();
     try panel.Update(engine_context, &profiler);
-    try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mLoop.Rows.items[4].Title), "[Game] Run   "));
+    try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mLoop.Rows.items[4].?.Title), "[Game] Run   "));
     try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mWorlds), "Each world, a pass on average: Game "));
 }
 
