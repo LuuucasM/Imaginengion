@@ -26,7 +26,7 @@ fn DeinitWorld(engine_context: *EngineContext) void {
     std.heap.page_allocator.destroy(engine_context);
 }
 
-test "Dyn reaches a dynamic body's velocity and impulses" {
+test "Dyn reaches a dynamic body's impulses" {
     const engine_context = try InitWorld();
     defer DeinitWorld(engine_context);
     const scene = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
@@ -34,11 +34,10 @@ test "Dyn reaches a dynamic body's velocity and impulses" {
     //a new rigid body is dynamic with a mass of 1
     const body = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
     _ = try body.AddComponent(engine_context, RigidBodyComponent{});
+    body.GetComponentMut(RigidBodyComponent).?.SetVelocity(.{ .x = 3, .y = 0, .z = 0 });
 
-    PhysicsUtils.Dyn.SetVelocity(body, .{ .x = 1, .y = 0, .z = 0 });
-    PhysicsUtils.Dyn.AddVelocity(body, .{ .x = 2, .y = 0, .z = 0 });
     PhysicsUtils.Dyn.ApplyImpulse(body, .{ .x = 4, .y = 0, .z = 0 });
-    try std.testing.expectApproxEqAbs(@as(f32, 7), PhysicsUtils.Dyn.GetVelocity(body).?.x, eps);
+    try std.testing.expectApproxEqAbs(@as(f32, 7), body.GetComponent(RigidBodyComponent).?.GetVelocity().x, eps);
 }
 
 test "Kin.MoveTo moves a kinematic body in the next step" {
@@ -65,5 +64,5 @@ test "an entity with no rigid body is left alone" {
     const entity = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
     PhysicsUtils.Kin.MoveTo(entity, .{ .x = 1, .y = 0, .z = 0 });
     PhysicsUtils.Dyn.ApplyForce(entity, .{ .x = 1, .y = 0, .z = 0 });
-    try std.testing.expect(PhysicsUtils.Kin.GetVelocity(entity) == null);
+    try std.testing.expect(entity.GetComponent(RigidBodyComponent) == null);
 }

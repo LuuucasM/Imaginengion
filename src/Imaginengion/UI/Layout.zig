@@ -165,8 +165,8 @@ pub const Anchoring = struct {
 
     //pinning a corner of the element to the same corner of its parent is the common case, so each of these sets the
     //anchor and the pivot to the same point: top left to bottom right, row by row
-    const PIN_NAMES = [_][]const u8{ "Top Left", "Top", "Top Right", "Left", "Center", "Right", "Bottom Left", "Bottom", "Bottom Right", "Custom" };
-    const PIN_POINTS = blk: {
+    pub const PIN_NAMES = [_][]const u8{ "Top Left", "Top", "Top Right", "Left", "Center", "Right", "Bottom Left", "Bottom", "Bottom Right", "Custom" };
+    pub const PIN_POINTS = blk: {
         var points: [9]Vec2(f32) = undefined;
         for ([_]f32{ 1, 0, -1 }, 0..) |y, row| {
             for ([_]f32{ -1, 0, 1 }, 0..) |x, column| points[row * 3 + column] = .{ .x = x, .y = y };

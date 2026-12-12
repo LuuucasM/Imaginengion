@@ -1148,10 +1148,12 @@ fn CastAtView(self: *EditorProgram, engine_context: *EngineContext, view: ViewUn
     return try self.CastInView(engine_context, view.Camera, view.World, pointer_view);
 }
 
-/// Selects what was clicked in a view, a viewport quad: the main object owning the shape under the mouse, or nothing if
-/// the click missed everything. A click outside any view is left alone.
+/// Selects what was clicked in the editor camera's view: the main object owning the shape under the mouse, or nothing if
+/// the click missed everything. A click outside it is left alone, the play view's too: that view is the game's, where a
+/// click is the player's (a click control, a button), not a pick
 fn OnViewportClick(self: *EditorProgram, engine_context: *EngineContext, click_position: Vec2(f32)) !void {
     const view = try self.ViewUnder(engine_context, click_position) orelse return;
+    if (!self.IsEditorCamera(view.Camera)) return;
     const hit = try self.CastAtView(engine_context, view);
     const selected: ?Entity = if (hit) |h| h.Entity.GetMainObject() else null;
 

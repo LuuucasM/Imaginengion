@@ -340,6 +340,17 @@ test "Vec3 Tests" {
     _ = LocalTests;
 }
 
+test "Vec3's named directions agree with a camera's: Up is +Y, Forward is -Z, and each scales into a velocity" {
+    const no_turn = Quat(f32){ .w = 1, .x = 0, .y = 0, .z = 0 };
+    try std.testing.expectEqual(no_turn.GetUpDir(), Vec3(f32).Up);
+    try std.testing.expectEqual(no_turn.GetForwardDir(), Vec3(f32).Forward);
+    try std.testing.expectEqual(Vec3(f32).Zero, Vec3(f32).Up.AddVec(Vec3(f32).Down));
+    try std.testing.expectEqual(Vec3(f32).Zero, Vec3(f32).Right.AddVec(Vec3(f32).Left));
+    try std.testing.expectEqual(Vec3(f32).Zero, Vec3(f32).Forward.AddVec(Vec3(f32).Back));
+    try std.testing.expectEqual(Vec3(f32){ .x = 0, .y = 6, .z = 0 }, Vec3(f32).Up.MulScalar(6));
+    try std.testing.expectEqual(Vec3(f32).FromScalar(1), Vec3(f32).One);
+}
+
 test "Vec4 Tests" {
     const single_test = struct {
         a: Vec4(f32),

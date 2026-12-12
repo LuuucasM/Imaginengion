@@ -68,6 +68,7 @@ pub const StockScript = enum {
     Tab,
     Window,
     WindowTitle,
+    WindowResize,
     CloseWindow,
 
     pub fn Path(self: StockScript) []const u8 {
@@ -96,6 +97,12 @@ pub const POPUP_DEPTH: f32 = 3;
 pub const DIVIDER_SIZE: f32 = 8;
 /// A floating window's title bar's height, and the size of its close button
 pub const TITLE_SIZE: f32 = 22;
+/// A floating window's resize grip, in its bottom right corner
+pub const GRIP_SIZE: f32 = 12;
+/// How far in front of its window the resize grip sits: in front of what the window holds, however many levels in
+/// (DEPTH_STEP each) and of the content's scrollbar, which runs down the same corner, but under the step to the next
+/// window (WidgetActions.WINDOW_DEPTH_STEP)
+pub const GRIP_DEPTH: f32 = 0.15;
 
 /// What Split makes
 pub const SplitParts = struct {
@@ -118,6 +125,8 @@ pub const WindowParts = struct {
     TitleBar: Entity,
     /// where what is in the window goes
     Content: Entity,
+    /// the bottom right corner's grip that dragging resizes the window by
+    Grip: Entity,
 };
 /// A color field's swatch
 pub const SWATCH_SIZE: f32 = 20;
@@ -769,7 +778,8 @@ pub fn AddTab(engine_context: *EngineContext, tabs: Entity, title: []const u8) !
 
 /// A window at the top of `scene` that floats over the rest of it: a title bar (style "Title") that dragging moves it
 /// by (the stock WindowTitle script) with a close button that hides it (the stock CloseWindow script), and under it the
-/// window's content, which scrolls when it runs past the bottom. Pressing anywhere on it brings it in front of the scene's other floating windows (the stock Window
+/// window's content, which scrolls when it runs past the bottom. Dragging the grip in its bottom right corner (style
+/// "Grip", the stock WindowResize script) resizes it. Pressing anywhere on it brings it in front of the scene's other floating windows (the stock Window
 /// script), and it starts in front of them. `size` is the whole window's, `at` where its center is from the scene's
 /// center. Style "Window"
 pub fn FloatingWindow(engine_context: *EngineContext, scene: Scene, title: []const u8, size: Vec2(f32), at: Vec2(f32)) !WindowParts {
@@ -795,8 +805,15 @@ pub fn FloatingWindow(engine_context: *EngineContext, scene: Scene, title: []con
 
     const content = try ScrollArea(engine_context, .{ .Entity = window });
 
+    var grip_item = FixedSize(GRIP_SIZE, GRIP_SIZE);
+    const corner = Layout.Anchoring.PIN_POINTS[8]; //bottom right
+    grip_item.mPlacement = .{ .Anchored = .{ .Anchor = corner, .Pivot = corner } };
+    const grip = try Box(engine_context, .{ .Entity = window }, .{ .Quad = .{}, .Item = grip_item, .Style = "Grip" });
+    try grip.SetTranslation(engine_context, .{ .x = 0, .y = 0, .z = GRIP_DEPTH });
+    try AddStockScriptWith(engine_context, grip, .WindowResize, .{ .mWindow = window });
+
     try WidgetActions.RaiseWindow(engine_context, window);
-    return .{ .Window = window, .TitleBar = title_bar, .Content = content };
+    return .{ .Window = window, .TitleBar = title_bar, .Content = content, .Grip = grip };
 }
 
 /// A mark inside a checkbox's box (the row's first child), shown only while it is checked (WidgetActions.Toggle): what

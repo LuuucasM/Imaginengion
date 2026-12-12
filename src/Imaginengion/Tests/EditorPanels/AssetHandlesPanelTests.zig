@@ -138,9 +138,9 @@ test "each asset is under its type's section with what it takes, and one on its 
     engine_context.mDT = AssetHandlesPanel.REFRESH_SECONDS;
     try panel.Update(engine_context);
 
-    //and the stock scripts of the panel's own window (Window, WindowTitle, CloseWindow), read in when it was built
-    try std.testing.expectEqual(@as(usize, 5), panel.mRows.items.len);
-    try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mSections[@intFromEnum(AssetHandlesPanel.Category.Scripts)].?), "Scripts   3"));
+    //and the stock scripts of the panel's own window (Window, WindowTitle, WindowResize, CloseWindow), read in when it was built
+    try std.testing.expectEqual(@as(usize, 6), panel.mRows.items.len);
+    try std.testing.expect(std.mem.startsWith(u8, TextOf(panel.mSections[@intFromEnum(AssetHandlesPanel.Category.Scripts)].?), "Scripts   4"));
     const sounds = panel.mSections[@intFromEnum(AssetHandlesPanel.Category.Sounds)].?;
     try std.testing.expect(std.mem.startsWith(u8, TextOf(sounds), "Sounds   1   "));
     try std.testing.expect(std.mem.endsWith(u8, TextOf(sounds), " decoded"));

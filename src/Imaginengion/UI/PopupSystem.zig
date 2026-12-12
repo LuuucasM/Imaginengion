@@ -240,7 +240,7 @@ fn Place(engine_context: *EngineContext, open: OpenPopup) !void {
         .Opener => |opener| {
             if (!opener.IsActive()) return;
             const transform = opener.GetComponent(TransformComponent) orelse return;
-            const position = transform.GetWorldPosition();
+            const position = transform.GetWorldPosition().AddVec(QuadMiddleOffset(opener, transform));
             opener_center = .{ .x = position.x, .y = position.y };
             opener_size = RectSize(opener);
         },
@@ -256,9 +256,10 @@ fn Place(engine_context: *EngineContext, open: OpenPopup) !void {
         }
     }
 
-    //placed in its parent's space, if it has one
+    //placed in its parent's space, if it has one, its origin where it puts the popup's middle there
     const transform = popup.GetComponent(TransformComponent) orelse return;
-    var local = Vec3(f32){ .x = center.x, .y = center.y, .z = 0 };
+    var local = (Vec3(f32){ .x = center.x, .y = center.y, .z = 0 }).SubVec(QuadMiddleOffset(popup, transform));
+    local.z = 0;
     if (popup.GetParent()) |parent| {
         if (parent.GetComponent(TransformComponent)) |parent_transform| {
             const scale = parent_transform.GetWorldScale();
@@ -291,6 +292,12 @@ fn OnScreen(comptime axis: Layout.Axis, placed: f32, opener_center: f32, anchor:
 /// How far something `size` big centered at `center` runs past either edge of a screen from -half to half
 fn Overrun(center: f32, size: f32, half: f32) f32 {
     return @max(center + size / 2 - half, 0) + @max(-half - (center - size / 2), 0);
+}
+
+/// From an entity's origin to its quad's middle in the world, which its pivot puts off the origin (zero with no quad)
+fn QuadMiddleOffset(entity: Entity, transform: *const TransformComponent) Vec3(f32) {
+    const quad = ShapeGeometry.QuadOf(entity) orelse return .{ .x = 0, .y = 0, .z = 0 };
+    return quad.PivotOffset(transform.GetWorldScale()).QuatRotate(transform.GetWorldRotation());
 }
 
 /// How big an opener's rectangle is: the size layout gave it, or else its quad's, grown by its scale

@@ -84,9 +84,10 @@ pub fn QuadPixelOnRay(entity: Entity, ray: Ray, camera_view: CameraView, picture
     if (scale.x == 0 or scale.y == 0) return null;
     const local = point.SubVec(transform.GetWorldPosition()).InvQuatRotate(transform.GetWorldRotation());
 
-    //0 to 1 across the quad, left to right and top to bottom: canvas y is up, a picture's pixels run down
-    const u = local.x / scale.x / quad.Size.x + 0.5;
-    const v = 0.5 - local.y / scale.y / quad.Size.y;
+    //0 to 1 across the quad, left to right and top to bottom: canvas y is up, a picture's pixels run down. Its pivot is
+    //where the origin is on it
+    const u = local.x / scale.x / quad.Size.x + 0.5 + quad.Pivot.x * 0.5;
+    const v = 0.5 - (local.y / scale.y / quad.Size.y + quad.Pivot.y * 0.5);
     if (bounds == .OnView and (u < 0 or u > 1 or v < 0 or v > 1)) return null;
     return .{ .x = u * picture_size.x, .y = v * picture_size.y };
 }

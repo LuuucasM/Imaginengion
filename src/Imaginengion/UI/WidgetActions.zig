@@ -26,6 +26,7 @@ const LayoutComponent = EntityComponents.LayoutComponent;
 const TransformComponent = EntityComponents.TransformComponent;
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
 const Vec3 = @import("../Math/MathTypes.zig").Vec3;
+const Vec2 = @import("../Math/MathTypes.zig").Vec2;
 const NumberFieldSystem = @import("NumberFieldSystem.zig");
 
 //a widget's value goes in an AttribComponent, set through NumberFieldSystem.SetValue so it keeps a number field's limits
@@ -403,6 +404,32 @@ pub fn MoveWindow(engine_context: *EngineContext, window: Entity, delta: Vec3(f3
         .Anchored => |*anchoring| anchoring.Offset = .{ .x = anchoring.Offset.x + delta.x, .y = anchoring.Offset.y + delta.y },
         .Flow => return,
     }
+    try window.MarkLayoutDirty(engine_context);
+}
+
+/// The smallest a floating window gets by resizing it (ResizeWindow): room for its title bar and some content
+pub const MIN_WINDOW_SIZE = Vec2(f32){ .x = 120, .y = 80 };
+
+/// Resizes a floating window by `delta`, how far its bottom right corner's grip was dragged (Widgets.FloatingWindow),
+/// down to MIN_WINDOW_SIZE. Its top left corner stays put: its anchored offset is where its center is, so that moves by
+/// half of what it grew
+pub fn ResizeWindow(engine_context: *EngineContext, window: Entity, delta: Vec3(f32)) !void {
+    if (!window.IsActive()) return;
+    const item = window.GetComponentMut(LayoutItemComponent) orelse return;
+    if (item.mWidth != .Fixed or item.mHeight != .Fixed) return;
+    const anchoring = switch (item.mPlacement) {
+        .Anchored => |*anchoring| anchoring,
+        .Flow => return,
+    };
+
+    //dragged down is -y on a canvas, and makes it taller
+    const width = @max(item.mWidth.Fixed + delta.x, MIN_WINDOW_SIZE.x);
+    const height = @max(item.mHeight.Fixed - delta.y, MIN_WINDOW_SIZE.y);
+    const grown = Vec2(f32){ .x = width - item.mWidth.Fixed, .y = height - item.mHeight.Fixed };
+    if (grown.x == 0 and grown.y == 0) return;
+    item.mWidth = .{ .Fixed = width };
+    item.mHeight = .{ .Fixed = height };
+    anchoring.Offset = .{ .x = anchoring.Offset.x + grown.x / 2, .y = anchoring.Offset.y - grown.y / 2 };
     try window.MarkLayoutDirty(engine_context);
 }
 

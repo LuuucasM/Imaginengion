@@ -326,12 +326,12 @@ pub fn QuadOfMut(entity: Entity) ?*ShapeComponent.Quad {
 }
 
 /// The quad's own size grown by its scale (and everything above it in the hierarchy), placed by the
-/// canvas for an overlay quad. Thickness stays THICKNESS_2D in world units either way. `border_width` is its surface's
+/// canvas for an overlay quad, its middle moved off the entity's origin by its pivot. Thickness stays THICKNESS_2D in world units either way. `border_width` is its surface's
 /// border, which grows with it; 0 where only the shape matters, like picking
 pub fn QuadBox(transform: *const TransformComponent, quad: ShapeComponent.Quad, border_width: f32, canvas: ?CanvasTransform) Box {
     const world_scale = transform.GetWorldScale();
-    var center = transform.GetWorldPosition();
     var rotation = transform.GetWorldRotation();
+    var center = transform.GetWorldPosition().AddVec(quad.PivotOffset(world_scale).QuatRotate(rotation));
     var half_x = quad.Size.x * world_scale.x * 0.5;
     var half_y = quad.Size.y * world_scale.y * 0.5;
 

@@ -227,6 +227,22 @@ test "a dirty tree is laid out: positions, backgrounds and computed sizes, from 
     try std.testing.expectEqual(@as(usize, 0), engine_context.mEditorWorld.NumEntitiesWith(LayoutDirtyTag));
 }
 
+test "a pivoted quad in a layout keeps its middle in its room, its origin moved instead" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+
+    const ui = try PongMenu.Build(engine_context, try world.DrawnOverlay());
+    //the 200 x 80 title on its bottom left corner
+    ui.mTitle.GetComponentMut(ShapeComponent).?.GetQuadMut().?.Pivot = .{ .x = -1, .y = -1 };
+    try ui.mMenu.MarkLayoutDirty(engine_context);
+    try world.Update();
+
+    //its middle where it was, (0, 76), so its origin is half its size down and left
+    try ExpectXY(-100, 36, ui.mTitle);
+    try ExpectXY(0, -12, ui.mPlay);
+}
+
 test "layout never moves anything in depth" {
     const world = try TestWorld.Init();
     defer world.Deinit();

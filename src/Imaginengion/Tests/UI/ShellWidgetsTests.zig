@@ -153,3 +153,30 @@ test "a floating window moves by its title bar, closes and opens, and comes in f
     try std.testing.expect(WidgetActions.IsWindowOpen(stats.Window));
     try std.testing.expect(Depth(stats.Window) > Depth(buses.Window));
 }
+
+test "a floating window resizes by its corner grip, keeping its top left corner, down to the smallest size" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+
+    const stats = try Widgets.FloatingWindow(engine_context, world.mScene, "Stats", .{ .x = 300, .y = 200 }, .{ .x = 10, .y = 20 });
+    try std.testing.expectEqualStrings("Grip", StyleOf(stats.Grip));
+    try std.testing.expect(Item(stats.Grip).mPlacement == .Anchored);
+    try std.testing.expect(Depth(stats.Grip) == Widgets.GRIP_DEPTH);
+
+    //dragged right and down (-y): wider and taller, the center moving by half so the top left corner stays
+    try WidgetActions.ResizeWindow(engine_context, stats.Window, .{ .x = 40, .y = -60, .z = 0 });
+    try std.testing.expectEqual(@as(f32, 340), Item(stats.Window).mWidth.Fixed);
+    try std.testing.expectEqual(@as(f32, 260), Item(stats.Window).mHeight.Fixed);
+    var offset = Item(stats.Window).mPlacement.Anchored.Offset;
+    try std.testing.expectEqual(@as(f32, 30), offset.x);
+    try std.testing.expectEqual(@as(f32, -10), offset.y);
+
+    //shrunk past the smallest size: stops there, the corner still put
+    try WidgetActions.ResizeWindow(engine_context, stats.Window, .{ .x = -1000, .y = 1000, .z = 0 });
+    try std.testing.expectEqual(WidgetActions.MIN_WINDOW_SIZE.x, Item(stats.Window).mWidth.Fixed);
+    try std.testing.expectEqual(WidgetActions.MIN_WINDOW_SIZE.y, Item(stats.Window).mHeight.Fixed);
+    offset = Item(stats.Window).mPlacement.Anchored.Offset;
+    try std.testing.expectEqual(@as(f32, 10 - 300.0 / 2.0 + WidgetActions.MIN_WINDOW_SIZE.x / 2), offset.x);
+    try std.testing.expectEqual(@as(f32, 20 + 200.0 / 2.0 - WidgetActions.MIN_WINDOW_SIZE.y / 2), offset.y);
+}

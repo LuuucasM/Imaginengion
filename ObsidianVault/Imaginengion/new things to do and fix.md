@@ -1,0 +1,4 @@
+- do we need both colliders to be pointing to each other or can we have a 1 sided collision instead of having to manually set everything two way even tho it doesnt matter sometimes
+- change bindings for the engine. i still feel a bit awkward with just about all the bindings but the play one. moving the camera around, no binding for opening colliders, no binding for opening the profiler
+- change pivot point for when doing transofmrations? so if the pivot point is the bottom then when we scale up the y it scales upwards instead of in both directions maybe?
+- add a way for the editor to be able to skip some fields in the script so that they do not appear in the editor. sometimes a script may want to keep a reference to something temporarily and you dont want it to appear in the editor

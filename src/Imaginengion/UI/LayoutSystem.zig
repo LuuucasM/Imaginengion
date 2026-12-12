@@ -25,6 +25,7 @@ const Layout = @import("Layout.zig");
 const TextLayout = @import("../Renderer/TextLayout.zig");
 const MathTypes = @import("../Math/MathTypes.zig");
 const Vec2 = MathTypes.Vec2;
+const Vec3 = MathTypes.Vec3;
 
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
@@ -365,8 +366,10 @@ fn WriteBack(entity: Entity, text_center: ?Vec2(f32), result: Layout.Result, eng
     if (!result.Placed) return;
     const transform = entity.GetComponentMut(TransformComponent) orelse return;
     const translation = transform.GetTranslation();
-    const x = result.Center.x - text_offset.x;
-    const y = result.Center.y - text_offset.y;
+    //the quad's middle goes in the middle of its room, so a pivot moves the origin instead of the quad
+    const pivot_offset = if (ShapeGeometry.QuadOf(entity)) |quad| quad.PivotOffset(transform.GetScale()).QuatRotate(transform.GetRotation()) else Vec3(f32){ .x = 0, .y = 0, .z = 0 };
+    const x = result.Center.x - text_offset.x - pivot_offset.x;
+    const y = result.Center.y - text_offset.y - pivot_offset.y;
     if (translation.x == x and translation.y == y) return;
     //not SetTranslation: that would take this for a hand-set translation and ask for the tree to be laid out again,
     //every pass

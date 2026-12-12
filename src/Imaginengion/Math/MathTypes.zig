@@ -147,6 +147,17 @@ pub fn Vec3(comptime number_type: type) type {
         y: number_type,
         z: number_type,
 
+        //named directions, one unit long, in world space: +Y is up, and a camera with no rotation looks down -Z
+        //(Quat.GetForwardDir), so Forward is -Z. Scale one for a velocity: Vec3(f32).Up.MulScalar(jump_speed)
+        pub const Zero: Self = .{ .x = 0, .y = 0, .z = 0 };
+        pub const One: Self = .{ .x = 1, .y = 1, .z = 1 };
+        pub const Up: Self = .{ .x = 0, .y = 1, .z = 0 };
+        pub const Down: Self = .{ .x = 0, .y = -1, .z = 0 };
+        pub const Right: Self = .{ .x = 1, .y = 0, .z = 0 };
+        pub const Left: Self = .{ .x = -1, .y = 0, .z = 0 };
+        pub const Forward: Self = .{ .x = 0, .y = 0, .z = -1 };
+        pub const Back: Self = .{ .x = 0, .y = 0, .z = 1 };
+
         pub fn FromVector(vec: VectorT) Self {
             return .{ .x = vec[0], .y = vec[1], .z = vec[2] };
         }
