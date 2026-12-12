@@ -1,29 +1,29 @@
 ﻿//! The Profiler panel: a floating window, in the editor's own UI and in a game built with -Dstats (Programs/GameStats.zig),
-//! showing the engine profiler's tree (Core/Profiler.zig),
-//! a node per zone per place it was called from, each titled with how long it takes a pass of the loop over the passes
-//! the profiler remembers: on average, the 99th percentile, the worst, its own time without the zones inside it, and how
-//! many times it runs. A node's row is made once the row above it is open (the top ones straight away), so a folded part
-//! of the tree has no entities, and rows are never removed. Only the rows that can be seen (every node above them open)
-//! are refreshed, when the scheduler says the stats are due (Scheduler.STATS_REFRESH_SECONDS):
-//! a line that changes is laid out and drawn again, and letters are shapes the renderer has to draw, so a
-//! folded part of the tree costs nothing. A node that starts a world's part of the tree (Profiler.StartsWorld) has the
-//! world's name in front, and the line above the tree adds up each world's time. Under it, the same for the GPU's work
-//! (Profiler.gGPU), a rendered frame a pass, on a backend that times it (Backend.GPUTimes).
+//! of folded sections. Nothing folded is there: what is in a section, and the rows under a tree's row, are made when it
+//! is opened and deleted when it is folded (and every section's content while the window is closed), so only what can
+//! be seen has entities. Only that is refreshed, when the scheduler says the stats are due
+//! (Scheduler.STATS_REFRESH_SECONDS), and a line that changes is laid out and drawn again.
 //!
-//! Beside it, in a section of its own (CPU memory), the memory tree (Allocators.MemoryNode): Application at the top, then
-//! the engine and the program, then the worlds and the engine's managers, then their ECSs and each ECS's component
-//! arrays, each row with what it and everything under it holds now. It doesn't need the profiler running, and is built
-//! again whenever a node comes or goes. Like the time trees, a row's children are made the first time it is opened.
+//! Time: the engine profiler's tree (Core/Profiler.zig), a node per zone per place it was called from, each titled with
+//! how long it takes a pass of the loop over the passes the profiler remembers: on average, the 99th percentile, the
+//! worst, its own time without the zones inside it, and how many times it runs. A node that starts a world's part of the
+//! tree (Profiler.StartsWorld) has the world's name in front, and the line above the tree adds up each world's time.
+//! Under it, the same for the GPU's work (Profiler.gGPU), a rendered frame a pass, on a backend that times it
+//! (Backend.GPUTimes).
 //!
-//! Then the video memory tree: the driver's count of all of it at the top (Backend.DriverVideo), then what the
-//! engine made (GPUCounts), by owner and then by what each resource is for (GPUCounts.Group), and what it didn't
-//! (the swapchain, pipelines, the driver's own). Built again whenever a group is met for the first time. Beside it, how
-//! much of the texture atlas is in use, by size of texture (Backend.AtlasUsage), when the backend has one.
+//! CPU memory: the memory tree (Allocators.MemoryNode): Application at the top, then the engine and the program, then
+//! the worlds and the engine's managers, then their ECSs and each ECS's component arrays, each row with what it and
+//! everything under it holds now. It doesn't need the profiler running, and is built again whenever a node comes or goes.
 //!
-//! Then the last rendered frame's stats for each world (EngineStats, the World contents section): what was drawn, the BVHs and how many entities
-//! there are, a folded section per world, the editor's three worlds in the editor and the Game world's in a game. And
-//! the Conflicts section: whether hooks would conflict if each system run's hooks ran in parallel (ConflictReport), with
-//! the checkbox that turns measuring on. Above every section, frames and passes of the loop a second.
+//! Video memory: the driver's count of all of it at the top (Backend.DriverVideo), then what the engine made
+//! (GPUCounts), by owner and then by what each resource is for (GPUCounts.Group), and what it didn't (the swapchain,
+//! pipelines, the driver's own). Built again whenever a group is met for the first time. Beside it, how much of the
+//! texture atlas is in use, by size of texture (Backend.AtlasUsage), when the backend has one.
+//!
+//! World contents: the last rendered frame's stats for each world (EngineStats): what was drawn, the BVHs and how many
+//! entities there are, a folded section per world, the editor's three worlds in the editor and the Game world's in a
+//! game. Conflicts: whether hooks would conflict if each system run's hooks ran in parallel (ConflictReport), with the
+//! checkbox that turns measuring on. Above every section, frames and passes of the loop a second.
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const Profiler = @import("../Core/Profiler.zig");
@@ -79,6 +79,45 @@ const WorldLines = struct {
     Entities: Entity,
 };
 
+/// A world's folded section in the World contents section, with its lines while it is open
+const WorldSection = struct {
+    Section: Section = .{},
+    Lines: ?WorldLines = null,
+
+    fn Make(engine_context: *EngineContext, parent: Entity, title: []const u8) !WorldSection {
+        return .{ .Section = try Section.Make(engine_context, parent, title) };
+    }
+
+    /// Its lines made if it was opened, deleted if it was folded. Only while World contents is open, which only is
+    /// while the window is. Whether they came or went
+    fn Sync(self: *WorldSection, engine_context: *EngineContext) !bool {
+        switch (self.Section.Change(true)) {
+            .None => return false,
+            .Wanted => {
+                const lines: Widgets.Parent = .{ .Entity = self.Section.Content() };
+                self.Lines = .{
+                    .Objects = try Widgets.Label(engine_context, lines, ""),
+                    .Quads = try Widgets.Label(engine_context, lines, ""),
+                    .Glyphs = try Widgets.Label(engine_context, lines, ""),
+                    .Shadings = try Widgets.Label(engine_context, lines, ""),
+                    .OverlayBVH = try Widgets.Label(engine_context, lines, ""),
+                    .GameBVH = try Widgets.Label(engine_context, lines, ""),
+                    .BVHCosts = try Widgets.Label(engine_context, lines, ""),
+                    .WorldBVH = try Widgets.Label(engine_context, lines, ""),
+                    .Entities = try Widgets.Label(engine_context, lines, ""),
+                };
+                self.Section.Built = true;
+                return true;
+            },
+            .Unwanted => {
+                try self.Section.Empty(engine_context);
+                self.Lines = null;
+                return true;
+            },
+        }
+    }
+};
+
 /// A profiler node's row
 const Row = struct {
     Node: Widgets.Fold,
@@ -97,14 +136,14 @@ const ZoneTree = struct {
     Rows: std.ArrayList(?Row) = .empty,
 
     fn Update(self: *ZoneTree, engine_context: *EngineContext, profiler: *const Profiler) !void {
-        _ = try self.AddRows(engine_context, profiler);
+        _ = try self.SyncRows(engine_context, profiler);
         try self.Refresh(engine_context, profiler);
     }
 
-    /// The row of each node that has none yet whose parent's row is there and open, under it. Nodes come after their
-    /// parents, and a row starts folded, so a row made here has none made under it until it is opened. Whether any was
-    /// made
-    fn AddRows(self: *ZoneTree, engine_context: *EngineContext, profiler: *const Profiler) !bool {
+    /// Rows only while their parent's row is open: the row of each node that has none whose parent's row is there and
+    /// open is made under it, folded, and a row whose parent's row was folded is deleted with everything in it. Nodes
+    /// come after their parents, so a parent's row is settled before its children's. Whether any row came or went
+    fn SyncRows(self: *ZoneTree, engine_context: *EngineContext, profiler: *const Profiler) !bool {
         const keep_allocator = engine_context.ProgramKeep();
         if (self.Tree == null) {
             //the root's row is the tree itself, so the top nodes go in it like any other node goes in its parent's content
@@ -113,20 +152,28 @@ const ZoneTree = struct {
             try self.Rows.append(keep_allocator, .{ .Node = .{ .Node = tree, .Header = tree, .Content = tree }, .Title = .uninit });
         }
         try self.Rows.appendNTimes(keep_allocator, null, profiler.NodeCount() - self.Rows.items.len);
-        var added = false;
+        var changed = false;
         for (self.Rows.items[1..], 1..) |*row, node_ind| {
-            if (row.* != null) continue;
             const node: Profiler.NodeIndex = @intCast(node_ind);
             const parent = profiler.GetNode(node).mParent;
-            const parent_row = self.Rows.items[parent] orelse continue;
-            if (parent != Profiler.ROOT and IsFolded(parent_row.Node)) continue;
-            const fold = try Widgets.TreeNode(engine_context, .{ .Entity = parent_row.Node.Content.? }, try Title(engine_context, profiler, node), .{
+            const parent_row = self.Rows.items[parent];
+            const parent_open = parent_row != null and (parent == Profiler.ROOT or !IsFolded(parent_row.?.Node));
+            if (row.*) |made| {
+                if (parent_open) continue;
+                //a parent's row deleted on this pass took this one's entities with it
+                if (parent_row != null) try Widgets.Remove(engine_context, made.Node.Node, &.{});
+                row.* = null;
+                changed = true;
+                continue;
+            }
+            if (!parent_open) continue;
+            const fold = try Widgets.TreeNode(engine_context, .{ .Entity = parent_row.?.Node.Content.? }, try Title(engine_context, profiler, node), .{
                 .Open = false,
             });
             row.* = .{ .Node = fold, .Title = UIManager.LabelOf(fold.Header).? };
-            added = true;
+            changed = true;
         }
-        return added;
+        return changed;
     }
 
     /// The numbers on every row whose parents are all open
@@ -155,6 +202,13 @@ const ZoneTree = struct {
                 summary.Calls,
             });
         }
+    }
+
+    /// After its section's content was deleted, with the tree in it
+    fn Forget(self: *ZoneTree) void {
+        self.Content = .uninit;
+        self.Tree = null;
+        self.Rows.clearRetainingCapacity();
     }
 
     fn Deinit(self: *ZoneTree, keep_allocator: std.mem.Allocator) void {
@@ -186,7 +240,12 @@ const VideoRowOf = union(enum) {
 /// A video memory tree node's row
 const VideoRow = struct {
     Of: VideoRowOf,
+    Fold: Widgets.Fold,
     Title: Entity,
+    /// the row of the node above it, null for the top ones
+    Parent: ?usize,
+    /// whether the rows under it are there: while it is open
+    Filled: bool = false,
 };
 
 /// A memory tree node's row
@@ -196,35 +255,66 @@ const MemoryRow = struct {
     Title: Entity,
     /// the row of the node above it, null for the top
     Parent: ?usize,
-    /// whether the rows of the nodes under it are made: the first time it is open
+    /// whether the rows of the nodes under it are there: while it is open
     Filled: bool = false,
+};
+
+/// A folded section of the window: its header is always there, what is in it only while it is open (and the window is)
+const Section = struct {
+    Fold: Widgets.Fold = .{ .Node = .uninit, .Header = .uninit, .Content = null },
+    Built: bool = false,
+
+    fn Make(engine_context: *EngineContext, parent: Entity, title: []const u8) !Section {
+        return .{ .Fold = try Widgets.CollapsingHeader(engine_context, .{ .Entity = parent }, title, false) };
+    }
+
+    fn Content(self: Section) Entity {
+        return self.Fold.Content.?;
+    }
+
+    /// Whether it should have what is in it, and doesn't (Wanted) or does and shouldn't (Unwanted)
+    fn Change(self: Section, window_open: bool) enum { None, Wanted, Unwanted } {
+        const want = window_open and !IsFolded(self.Fold);
+        if (want and !self.Built) return .Wanted;
+        if (!want and self.Built) return .Unwanted;
+        return .None;
+    }
+
+    /// Deletes what is in it
+    fn Empty(self: *Section, engine_context: *EngineContext) !void {
+        try RemoveChildren(engine_context, self.Content());
+        self.Built = false;
+    }
 };
 
 mWindow: Entity = .uninit,
 /// Above the sections: frames drawn and passes of the loop a second
 mRates: Entity = .uninit,
-/// The CPU memory section's content, its note and the memory tree
-mMemoryContent: Entity = .uninit,
+mTime: Section = .{},
+mMemory: Section = .{},
+mVideo: Section = .{},
+mContents: Section = .{},
+mConflicts: Section = .{},
+/// The CPU memory section's note
 mMemoryNote: Entity = .uninit,
 /// The game's memory against the target platform's budgets (TargetPlatforms), under each memory section's note
 mCPUBudget: Entity = .uninit,
 mVideoBudget: Entity = .uninit,
 /// The game's GPU Scratch against the target platform's Scratch MB, under the video budget
 mScratchBudget: Entity = .uninit,
-/// Which program it is in: what the budget lines are of
+/// Which program it is in: what the budget lines are of, and the worlds whose contents it shows
 mShows: Shows = .Editor,
-/// The Video memory section's content, where its tree goes
-mVideoContent: Entity = .uninit,
-/// Made the first time the window is open, and again when a GPU resource group is met for the first time
+/// Made when the Video memory section is opened, and again when a GPU resource group is met for the first time
 mVideoTree: ?Entity = null,
+/// A row per video tree node that is there, parents before their children
 mVideoRows: std.ArrayList(VideoRow) = .empty,
 /// How many groups GPUCounts had when the video rows were built
 mVideoGroups: usize = 0,
 /// Which owners had atlas slots when the video rows were built, a bit each
 mVideoAtlasOwners: u32 = 0,
-/// Made the first time the window is open, and again when the tree changes (mMemoryVersion)
+/// Made when the CPU memory section is opened, and again when the tree changes (mMemoryVersion)
 mMemoryTree: ?Entity = null,
-/// A row per memory node, parents before their children
+/// A row per memory node that is there, parents before their children
 mMemoryRows: std.ArrayList(MemoryRow) = .empty,
 /// Allocators.gTreeVersion when the memory rows were built
 mMemoryVersion: u32 = 0,
@@ -240,10 +330,11 @@ mGPUNote: Entity = .uninit,
 mGPU: ZoneTree = .{},
 /// The profiler the GPU's tree shows (tests give their own)
 mGPUProfiler: *const Profiler = &Profiler.gGPU,
-/// The World contents section: a folded section of lines for each world it shows (Shows)
-mGame: WorldLines = undefined,
-mEditor: ?WorldLines = null,
-mSimulate: ?WorldLines = null,
+/// The World contents section: a folded section for each world it shows (Shows), with its lines while it is open. The
+/// sections are there while World contents is open
+mGame: WorldSection = .{},
+mEditor: ?WorldSection = null,
+mSimulate: ?WorldSection = null,
 /// The Conflicts section: the Measure checkbox's box (checked is SelectedTag on it), a total, and a line for each of
 /// the systems with the most hooks, see ConflictReport
 mMeasureBox: Entity = .uninit,
@@ -252,40 +343,22 @@ mConflictLines: [CONFLICT_LINES]Entity = undefined,
 /// Refreshed on the next Update whether or not the stats are due (Scheduler), so the rows show as soon as it opens
 mRefreshNow: bool = true,
 
-/// Builds the window, closed and empty, at the top of `scene`
+/// Builds the window, closed, at the top of `scene`: the line above the sections and their headers. What is in a
+/// section is made while it is open (Update)
 pub fn Build(engine_context: *EngineContext, scene: Scene, shows: Shows) !ProfilerPanel {
     const zone = Tracy.ZoneInit("ProfilerPanel::Build", @src());
     defer zone.Deinit();
     const window = try Widgets.FloatingWindow(engine_context, scene, "Profiler", SIZE, AT);
-    const rates = try Widgets.Label(engine_context, .{ .Entity = window.Content }, "");
-    const time = try Widgets.CollapsingHeader(engine_context, .{ .Entity = window.Content }, "Time", false);
-    const memory = try Widgets.CollapsingHeader(engine_context, .{ .Entity = window.Content }, "CPU memory", false);
-    const video = try Widgets.CollapsingHeader(engine_context, .{ .Entity = window.Content }, "Video memory", false);
-    var self = ProfilerPanel{
+    const self = ProfilerPanel{
         .mWindow = window.Window,
-        .mRates = rates,
-        .mNote = try Widgets.Label(engine_context, .{ .Entity = time.Content.? }, ""),
-        .mWorlds = try Widgets.Label(engine_context, .{ .Entity = time.Content.? }, ""),
-        .mLoop = .{ .Content = try Widgets.Column(engine_context, .{ .Entity = time.Content.? }) },
-        .mGPUNote = try Widgets.Label(engine_context, .{ .Entity = time.Content.? }, ""),
-        .mGPU = .{ .Content = try Widgets.Column(engine_context, .{ .Entity = time.Content.? }) },
-        .mMemoryContent = memory.Content.?,
-        .mMemoryNote = try Widgets.Label(engine_context, .{ .Entity = memory.Content.? }, "Held now, everything under each included: total (structs and what they hold), held, of it its own, the structs' own bytes, allocations, Scratch taken the last pass"),
-        .mCPUBudget = try Widgets.Label(engine_context, .{ .Entity = memory.Content.? }, ""),
-        .mVideoContent = video.Content.?,
-        .mVideoBudget = try Widgets.Label(engine_context, .{ .Entity = video.Content.? }, ""),
-        .mScratchBudget = try Widgets.Label(engine_context, .{ .Entity = video.Content.? }, ""),
+        .mRates = try Widgets.Label(engine_context, .{ .Entity = window.Content }, ""),
+        .mTime = try Section.Make(engine_context, window.Content, "Time"),
+        .mMemory = try Section.Make(engine_context, window.Content, "CPU memory"),
+        .mVideo = try Section.Make(engine_context, window.Content, "Video memory"),
+        .mContents = try Section.Make(engine_context, window.Content, "World contents (the last rendered frame)"),
+        .mConflicts = try Section.Make(engine_context, window.Content, "Conflicts (if hooks ran in parallel)"),
         .mShows = shows,
     };
-
-    const contents = try Widgets.CollapsingHeader(engine_context, .{ .Entity = window.Content }, "World contents (the last rendered frame)", false);
-    self.mGame = try WorldSection(engine_context, contents.Content.?, "Game World");
-    if (shows == .Editor) {
-        self.mEditor = try WorldSection(engine_context, contents.Content.?, "Editor World");
-        self.mSimulate = try WorldSection(engine_context, contents.Content.?, "Simulate World");
-    }
-    try self.BuildConflicts(engine_context, window.Content);
-
     try WidgetActions.CloseWindow(engine_context, self.mWindow);
     return self;
 }
@@ -306,31 +379,36 @@ pub fn Toggle(self: ProfilerPanel, engine_context: *EngineContext) !void {
     try WidgetActions.ToggleWindow(engine_context, self.mWindow);
 }
 
-/// Once a frame, before layout, while it is open: when the scheduler says the stats are due, rows for the nodes
-/// `profiler` has met since, and the numbers on every row that can be seen
+/// Once a frame, before layout: what is in each section and tree row opened since made, and what is in each folded
+/// since deleted (all of it while the window is closed). Then while it is open, when the scheduler says the stats are
+/// due, rows for the nodes `profiler` has met since, and the numbers on everything that is there
 pub fn Update(self: *ProfilerPanel, engine_context: *EngineContext, profiler: *const Profiler) !void {
     const zone = Tracy.ZoneInit("ProfilerPanel::Update", @src());
     defer zone.Deinit();
-    if (!self.IsOpen()) {
+    const open = self.IsOpen();
+    //made now, not at the next refresh, so nothing opens empty
+    if (try self.SyncOpen(engine_context, profiler, open)) self.mRefreshNow = true;
+    if (!open) {
         self.mRefreshNow = true;
         return;
     }
-    try self.SyncMeasuring(engine_context);
-    //the rows under one just opened are made now, not at the next refresh, so it doesn't open empty
-    if (try self.AddOpenedRows(engine_context, profiler)) self.mRefreshNow = true;
+    if (self.mConflicts.Built) try self.SyncMeasuring(engine_context);
     if (!self.mRefreshNow and !engine_context.mScheduler.CanRun(.StatsRefresh)) return;
     self.mRefreshNow = false;
 
     //a pass of the loop can skip rendering when the GPU is behind, so frames drawn are counted apart from it
     const stats = &engine_context.mEngineStats;
     try SetLine(engine_context, self.mRates, "{d:.0} FPS   {d:.0} passes of the loop a second", .{ stats.FrameRate.mRate, stats.LoopRate.mRate });
-    try self.UpdateMemory(engine_context);
-    try self.UpdateVideo(engine_context);
-    try SetWorld(engine_context, self.mGame, stats.LastGameWorldStats);
-    if (self.mEditor) |lines| try SetWorld(engine_context, lines, stats.LastEditorWorldStats);
-    if (self.mSimulate) |lines| try SetWorld(engine_context, lines, stats.LastSimulateWorldStats);
-    try self.SetConflicts(engine_context, &engine_context.mTransactions.mConflicts);
+    if (self.mMemory.Built) try self.UpdateMemory(engine_context);
+    if (self.mVideo.Built) try self.UpdateVideo(engine_context);
+    if (self.mContents.Built) {
+        try SetWorld(engine_context, self.mGame, stats.LastGameWorldStats);
+        if (self.mEditor) |world| try SetWorld(engine_context, world, stats.LastEditorWorldStats);
+        if (self.mSimulate) |world| try SetWorld(engine_context, world, stats.LastSimulateWorldStats);
+    }
+    if (self.mConflicts.Built) try self.SetConflicts(engine_context, &engine_context.mTransactions.mConflicts);
 
+    if (!self.mTime.Built) return;
     if (profiler.IsRunning()) {
         try SetLine(engine_context, self.mNote, "A pass of the loop, over the last {d}: average, 99th percentile, worst, own time (without the zones inside), times run", .{profiler.LoopsKept()});
         try self.SetWorlds(engine_context, profiler);
@@ -339,19 +417,149 @@ pub fn Update(self: *ProfilerPanel, engine_context: *EngineContext, profiler: *c
     try self.UpdateGPU(engine_context);
 }
 
-/// Each pass of the loop while it is open: the rows under any row opened since, in each tree that is there. Whether any
-/// was made
-fn AddOpenedRows(self: *ProfilerPanel, engine_context: *EngineContext, profiler: *const Profiler) !bool {
-    const zone = Tracy.ZoneInit("ProfilerPanel::AddOpenedRows", @src());
+/// Each pass of the loop: each section's content made if it was opened, deleted if it was folded or the window closed;
+/// then in each tree that is there, the rows under any row opened since made and those under any row folded since
+/// deleted. Whether anything came or went
+fn SyncOpen(self: *ProfilerPanel, engine_context: *EngineContext, profiler: *const Profiler, window_open: bool) !bool {
+    const zone = Tracy.ZoneInit("ProfilerPanel::SyncOpen", @src());
     defer zone.Deinit();
-    var added = false;
+    var changed = false;
+
+    switch (self.mTime.Change(window_open)) {
+        .None => {},
+        .Wanted => {
+            const content: Widgets.Parent = .{ .Entity = self.mTime.Content() };
+            self.mNote = try Widgets.Label(engine_context, content, "");
+            self.mWorlds = try Widgets.Label(engine_context, content, "");
+            self.mLoop.Content = try Widgets.Column(engine_context, content);
+            self.mGPUNote = try Widgets.Label(engine_context, content, "");
+            self.mGPU.Content = try Widgets.Column(engine_context, content);
+            self.mTime.Built = true;
+            changed = true;
+        },
+        .Unwanted => {
+            try self.mTime.Empty(engine_context);
+            self.mLoop.Forget();
+            self.mGPU.Forget();
+            changed = true;
+        },
+    }
+    switch (self.mMemory.Change(window_open)) {
+        .None => {},
+        .Wanted => {
+            const content: Widgets.Parent = .{ .Entity = self.mMemory.Content() };
+            self.mMemoryNote = try Widgets.Label(engine_context, content, "Held now, everything under each included: total (structs and what they hold), held, of it its own, the structs' own bytes, allocations, Scratch taken the last pass");
+            self.mCPUBudget = try Widgets.Label(engine_context, content, "");
+            self.mMemory.Built = true;
+            changed = true;
+        },
+        .Unwanted => {
+            try self.mMemory.Empty(engine_context);
+            self.mMemoryTree = null;
+            self.mMemoryRows.clearRetainingCapacity();
+            changed = true;
+        },
+    }
+    switch (self.mVideo.Change(window_open)) {
+        .None => {},
+        .Wanted => {
+            const content: Widgets.Parent = .{ .Entity = self.mVideo.Content() };
+            self.mVideoBudget = try Widgets.Label(engine_context, content, "");
+            self.mScratchBudget = try Widgets.Label(engine_context, content, "");
+            self.mVideo.Built = true;
+            changed = true;
+        },
+        .Unwanted => {
+            try self.mVideo.Empty(engine_context);
+            self.mVideoTree = null;
+            self.mVideoRows.clearRetainingCapacity();
+            changed = true;
+        },
+    }
+    switch (self.mContents.Change(window_open)) {
+        .None => {},
+        .Wanted => {
+            const content = self.mContents.Content();
+            self.mGame = try WorldSection.Make(engine_context, content, "Game World");
+            if (self.mShows == .Editor) {
+                self.mEditor = try WorldSection.Make(engine_context, content, "Editor World");
+                self.mSimulate = try WorldSection.Make(engine_context, content, "Simulate World");
+            }
+            self.mContents.Built = true;
+            changed = true;
+        },
+        .Unwanted => {
+            try self.mContents.Empty(engine_context);
+            self.mGame = .{};
+            self.mEditor = null;
+            self.mSimulate = null;
+            changed = true;
+        },
+    }
+    if (self.mContents.Built) {
+        changed = try self.mGame.Sync(engine_context) or changed;
+        if (self.mEditor) |*world| changed = try world.Sync(engine_context) or changed;
+        if (self.mSimulate) |*world| changed = try world.Sync(engine_context) or changed;
+    }
+    switch (self.mConflicts.Change(window_open)) {
+        .None => {},
+        .Wanted => {
+            try self.BuildConflicts(engine_context);
+            self.mConflicts.Built = true;
+            changed = true;
+        },
+        .Unwanted => {
+            try self.mConflicts.Empty(engine_context);
+            changed = true;
+        },
+    }
+
     //a stale memory tree's nodes may be gone: it is built again at the next refresh
     if (self.mMemoryTree != null and self.mMemoryVersion == @import("../Core/Allocators.zig").gTreeVersion) {
-        added = try self.FillMemoryRows(engine_context);
+        changed = try self.SyncMemoryRows(engine_context) or changed;
     }
-    if (self.mLoop.Tree != null and profiler.IsRunning()) added = try self.mLoop.AddRows(engine_context, profiler) or added;
-    if (self.mGPU.Tree != null and self.mGPUProfiler.IsRunning()) added = try self.mGPU.AddRows(engine_context, self.mGPUProfiler) or added;
-    return added;
+    if (self.mVideoTree != null) changed = try self.SyncVideoRows(engine_context) or changed;
+    if (self.mLoop.Tree != null and profiler.IsRunning()) changed = try self.mLoop.SyncRows(engine_context, profiler) or changed;
+    if (self.mGPU.Tree != null and self.mGPUProfiler.IsRunning()) changed = try self.mGPU.SyncRows(engine_context, self.mGPUProfiler) or changed;
+    return changed;
+}
+
+/// Deletes everything in `entity`, keeping it
+fn RemoveChildren(engine_context: *EngineContext, entity: Entity) !void {
+    var children: std.ArrayList(Entity) = .empty;
+    var iter = entity.GetIterator(.Child);
+    while (iter.next()) |child| try children.append(engine_context.ProgramScratch(), child);
+    for (children.items) |child| try Widgets.Remove(engine_context, child, &.{});
+}
+
+/// Rows of a tree whose rows say which is above them (Parent) and whether theirs are there (Filled): the rows under
+/// folded ones deleted, everything in them with them, and the rest moved up to keep the list without gaps. Parents
+/// come before their children, so whether a row's parent went is known by the time it is reached; a row's entities are
+/// deleted only under a row still there, else they went with it. Whether any went
+fn PruneFolded(comptime RowType: type, engine_context: *EngineContext, rows: *std.ArrayList(RowType)) !bool {
+    var changed = false;
+    const moved_to = try engine_context.ProgramScratch().alloc(?usize, rows.items.len);
+    var kept: usize = 0;
+    for (rows.items, 0..) |row, row_ind| {
+        //a kept parent is already at its new place, before this row's, and nothing is written over it after
+        const goes = if (row.Parent) |parent| moved_to[parent] == null or IsFolded(rows.items[moved_to[parent].?].Fold) else false;
+        if (goes) {
+            if (row.Parent) |parent| if (moved_to[parent] != null) try Widgets.Remove(engine_context, row.Fold.Node, &.{});
+            moved_to[row_ind] = null;
+            changed = true;
+            continue;
+        }
+        moved_to[row_ind] = kept;
+        var moved = row;
+        if (row.Parent) |parent| moved.Parent = moved_to[parent].?;
+        rows.items[kept] = moved;
+        kept += 1;
+    }
+    rows.shrinkRetainingCapacity(kept);
+    for (rows.items) |*row| {
+        if (IsFolded(row.Fold)) row.Filled = false;
+    }
+    return changed;
 }
 
 /// The GPU's tree: how long its work takes a rendered frame, on a backend that times it
@@ -382,7 +590,7 @@ fn UpdateMemory(self: *ProfilerPanel, engine_context: *EngineContext) !void {
     if (self.mMemoryTree == null or self.mMemoryVersion != version) {
         if (self.mMemoryTree) |tree| try Widgets.Remove(engine_context, tree, &.{});
         self.mMemoryRows.clearRetainingCapacity();
-        const tree = try Widgets.Tree(engine_context, .{ .Entity = self.mMemoryContent });
+        const tree = try Widgets.Tree(engine_context, .{ .Entity = self.mMemory.Content() });
         self.mMemoryTree = tree;
         try self.AddMemoryRow(engine_context, root, tree, null);
         self.mMemoryVersion = version;
@@ -408,7 +616,7 @@ fn UpdateMemory(self: *ProfilerPanel, engine_context: *EngineContext) !void {
     }
 }
 
-/// A row for `node` under `parent`, folded, with nothing under it until it is opened (FillMemoryRows)
+/// A row for `node` under `parent`, folded, with nothing under it until it is opened (SyncMemoryRows)
 fn AddMemoryRow(self: *ProfilerPanel, engine_context: *EngineContext, node: *MemoryNode, parent: Entity, parent_row: ?usize) !void {
     const fold = try Widgets.TreeNode(engine_context, .{ .Entity = parent }, node.mName, .{
         .Open = false,
@@ -416,23 +624,24 @@ fn AddMemoryRow(self: *ProfilerPanel, engine_context: *EngineContext, node: *Mem
     try self.mMemoryRows.append(engine_context.ProgramKeep(), .{ .Node = node, .Fold = fold, .Title = UIManager.LabelOf(fold.Header).?, .Parent = parent_row });
 }
 
-/// The rows under each memory row opened for the first time. A row can only be opened while it can be seen, so an
-/// unfilled one that is open is one opened since. Whether any was made
-fn FillMemoryRows(self: *ProfilerPanel, engine_context: *EngineContext) !bool {
-    var added = false;
-    //rows made here go at the end, folded, so they are passed over
+/// The rows under each memory row opened since made, and those under each row folded since deleted, everything in them
+/// with them. Whether any came or went
+fn SyncMemoryRows(self: *ProfilerPanel, engine_context: *EngineContext) !bool {
+    var changed = try PruneFolded(MemoryRow, engine_context, &self.mMemoryRows);
+    //the rows under each open one that has none. Rows made here go at the end, folded, so they are passed over
+    const rows = &self.mMemoryRows;
     var row_ind: usize = 0;
-    while (row_ind < self.mMemoryRows.items.len) : (row_ind += 1) {
-        const row = self.mMemoryRows.items[row_ind];
+    while (row_ind < rows.items.len) : (row_ind += 1) {
+        const row = rows.items[row_ind];
         if (row.Filled or IsFolded(row.Fold)) continue;
-        self.mMemoryRows.items[row_ind].Filled = true;
+        rows.items[row_ind].Filled = true;
         var children = row.Node.Children();
         while (children.next()) |child| {
             try self.AddMemoryRow(engine_context, child, row.Fold.Content.?, row_ind);
-            added = true;
+            changed = true;
         }
     }
-    return added;
+    return changed;
 }
 
 /// What the game is using of one of the target platform's budgets, and what that is of: in the editor only as near as
@@ -491,8 +700,8 @@ fn SetScratchLine(engine_context: *EngineContext, label: Entity) !void {
     });
 }
 
-/// The video memory tree's rows: built again if a group was met since, then the numbers on each. It is small, so every
-/// row is refreshed whether it can be seen or not
+/// The video memory tree's rows: built again, the top ones folded, if a group was met since, then the numbers on each
+/// row that is there
 fn UpdateVideo(self: *ProfilerPanel, engine_context: *EngineContext) !void {
     const platforms = &engine_context.mTargetPlatforms;
     try self.SetBudgetLine(engine_context, self.mVideoBudget, .Video, platforms.mLastUsage, platforms.Target().mVideoMemoryMB);
@@ -545,40 +754,72 @@ fn UpdateVideo(self: *ProfilerPanel, engine_context: *EngineContext) !void {
     }
 }
 
-/// Everything at the top, folded, with what the engine made under it, by owner and then by group, and what it didn't
+/// The tree with its top rows, folded: everything, and the texture atlas when the backend has one
 fn BuildVideoRows(self: *ProfilerPanel, engine_context: *EngineContext) !void {
     const gpu = &engine_context.mGPUCounts;
     if (self.mVideoTree) |tree| try Widgets.Remove(engine_context, tree, &.{});
     self.mVideoRows.clearRetainingCapacity();
-    const tree = try Widgets.Tree(engine_context, .{ .Entity = self.mVideoContent });
+    const tree = try Widgets.Tree(engine_context, .{ .Entity = self.mVideo.Content() });
     self.mVideoTree = tree;
     self.mVideoGroups = gpu.mGroups.items.len;
     self.mVideoAtlasOwners = AtlasOwners(gpu);
+    try self.AddVideoRow(engine_context, tree, .All, null);
+    if (engine_context.mRenderer.mBackend.AtlasUsage() != null) try self.AddVideoRow(engine_context, tree, .Atlas, null);
+}
 
-    const all = try self.AddVideoRow(engine_context, tree, .All, false);
-    const ours = try self.AddVideoRow(engine_context, all, .Ours, false);
-    for (0..GPUCounts.OWNER_COUNT) |owner_ind| {
-        const owner: GPUCounts.Owner = @intCast(owner_ind);
-        var owner_row: ?Entity = null;
-        for (gpu.mGroups.items, 0..) |group, group_ind| {
-            if (group.Owner != owner) continue;
-            if (owner_row == null) owner_row = try self.AddVideoRow(engine_context, ours, .{ .Owner = owner }, false);
-            _ = try self.AddVideoRow(engine_context, owner_row.?, .{ .Group = @intCast(group_ind) }, true);
-        }
+/// The rows under each video row opened since made, and those under each row folded since deleted. Whether any came or
+/// went
+fn SyncVideoRows(self: *ProfilerPanel, engine_context: *EngineContext) !bool {
+    var changed = try PruneFolded(VideoRow, engine_context, &self.mVideoRows);
+    const rows = &self.mVideoRows;
+    //rows made here go at the end, folded, so they are passed over
+    var row_ind: usize = 0;
+    while (row_ind < rows.items.len) : (row_ind += 1) {
+        const row = rows.items[row_ind];
+        if (row.Filled or IsFolded(row.Fold)) continue;
+        rows.items[row_ind].Filled = true;
+        try self.AddVideoChildren(engine_context, row.Of, row.Fold.Content.?, row_ind);
+        changed = true;
     }
-    if (gpu.mChunks != null) _ = try self.AddVideoRow(engine_context, ours, .Chunks, true);
-    _ = try self.AddVideoRow(engine_context, all, .Rest, true);
+    return changed;
+}
 
-    //the atlas's use by size class, then by each owner that has slots in it. Which texture is where is the Asset Handles
-    //panel's
-    if (engine_context.mRenderer.mBackend.AtlasUsage() == null) return;
-    const atlas = try self.AddVideoRow(engine_context, tree, .Atlas, false);
-    for (0..@typeInfo(@FieldType(AtlasSlots.AtlasUsage, "Classes")).array.len) |class_ind| {
-        _ = try self.AddVideoRow(engine_context, atlas, .{ .AtlasBin = @intCast(class_ind) }, true);
-    }
-    for (0..GPUCounts.OWNER_COUNT) |owner_ind| {
-        if (self.mVideoAtlasOwners & (@as(u32, 1) << @intCast(owner_ind)) == 0) continue;
-        _ = try self.AddVideoRow(engine_context, atlas, .{ .AtlasOwner = @intCast(owner_ind) }, true);
+/// The rows under a video row: under everything what the engine made and what it didn't; under what it made each owner
+/// with groups, and the chunks; under an owner its groups; under the atlas its size classes, then each owner with slots
+/// in it. Which texture is where is the Asset Handles panel's
+fn AddVideoChildren(self: *ProfilerPanel, engine_context: *EngineContext, of: VideoRowOf, content: Entity, row: usize) !void {
+    const gpu = &engine_context.mGPUCounts;
+    switch (of) {
+        .All => {
+            try self.AddVideoRow(engine_context, content, .Ours, row);
+            try self.AddVideoRow(engine_context, content, .Rest, row);
+        },
+        .Ours => {
+            for (0..GPUCounts.OWNER_COUNT) |owner_ind| {
+                const owner: GPUCounts.Owner = @intCast(owner_ind);
+                for (gpu.mGroups.items) |group| {
+                    if (group.Owner != owner) continue;
+                    try self.AddVideoRow(engine_context, content, .{ .Owner = owner }, row);
+                    break;
+                }
+            }
+            if (gpu.mChunks != null) try self.AddVideoRow(engine_context, content, .Chunks, row);
+        },
+        .Owner => |owner| {
+            for (gpu.mGroups.items, 0..) |group, group_ind| {
+                if (group.Owner == owner) try self.AddVideoRow(engine_context, content, .{ .Group = @intCast(group_ind) }, row);
+            }
+        },
+        .Atlas => {
+            for (0..@typeInfo(@FieldType(AtlasSlots.AtlasUsage, "Classes")).array.len) |class_ind| {
+                try self.AddVideoRow(engine_context, content, .{ .AtlasBin = @intCast(class_ind) }, row);
+            }
+            for (0..GPUCounts.OWNER_COUNT) |owner_ind| {
+                if (self.mVideoAtlasOwners & (@as(u32, 1) << @intCast(owner_ind)) == 0) continue;
+                try self.AddVideoRow(engine_context, content, .{ .AtlasOwner = @intCast(owner_ind) }, row);
+            }
+        },
+        .Rest, .Chunks, .Group, .AtlasBin, .AtlasOwner => {},
     }
 }
 
@@ -591,14 +832,17 @@ fn AtlasOwners(gpu: *const GPUCounts) u32 {
     return owners;
 }
 
-/// A row of the video memory tree under `parent`, folded. Returns where the rows under it go
-fn AddVideoRow(self: *ProfilerPanel, engine_context: *EngineContext, parent: Entity, of: VideoRowOf, leaf: bool) !Entity {
+/// A row of the video memory tree under `parent`, folded; a leaf when nothing ever goes under it
+fn AddVideoRow(self: *ProfilerPanel, engine_context: *EngineContext, parent: Entity, of: VideoRowOf, parent_row: ?usize) !void {
+    const leaf = switch (of) {
+        .All, .Ours, .Owner, .Atlas => false,
+        .Rest, .Chunks, .Group, .AtlasBin, .AtlasOwner => true,
+    };
     const fold = try Widgets.TreeNode(engine_context, .{ .Entity = parent }, "", .{
         .Open = false,
         .Leaf = leaf,
     });
-    try self.mVideoRows.append(engine_context.ProgramKeep(), .{ .Of = of, .Title = UIManager.LabelOf(fold.Header).? });
-    return fold.Content orelse fold.Node;
+    try self.mVideoRows.append(engine_context.ProgramKeep(), .{ .Of = of, .Fold = fold, .Title = UIManager.LabelOf(fold.Header).?, .Parent = parent_row });
 }
 
 fn OwnerName(owner: GPUCounts.Owner) []const u8 {
@@ -641,23 +885,6 @@ fn IsFolded(fold: Widgets.Fold) bool {
 }
 
 
-/// A world's folded section in the World contents section, and its lines
-fn WorldSection(engine_context: *EngineContext, content: Entity, title: []const u8) !WorldLines {
-    const section = try Widgets.CollapsingHeader(engine_context, .{ .Entity = content }, title, false);
-    const lines: Widgets.Parent = .{ .Entity = section.Content.? };
-    return .{
-        .Objects = try Widgets.Label(engine_context, lines, ""),
-        .Quads = try Widgets.Label(engine_context, lines, ""),
-        .Glyphs = try Widgets.Label(engine_context, lines, ""),
-        .Shadings = try Widgets.Label(engine_context, lines, ""),
-        .OverlayBVH = try Widgets.Label(engine_context, lines, ""),
-        .GameBVH = try Widgets.Label(engine_context, lines, ""),
-        .BVHCosts = try Widgets.Label(engine_context, lines, ""),
-        .WorldBVH = try Widgets.Label(engine_context, lines, ""),
-        .Entities = try Widgets.Label(engine_context, lines, ""),
-    };
-}
-
 /// One layer's BVH as a line: how deep its deepest and its average leaf are, then its size
 fn SetTreeLine(engine_context: *EngineContext, label: Entity, layer: []const u8, tree: BVH.TreeStats) !void {
     try SetLine(engine_context, label, "{s} BVH: depth {d} (avg {d:.1}), {d} nodes, {d} leaves of {d:.1}", .{
@@ -671,7 +898,8 @@ fn SetTreeLine(engine_context: *EngineContext, label: Entity, layer: []const u8,
 }
 
 /// A world's lines, from the last rendered frame's stats: kept when a pass of the loop skips rendering
-fn SetWorld(engine_context: *EngineContext, lines: WorldLines, stats: EngineStats.WorldStats) !void {
+fn SetWorld(engine_context: *EngineContext, world: WorldSection, stats: EngineStats.WorldStats) !void {
+    const lines = world.Lines orelse return;
     const render = stats.mRenderStats;
     try SetLine(engine_context, lines.Objects, "Objects: {d}", .{render.TotalObjects});
     try SetLine(engine_context, lines.Quads, "Quads: {d}", .{render.OutputQuadNum});
@@ -692,13 +920,12 @@ fn SetWorld(engine_context: *EngineContext, lines: WorldLines, stats: EngineStat
     try SetLine(engine_context, lines.Entities, "Entities: {d}", .{stats.mECSStats.TotalEntities});
 }
 
-/// The Conflicts section, folded to start with
-fn BuildConflicts(self: *ProfilerPanel, engine_context: *EngineContext, content: Entity) !void {
-    const section = try Widgets.CollapsingHeader(engine_context, .{ .Entity = content }, "Conflicts (if hooks ran in parallel)", false);
-    const lines: Widgets.Parent = .{ .Entity = section.Content.? };
+/// What is in the Conflicts section, made when it is opened: the box ticked if measuring is on
+fn BuildConflicts(self: *ProfilerPanel, engine_context: *EngineContext) !void {
+    const lines: Widgets.Parent = .{ .Entity = self.mConflicts.Content() };
     const measure_row = try Widgets.Checkbox(engine_context, lines, "Measure (ticking it starts fresh counts)");
-    var row_children = measure_row.GetIterator(.Child);
-    self.mMeasureBox = row_children.next().?;
+    self.mMeasureBox = Widgets.CheckboxBox(measure_row);
+    try self.mMeasureBox.SetTag(engine_context, SelectedTag, engine_context.mTransactions.mConflicts.mOn);
     self.mConflictTotal = try Widgets.Label(engine_context, lines, "");
     for (&self.mConflictLines) |*line| line.* = try Widgets.Label(engine_context, lines, "");
 }

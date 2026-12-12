@@ -29,7 +29,7 @@ pub const ScriptResult = ScriptABI.ScriptResult;
 /// How a script that isn't compiled in is built and loaded. A packaged game has every script compiled in, so none
 const Lib = if (game_build_options.packaged_game) struct {} else switch (builtin.os.tag) {
     .windows => @import("ScriptAssets/WindowsScriptAsset.zig"),
-    else => @import("ScriptAssets/OtherScriptAsset.zig"),
+    else => @compileError("Script DLLs are only built and loaded on Windows so far: ScriptAssets/ has no loader for " ++ @tagName(builtin.os.tag)),
 };
 
 pub const Name: []const u8 = "ScriptAsset";

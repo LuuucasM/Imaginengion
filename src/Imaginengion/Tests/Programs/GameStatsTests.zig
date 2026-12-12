@@ -68,6 +68,9 @@ test "Ctrl+Shift+F12 shows the profiler window over the game, kept over the game
     try std.testing.expect(stats.IsShown());
     try std.testing.expect(try IsOverlayOf(player, stats.mScene.?));
     try std.testing.expect(stats.mPanel.IsOpen());
+    //the sections start folded, with nothing in them: Time and CPU memory opened
+    try WidgetActions.Fold(engine_context, stats.mPanel.mTime.Fold.Content.?, .uninit);
+    try WidgetActions.Fold(engine_context, stats.mPanel.mMemory.Fold.Content.?, .uninit);
     engine_context.mDT = Scheduler.STATS_REFRESH_SECONDS;
     engine_context.mScheduler.BeginLoop(engine_context, 0, &.{});
     try stats.Update(engine_context, &profiler);
