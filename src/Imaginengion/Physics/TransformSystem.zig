@@ -115,12 +115,12 @@ fn CalculateEntityTransform(entity: Entity, position_acc: Vec3(f32), rotation_ac
         //the local position is an offset in the parent's space: it stretches with the parent's scale
         //and turns with its rotation before it is added on, so a child orbits a turning parent and
         //moves out with a growing one instead of staying put
-        transform.SetWorldPosition(position_acc.AddVec(transform.GetTranslation().MulVec(scale_acc).QuatRotate(rotation_acc)));
-        transform.SetWorldRotation(rotation_acc.MulQuat(transform.GetRotation()));
+        transform._SetWorldPosition(position_acc.AddVec(transform.GetTranslation().MulVec(scale_acc).QuatRotate(rotation_acc)));
+        transform._SetWorldRotation(rotation_acc.MulQuat(transform.GetRotation()));
         //scale composes multiplicatively: a child is a factor of its parent, not an offset from it.
         //Entity._CalculateWorldTransform has to keep using the same three rules, or a deserialized
         //hierarchy disagrees with a live-edited one.
-        transform.SetWorldScale(transform.GetScale().MulVec(scale_acc));
+        transform._SetWorldScale(transform.GetScale().MulVec(scale_acc));
 
         position_out = transform.GetWorldPosition();
         rotation_out = transform.GetWorldRotation();

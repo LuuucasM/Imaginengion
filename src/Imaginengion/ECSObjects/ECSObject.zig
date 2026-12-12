@@ -464,47 +464,44 @@ pub fn Core(comptime Self: type) type {
         }
 
         /// Turns this object into a template: writes it and everything under it to the file at rel_path (see
-        /// TextSerializer.SerializeTmpl), strips it down to its shell and links the shell to the new file. It is not
-        /// filled back in, filled copies come from Spawn. An object that is already a copy can not be made a template.
+        /// TextSerializer.SerializeTmpl), then deletes it (at the end of the frame), since the file is the template
+        /// now: copies come from Spawn, and it is edited in its own window. A copy of a template, or the shell of one
+        /// nested in another, can not be made a template.
         pub fn MakeTmpl(self: Self, engine_context: *EngineContext, rel_path: []const u8, path_type: AManager.PathType) !void {
             if (Self == AssetHandle) @compileError("an asset handle can not be made a template");
             if (HasComponent(self, TmplRefComponent)) return error.AlreadyATmplCopy;
 
             const abs_path = try engine_context.mAssetManager.GetAbsPath(engine_context.Scratch(), rel_path, path_type);
             try TextSerializer.SerializeTmpl(engine_context, self, abs_path);
-
-            var tmpl = try engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = rel_path, .path_type = path_type } });
-            errdefer tmpl.ReleaseAsset();
-            try Strip(self, engine_context);
-            _ = try AddComponent(self, engine_context, TmplRefComponent{ .mTmpl = tmpl });
+            try Delete(self, engine_context);
         }
 
-        /// Takes this object down to its shell (its type's ShellList): removes every other saved component, its children
-        /// and scripts, and a scene's entities, right away unless they have to wait (see ECSManager.mRunDepth).
-        /// Components that are not saved (a scene's stack slot, an entity's scene, tags, ...) are left alone
-        pub fn Strip(self: Self, engine_context: *EngineContext) !void {
-            if (Self == AssetHandle) @compileError("an asset handle can not be stripped");
+        /// A shell for a copy of the template `tmpl`, put under this object: one of this object's own type as its child,
+        /// or an entity template's at the top of this scene. It is named after the file, linked to it, and otherwise
+        /// left as a new object is (a UUID, and for an entity the transform that places the copy), so it is saved as
+        /// that and filled from the template each time what it is in is spawned (Fill): how one template is put inside
+        /// another. error.NotThatKindOfTmpl for a file of another kind. Takes its own reference on tmpl
+        pub fn NewTmplShell(self: Self, comptime child_t: type, engine_context: *EngineContext, tmpl: AssetHandle) !child_t {
+            if (Self == AssetHandle) @compileError("an asset handle has no templates under it");
+            const rel_path = tmpl.GetFileMetaData().mRelPath.items;
+            const extension = std.mem.span(@import("../Serializer/Serializer.zig").FileExtension(child_t));
+            if (!std.ascii.eqlIgnoreCase(std.fs.path.extension(rel_path), extension)) return error.NotThatKindOfTmpl;
 
-            inline for (comptime _SerializeList()) |component_type| {
-                if (comptime _InShell(component_type)) continue;
-                if (HasComponent(self, component_type)) try RemoveComponent(self, engine_context, component_type);
-            }
-
-            //collected before any goes: each delete takes its object out of the list being walked
-            var to_delete: std.ArrayList(Self) = .empty;
-            var script_iter = self.GetIterator(.Script);
-            while (script_iter.next()) |script| try to_delete.append(engine_context.Scratch(), script);
-            var child_iter = self.GetIterator(.Child);
-            while (child_iter.next()) |child| try to_delete.append(engine_context.Scratch(), child);
-            for (to_delete.items) |object| try object.Delete(engine_context);
-
-            if (Self == Scene) {
-                //each one takes the rest of its tree along
-                const root_entities = try _SceneRootEntities(self, engine_context);
-                for (root_entities.items) |entity_id| {
-                    try self.GetEntity(entity_id).Delete(engine_context);
-                }
-            }
+            const shell = if (child_t == Self)
+                try CreateChild(self, engine_context, .Entity, Self.DefaultConfig)
+            else if (Self == Scene and child_t == Entity)
+                try self.CreateEntity(engine_context, Entity.DefaultConfig)
+            else
+                @compileError("a " ++ @typeName(child_t) ++ " template can't go under a " ++ @typeName(Self));
+            errdefer shell.Delete(engine_context) catch {};
+            try shell.SetName(engine_context, std.fs.path.stem(rel_path));
+            tmpl.RetainAsset();
+            _ = shell.AddComponent(engine_context, TmplRefComponent{ .mTmpl = tmpl }) catch |err| {
+                var unused_handle = tmpl;
+                unused_handle.ReleaseAsset();
+                return err;
+            };
+            return shell;
         }
 
         /// Links this object to the template `tmpl` and fills it from it (see Fill), taking its own reference on the handle
@@ -802,24 +799,6 @@ pub fn Core(comptime Self: type) type {
             });
         }
 
-        /// Whether component_type is part of this type's shell (see Strip)
-        fn _InShell(comptime component_type: type) bool {
-            const shell_list = if (Self == Entity)
-                EComponents.ShellList
-            else if (Self == GameContext)
-                GCComponents.ShellList
-            else if (Self == Player)
-                PComponents.ShellList
-            else if (Self == Scene)
-                SComponents.ShellList
-            else
-                @compileError(std.fmt.comptimePrint("This isnt implemented yet for object type: {s}", .{@typeName(Self)}));
-
-            for (shell_list) |shell_type| {
-                if (shell_type == component_type) return true;
-            }
-            return false;
-        }
 
         /// The components an object of this type is saved with, which are also what a copy is made of
         fn _SerializeList() []const type {

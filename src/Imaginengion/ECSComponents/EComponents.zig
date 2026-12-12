@@ -184,15 +184,6 @@ pub const SerializeList = [_]type{
     LightComponent,
 };
 
-/// What a linked copy keeps of its own when it is stripped down (see ECSObject.Core.Strip), everything
-/// else in SerializeList it gets from its template
-pub const ShellList = [_]type{
-    UUIDComponent,
-    NameComponent,
-    TransformComponent,
-    TmplRefComponent,
-};
-
 ///This is an array of components that should be displayed
 /// from the Components Panel. Also this is used for the
 /// popup menu for adding components as well

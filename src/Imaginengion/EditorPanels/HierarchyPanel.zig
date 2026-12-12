@@ -11,8 +11,8 @@
 //! entity into the selected scene) and selected. Every frame its tab is shown the world's objects are walked and checked against the shape of the tree that was built
 //! (which objects, under which), and it is built again when that changed, keeping which nodes were open; a rename only
 //! changes the row's text. Built with BuildForRoots it shows only the objects it is handed each frame and what is under
-//! them instead of a whole world, with no menu of its own and no Delete on those top rows: a template's tree, in a
-//! template edit window
+//! them instead of a whole world, with no menu of its own and no Delete or Make Template on those top rows: a template's
+//! tree, in a template edit window, where a template file dropped on a row nests a copy of it there (OnTmplDrop)
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
@@ -29,6 +29,7 @@ const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 const EntityTagComponent = @import("../ECS/Components.zig").EntityTagComponent;
 const SelectedObject = @import("../Programs/EditorProgram.zig").SelectedObject;
 const Serializer = @import("../Serializer/Serializer.zig");
+const AssetHandle = @import("../ECSObjects/AssetHandle.zig");
 const PointerDroppedEvent = @import("../Events/PointerEventData.zig").PointerDroppedEvent;
 const MathTypes = @import("../Math/MathTypes.zig");
 
@@ -99,6 +100,9 @@ pub fn HierarchyPanel(comptime T: type) type {
 
         /// The files it takes: of its type. A constant, so the drop target can keep pointing at it
         const FILE_EXTENSIONS: []const []const u8 = &.{std.mem.span(Serializer.FileExtension(T))};
+        /// The template files a row of a template's tree takes, to nest a copy under its object: of its type, and for a
+        /// scene entity templates too
+        const TMPL_EXTENSIONS: []const []const u8 = if (T == Scene) &.{ FILE_EXTENSIONS[0], std.mem.span(Serializer.FileExtension(Entity)) } else FILE_EXTENSIONS;
 
         /// Top level objects: tagged as real objects, minus anything that is someone's child
         const ROOT_QUERY = GroupQuery{ .Not = .{ .mFirst = &EntityTagQuery, .mSecond = &ChildQuery } };
@@ -317,14 +321,15 @@ pub fn HierarchyPanel(comptime T: type) type {
         }
 
         /// A right click on `entity`: on a row, the row menu is about to open for its object, and its items are greyed
-        /// out for what can't be done to it (Make Template with no project open, or for a copy of a template)
+        /// out for what can't be done to it (Make Template with no project open, for a copy of a template, or for a
+        /// template's own root, which it would delete)
         pub fn OnRightClick(self: *Self, engine_context: *EngineContext, entity: Entity) !void {
             for (self.mRows.items) |row| {
                 if (!row.Header.Eq(entity)) continue;
                 self.mMenuObject = row.Object;
-                const can_make_template = engine_context.mProject.IsOpen() and !row.Object.HasComponent(TmplRefComponent);
                 //a template's own root can't go, or have a copy next to it: the template is it
                 const can_delete = self.mMode == .World or row.Depth > 0;
+                const can_make_template = engine_context.mProject.IsOpen() and !row.Object.HasComponent(TmplRefComponent) and can_delete;
                 for (self.mRowItems.items) |item| {
                     if (item.Action == .MakeTemplate) try WidgetActions.SetDisabled(engine_context, item.Item, !can_make_template);
                     if (item.Action == .Delete or item.Action == .Duplicate) try WidgetActions.SetDisabled(engine_context, item.Item, !can_delete);
@@ -418,6 +423,31 @@ pub fn HierarchyPanel(comptime T: type) type {
                 },
                 else => _ = try world.Load(T, engine_context, rel_path, file_ref.mPathType),
             }
+        }
+
+        /// A drop on a row of a template's tree (BuildForRoots): a template file nests a copy of that template under the
+        /// row's object (NewTmplShell), which is handed back to be selected. Null for anything else, and for `own`, the
+        /// template the tree is of, which can't go inside itself
+        pub fn OnTmplDrop(self: *const Self, engine_context: *EngineContext, on: Entity, dropped: PointerDroppedEvent, own: AssetHandle) !?SelectedObject {
+            if (self.mMode != .Roots) return null;
+            const object = self.RowObjectOf(on) orelse return null;
+            const file_ref = dropped.mSource.GetComponent(FileRefComponent) orelse return null;
+            const rel_path = file_ref.mRelPath.items;
+            const kind = Serializer.ObjectKindOf(std.fs.path.extension(rel_path)) orelse return null;
+            var tmpl = try engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = rel_path, .path_type = file_ref.mPathType } });
+            defer tmpl.ReleaseAsset();
+            if (tmpl.mID == own.mID) {
+                std.log.warn("{s} can't go inside itself", .{rel_path});
+                return null;
+            }
+            const shell: ?SelectedObject = switch (kind) {
+                .Entity => if (T == Entity or T == Scene) .{ .entity = try object.NewTmplShell(Entity, engine_context, tmpl) } else null,
+                .Scene => if (T == Scene) .{ .scene_layer = try object.NewTmplShell(Scene, engine_context, tmpl) } else null,
+                .Player => if (T == Player) .{ .player = try object.NewTmplShell(Player, engine_context, tmpl) } else null,
+                .GameContext => if (T == GameContext) .{ .gamecontext = try object.NewTmplShell(GameContext, engine_context, tmpl) } else null,
+            };
+            if (shell == null) std.log.warn("{s} can't go under {s}", .{ rel_path, NameOf(object) });
+            return shell;
         }
 
         /// The object of the row whose header is `header`, null for none of this panel's
@@ -549,8 +579,12 @@ pub fn HierarchyPanel(comptime T: type) type {
                 //what dragging the row carries, and the row menu, opened for it
                 _ = try node.Header.AddComponent(engine_context, DragSourceComponent{});
                 _ = try node.Header.AddComponent(engine_context, ObjectRefComponent{ .mObject = .Of(object) });
-                //another row dropped on it goes under its object
-                if (self.mMode == .World) _ = try node.Header.AddComponent(engine_context, DropTargetComponent.Objects(OBJECT_KIND));
+                //another row dropped on it goes under its object; in a template's tree, a template file dropped on it is
+                //nested under its object
+                _ = try node.Header.AddComponent(engine_context, switch (self.mMode) {
+                    .World => DropTargetComponent.Objects(OBJECT_KIND),
+                    .Roots => DropTargetComponent.Files(TMPL_EXTENSIONS),
+                });
                 try Widgets.ShareContextMenu(engine_context, node.Header, self.mRowMenu);
                 const stripe: ?Stripe = if (stripe_scene) |scene| .{ .Bar = node.Stripe.?, .Scene = scene } else null;
                 try self.mRows.append(keep_allocator, .{ .Header = node.Header, .Label = UIManager.LabelOf(node.Header).?, .Content = node.Content, .Object = object, .Depth = @intCast(depth), .Stripe = stripe });

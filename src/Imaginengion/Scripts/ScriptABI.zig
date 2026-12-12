@@ -15,7 +15,8 @@ const PointerEvent = @import("../Events/PointerEventData.zig").PointerEvent;
 const UIEvent = @import("../Events/UIEventData.zig").UIEvent;
 const CollisionInfo = @import("../Physics/Collisions.zig").CollisionInfo;
 const PreSolveInfo = @import("../Physics/Collisions.zig").PreSolveInfo;
-const ObjectFileRef = @import("ObjectFileRef.zig").ObjectFileRef;
+const ObjectFile = @import("ObjectFile.zig");
+const Tmpl = @import("Tmpl.zig");
 const TimerLink = @import("TimerLink.zig");
 const ActionLink = @import("ActionLink.zig");
 const CodeTimer = @import("../ECSObjects/CodeTimer.zig");
@@ -166,11 +167,16 @@ pub const FieldKind = enum(u8) {
     Scene,
     Player,
     GameContext,
-    /// an object's file and the object loaded from it (ObjectFileRef)
-    EntityRef,
-    SceneRef,
-    PlayerRef,
-    GameContextRef,
+    /// a template's file, which makes copies (Tmpl)
+    EntityTmpl,
+    SceneTmpl,
+    PlayerTmpl,
+    GameContextTmpl,
+    /// an object's file and the one object loaded from it (ObjectFile)
+    EntityFile,
+    SceneFile,
+    PlayerFile,
+    GameContextFile,
     /// a link to an object's timer, and the script's function run when it ends (TimerLink). Its offset and size are its
     /// object handle's, so it is kept, saved and edited like an object variable
     EntityTimerLink,
@@ -201,10 +207,6 @@ pub const FieldKind = enum(u8) {
             Scene => .Scene,
             Player => .Player,
             GameContext => .GameContext,
-            ObjectFileRef(Entity) => .EntityRef,
-            ObjectFileRef(Scene) => .SceneRef,
-            ObjectFileRef(Player) => .PlayerRef,
-            ObjectFileRef(GameContext) => .GameContextRef,
             CollisionMask => .CollisionMask,
             CodeTimer => .CodeTimer,
             else => if (TimerLink.IsTimerLink(T)) switch (T.Object) {
@@ -218,6 +220,18 @@ pub const FieldKind = enum(u8) {
                 Scene => .SceneActionLink,
                 Player => .PlayerActionLink,
                 GameContext => .GameContextActionLink,
+                else => null,
+            } else if (Tmpl.IsTmpl(T)) switch (T.Object) {
+                Entity => .EntityTmpl,
+                Scene => .SceneTmpl,
+                Player => .PlayerTmpl,
+                GameContext => .GameContextTmpl,
+                else => null,
+            } else if (ObjectFile.IsObjectFile(T)) switch (T.Object) {
+                Entity => .EntityFile,
+                Scene => .SceneFile,
+                Player => .PlayerFile,
+                GameContext => .GameContextFile,
                 else => null,
             } else if (IsStaticBitSet(T)) .Bits else if (IsEnumSet(T)) .EnumSet else if (@typeInfo(T) == .@"enum" and switch (@sizeOf(T)) {
                 1, 2, 4 => true,
@@ -252,14 +266,18 @@ pub const FieldKind = enum(u8) {
         };
     }
 
-    /// The type of a variable holding an object's file and the object loaded from it
-    pub fn RefType(comptime self: FieldKind) type {
+    /// The type of a variable holding a file: a template (Tmpl) or an object's file (ObjectFile)
+    pub fn FileVarType(comptime self: FieldKind) type {
         return switch (self) {
-            .EntityRef => ObjectFileRef(Entity),
-            .SceneRef => ObjectFileRef(Scene),
-            .PlayerRef => ObjectFileRef(Player),
-            .GameContextRef => ObjectFileRef(GameContext),
-            else => @compileError(@tagName(self) ++ " is not a file ref variable"),
+            .EntityTmpl => Tmpl.Tmpl(Entity),
+            .SceneTmpl => Tmpl.Tmpl(Scene),
+            .PlayerTmpl => Tmpl.Tmpl(Player),
+            .GameContextTmpl => Tmpl.Tmpl(GameContext),
+            .EntityFile => ObjectFile.ObjectFile(Entity),
+            .SceneFile => ObjectFile.ObjectFile(Scene),
+            .PlayerFile => ObjectFile.ObjectFile(Player),
+            .GameContextFile => ObjectFile.ObjectFile(GameContext),
+            else => @compileError(@tagName(self) ++ " is not a file variable"),
         };
     }
 };
@@ -279,6 +297,13 @@ pub const FieldDesc = extern struct {
 
     pub fn Name(self: FieldDesc) []const u8 {
         return std.mem.span(self.mName);
+    }
+
+    /// A variable whose name starts with _ is the script's own, set while the game runs: not shown in the editor and
+    /// not saved, but copied, pointed at the right world, put back after a failed hook and kept across a new build
+    /// like any other
+    pub fn IsHidden(self: FieldDesc) bool {
+        return self.mName[0] == '_';
     }
 
     /// The name of an enum's value, or an enum set's bit, by its place among them

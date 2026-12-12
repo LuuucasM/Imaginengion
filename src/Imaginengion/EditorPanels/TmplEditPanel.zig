@@ -2,7 +2,8 @@
 //! and the selected object's components side by side, with dividers to drag. Closing the window saves it and takes it
 //! away. The template is loaded from its file into its own scene in EngineContext.mTmplEditWorld, where nothing runs,
 //! and written back to the same file. The selection is the window's own, not the editor's. A scene template's tree is
-//! the scene, then its entities; players and game contexts have no preview. The editor keeps one per open template
+//! the scene, then its entities; players and game contexts have no preview. A template file dragged onto a row of the
+//! tree nests a copy of that template there. The editor keeps one per open template
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
@@ -19,6 +20,7 @@ const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 const Widgets = @import("../UI/Widgets.zig");
 const WidgetActions = @import("../UI/WidgetActions.zig");
 const EntityUIEvent = @import("../Events/UIEventData.zig").EntityEvent;
+const PointerDroppedEvent = @import("../Events/PointerEventData.zig").PointerDroppedEvent;
 const HierarchyPanel = @import("HierarchyPanel.zig").HierarchyPanel;
 const ComponentsPanel = @import("ComponentsPanel.zig");
 const TmplPreview = @import("TmplPreview.zig");
@@ -223,6 +225,17 @@ pub fn OnRightClick(self: *TmplEditPanel, engine_context: *EngineContext, entity
         },
         inline else => |*tree| try tree.OnRightClick(engine_context, entity),
     }
+}
+
+/// A drop on `entity`: a template file let go over a row of the tree nests a copy of it under that row's object, which
+/// is then selected (HierarchyPanel.OnTmplDrop)
+pub fn OnDrop(self: *TmplEditPanel, engine_context: *EngineContext, entity: Entity, dropped: PointerDroppedEvent) !void {
+    const shell = switch (self.mTrees) {
+        .scene_layer => |*trees| try trees.Scene.OnTmplDrop(engine_context, entity, dropped, self.mTmpl) orelse
+            try trees.Entities.OnTmplDrop(engine_context, entity, dropped, self.mTmpl),
+        inline else => |*tree| try tree.OnTmplDrop(engine_context, entity, dropped, self.mTmpl),
+    };
+    if (shell) |object| self.mSelected = object;
 }
 
 pub fn OnUIEvent(self: *const TmplEditPanel, engine_context: *EngineContext, event: EntityUIEvent) !void {

@@ -8,6 +8,8 @@ const EngineContext = @import("../../../Core/EngineContext.zig");
 const Assets = @import("../../../ECSComponents/AComponents.zig");
 const PendingDelete = Assets.PendingDelete;
 const FileMetaData = Assets.FileMetaData;
+const AssetMetaData = Assets.AssetMetaData;
+const AManager = @import("../../../ECSManagers/AManager.zig");
 const AssetHandle = @import("../../../ECSObjects/AssetHandle.zig");
 
 /// An EngineContext with just enough set up for the asset manager. No Setup: its default assets
@@ -173,4 +175,34 @@ test "OnUpdate stats every file on the job pool: a missing one is marked, a chan
         try std.testing.expectEqual(@as(u64, "contents".len), asset_manager.mECSManager.GetComponent(FileMetaData, asset).?.mSize);
     }
     try std.testing.expect(asset_manager.mECSManager.GetComponent(FileMetaData, assets[changed]).?.mHash != 0);
+}
+
+test "an asset whose file is missing is only destroyed once nothing holds it" {
+    const test_context = try TestContext.Init();
+    defer test_context.Deinit();
+    const engine_context = test_context.mEngineContext;
+    const asset_manager = &engine_context.mAssetManager;
+    const keep_allocator = engine_context.Keep();
+
+    //a file asset one handle holds, marked missing longer ago than the grace period
+    const asset_id = try asset_manager.mECSManager.CreateEntity();
+    var file_data = FileMetaData{ .mPathType = .Eng };
+    try file_data.mRelPath.print(keep_allocator, "no/such/file.imen", .{});
+    _ = try asset_manager.mECSManager.AddComponentSync(engine_context, asset_id, file_data);
+    _ = try asset_manager.mECSManager.AddComponentSync(engine_context, asset_id, AssetMetaData{ .mRefs = 1 });
+    const now = std.Io.Timestamp.now(engine_context.Io(), .awake);
+    _ = try asset_manager.mECSManager.AddComponentSync(engine_context, asset_id, PendingDelete{
+        .mReason = AManager.AssetErrorFlags.FileNotFound,
+        .mTime = .{ .nanoseconds = now.nanoseconds - 2 * AManager.ASSET_DELETE_TIMEOUT_NS },
+    });
+
+    //held: it stays, so the holder can still let go of its handle
+    try asset_manager.ProcessDestroyedAssets(engine_context);
+    try std.testing.expect(asset_manager.mECSManager.IsActiveEntity(asset_id));
+
+    //let go of: it goes
+    var handle = AssetHandle{ .mID = asset_id, .mManager = asset_manager };
+    handle.ReleaseAsset();
+    try asset_manager.ProcessDestroyedAssets(engine_context);
+    try std.testing.expect(!asset_manager.mECSManager.IsActiveEntity(asset_id));
 }

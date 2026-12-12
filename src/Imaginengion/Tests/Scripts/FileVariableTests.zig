@@ -1,5 +1,5 @@
-//! File ref script variables (Scripts/ObjectFileRef.zig, IM.SceneRef and the others): Get loading the file once, Spawn
-//! making copies, being saved by path and UUID and read back, the reference on the file following the variable through
+//! File script variables: IM.ObjectFile (Scripts/ObjectFile.zig) with Get loading the file once, IM.Tmpl
+//! (Scripts/Tmpl.zig) with Spawn making copies, being saved by path (and an object file's UUID) and read back, the reference on the file following the variable through
 //! every copy and new build, and the editor's rows taking dropped files and hierarchy rows. Files are real, saved to a
 //! temporary folder as TmplTests does; scripts are exported in-process as ScriptValuesTests does. No window or renderer
 //! needed. Run with `zig build test-engine`.
@@ -26,7 +26,8 @@ const PointerSystem = @import("../../Pointer/PointerSystem.zig");
 const ScriptABI = @import("../../Scripts/ScriptABI.zig");
 const ScriptExport = @import("../../Scripts/ScriptExport.zig");
 const ScriptValues = @import("../../Scripts/ScriptValues.zig");
-const ObjectFileRef = @import("../../Scripts/ObjectFileRef.zig").ObjectFileRef;
+const ObjectFile = @import("../../Scripts/ObjectFile.zig").ObjectFile;
+const Tmpl = @import("../../Scripts/Tmpl.zig").Tmpl;
 const UIManager = @import("../../UI/UIManager.zig");
 const BindingSystem = @import("../../UI/BindingSystem.zig");
 const WidgetActions = @import("../../UI/WidgetActions.zig");
@@ -37,18 +38,22 @@ const PEventData = @import("../../Events/PManagerData.zig");
 const SEventData = @import("../../Events/SManagerData.zig");
 const ECSEventData = @import("../../Events/ECSEventData.zig");
 
-const EntityRef = ObjectFileRef(Entity);
-const SceneRef = ObjectFileRef(Scene);
-const PlayerRef = ObjectFileRef(Player);
-const GameContextRef = ObjectFileRef(GameContext);
+const EntityFile = ObjectFile(Entity);
+const SceneFile = ObjectFile(Scene);
+const PlayerFile = ObjectFile(Player);
+const GameContextFile = ObjectFile(GameContext);
+const EntityTmpl = Tmpl(Entity);
+const SceneTmpl = Tmpl(Scene);
+const PlayerTmpl = Tmpl(Player);
+const GameContextTmpl = Tmpl(GameContext);
 
-
-/// A script with a file ref of each type
+/// A script with an object file of each type, and a template
 const Menu = struct {
-    mEntity: EntityRef = .uninit,
-    mScene: SceneRef = .uninit,
-    mPlayer: PlayerRef = .uninit,
-    mGameContext: GameContextRef = .uninit,
+    mEntity: EntityFile = .uninit,
+    mScene: SceneFile = .uninit,
+    mPlayer: PlayerFile = .uninit,
+    mGameContext: GameContextFile = .uninit,
+    mPipe: EntityTmpl = .uninit,
 
     pub fn OnUpdate(_: *Menu, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
         return .Continue;
@@ -56,10 +61,11 @@ const Menu = struct {
 };
 const MenuExports = ScriptExport.Exports(Menu, "Menu", &.{});
 
-/// Menu after an edit: mScene kept, mPlayer now another kind, the others gone
+/// Menu after an edit: mScene and mPipe kept, mPlayer now another kind, the others gone
 const MenuEdited = struct {
-    mScene: SceneRef = .uninit,
+    mScene: SceneFile = .uninit,
     mPlayer: f32 = 0.5,
+    mPipe: EntityTmpl = .uninit,
 
     pub fn OnUpdate(_: *MenuEdited, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
         return .Continue;
@@ -228,11 +234,15 @@ fn FirstScript(object: Entity) Entity {
     return scripts.next().?;
 }
 
-/// Get loading the file `object` was saved to once, and again once what it loaded is gone, and Spawn making copies
-fn CheckGetAndSpawn(world: *TestWorld, comptime Ref: type, object: Ref.Object, file_name: []const u8, where: Ref.Where) !void {
+/// Get loading the file `object` was saved to once, and again once what it loaded is gone, and a template of the same
+/// file making copies with no UUID, which leave the loaded one alone
+fn CheckGetAndSpawn(world: *TestWorld, comptime obj_t: type, object: obj_t, file_name: []const u8, where: ObjectFile(obj_t).Where) !void {
     const engine_context = world.mEngineContext;
-    var ref: Ref = .{ .mFile = try world.SaveFile(object, file_name) };
+    var ref: ObjectFile(obj_t) = .{ .mFile = try world.SaveFile(object, file_name) };
     defer ref.Release();
+    ref.mFile.RetainAsset();
+    var tmpl: Tmpl(obj_t) = .{ .mFile = ref.mFile };
+    defer tmpl.Release();
 
     const first = try ref.Get(engine_context, where);
     try std.testing.expect(first.mManager == world.GameWorld());
@@ -240,8 +250,8 @@ fn CheckGetAndSpawn(world: *TestWorld, comptime Ref: type, object: Ref.Object, f
     try std.testing.expectEqual(first.mID, ref.mObject.mID);
     try std.testing.expectEqual(first.mID, (try ref.Get(engine_context, where)).mID);
 
-    const a = try ref.Spawn(engine_context, where);
-    const b = try ref.Spawn(engine_context, where);
+    const a = try tmpl.Spawn(engine_context, where);
+    const b = try tmpl.Spawn(engine_context, where);
     try std.testing.expect(a.mID != first.mID and b.mID != first.mID and a.mID != b.mID);
     try std.testing.expect(!a.HasComponent(UUIDComponent) and !b.HasComponent(UUIDComponent));
     try std.testing.expectEqual(first.mID, ref.mObject.mID);
@@ -254,41 +264,46 @@ fn CheckGetAndSpawn(world: *TestWorld, comptime Ref: type, object: Ref.Object, f
     try std.testing.expectEqual(object.GetUUID(), reloaded.GetUUID());
 }
 
-test "each file ref type is its own kind of variable, with a table entry for its object type" {
-    try std.testing.expectEqual(ScriptABI.FieldKind.EntityRef, ScriptABI.FieldKind.Of(EntityRef).?);
-    try std.testing.expectEqual(ScriptABI.FieldKind.SceneRef, ScriptABI.FieldKind.Of(SceneRef).?);
-    try std.testing.expectEqual(ScriptABI.FieldKind.PlayerRef, ScriptABI.FieldKind.Of(PlayerRef).?);
-    try std.testing.expectEqual(ScriptABI.FieldKind.GameContextRef, ScriptABI.FieldKind.Of(GameContextRef).?);
-    try std.testing.expectEqual(ScriptABI.FieldKind.SceneRef, MenuExports.info.Fields()[1].mKind);
+test "each file variable type is its own kind of variable, with a table entry for its object type" {
+    try std.testing.expectEqual(ScriptABI.FieldKind.EntityFile, ScriptABI.FieldKind.Of(EntityFile).?);
+    try std.testing.expectEqual(ScriptABI.FieldKind.SceneFile, ScriptABI.FieldKind.Of(SceneFile).?);
+    try std.testing.expectEqual(ScriptABI.FieldKind.PlayerFile, ScriptABI.FieldKind.Of(PlayerFile).?);
+    try std.testing.expectEqual(ScriptABI.FieldKind.GameContextFile, ScriptABI.FieldKind.Of(GameContextFile).?);
+    try std.testing.expectEqual(ScriptABI.FieldKind.EntityTmpl, ScriptABI.FieldKind.Of(EntityTmpl).?);
+    try std.testing.expectEqual(ScriptABI.FieldKind.SceneTmpl, ScriptABI.FieldKind.Of(SceneTmpl).?);
+    try std.testing.expectEqual(ScriptABI.FieldKind.PlayerTmpl, ScriptABI.FieldKind.Of(PlayerTmpl).?);
+    try std.testing.expectEqual(ScriptABI.FieldKind.GameContextTmpl, ScriptABI.FieldKind.Of(GameContextTmpl).?);
+    try std.testing.expectEqual(ScriptABI.FieldKind.SceneFile, MenuExports.info.Fields()[1].mKind);
+    try std.testing.expectEqual(ScriptABI.FieldKind.EntityTmpl, MenuExports.info.Fields()[4].mKind);
 }
 
-test "Get loads the file once and keeps its UUID, Spawn makes copies without one, for all four object types" {
+test "Get loads the file once and keeps its UUID, a template's Spawn makes copies without one, for all four object types" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
     const source = world.SourceWorld();
 
-    try CheckGetAndSpawn(world, EntityRef, try world.mSource.CreateEntity(engine_context, Entity.DefaultConfig), "a.imen", world.mLevel);
-    try CheckGetAndSpawn(world, SceneRef, try source.NewScene(engine_context, .GameLayer, Scene.DefaultConfig), "a.imsc", world.GameWorld());
-    try CheckGetAndSpawn(world, PlayerRef, try source.CreatePlayer(engine_context, Player.DefaultConfig), "a.impl", world.GameWorld());
-    try CheckGetAndSpawn(world, GameContextRef, try source.CreateGameContext(engine_context, GameContext.DefaultConfig), "a.imgc", world.GameWorld());
+    try CheckGetAndSpawn(world, Entity, try world.mSource.CreateEntity(engine_context, Entity.DefaultConfig), "a.imen", world.mLevel);
+    try CheckGetAndSpawn(world, Scene, try source.NewScene(engine_context, .GameLayer, Scene.DefaultConfig), "a.imsc", world.GameWorld());
+    try CheckGetAndSpawn(world, Player, try source.CreatePlayer(engine_context, Player.DefaultConfig), "a.impl", world.GameWorld());
+    try CheckGetAndSpawn(world, GameContext, try source.CreateGameContext(engine_context, GameContext.DefaultConfig), "a.imgc", world.GameWorld());
 }
 
-test "with no file Get hands back the object it has, and with nothing at all both are an error" {
+test "with no file Get hands back the object it has, and with nothing at all Get and Spawn are an error" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
 
-    var ref: SceneRef = .uninit;
+    var ref: SceneFile = .uninit;
     try std.testing.expectError(error.NoFileSet, ref.Get(engine_context, world.GameWorld()));
-    try std.testing.expectError(error.NoFileSet, ref.Spawn(engine_context, world.GameWorld()));
+    const tmpl: SceneTmpl = .uninit;
+    try std.testing.expectError(error.NoFileSet, tmpl.Spawn(engine_context, world.GameWorld()));
 
     ref.mObject = world.mLevel;
     try std.testing.expectEqual(world.mLevel.mID, (try ref.Get(engine_context, world.GameWorld())).mID);
-    try std.testing.expectError(error.NoFileSet, ref.Spawn(engine_context, world.GameWorld()));
 }
 
-test "file refs are saved by path and UUID, each part left out when unset, and read back" {
+test "file variables are saved by path and an object file by UUID, each part left out when unset, and read back" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
@@ -305,9 +320,13 @@ test "file refs are saved by path and UUID, each part left out when unset, and r
     defer player_file.ReleaseAsset();
     const game_context = try world.GameWorld().CreateGameContext(engine_context, GameContext.DefaultConfig);
 
-    try ScriptValues.Set(script, "mScene", SceneRef{ .mFile = scene_file, .mObject = pause_scene });
-    try ScriptValues.Set(script, "mPlayer", PlayerRef{ .mFile = player_file });
-    try ScriptValues.Set(script, "mGameContext", GameContextRef{ .mObject = game_context });
+    var pipe_file = try world.SaveFile(try world.mSource.CreateEntity(engine_context, Entity.DefaultConfig), "pipe.imen");
+    defer pipe_file.ReleaseAsset();
+
+    try ScriptValues.Set(script, "mScene", SceneFile{ .mFile = scene_file, .mObject = pause_scene });
+    try ScriptValues.Set(script, "mPlayer", PlayerFile{ .mFile = player_file });
+    try ScriptValues.Set(script, "mGameContext", GameContextFile{ .mObject = game_context });
+    try ScriptValues.Set(script, "mPipe", EntityTmpl{ .mFile = pipe_file });
 
     var out: std.Io.Writer.Allocating = .init(keep_allocator);
     defer out.deinit();
@@ -326,13 +345,19 @@ test "file refs are saved by path and UUID, each part left out when unset, and r
     try std.testing.expect(saved_scene.get("Object") != null);
     try std.testing.expect(values.get("mPlayer").?.object.get("Object") == null);
     try std.testing.expect(values.get("mGameContext").?.object.get("File") == null);
+    const saved_pipe = values.get("mPipe").?.object;
+    try std.testing.expectEqualStrings(pipe_file.GetFileMetaData().mRelPath.items, saved_pipe.get("File").?.object.get("Path").?.string);
+    try std.testing.expectEqual(@as(usize, 1), saved_pipe.count());
 
     const scene_refs = world.Refs(scene_file);
     const player_refs = world.Refs(player_file);
+    const pipe_refs = world.Refs(pipe_file);
     _, const loaded = try world.EntityWithScript(script_asset);
     try ScriptValues.Read(engine_context, loaded, parsed.value);
     try std.testing.expectEqual(scene_refs + 1, world.Refs(scene_file));
     try std.testing.expectEqual(player_refs + 1, world.Refs(player_file));
+    try std.testing.expectEqual(pipe_refs + 1, world.Refs(pipe_file));
+    try std.testing.expectEqual(pipe_file.mID, MenuOf(loaded).mPipe.mFile.mID);
 
     //the file straight away, the object once it is looked for
     const read = MenuOf(loaded);
@@ -378,7 +403,7 @@ test "a file that is missing, or isn't the variable's kind, leaves it unset" {
     try std.testing.expectEqual(refs, world.Refs(scene_file));
 }
 
-test "a file ref's reference follows it through Set, Play's world copy, a duplicate and its owner going" {
+test "a file variable's reference follows it through Set, Play's world copy, a duplicate and its owner going" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
@@ -393,9 +418,9 @@ test "a file ref's reference follows it through Set, Play's world copy, a duplic
     defer other_file.ReleaseAsset();
 
     //the caller keeps its reference and the variable has one of its own, the one it had given back
-    try ScriptValues.Set(script, "mScene", SceneRef{ .mFile = other_file });
+    try ScriptValues.Set(script, "mScene", SceneFile{ .mFile = other_file });
     try std.testing.expectEqual(@as(usize, 2), world.Refs(other_file));
-    try ScriptValues.Set(script, "mScene", SceneRef{ .mFile = file, .mObject = world.mLevel });
+    try ScriptValues.Set(script, "mScene", SceneFile{ .mFile = file, .mObject = world.mLevel });
     try std.testing.expectEqual(@as(usize, 1), world.Refs(other_file));
     try std.testing.expectEqual(@as(usize, 2), world.Refs(file));
 
@@ -421,7 +446,7 @@ test "a file ref's reference follows it through Set, Play's world copy, a duplic
     try std.testing.expectEqual(@as(usize, 1), world.Refs(file));
 }
 
-test "a copy's file ref points its object at the copy's own or clears it, and always keeps the file" {
+test "a copy's object file points its object at the copy's own or clears it, and always keeps the file" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
@@ -432,9 +457,9 @@ test "a copy's file ref points its object at the copy's own or clears it, and al
     const child = try entity.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
     var file = try world.SaveFile(try world.mSource.CreateEntity(engine_context, Entity.DefaultConfig), "child.imen");
     defer file.ReleaseAsset();
-    try ScriptValues.Set(script, "mEntity", EntityRef{ .mFile = file, .mObject = child });
+    try ScriptValues.Set(script, "mEntity", EntityFile{ .mFile = file, .mObject = child });
     //a scene from another world, as one in a template's world is to its copy
-    try ScriptValues.Set(script, "mScene", SceneRef{ .mObject = world.mSource });
+    try ScriptValues.Set(script, "mScene", SceneFile{ .mObject = world.mSource });
 
     const copy = try entity.Duplicate(engine_context);
     const copy_menu = MenuOf(FirstScript(copy));
@@ -444,7 +469,7 @@ test "a copy's file ref points its object at the copy's own or clears it, and al
     try std.testing.expectEqual(Scene.NullObject, copy_menu.mScene.mObject.mID);
 }
 
-test "a new build keeps a file ref still in it with its reference, and gives back the reference of one that is not" {
+test "a new build keeps a file variable still in it with its reference, and gives back the reference of one that is not" {
     const world = try TestWorld.Init();
     defer world.Deinit();
 
@@ -454,22 +479,29 @@ test "a new build keeps a file ref still in it with its reference, and gives bac
     defer changed_file.ReleaseAsset();
     var gone_file = try world.SaveFile(world.mSource, "gone.imen");
     defer gone_file.ReleaseAsset();
+    var tmpl_file = try world.SaveFile(world.mSource, "pipe.imen");
+    defer tmpl_file.ReleaseAsset();
     kept_file.RetainAsset();
     changed_file.RetainAsset();
     gone_file.RetainAsset();
+    tmpl_file.RetainAsset();
 
     var old_value: Menu = .{
         .mScene = .{ .mFile = kept_file },
         .mPlayer = .{ .mFile = changed_file },
         .mEntity = .{ .mFile = gone_file },
+        .mPipe = .{ .mFile = tmpl_file },
     };
     var new_value: MenuEdited = .{};
     ScriptValues.CarryOver(&MenuExports.info, @ptrCast(&old_value), &MenuEditedExports.info, @ptrCast(&new_value));
     defer new_value.mScene.Release();
+    defer new_value.mPipe.Release();
     ScriptValues.ReleaseDropped(&MenuExports.info, @ptrCast(&old_value), &MenuEditedExports.info);
 
     try std.testing.expectEqual(kept_file.mID, new_value.mScene.mFile.mID);
     try std.testing.expectEqual(@as(usize, 2), world.Refs(kept_file));
+    try std.testing.expectEqual(tmpl_file.mID, new_value.mPipe.mFile.mID);
+    try std.testing.expectEqual(@as(usize, 2), world.Refs(tmpl_file));
     try std.testing.expectEqual(@as(f32, 0.5), new_value.mPlayer);
     try std.testing.expectEqual(@as(usize, 1), world.Refs(changed_file));
     try std.testing.expectEqual(@as(usize, 1), world.Refs(gone_file));
@@ -499,7 +531,7 @@ fn TextIn(box: Entity) []const u8 {
     return UIManager.LabelOf(box).?.GetComponent(TextComponent).?.mText.items;
 }
 
-test "a file ref's rows take a dropped file of its kind and a hierarchy row, and Clear gives the file back" {
+test "an object file's rows take a dropped file of its kind and a hierarchy row, and Clear gives the file back" {
     //the turned-down drop's warning is expected; kept off the build runner's output (see TmplTests)
     std.testing.log_level = .err;
     defer std.testing.log_level = .warn;

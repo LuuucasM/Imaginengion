@@ -14,8 +14,8 @@ const ONE = Vec3(f32){ .x = 1, .y = 1, .z = 1 };
 /// A transform whose world values are already worked out, as the transform pass would leave them.
 fn PlacedAt(position: Vec3(f32), scale: Vec3(f32)) TransformComponent {
     var transform: TransformComponent = .{};
-    transform.SetWorldPosition(position);
-    transform.SetWorldScale(scale);
+    transform._SetWorldPosition(position);
+    transform._SetWorldScale(scale);
     return transform;
 }
 
@@ -151,7 +151,7 @@ test "a sphere sees a box's rounded corner" {
 /// PlacedAt, turned about z, the way a top down car or a 2D game's boxes turn
 fn PlacedTurned(position: Vec3(f32), size_scale: Vec3(f32), degrees_about_z: f32) TransformComponent {
     var transform = PlacedAt(position, size_scale);
-    transform.SetWorldRotation(Quat(f32).FromAxisAngle(.{ .x = 0, .y = 0, .z = 1 }, std.math.degreesToRadians(degrees_about_z)));
+    transform._SetWorldRotation(Quat(f32).FromAxisAngle(.{ .x = 0, .y = 0, .z = 1 }, std.math.degreesToRadians(degrees_about_z)));
     return transform;
 }
 
@@ -334,7 +334,7 @@ test "box sphere uses box size, box scale, and sphere scale" {
 test "a sphere sees a box's rotation" {
     //a default box turned 45 degrees about z points a corner along +x, 0.707 out instead of the face's 0.5
     var box_transform = PlacedAt(.{ .x = 0, .y = 0, .z = 0 }, ONE);
-    box_transform.SetWorldRotation(Quat(f32).FromAxisAngle(.{ .x = 0, .y = 0, .z = 1 }, std.math.pi / 4.0));
+    box_transform._SetWorldRotation(Quat(f32).FromAxisAngle(.{ .x = 0, .y = 0, .z = 1 }, std.math.pi / 4.0));
     var box_collider = Box(ONE);
     var sphere_collider = Sphere(0.5);
 

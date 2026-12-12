@@ -7,7 +7,8 @@ const TmplRefComponent = @This();
 
 pub const Editable: bool = true;
 pub const Name: []const u8 = "TmplRefComponent";
-//only Spawn and Make Template give an object its template, an empty one does nothing.
+//only Spawn, and a template file dropped on a row of a template's window (a nested template's shell), give an object
+//its template, an empty one does nothing.
 //removing it is fine: the object stops being linked to its template and keeps whatever it has
 pub const Addable: bool = false;
 

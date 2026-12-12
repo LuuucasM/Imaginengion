@@ -1,7 +1,7 @@
 //! Working out which files a game needs, starting from its project file and following what each file names: the entries,
 //! every {"Path", "PathType"} saved in an object or theme file (components, scripts, script variables), a font's atlas next
 //! to it, and the project files a script imports. Paths written inside a script's code aren't looked for: a script names
-//! another file with a variable (IM.SceneRef and its siblings), which is saved like any other reference.
+//! another file with a variable (IM.Tmpl, IM.ObjectFile), which is saved like any other reference.
 //! What comes out is a forest, not one tree: each object file gives a tree of objects, each script file what it declares,
 //! and the links between files join them. A file can be named by many others, and files can name each other in a circle.
 //! Passes read the forest and don't change it, see ForestChecks.zig. build_script.zig's GameBuild is one: a game gets the
@@ -122,7 +122,7 @@ pub const Variable = struct {
     mType: []const u8,
     /// the type of object it holds, saved as a UUID, if it's an object variable
     mObject: ?ObjectKind = null,
-    /// the type of object its file holds, if it's a file ref variable
+    /// the type of object its file holds, if it's a file variable (IM.Tmpl, IM.ObjectFile)
     mFileRef: ?ObjectKind = null,
 };
 
@@ -546,7 +546,7 @@ fn ParseScript(arena: std.mem.Allocator, source: []const u8) !ScriptFile {
                 .mName = tree.tokenSlice(field.ast.main_token),
                 .mType = written,
                 .mObject = ObjectKindOfType(type_name),
-                .mFileRef = FileRefKindOfType(type_name),
+                .mFileRef = FileVarKindOfType(&aliases, written),
             });
         } else if (tree.fullFnProto(&fn_buffer, decl)) |proto| {
             if (proto.visib_token == null) continue;
@@ -592,12 +592,20 @@ fn ObjectKindOfType(name: []const u8) ?ObjectKind {
     return null;
 }
 
-fn FileRefKindOfType(name: []const u8) ?ObjectKind {
-    if (std.mem.eql(u8, name, "EntityRef")) return .Entity;
-    if (std.mem.eql(u8, name, "SceneRef")) return .Scene;
-    if (std.mem.eql(u8, name, "PlayerRef")) return .Player;
-    if (std.mem.eql(u8, name, "GameContextRef")) return .GameContext;
-    return null;
+/// The object type a file variable's file holds, for a type written IM.Tmpl(X) or IM.ObjectFile(X) (or a name the file
+/// declares as one), null for anything else
+fn FileVarKindOfType(aliases: *const std.StringHashMapUnmanaged([]const u8), written: []const u8) ?ObjectKind {
+    var call = std.mem.trim(u8, written, " ");
+    //a name declared as the whole type: const Pipe = IM.Tmpl(IM.Entity)
+    for (0..8) |_| {
+        if (std.mem.indexOfScalar(u8, call, '(') != null) break;
+        call = std.mem.trim(u8, aliases.get(LastPart(call)) orelse return null, " ");
+    }
+    const open = std.mem.indexOfScalar(u8, call, '(') orelse return null;
+    if (call.len == 0 or call[call.len - 1] != ')') return null;
+    const function = ResolveTypeName(aliases, std.mem.trim(u8, call[0..open], " "));
+    if (!std.mem.eql(u8, function, "Tmpl") and !std.mem.eql(u8, function, "ObjectFile")) return null;
+    return ObjectKindOfType(ResolveTypeName(aliases, std.mem.trim(u8, call[open + 1 .. call.len - 1], " ")));
 }
 
 /// The file a saved JSON object is a reference to (AssetHandle.FileRef), null if it isn't one

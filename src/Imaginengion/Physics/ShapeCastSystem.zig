@@ -166,9 +166,9 @@ fn CastAgainst(shape: CastShape, ray: Ray, max_distance: f32, transform: *const 
 /// A box swept along `ray` against one collider by sphere tracing, see Collisions.SweepAlong
 fn SweepBox(box: @FieldType(CastShape, "Box"), ray: Ray, max_distance: f32, transform: *const TransformComponent, collider: *const ColliderComponent) HitInfo {
     var cast_transform: TransformComponent = .{};
-    cast_transform.SetWorldPosition(ray.Origin);
-    cast_transform.SetWorldRotation(box.Rotation);
-    cast_transform.SetWorldScale(.{ .x = 1, .y = 1, .z = 1 });
+    cast_transform._SetWorldPosition(ray.Origin);
+    cast_transform._SetWorldRotation(box.Rotation);
+    cast_transform._SetWorldScale(.{ .x = 1, .y = 1, .z = 1 });
     var cast_collider: ColliderComponent = .{
         .mShape = .Box,
         .mBoxSize = box.HalfExtents.MulScalar(2),

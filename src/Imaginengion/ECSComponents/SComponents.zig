@@ -88,18 +88,6 @@ pub const SerializeList = [_]type{
     OverlayLayerTag,
 };
 
-/// What a linked copy keeps of its own when it is stripped down (see ECSObject.Core.Strip), everything
-/// else in SerializeList it gets from its template
-pub const ShellList = [_]type{
-    UUIDComponent,
-    NameComponent,
-    SceneComponent,
-    TmplRefComponent,
-    //its layer is what gives it its slot in the scene stack
-    GameLayerTag,
-    OverlayLayerTag,
-};
-
 pub const ScriptsList = [_]type{
     OnSceneStartScript,
     OnUpdateScript,

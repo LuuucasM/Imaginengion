@@ -80,14 +80,6 @@ pub const SerializeList = [_]type{
     TmplRefComponent,
 };
 
-/// What a linked copy keeps of its own when it is stripped down (see ECSObject.Core.Strip), everything
-/// else in SerializeList it gets from its template
-pub const ShellList = [_]type{
-    UUIDComponent,
-    NameComponent,
-    TmplRefComponent,
-};
-
 pub const ScriptsList = [_]type{
     OnUpdateScript,
     OnLateUpdateScript,

@@ -1,7 +1,8 @@
 //! The half of a script's DLL nobody writes. `zig build script` builds a script around a small generated root that
 //! exports `&Exports(Script, name).info` (see build_script.zig), and everything the engine needs comes from looking at
 //! the script's struct at compile time:
-//! - its variables, as a table of names, kinds and offsets (FieldDesc) the engine edits, saves and copies them with
+//! - its variables, as a table of names, kinds and offsets (FieldDesc) the engine edits, saves and copies them with.
+//!   One whose name starts with _ is hidden: in the table, so it is copied like the rest, but not shown or saved
 //! - its hooks: any of ScriptABI.Hook it has a function for, each wrapped in a C-callable function that finds the
 //!   variables for the instance it is run on
 //! - its game event handlers: any function whose last parameter is a game event (see GameEvents), whatever it is
@@ -495,7 +496,12 @@ fn FieldsOf(comptime Script: type, comptime script_name: []const u8) [@typeInfo(
             @compileError(script_name ++ ": " ++ name ++ " needs a default value, what a new script starts with, e.g. " ++ name ++ ": " ++ @typeName(T) ++ " = ...");
         }
         const kind = FieldKind.Of(T) orelse @compileError(script_name ++ ": " ++ name ++ " is a " ++ @typeName(T) ++
-            ", which a script variable can't be. It can be f32, i32, u32, bool, an enum, a std.StaticBitSet or std.EnumSet (up to 64 bits), IM.CollisionMask, Vec2/Vec3/Vec4(f32), Entity, SceneLayer, Player, GameContext, IM.EntityRef, IM.SceneRef, IM.PlayerRef, IM.GameContextRef, IM.TimerLink(<object type>, .<function>), IM.ActionLink(<object type>, .<function>) or IM.CodeTimer");
+            ", which a script variable can't be. It can be f32, i32, u32, bool, an enum, a std.StaticBitSet or std.EnumSet (up to 64 bits), IM.CollisionMask, Vec2/Vec3/Vec4(f32), Entity, SceneLayer, Player, GameContext, IM.Tmpl(<object type>), IM.ObjectFile(<object type>), IM.TimerLink(<object type>, .<function>), IM.ActionLink(<object type>, .<function>) or IM.CodeTimer");
+        //hidden (FieldDesc.IsHidden): a file is only ever set in the editor, which doesn't show it
+        if (name[0] == '_') switch (kind) {
+            .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => @compileError(script_name ++ ": " ++ name ++ " starts with _, which hides it from the editor, but its file can only be set there. Name it without the _"),
+            else => {},
+        };
         fields[i] = .{
             .mName = name.ptr,
             .mKind = kind,

@@ -111,7 +111,7 @@ const Checker = struct {
     }
 };
 
-/// The file a file ref variable saved `value` has, null if it has none
+/// The file a file variable (IM.Tmpl, IM.ObjectFile) saved `value` has, null if it has none
 fn SavedFile(value: ?std.json.Value) ?FileId {
     const saved = value orelse return null;
     if (saved != .object) return null;

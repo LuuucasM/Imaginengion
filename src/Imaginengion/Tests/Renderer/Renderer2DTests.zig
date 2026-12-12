@@ -137,8 +137,8 @@ const eps: f32 = 0.0001;
 
 fn PlacedAt(position: Vec3(f32), scale: Vec3(f32)) TransformComponent {
     var transform: TransformComponent = .{};
-    transform.SetWorldPosition(position);
-    transform.SetWorldScale(scale);
+    transform._SetWorldPosition(position);
+    transform._SetWorldScale(scale);
     return transform;
 }
 
@@ -235,7 +235,7 @@ test "a camera's view holds what its rays see between near and far, and nothing 
     //turned, so its view isn't along an axis
     var transform = PlacedAt(.{ .x = 1, .y = -2, .z = 0.5 }, .{ .x = 1, .y = 1, .z = 1 });
     const rotation = Quat(f32).FromAxisAngle((Vec3(f32){ .x = 0.3, .y = 1, .z = -0.2 }).Dir(), 0.7);
-    transform.SetWorldRotation(rotation);
+    transform._SetWorldRotation(rotation);
     const lens = TestLens();
     const shape = Renderer2D.AreaShapeData(Renderer2D.CameraViewArea(&transform, &lens, 2).?);
 

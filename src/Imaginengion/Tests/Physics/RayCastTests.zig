@@ -333,7 +333,7 @@ test "text is hit over its whole bounds area, not just its letters" {
     defer text.mText.deinit(std.testing.allocator);
 
     var transform: TransformComponent = .{};
-    transform.SetWorldPosition(.{ .x = 0, .y = 0, .z = -10 });
+    transform._SetWorldPosition(.{ .x = 0, .y = 0, .z = -10 });
 
     const box = ShapeGeometry.TextBox(FakeFont, &transform, &text, &font, null);
     //the full width of the bounds, centered on the transform because they're even on both sides
@@ -344,7 +344,7 @@ test "text is hit over its whole bounds area, not just its letters" {
     try std.testing.expectApproxEqAbs(@as(f32, 0.9 - 0.2), box.Center.y, eps);
 
     //scaling the text grows the whole area with it
-    transform.SetWorldScale(.{ .x = 2, .y = 2, .z = 2 });
+    transform._SetWorldScale(.{ .x = 2, .y = 2, .z = 2 });
     const scaled = ShapeGeometry.TextBox(FakeFont, &transform, &text, &font, null);
     try std.testing.expectApproxEqAbs(@as(f32, 10), scaled.HalfExtents.x, eps);
 }
@@ -467,7 +467,7 @@ test "a merge is clicked as its root where its program says, its holes and what 
 
 test "corner radii and borders grow with the quad's smaller axis and stay within half its smaller side" {
     var transform: TransformComponent = .{};
-    transform.SetWorldScale(.{ .x = 3, .y = 2, .z = 1 });
+    transform._SetWorldScale(.{ .x = 3, .y = 2, .z = 1 });
     const quad = ShapeComponent.Quad{
         .Size = .{ .x = 4, .y = 4 },
         .CornerRadii = .{ .x = 1, .y = 0, .z = 100, .w = 0.5 },

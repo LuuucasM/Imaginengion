@@ -97,10 +97,10 @@ pub const Every = Core.Every;
 pub const Delete = Core.Delete;
 
 pub const SetTmpl = Core.SetTmpl;
+pub const NewTmplShell = Core.NewTmplShell;
 
 pub const Fill = Core.Fill;
 
-pub const Strip = Core.Strip;
 
 pub const MakeTmpl = Core.MakeTmpl;
 

@@ -59,7 +59,7 @@ test {
     _ = @import("Tests/Scripts/TimerLinkTests.zig");
     _ = @import("Tests/Scripts/CodeTimerScriptTests.zig");
     _ = @import("Tests/Scripts/ActionLinkTests.zig");
-    _ = @import("Tests/Scripts/ObjectFileRefTests.zig");
+    _ = @import("Tests/Scripts/FileVariableTests.zig");
     _ = @import("Tests/Scripts/ScriptRunTests.zig");
     _ = @import("Tests/Scripts/GameEventsTests.zig");
     _ = @import("Tests/UI/WidgetsTests.zig");
@@ -147,11 +147,11 @@ pub const ScriptABI = @import("Scripts/ScriptABI.zig");
 pub const ScriptExport = @import("Scripts/ScriptExport.zig");
 //game events: an event file's Phase is a GamePhase (see Scripts/GameEvents.zig)
 pub const GamePhase = @import("Scripts/GameEvents.zig").GamePhase;
-//variables naming an object's file and holding the object loaded from it (see Scripts/ObjectFileRef.zig)
-pub const EntityRef = @import("Scripts/ObjectFileRef.zig").ObjectFileRef(Entity);
-pub const SceneRef = @import("Scripts/ObjectFileRef.zig").ObjectFileRef(SceneLayer);
-pub const PlayerRef = @import("Scripts/ObjectFileRef.zig").ObjectFileRef(Player);
-pub const GameContextRef = @import("Scripts/ObjectFileRef.zig").ObjectFileRef(GameContext);
+//a variable naming a template, which Spawn makes copies of: IM.Tmpl(Entity) (see Scripts/Tmpl.zig)
+pub const Tmpl = @import("Scripts/Tmpl.zig").Tmpl;
+//a variable naming one specific object's file, which Get loads once and keeps: IM.ObjectFile(SceneLayer) (see
+//Scripts/ObjectFile.zig)
+pub const ObjectFile = @import("Scripts/ObjectFile.zig").ObjectFile;
 
 //Time Stuff ------------------------------------------------
 //a world's clocks (world.mClocks) and timers that go by them (see Core/WorldClocks.zig, Core/Timer.zig)

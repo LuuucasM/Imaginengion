@@ -616,6 +616,9 @@ pub fn OnManagerEvents(self: *AManager, engine_context: *EngineContext, event: E
             }
         },
         .ToDestroyAsset => |e| {
+            //queued earlier this frame and taken up again since (or already gone)
+            if (!self.mECSManager.IsActiveEntity(e.mAssetID)) return .Continue;
+            if (@atomicLoad(usize, &self.mECSManager.GetComponent(AssetMetaData, e.mAssetID).?.mRefs, .monotonic) != 0) return .Continue;
             const file_data = self.mECSManager.GetComponent(FileMetaData, e.mAssetID).?;
             const abs_path = try self.GetAbsPath(engine_context.Scratch(), file_data.mRelPath.items, file_data.mPathType);
             const asset_hash = ComputePathHash(abs_path);
@@ -710,7 +713,8 @@ fn GetDefaultAsset(self: *AManager, engine_context: *EngineContext, asset_type: 
 
 /// Once a frame, at its end, once the objects deleted this frame have let go of their handles: an asset nothing holds a
 /// handle to is marked for deletion, and one held again is unmarked. Then every asset marked longer than the grace
-/// period (ASSET_DELETE_TIMEOUT_NS) is queued to be destroyed, which lets go of what it holds (a texture's atlas slot).
+/// period (ASSET_DELETE_TIMEOUT_NS) that nothing holds is queued to be destroyed (a held one whose file is missing waits
+/// for its file or for its holders to let go), which lets go of what it holds (a texture's atlas slot).
 /// The grace period lets the next scene take up an asset the last one let go of without reading it again
 fn SweepPendingDeletes(self: *AManager, engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("AssetManager::SweepPendingDeletes", @src());
@@ -738,6 +742,10 @@ fn SweepPendingDeletes(self: *AManager, engine_context: *EngineContext) !void {
         const pending_delete = self.mECSManager.GetComponent(PendingDelete, asset_id).?;
 
         //TODO: here I can add different things to see if I can possibly recover the file based on its different reasons
+
+        //an asset something still holds a handle to stays, whatever else is wrong with it (its file gone): a file put
+        //back is picked up again, and destroying it would leave the holders with a handle to nothing
+        if (@atomicLoad(usize, &self.mECSManager.GetComponent(AssetMetaData, asset_id).?.mRefs, .monotonic) != 0) continue;
 
         const duration = pending_delete.mTime.durationTo(t1);
         const ns = duration.toNanoseconds();

@@ -401,9 +401,12 @@ test "a script's code gives its owner, variables and hooks, whatever it calls it
     try game.Write("scripts/OnScene.zig",
         \\const IM = @import("IM");
         \\const Layer = IM.SceneLayer;
+        \\const Pipe = IM.Tmpl(IM.Entity);
         \\Speed: f32 = 1.0,
         \\Thing: Layer = .uninit,
-        \\Next: IM.SceneRef = .uninit,
+        \\Next: IM.ObjectFile(IM.SceneLayer) = .uninit,
+        \\Pipes: Pipe = .uninit,
+        \\Bird: IM.Tmpl(Layer) = .uninit,
         \\//Old: IM.Entity = .uninit,
         \\//pub fn OnKeyPressed(self: *@This(), engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult {}
         \\pub fn OnUpdate(self: *@This(), _: *IM.EngineContext, _: Layer) !IM.ScriptResult { _ = self; return .Continue; }
@@ -426,11 +429,15 @@ test "a script's code gives its owner, variables and hooks, whatever it calls it
     const on_scene = FindScriptFile(&result, "scripts/OnScene.zig");
     try std.testing.expectEqual(.Scene, on_scene.mOwner.?);
     try ExpectPaths(&.{"OnUpdate"}, on_scene.mFunctions.items);
-    try std.testing.expectEqual(3, on_scene.mVariables.items.len);
+    try std.testing.expectEqual(5, on_scene.mVariables.items.len);
     try std.testing.expectEqualStrings("Speed", on_scene.mVariables.items[0].mName);
     try std.testing.expectEqual(null, on_scene.mVariables.items[0].mObject);
     try std.testing.expectEqual(.Scene, on_scene.mVariables.items[1].mObject.?);
     try std.testing.expectEqual(.Scene, on_scene.mVariables.items[2].mFileRef.?);
+    try std.testing.expectEqual(null, on_scene.mVariables.items[2].mObject);
+    //a template, by a name the file declares for it and written out
+    try std.testing.expectEqual(.Entity, on_scene.mVariables.items[3].mFileRef.?);
+    try std.testing.expectEqual(.Scene, on_scene.mVariables.items[4].mFileRef.?);
     try std.testing.expectEqual(0, on_scene.mSyntaxErrors);
 
     const named = FindScriptFile(&result, "scripts/Named.zig");
@@ -501,7 +508,7 @@ test "UUID links find their objects in any file, however the UUID is saved" {
         \\Boss: IM.Entity = .uninit,
         \\Score: IM.GameContext = .uninit,
         \\Speed: f32 = 1.0,
-        \\Next: IM.SceneRef = .uninit,
+        \\Next: IM.ObjectFile(IM.SceneLayer) = .uninit,
         \\pub fn OnUpdate(self: *@This(), engine_context: *IM.EngineContext, owner: IM.SceneLayer) !IM.ScriptResult { _ = .{ self, engine_context, owner }; return .Continue; }
     );
 
@@ -553,10 +560,10 @@ test "the checks say which saved values, refs, owners and links are wrong" {
     try game.Write("a.png", "");
     try game.Write("scripts/Good.zig",
         \\const IM = @import("IM");
-        \\Next: IM.SceneRef = .uninit,
+        \\Next: IM.ObjectFile(IM.SceneLayer) = .uninit,
         \\pub fn OnUpdate(self: *@This(), engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult { _ = .{ self, engine_context, owner }; return .Continue; }
     );
-    //object variables left empty are fine: code can set those, unlike file refs
+    //object variables left empty are fine: code can set those, unlike file variables
     try game.Write("scripts/Links.zig",
         \\const IM = @import("IM");
         \\Dangling: IM.Entity = .uninit,
@@ -575,8 +582,8 @@ test "the checks say which saved values, refs, owners and links are wrong" {
     try ExpectPaths(&.{
         "players/Main.impl: \"One\" Overlay.Scene wants Scene 404, which no needed file has",
         "scenes/Main.imsc: \"Stale\" Good.zig: saves Gone, which the script no longer has",
-        "scenes/Main.imsc: \"NoValues\" Good.zig: Next (IM.SceneRef) has no file set",
-        "scenes/Main.imsc: \"BadFile\" Good.zig: Next (IM.SceneRef) names a.png, which isn't that kind of file",
+        "scenes/Main.imsc: \"NoValues\" Good.zig: Next (IM.ObjectFile(IM.SceneLayer)) has no file set",
+        "scenes/Main.imsc: \"BadFile\" Good.zig: Next (IM.ObjectFile(IM.SceneLayer)) names a.png, which isn't that kind of file",
         "scenes/Main.imsc: \"BadLinks\" Links.zig: Dangling wants Entity 404, which no needed file has",
         "scenes/Main.imsc: \"BadLinks\" Links.zig: WrongKind wants Entity, but 1 is the Scene \"Main\" in scenes/Main.imsc",
         "scenes/Main.imsc: Entity \"OnWrong\" has OnPlayer.zig, whose hooks are for Player",
@@ -600,7 +607,7 @@ test "the whole forest and the checks are printed as the report shows them" {
         \\Speed: f32 = 1.0,
         \\Self: IM.Entity = .uninit,
         \\Lost: IM.Entity = .uninit,
-        \\Next: IM.SceneRef = .uninit,
+        \\Next: IM.ObjectFile(IM.SceneLayer) = .uninit,
         \\pub fn OnUpdate(self: *@This(), engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult { _ = .{ self, engine_context, owner }; return .Continue; }
     );
 
@@ -624,14 +631,14 @@ test "the whole forest and the checks are printed as the report shows them" {
         \\        Speed: f32 = 1.5
         \\        Self: IM.Entity = Entity "Ball" in scenes/Main.imsc
         \\        Lost: IM.Entity = 404, which no needed file has
-        \\        Next: IM.SceneRef = scenes/Main.imsc
+        \\        Next: IM.ObjectFile(IM.SceneLayer) = scenes/Main.imsc
         \\        Old: (not in the script) = true
         \\Code files:
         \\  scripts/Ball.zig: goes on Entity, OnUpdate
         \\    Speed: f32
         \\    Self: IM.Entity
         \\    Lost: IM.Entity
-        \\    Next: IM.SceneRef
+        \\    Next: IM.ObjectFile(IM.SceneLayer)
         \\
     , forest[0..trees_end]);
     try std.testing.expect(std.mem.indexOf(u8, forest,

@@ -62,19 +62,22 @@ pub fn _SetLocalUntagged(self: *TransformComponent, translation: Vec3(f32), rota
 pub fn GetWorldPosition(self: TransformComponent) Vec3(f32) {
     return self._InternalData.WorldPosition;
 }
-pub fn SetWorldPosition(self: *TransformComponent, new_pos: Vec3(f32)) void {
+/// The world transform is what TransformSystem works out from the local one, so writing it doesn't move anything: the
+/// next pass overwrites it. The _SetWorld* setters are for the engine's passes that compute it (TransformSystem,
+/// collision moves, shape casts); to move an entity use Entity.SetTranslation/SetRotation/SetScale/SetTransform
+pub fn _SetWorldPosition(self: *TransformComponent, new_pos: Vec3(f32)) void {
     self._InternalData.WorldPosition = new_pos;
 }
 pub fn GetWorldRotation(self: TransformComponent) Quat(f32) {
     return self._InternalData.WorldRotation;
 }
-pub fn SetWorldRotation(self: *TransformComponent, new_rot: Quat(f32)) void {
+pub fn _SetWorldRotation(self: *TransformComponent, new_rot: Quat(f32)) void {
     self._InternalData.WorldRotation = new_rot;
 }
 pub fn GetWorldScale(self: TransformComponent) Vec3(f32) {
     return self._InternalData.WorldScale;
 }
-pub fn SetWorldScale(self: *TransformComponent, new_scale: Vec3(f32)) void {
+pub fn _SetWorldScale(self: *TransformComponent, new_scale: Vec3(f32)) void {
     self._InternalData.WorldScale = new_scale;
 }
 

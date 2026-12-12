@@ -23,6 +23,9 @@ const ShapeComponent = EntityComponents.ShapeComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
 const TmplRefComponent = EntityComponents.TmplRefComponent;
+const FileRefComponent = EntityComponents.FileRefComponent;
+const DropTargetComponent = EntityComponents.DropTargetComponent;
+const PointerSystem = @import("../../Pointer/PointerSystem.zig");
 const SceneComponents = @import("../../ECSComponents/SComponents.zig");
 const SceneComponent = SceneComponents.SceneComponent;
 const StackPosComponent = SceneComponents.StackPosComponent;
@@ -504,7 +507,7 @@ test "spawned game contexts copy the template's components and children" {
 
 //===================================== Nested templates =====================================
 
-/// Makes `object` a shell of `tmpl` by hand, the way Make Template leaves one. The component takes its own reference
+/// Makes `object` a shell of `tmpl` by hand, keeping its own name and place. The component takes its own reference
 fn LinkShell(engine_context: *EngineContext, object: anytype, tmpl: AssetHandle) !void {
     tmpl.RetainAsset();
     _ = try object.AddComponent(engine_context, TmplRefComponent{ .mTmpl = tmpl });
@@ -759,18 +762,13 @@ test "a template that ends up inside itself can not be spawned, and nothing is l
 
 //===================================== Make Template =====================================
 
-/// What every object is left as by MakeTmpl once the frame ends: its own UUID and name, linked to the template,
-/// with nothing under it
-fn ExpectShell(object: anytype, uuid: u64, name: []const u8) !void {
-    try std.testing.expect(object.IsActive());
-    try std.testing.expectEqual(uuid, object.GetUUID());
-    try ExpectName(object, name);
-    try std.testing.expect(object.GetComponent(TmplRefComponent).?.mTmpl.IsIDValid());
-    var child_iter = object.GetIterator(.Child);
-    try std.testing.expect(child_iter.next() == null);
+/// The template file at `file_name` in the test's folder, by a handle of the caller's
+fn TmplAt(world: *TestWorld, file_name: []const u8) !AssetHandle {
+    const engine_context = world.mEngineContext;
+    return try engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = try world.TmpPath(file_name), .path_type = .Eng } });
 }
 
-test "making an entity a template writes its whole tree and leaves a shell that keeps its place" {
+test "making an entity a template writes its whole tree to the file and deletes it" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
@@ -790,15 +788,16 @@ test "making an entity a template writes its whole tree and leaves a shell that 
     try goblin.MakeTmpl(engine_context, try world.TmpPath("Goblin.imen"), .Eng);
     try world.EndFrame(world.GameWorld());
 
-    //the shell: same UUID, name and place, no quad, nothing under it
-    try ExpectShell(goblin, goblin_uuid, "Goblin");
-    try std.testing.expectEqual(@as(f32, 7.0), goblin.GetComponent(TransformComponent).?.GetTranslation().x);
-    try std.testing.expect(!goblin.HasComponent(ShapeComponent));
+    //nothing is left in the scene: the file is the template now
+    try std.testing.expect(!goblin.IsActive());
     try std.testing.expect(!sword.IsActive());
     try std.testing.expect(!gem.IsActive());
+    const left = try scene.GetEntityGroup(engine_context.Scratch(), .{ .Component = EntitySceneComponent });
+    try std.testing.expectEqual(@as(usize, 0), left.items.len);
 
     //the template: the whole tree, its own UUID and sitting at the origin
-    const tmpl = goblin.GetComponent(TmplRefComponent).?.mTmpl;
+    var tmpl = try TmplAt(world, "Goblin.imen");
+    defer tmpl.ReleaseAsset();
     const tmpl_root = (try tmpl.GetAsset(engine_context, EntityAsset)).mObject;
     try std.testing.expect(tmpl_root.GetUUID() != goblin_uuid);
     try std.testing.expectEqual(@as(f32, 0.0), tmpl_root.GetComponent(TransformComponent).?.GetTranslation().x);
@@ -812,39 +811,7 @@ test "making an entity a template writes its whole tree and leaves a shell that 
     try std.testing.expect(FirstChild(FirstChild(copy)).IsActive());
 }
 
-test "an entity shell saves and loads as just its shell, unfilled" {
-    const world = try TestWorld.Init();
-    defer world.Deinit();
-    const engine_context = world.mEngineContext;
-
-    const scene = try world.GameWorld().NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
-    const goblin = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
-    try SetName(engine_context, goblin, "Goblin");
-    _ = try goblin.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
-    try goblin.MakeTmpl(engine_context, try world.TmpPath("Goblin.imen"), .Eng);
-    try world.EndFrame(world.GameWorld());
-
-    //saved with the level: the scene's one entity is only the shell
-    const level_path = try world.TmpPath("level.imsc");
-    try TextSerializer.SerializeECSObject(engine_context, scene, level_path);
-    const level_json = try world.FileKeys(level_path);
-    const shell_json = level_json.value.object.get("Entities").?.array.items[0].object;
-    try std.testing.expectEqual(@as(usize, 4), shell_json.count());
-    for ([_][]const u8{ "UUIDComponent", "NameComponent", "TransformComponent", "TmplRefComponent" }) |key| {
-        try std.testing.expect(shell_json.contains(key));
-    }
-
-    //and loads back as the same shell, still unfilled, pointing at the same template
-    const loaded_scene = try world.GameWorld().mSManager.CreateBlankScene(engine_context);
-    try TextSerializer.DeserializeECSObj(engine_context, loaded_scene, level_path);
-    const loaded_entities = try loaded_scene.GetEntityGroup(engine_context.Scratch(), .{ .Component = EntitySceneComponent });
-    try std.testing.expectEqual(@as(usize, 1), loaded_entities.items.len);
-    const loaded_goblin = loaded_scene.GetEntity(loaded_entities.items[0]);
-    try ExpectShell(loaded_goblin, goblin.GetUUID(), "Goblin");
-    try std.testing.expectEqual(goblin.GetComponent(TmplRefComponent).?.mTmpl.mID, loaded_goblin.GetComponent(TmplRefComponent).?.mTmpl.mID);
-}
-
-test "making a scene a template leaves a shell that keeps its stack slot" {
+test "making a scene a template deletes it and its entities, and takes it out of the stack" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
@@ -855,30 +822,26 @@ test "making a scene a template leaves a shell that keeps its stack slot" {
     const button = try hud.CreateEntity(engine_context, Entity.DefaultConfig);
     _ = try button.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
     _ = try hud.AddComponent(engine_context, SpawnPossComponent{ .mEntityRef = button });
-    const hud_uuid = hud.GetUUID();
 
     try hud.MakeTmpl(engine_context, try world.TmpPath("HUD.imsc"), .Eng);
     try world.EndFrame(world.GameWorld());
 
-    try ExpectShell(hud, hud_uuid, "HUD");
-    try std.testing.expectEqual(.OverlayLayer, hud.GetLayer());
-    try std.testing.expect(!hud.HasComponent(SpawnPossComponent));
+    try std.testing.expect(!hud.IsActive());
     try std.testing.expect(!button.IsActive());
-    const hud_entities = try hud.GetEntityGroup(engine_context.Scratch(), .{ .Component = EntitySceneComponent });
-    try std.testing.expectEqual(@as(usize, 0), hud_entities.items.len);
-    //still in the stack where it was
-    try std.testing.expectEqual(@as(usize, 2), world.GameWorld().mSManager.mNumofLayers);
+    try std.testing.expectEqual(@as(usize, 1), world.GameWorld().mSManager.mNumofLayers);
     try std.testing.expectEqual(@as(usize, 0), level.GetComponent(StackPosComponent).?.mPosition);
-    try std.testing.expectEqual(@as(usize, 1), hud.GetComponent(StackPosComponent).?.mPosition);
 
     //spawning from it gives the entities back
-    const copy = try world.GameWorld().Spawn(Scene, engine_context, hud.GetComponent(TmplRefComponent).?.mTmpl);
+    var tmpl = try TmplAt(world, "HUD.imsc");
+    defer tmpl.ReleaseAsset();
+    const copy = try world.GameWorld().Spawn(Scene, engine_context, tmpl);
     const copy_entities = try copy.GetEntityGroup(engine_context.Scratch(), .{ .Component = EntitySceneComponent });
     try std.testing.expectEqual(@as(usize, 2), copy_entities.items.len);
     try std.testing.expect(copy.HasComponent(SpawnPossComponent));
+    try std.testing.expectEqual(.OverlayLayer, copy.GetLayer());
 }
 
-test "making a player a template strips its components and children down to the shell" {
+test "making a player a template deletes it, and spawning gives its components and children back" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
@@ -893,23 +856,22 @@ test "making a player a template strips its components and children down to the 
     try SetName(engine_context, player, "Player One");
     _ = try player.AddComponent(engine_context, SpeakerComponent{});
     const child = try player.CreateChild(engine_context, .Entity, Player.DefaultConfig);
-    const player_uuid = player.GetUUID();
 
     try player.MakeTmpl(engine_context, try world.TmpPath("Player One.impl"), .Eng);
     try world.EndFrame(world.GameWorld());
 
-    try ExpectShell(player, player_uuid, "Player One");
-    try std.testing.expect(!player.HasComponent(PossessComponent));
-    try std.testing.expect(!player.HasComponent(SpeakerComponent));
+    try std.testing.expect(!player.IsActive());
     try std.testing.expect(!child.IsActive());
 
-    const copy = try world.GameWorld().Spawn(Player, engine_context, player.GetComponent(TmplRefComponent).?.mTmpl);
+    var tmpl = try TmplAt(world, "Player One.impl");
+    defer tmpl.ReleaseAsset();
+    const copy = try world.GameWorld().Spawn(Player, engine_context, tmpl);
     try std.testing.expect(copy.HasComponent(PossessComponent));
     try std.testing.expect(copy.HasComponent(SpeakerComponent));
     try std.testing.expect(FirstChild(copy).IsActive());
 }
 
-test "making a game context a template strips its components and children down to the shell" {
+test "making a game context a template deletes it, and spawning gives its components and children back" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
@@ -918,29 +880,103 @@ test "making a game context a template strips its components and children down t
     try SetName(engine_context, game_context, "Deathmatch");
     _ = try game_context.AddComponent(engine_context, AttribComponent{ .mData = .{ .float32 = 2.5 } });
     const round = try game_context.CreateChild(engine_context, .Entity, GameContext.DefaultConfig);
-    const game_context_uuid = game_context.GetUUID();
 
     try game_context.MakeTmpl(engine_context, try world.TmpPath("Deathmatch.imgc"), .Eng);
     try world.EndFrame(world.GameWorld());
 
-    try ExpectShell(game_context, game_context_uuid, "Deathmatch");
-    try std.testing.expect(!game_context.HasComponent(AttribComponent));
+    try std.testing.expect(!game_context.IsActive());
     try std.testing.expect(!round.IsActive());
 
-    const copy = try world.GameWorld().Spawn(GameContext, engine_context, game_context.GetComponent(TmplRefComponent).?.mTmpl);
+    var tmpl = try TmplAt(world, "Deathmatch.imgc");
+    defer tmpl.ReleaseAsset();
+    const copy = try world.GameWorld().Spawn(GameContext, engine_context, tmpl);
     try std.testing.expectEqual(@as(f32, 2.5), copy.GetComponent(AttribComponent).?.mData.float32);
     try std.testing.expect(FirstChild(copy).IsActive());
 }
 
-test "an object that is already a copy can not be made a template" {
+test "a copy of a template, or a nested template's shell, can not be made a template" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
+    var sword_tmpl = try SaveSwordTmpl(world);
+    defer sword_tmpl.ReleaseAsset();
+
+    const scene = try world.GameWorld().NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const copy = try scene.Spawn(engine_context, sword_tmpl);
+    try std.testing.expectError(error.AlreadyATmplCopy, copy.MakeTmpl(engine_context, try world.TmpPath("Copy.imen"), .Eng));
+    const shell = try scene.NewTmplShell(Entity, engine_context, sword_tmpl);
+    try std.testing.expectError(error.AlreadyATmplCopy, shell.MakeTmpl(engine_context, try world.TmpPath("Shell.imen"), .Eng));
+}
+
+//===================================== Nested template shells =====================================
+
+/// A shell made by NewTmplShell: named after the file, with a UUID, linked to it, and nothing under it
+fn ExpectNewShell(shell: anytype, name: []const u8, tmpl: AssetHandle) !void {
+    try ExpectName(shell, name);
+    try std.testing.expect(shell.HasComponent(UUIDComponent));
+    try std.testing.expectEqual(tmpl.mID, shell.GetComponent(TmplRefComponent).?.mTmpl.mID);
+    var child_iter = shell.GetIterator(.Child);
+    try std.testing.expect(child_iter.next() == null);
+}
+
+test "a template's shell goes under an object of its type, or an entity's at the top of a scene, and holds a reference" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    var sword_tmpl = try SaveSwordTmpl(world);
+    defer sword_tmpl.ReleaseAsset();
+    var player_tmpl = try world.SaveTmpl(try world.TmplWorld().CreatePlayer(engine_context, Player.DefaultConfig), "Hero.impl");
+    defer player_tmpl.ReleaseAsset();
 
     const scene = try world.GameWorld().NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
     const goblin = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
-    try goblin.MakeTmpl(engine_context, try world.TmpPath("Goblin.imen"), .Eng);
-    try std.testing.expectError(error.AlreadyATmplCopy, goblin.MakeTmpl(engine_context, try world.TmpPath("Goblin2.imen"), .Eng));
+    const refs = world.Refs(sword_tmpl);
+
+    const held = try goblin.NewTmplShell(Entity, engine_context, sword_tmpl);
+    try ExpectNewShell(held, "sword", sword_tmpl);
+    try std.testing.expectEqual(goblin.mID, held.GetParent().?.mID);
+    try std.testing.expect(held.HasComponent(TransformComponent));
+    try std.testing.expectEqual(refs + 1, world.Refs(sword_tmpl));
+
+    const dropped = try scene.NewTmplShell(Entity, engine_context, sword_tmpl);
+    try ExpectNewShell(dropped, "sword", sword_tmpl);
+    try std.testing.expect(dropped.GetParent() == null);
+    try std.testing.expectEqual(scene.mID, dropped.GetComponent(EntitySceneComponent).?.mScene.mID);
+
+    const party = try world.GameWorld().CreatePlayer(engine_context, Player.DefaultConfig);
+    try ExpectNewShell(try party.NewTmplShell(Player, engine_context, player_tmpl), "Hero", player_tmpl);
+
+    //a file of another kind
+    try std.testing.expectError(error.NotThatKindOfTmpl, goblin.NewTmplShell(Entity, engine_context, player_tmpl));
+}
+
+test "a nested template's shell saves as just its shell, and is filled when what it is in is spawned" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    var sword_tmpl = try SaveSwordTmpl(world);
+    defer sword_tmpl.ReleaseAsset();
+
+    const tmpl_scene = try world.TmplWorld().NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const goblin = try tmpl_scene.CreateEntity(engine_context, Entity.DefaultConfig);
+    try SetName(engine_context, goblin, "Goblin");
+    const shell = try goblin.NewTmplShell(Entity, engine_context, sword_tmpl);
+    try shell.SetTranslation(engine_context, .{ .x = 3.0, .y = 0.0, .z = 0.0 });
+    var goblin_tmpl = try world.SaveTmpl(goblin, "goblin.imen");
+    defer goblin_tmpl.ReleaseAsset();
+
+    //saved in the goblin's file as only the shell
+    const saved = try world.FileKeys(goblin_tmpl.GetFileMetaData().mRelPath.items);
+    const shell_json = saved.value.object.get("Children").?.array.items[0].object;
+    try std.testing.expectEqual(@as(usize, 4), shell_json.count());
+    for ([_][]const u8{ "UUIDComponent", "NameComponent", "TransformComponent", "TmplRefComponent" }) |key| {
+        try std.testing.expect(shell_json.contains(key));
+    }
+
+    //and a spawned goblin holds a whole sword where the shell put it
+    const scene = try world.GameWorld().NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const copy = try scene.Spawn(engine_context, goblin_tmpl);
+    try ExpectSwordCopy(FirstChild(copy), "sword", 3.0, sword_tmpl);
 }
 
 //===================================== Template windows =====================================
@@ -1055,6 +1091,69 @@ test "a template window's tree selects inside the window, Delete is off on its r
     try std.testing.expect(panel.IsOpen());
 
     try panel.Close(engine_context);
+}
+
+/// Something being dragged carrying the file of `handle`, the way a Content Browser tile does
+fn FileTile(world: *TestWorld, handle: AssetHandle) !Entity {
+    const engine_context = world.mEngineContext;
+    const tile = try (try world.UIScene()).CreateEntity(engine_context, Entity.DefaultConfig);
+    _ = try tile.AddComponent(engine_context, try FileRefComponent.Init(tile.KeepFor(FileRefComponent), handle.GetFileMetaData().mRelPath.items, .Eng));
+    return tile;
+}
+
+fn DropOn(engine_context: *EngineContext, panel: *TmplEditPanel, source: Entity, row: Entity) !void {
+    try panel.OnDrop(engine_context, row, .{ .mSource = source, .mPosition = .{ .x = 0, .y = 0, .z = 0 } });
+}
+
+test "a template file dropped on a row of a template window nests a shell of it there, saved with the template" {
+    //the turned-down drops' warnings are expected
+    std.testing.log_level = .err;
+    defer std.testing.log_level = .warn;
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const camera_scene = try world.GameWorld().NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    var sword_tmpl = try SaveSwordTmpl(world);
+    defer sword_tmpl.ReleaseAsset();
+    var player_tmpl = try world.SaveTmpl(try world.TmplWorld().CreatePlayer(engine_context, Player.DefaultConfig), "Hero.impl");
+    defer player_tmpl.ReleaseAsset();
+    const tmpl_scene = try world.TmplWorld().NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const goblin = try tmpl_scene.CreateEntity(engine_context, Entity.DefaultConfig);
+    const goblin_tmpl = try world.SaveTmpl(goblin, "goblin.imen");
+    goblin_tmpl.RetainAsset();
+    var panel = try TmplEditPanel.Open(engine_context, goblin_tmpl, camera_scene, try world.UIScene());
+    try panel.Update(engine_context);
+
+    const tree = &panel.mTrees.entity;
+    const root_row = tree.mRows.items[0].Header;
+    //the row takes entity template files, as the pointer system checks before dropping
+    const drop_target = root_row.GetComponent(DropTargetComponent).?;
+    try std.testing.expect(PointerSystem.Takes(drop_target.*, try FileTile(world, sword_tmpl)));
+
+    //a player template can't go under an entity, and the goblin can't go inside itself
+    try DropOn(engine_context, &panel, try FileTile(world, player_tmpl), root_row);
+    try DropOn(engine_context, &panel, try FileTile(world, goblin_tmpl), root_row);
+    const root = panel.mRoot.entity;
+    var child_iter = root.GetIterator(.Child);
+    try std.testing.expect(child_iter.next() == null);
+
+    //the sword goes under the goblin, selected
+    try DropOn(engine_context, &panel, try FileTile(world, sword_tmpl), root_row);
+    const shell = FirstChild(root);
+    try ExpectNewShell(shell, "sword", sword_tmpl);
+    try std.testing.expectEqual(shell.mID, panel.mSelected.?.entity.mID);
+    try panel.Update(engine_context);
+    try std.testing.expectEqual(@as(usize, 2), tree.mRows.items.len);
+
+    //saved into the goblin's file, so a spawned goblin holds a whole sword
+    try panel.Save(engine_context);
+    try panel.Close(engine_context);
+    try world.EndFrame(&engine_context.mTmplEditWorld);
+    var reloaded = try TmplAt(world, "goblin.imen");
+    defer reloaded.ReleaseAsset();
+    const level = try world.GameWorld().NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const copy = try level.Spawn(engine_context, reloaded);
+    try ExpectSwordCopy(FirstChild(copy), "sword", 0.0, sword_tmpl);
 }
 
 test "two open entity templates are in scenes of their own, so each preview only has its own shapes" {

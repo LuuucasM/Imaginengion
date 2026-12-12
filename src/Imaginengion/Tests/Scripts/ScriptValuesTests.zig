@@ -617,3 +617,83 @@ test "a new build keeps a bit set's bits by number and an enum set's by name" {
     try std.testing.expectEqual(@as(usize, 1), new_value.mTeams.count());
     try std.testing.expect(new_value.mTeams.contains(.Red));
 }
+
+/// A script with hidden variables (names starting with _) next to a shown one
+const Spawner = struct {
+    mSpeed: f32 = 1.0,
+    _mSpawned: Entity = .uninit,
+    _mCount: u32 = 0,
+
+    pub fn OnUpdate(_: *Spawner, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
+        return .Continue;
+    }
+};
+const SpawnerExports = ScriptExport.Exports(Spawner, "Spawner", &.{});
+
+fn SpawnerOf(script: Entity) *Spawner {
+    const instance = ScriptValues.InstanceOf(script.GetComponent(ScriptComponent).?).?;
+    return @ptrCast(@alignCast(instance.mData));
+}
+
+test "a variable starting with _ is in the table but hidden, and isn't saved or read" {
+    const worlds = try TestWorlds.Init();
+    defer worlds.Deinit();
+    const engine_context = worlds.mEngineContext;
+    const keep_allocator = engine_context.Keep();
+
+    const fields = SpawnerExports.info.Fields();
+    try std.testing.expectEqual(@as(usize, 3), fields.len);
+    try std.testing.expect(!fields[0].IsHidden());
+    try std.testing.expect(fields[1].IsHidden() and fields[2].IsHidden());
+
+    var handle = try worlds.ScriptAssetFor(&SpawnerExports.info);
+    defer handle.ReleaseAsset();
+    const pipe = try worlds.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
+    _, const script = try worlds.EntityWithScript(handle);
+    SpawnerOf(script).mSpeed = 4;
+    SpawnerOf(script)._mSpawned = pipe;
+    SpawnerOf(script)._mCount = 3;
+
+    var out: std.Io.Writer.Allocating = .init(keep_allocator);
+    defer out.deinit();
+    var write_stream: std.json.Stringify = .{ .writer = &out.writer };
+    const component = script.GetComponent(ScriptComponent).?;
+    try ScriptValues.Write(component, ScriptValues.InstanceOf(component).?, &write_stream);
+    const parsed = try std.json.parseFromSlice(std.json.Value, keep_allocator, out.written(), .{});
+    defer parsed.deinit();
+    try std.testing.expectEqual(@as(usize, 1), parsed.value.object.count());
+    try std.testing.expect(parsed.value.object.get("mSpeed") != null);
+
+    //one in a file, from before it was hidden, is left alone
+    const old = try std.json.parseFromSlice(std.json.Value, keep_allocator, "{\"mSpeed\": 2, \"_mCount\": 9}", .{});
+    defer old.deinit();
+    _, const loaded = try worlds.EntityWithScript(handle);
+    try ScriptValues.Read(engine_context, loaded, old.value);
+    try std.testing.expectEqual(@as(f32, 2), SpawnerOf(loaded).mSpeed);
+    try std.testing.expectEqual(@as(u32, 0), SpawnerOf(loaded)._mCount);
+}
+
+test "a hidden variable is copied with Play's world copy and pointed into the copy, and kept by a new build" {
+    const worlds = try TestWorlds.Init();
+    defer worlds.Deinit();
+    const engine_context = worlds.mEngineContext;
+    const sim_world = &engine_context.mSimulateWorld;
+
+    var handle = try worlds.ScriptAssetFor(&SpawnerExports.info);
+    defer handle.ReleaseAsset();
+    const pipe = try worlds.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
+    _, const script = try worlds.EntityWithScript(handle);
+    SpawnerOf(script)._mSpawned = pipe;
+    SpawnerOf(script)._mCount = 3;
+
+    try engine_context.mGameWorld.Copy(engine_context, sim_world);
+    const sim_spawner = SpawnerOf(sim_world.GetEntity(script.mID));
+    try std.testing.expectEqual(pipe.mID, sim_spawner._mSpawned.mID);
+    try std.testing.expectEqual(sim_world, sim_spawner._mSpawned.mManager);
+    try std.testing.expectEqual(@as(u32, 3), sim_spawner._mCount);
+
+    var rebuilt: Spawner = .{};
+    ScriptValues.CarryOver(&SpawnerExports.info, @ptrCast(SpawnerOf(script)), &SpawnerExports.info, @ptrCast(&rebuilt));
+    try std.testing.expectEqual(@as(u32, 3), rebuilt._mCount);
+    try std.testing.expectEqual(pipe.mID, rebuilt._mSpawned.mID);
+}

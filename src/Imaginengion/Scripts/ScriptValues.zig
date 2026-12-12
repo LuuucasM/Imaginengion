@@ -4,11 +4,12 @@
 //! right world, and carried over to a new build of the script.
 //! An object variable (Entity, SceneLayer, Player, GameContext) is a handle into the same world as the script, saved as
 //! the object's UUID. A timer or action link (TimerLink, ActionLink) is one too: its table entry is its object handle's. It keeps to ObjectLink, with what it wants kept on its script child (ScriptComponent.mLinks). A file
-//! ref variable (IM.SceneRef, ...) adds the object's file, and holds a reference on its asset that follows the variable
-//! around
+//! variable holds a reference on its file's asset that follows the variable around: a template (IM.Tmpl) is only the
+//! file, an object's file (IM.ObjectFile) adds the object loaded from it
 const std = @import("std");
 const ScriptABI = @import("ScriptABI.zig");
-const RemapObject = @import("ObjectFileRef.zig").RemapObject;
+const ObjectFile = @import("ObjectFile.zig");
+const RemapObject = ObjectFile.RemapObject;
 const EngineContext = @import("../Core/EngineContext.zig");
 const WorldManager = @import("../Core/WorldManager.zig");
 const Entity = @import("../ECSObjects/Entity.zig");
@@ -61,7 +62,7 @@ pub fn InstanceOf(component: *const ScriptComponent) ?Instance {
 /// An enum variable is set by its value's name, so the caller needn't have the script's enum type: `.Wait` does.
 /// error.NoSuchValue if the variable's enum has no value of that name. An enum set is set by its values' names the same
 /// way (error.NoSuchValue for one the variable's hasn't), and a bit set has to have as many bits as the variable. A
-/// CollisionMask is set as it is, and a file ref takes a reference of its own
+/// CollisionMask is set as it is, and a file variable takes a reference of its own
 pub fn Set(script: anytype, name: []const u8, value: anytype) !void {
     const T = @TypeOf(value);
     const kind: ScriptABI.FieldKind = comptime switch (@typeInfo(T)) {
@@ -87,7 +88,7 @@ pub fn Set(script: anytype, name: []const u8, value: anytype) !void {
                 keys = value.iterator();
                 while (keys.next()) |key| SetBit(field, data, ValueIndex(field, @tagName(key)).?, true);
             },
-            .EntityRef, .SceneRef, .PlayerRef, .GameContextRef => {
+            .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => {
                 const file_ref = At(T, data, field);
                 value.Retain();
                 file_ref.Release();
@@ -122,12 +123,13 @@ fn At(comptime T: type, data: *anyopaque, field: FieldDesc) *T {
 
 /// Writes the variables of `component`'s `instance` as a JSON object, by name. An object variable is written as its
 /// object's UUID, or the one it is waiting for, and left out when it is empty (or points at something with no UUID, which
-/// could not be found again)
+/// could not be found again). A hidden variable (FieldDesc.IsHidden) is never written
 pub fn Write(component: *const ScriptComponent, instance: Instance, jw: anytype) !void {
     const info = instance.mInfo;
     const data = instance.mData;
     try jw.beginObject();
     for (info.Fields()) |field| {
+        if (field.IsHidden()) continue;
         switch (field.mKind) {
             .F32 => try WriteField(jw, field, At(f32, data, field).*),
             .I32 => try WriteField(jw, field, At(i32, data, field).*),
@@ -164,8 +166,8 @@ pub fn Write(component: *const ScriptComponent, instance: Instance, jw: anytype)
                 const object = At(kind.ObjectType(), data, field).*;
                 if (ObjectLink.WantedNow(object, component.GetLink(field.Name()))) |uuid| try WriteField(jw, field, uuid);
             },
-            inline .EntityRef, .SceneRef, .PlayerRef, .GameContextRef => |kind| {
-                const file_ref = At(kind.RefType(), data, field).*;
+            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| {
+                const file_ref = At(kind.FileVarType(), data, field).*;
                 if (file_ref.IsSet()) try WriteField(jw, field, file_ref);
             },
             //its timer only lives while the game runs
@@ -182,12 +184,14 @@ fn WriteField(jw: anytype, field: FieldDesc, value: anytype) !void {
 
 /// Sets the variables of `script` (a script child, any of the four object types) from `values`, a JSON object Write
 /// made. A variable that isn't in it, or is of another kind there (the script was changed since), keeps what it has.
-/// An object variable waits for its object, see Relink. A file ref's object is set once it is loaded, see ResolveRef
+/// An object variable waits for its object, see Relink. An object file's object is set once it is loaded, see ResolveObjectFile
 pub fn Read(engine_context: *EngineContext, script: anytype, values: std.json.Value) !void {
     const component = script.GetComponentMut(ScriptComponent) orelse return;
     const instance = InstanceOf(component) orelse return;
     if (values != .object) return;
     for (instance.mInfo.Fields(), 0..) |field, index| {
+        //never saved: one in the file is from before it was hidden
+        if (field.IsHidden()) continue;
         const value = values.object.get(field.Name()) orelse continue;
         const data = instance.mData;
         switch (field.mKind) {
@@ -231,14 +235,16 @@ pub fn Read(engine_context: *EngineContext, script: anytype, values: std.json.Va
                 try component.SetLink(script.KeepFor(ScriptComponent), field.Name(), uuid);
                 At(kind.ObjectType(), data, field).* = ObjectLink.Waiting(kind.ObjectType(), script.mManager);
             },
-            inline .EntityRef, .SceneRef, .PlayerRef, .GameContextRef => |kind| {
+            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| {
                 if (value != .object) continue;
-                try At(kind.RefType(), data, field).ReadFile(engine_context, value);
+                try At(kind.FileVarType(), data, field).ReadFile(engine_context, value);
+                //a template holds no object of its own
+                if (comptime !ObjectFile.IsObjectFile(kind.FileVarType())) continue;
                 const uuid = UUIDOf(value.object.get("Object") orelse continue) orelse continue;
                 try engine_context.mSerializer.AddResolveReq(engine_context.Keep(), .{
                     .Requester = Serializer.Requester.Init(script),
                     .UUID = uuid,
-                    .Resolve = ResolveRef,
+                    .Resolve = ResolveObjectFile,
                     .Field = @intCast(index),
                 });
             },
@@ -290,9 +296,9 @@ pub fn SyncLinks(script: anytype) !void {
     }
 }
 
-/// Points file ref number `field_index` of `requester`'s script at the object with UUID `uuid` in its world, false if
+/// Points object file variable number `field_index` of `requester`'s script at the object with UUID `uuid` in its world, false if
 /// that isn't loaded yet
-fn ResolveRef(requester: Serializer.Requester, uuid: u64, field_index: u32) bool {
+fn ResolveObjectFile(requester: Serializer.Requester, uuid: u64, field_index: u32) bool {
     switch (requester) {
         .Bus => return true,
         inline else => |script| {
@@ -302,8 +308,8 @@ fn ResolveRef(requester: Serializer.Requester, uuid: u64, field_index: u32) bool
             if (field_index >= instance.mInfo.mFieldCount) return true;
             const field = instance.mInfo.mFields[field_index];
             switch (field.mKind) {
-                inline .EntityRef, .SceneRef, .PlayerRef, .GameContextRef => |kind| {
-                    const Ref = kind.RefType();
+                inline .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| {
+                    const Ref = kind.FileVarType();
                     At(Ref, instance.mData, field).mObject = script.mManager.GetObjectByUUID(Ref.Object, uuid) orelse return false;
                 },
                 else => {},
@@ -328,7 +334,7 @@ pub fn CopyValues(keep_allocator: std.mem.Allocator, from: *const ScriptComponen
 }
 
 /// Has `instance`'s variables put back as they are now if `transaction` is dropped: run before a hook, so one that fails
-/// leaves its script's variables as it found them. File refs are left as they end up: a script never assigns one, and
+/// leaves its script's variables as it found them. File variables are left as they end up: a script never assigns one, and
 /// one that loaded its object meanwhile keeps the reference it took
 pub fn KeepForDiscard(transaction: *Transaction, instance: Instance) !void {
     const size = instance.mInfo.mDataSize;
@@ -346,7 +352,7 @@ const SavedValues = struct {
         const data: [*]u8 = @ptrCast(self.mInstance.mData);
         for (self.mInstance.mInfo.Fields()) |field| {
             switch (field.mKind) {
-                .EntityRef, .SceneRef, .PlayerRef, .GameContextRef => continue,
+                .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => continue,
                 else => {},
             }
             @memcpy(data[field.mOffset..][0..field.mSize], self.mBytes[field.mOffset..][0..field.mSize]);
@@ -354,21 +360,21 @@ const SavedValues = struct {
     }
 };
 
-/// Takes a reference for every file ref in `instance`: for variables just copied from another instance byte for byte
+/// Takes a reference for every file variable in `instance`: for variables just copied from another instance byte for byte
 pub fn RetainRefs(instance: Instance) void {
     for (instance.mInfo.Fields()) |field| {
         switch (field.mKind) {
-            inline .EntityRef, .SceneRef, .PlayerRef, .GameContextRef => |kind| At(kind.RefType(), instance.mData, field).Retain(),
+            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| At(kind.FileVarType(), instance.mData, field).Retain(),
             else => {},
         }
     }
 }
 
-/// Gives back the reference of every file ref in `instance`: for variables about to be freed or overwritten
+/// Gives back the reference of every file variable in `instance`: for variables about to be freed or overwritten
 pub fn ReleaseRefs(instance: Instance) void {
     for (instance.mInfo.Fields()) |field| {
         switch (field.mKind) {
-            inline .EntityRef, .SceneRef, .PlayerRef, .GameContextRef => |kind| At(kind.RefType(), instance.mData, field).Release(),
+            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| At(kind.FileVarType(), instance.mData, field).Release(),
             else => {},
         }
     }
@@ -379,7 +385,7 @@ pub fn Retarget(instance: Instance, world: *WorldManager) void {
     for (instance.mInfo.Fields()) |field| {
         switch (field.mKind) {
             inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| At(kind.ObjectType(), instance.mData, field).mManager = world,
-            inline .EntityRef, .SceneRef, .PlayerRef, .GameContextRef => |kind| At(kind.RefType(), instance.mData, field).Retarget(world),
+            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| At(kind.FileVarType(), instance.mData, field).Retarget(world),
             //the copy starts with no timers from code (WorldManager.Copy)
             .CodeTimer => At(CodeTimer, instance.mData, field).Invalidate(),
             else => {},
@@ -394,7 +400,7 @@ pub fn RemapRefs(instance: Instance, ref_map: *const RefMap, world: *WorldManage
     for (instance.mInfo.Fields()) |field| {
         switch (field.mKind) {
             inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| RemapObject(At(kind.ObjectType(), instance.mData, field), ref_map, world),
-            inline .EntityRef, .SceneRef, .PlayerRef, .GameContextRef => |kind| At(kind.RefType(), instance.mData, field).RemapRefs(ref_map, world),
+            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| At(kind.FileVarType(), instance.mData, field).RemapRefs(ref_map, world),
             //the timer is the original's: a copy hasn't started one
             .CodeTimer => At(CodeTimer, instance.mData, field).Invalidate(),
             else => {},
@@ -404,7 +410,7 @@ pub fn RemapRefs(instance: Instance, ref_map: *const RefMap, world: *WorldManage
 
 /// Copies variables from an old build's instance into a new build's, by name: one that is still there with the same
 /// kind keeps its value (an enum by its value's name, an enum set by its values' names, a bit set by its bits' numbers),
-/// anything else keeps the new build's default. A file ref's reference moves with it, see ReleaseDropped
+/// anything else keeps the new build's default. A file variable's reference moves with it, see ReleaseDropped
 pub fn CarryOver(old_info: *const ScriptInfo, old_data: *anyopaque, new_info: *const ScriptInfo, new_data: *anyopaque) void {
     for (new_info.Fields()) |new_field| {
         const old_field = for (old_info.Fields()) |old_field| {
@@ -441,17 +447,17 @@ pub fn CarryOver(old_info: *const ScriptInfo, old_data: *anyopaque, new_info: *c
     }
 }
 
-/// Once a new build has taken over an old build's instance: gives back the reference of every file ref CarryOver didn't
+/// Once a new build has taken over an old build's instance: gives back the reference of every file variable CarryOver didn't
 /// move to the new build, because it is gone or isn't the same kind of variable any more
 pub fn ReleaseDropped(old_info: *const ScriptInfo, old_data: *anyopaque, new_info: *const ScriptInfo) void {
     for (old_info.Fields()) |old_field| {
         switch (old_field.mKind) {
-            inline .EntityRef, .SceneRef, .PlayerRef, .GameContextRef => |kind| {
+            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| {
                 const carried = for (new_info.Fields()) |new_field| {
                     if (!std.mem.eql(u8, old_field.Name(), new_field.Name())) continue;
                     break new_field.mKind == old_field.mKind and new_field.mSize == old_field.mSize;
                 } else false;
-                if (!carried) At(kind.RefType(), old_data, old_field).Release();
+                if (!carried) At(kind.FileVarType(), old_data, old_field).Release();
             },
             else => {},
         }
@@ -460,7 +466,7 @@ pub fn ReleaseDropped(old_info: *const ScriptInfo, old_data: *anyopaque, new_inf
 
 /// The rows that edit `script`'s variables (a script child, any of the four object types), under `parent`. `root` is
 /// what is built again when a field that rebuilds is edited (see Inspector.Builder). Nothing for a script with no
-/// variables, or that never loaded
+/// variables, or that never loaded, and nothing for a hidden variable (FieldDesc.IsHidden)
 pub fn BuildFields(engine_context: *EngineContext, parent: Entity, root: Entity, script: anytype) !void {
     const component = script.GetComponent(ScriptComponent) orelse return;
     const instance = InstanceOf(component) orelse return;
@@ -484,6 +490,7 @@ pub fn BuildFields(engine_context: *EngineContext, parent: Entity, root: Entity,
         .mAfterEdit = AfterEditFor(@TypeOf(script)),
     };
     for (info.Fields()) |field| {
+        if (field.IsHidden()) continue;
         const label = Label(field.Name());
         switch (field.mKind) {
             .F32 => try builder.Float(At(f32, data, field), label, .{}),
@@ -512,7 +519,7 @@ pub fn BuildFields(engine_context: *EngineContext, parent: Entity, root: Entity,
             .Vec3 => try builder.Vec3Field(At(Vec3, data, field), label, .{}),
             .Vec4 => try builder.Vec4Field(At(Vec4, data, field), label, .{}),
             inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| _ = try builder.Ref(At(kind.ObjectType(), data, field), label, .{}),
-            inline .EntityRef, .SceneRef, .PlayerRef, .GameContextRef => |kind| try builder.Struct(At(kind.RefType(), data, field), label),
+            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| try builder.Struct(At(kind.FileVarType(), data, field), label),
             .CodeTimer => {},
         }
     }

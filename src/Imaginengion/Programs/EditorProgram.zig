@@ -932,6 +932,7 @@ pub fn OnPointerEvent(editor_program: *anyopaque, engine_context: *EngineContext
             try self.mEntityPanel.OnDrop(engine_context, entity, dropped, self.mActiveWorld, self.mSelectedObj);
             try self.mPlayerPanel.OnDrop(engine_context, entity, dropped, self.mActiveWorld, self.mSelectedObj);
             try self.mGameContextPanel.OnDrop(engine_context, entity, dropped, self.mActiveWorld, self.mSelectedObj);
+            for (self.mTmplEditPanels.items) |*panel| try panel.OnDrop(engine_context, entity, dropped);
         },
         else => {},
     }
@@ -1206,7 +1207,7 @@ fn UpdateTmplEditPanels(self: *EditorProgram, engine_context: *EngineContext) !v
 }
 
 /// Saves the object as a template named after it in the content browser's current folder, overwriting a file with that
-/// name, and leaves its shell behind (see Core.MakeTmpl)
+/// name, and deletes the object: the file is the template now (see Core.MakeTmpl)
 fn MakeTmpl(self: *EditorProgram, engine_context: *EngineContext, object: anytype) !void {
     const extension = std.mem.span(Serializer.FileExtension(@TypeOf(object)));
     const abs_path = try std.fmt.allocPrint(engine_context.ProgramScratch(), "{s}/{s}{s}", .{ self.mContentBrowserPanel.CurrentPath(), object.GetName(), extension });

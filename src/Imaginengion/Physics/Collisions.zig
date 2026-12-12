@@ -127,7 +127,7 @@ pub fn SweepAlong(contact: *Contact, origin_transform_comp: *const TransformComp
     var probe = contact.*;
     var travelled: f32 = 0.0;
     for (0..SWEEP_MAX_STEPS) |_| {
-        moved_target.SetWorldPosition(start.AddVec(direction.MulScalar(travelled)));
+        moved_target._SetWorldPosition(start.AddVec(direction.MulScalar(travelled)));
         _ = TestShapes(&probe, origin_transform_comp, origin_collider, &moved_target, target_collider);
 
         if (probe.mSeparation <= SWEEP_HIT_DISTANCE) {

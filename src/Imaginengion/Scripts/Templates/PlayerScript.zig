@@ -7,6 +7,8 @@ const Script = @This();
 //mMoveSpeed: f32 = 10.0,
 //a link to an action port (an ActionComponent) and the function it runs when the port fires: Pause below
 //mPause: IM.ActionLink(IM.Player, .Pause) = .{},
+//one whose name starts with _ is the script's own, set while the game runs: not shown or saved
+//_mSpawned: IM.Entity = .uninit,
 
 //Hooks: take the // off any you want. Return .Continue to let the next script have its turn, .Handled to stop it here, .Failed when what it was for couldn't happen. An error (try) is logged and hands back .Error. After .Failed or .Error, what the hook changed is dropped
 
