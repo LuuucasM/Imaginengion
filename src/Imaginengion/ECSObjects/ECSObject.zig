@@ -44,6 +44,10 @@ const TextSerializer = @import("../Serializer/TextSerializer.zig");
 const ScriptsProcessor = @import("../Scripts/ScriptsProcessor.zig");
 const ScriptValues = @import("../Scripts/ScriptValues.zig");
 const ActionInput = @import("../Inputs/ActionInput.zig");
+const ScriptABI = @import("../Scripts/ScriptABI.zig");
+const CodeTimerFns = @import("../Scripts/CodeTimerFns.zig");
+const CodeTimers = @import("../Core/CodeTimers.zig");
+const CodeTimer = @import("CodeTimer.zig");
 
 /// Template object -> its copy, built by Fill while it copies a template, so that a copied component pointing at
 /// another object inside the template can be pointed at that object's copy afterwards (a component's RemapRefs).
@@ -281,6 +285,53 @@ pub fn Core(comptime Self: type) type {
         /// ignore it for a one-shot. Null (and logged) when nothing could play, e.g. the object has no AudioComponent
         pub fn PlayAudio(self: Self, engine_context: *EngineContext) !?Voice {
             return try engine_context.mAudioManager.PlayVoice(engine_context, self);
+        }
+
+        /// Starts a timer from code that runs `function` of `script` once, `length` nanoseconds from now in game time
+        /// (IM.Timer.Seconds(2)): `script` is the calling script's self, on this object, and `function` one of its
+        /// functions with a hook's shape, checked when the script is built (CodeTimerFns):
+        ///     self.mFuse = try owner.After(engine_context, self, IM.Timer.Seconds(2), .Explode, .{});
+        /// Keep the handle to cancel it or read it, or ignore it. Starting it again starts a second one. It goes if the
+        /// script does, and runs nothing if the script has no `function` any more after it is built again.
+        /// error.NotThisObjectsScript (warned) when `script` isn't one of this object's
+        pub fn After(self: Self, engine_context: *EngineContext, script: anytype, length: i64, comptime function: CodeTimerFns.FnName, options: CodeTimer.Options) !CodeTimer {
+            return StartCodeTimer(self, engine_context, script, length, false, function, options);
+        }
+
+        /// After, but it starts over each time it ends and runs `function` every `length` until it is cancelled (or its
+        /// script goes). Once a pass at most, however far a long pass takes it
+        pub fn Every(self: Self, engine_context: *EngineContext, script: anytype, length: i64, comptime function: CodeTimerFns.FnName, options: CodeTimer.Options) !CodeTimer {
+            return StartCodeTimer(self, engine_context, script, length, true, function, options);
+        }
+
+        fn StartCodeTimer(self: Self, engine_context: *EngineContext, script: anytype, length: i64, repeat: bool, comptime function: CodeTimerFns.FnName, options: CodeTimer.Options) !CodeTimer {
+            if (Self != Entity and Self != Scene and Self != Player and Self != GameContext) @compileError("only a script's owner starts timers from code");
+            const Script = switch (@typeInfo(@TypeOf(script))) {
+                .pointer => |pointer| pointer.child,
+                else => @compileError("After and Every take the calling script's self (a *<the script>), not a " ++ @typeName(@TypeOf(script))),
+            };
+            comptime CodeTimerFns.Check(Script, Self, @tagName(function));
+
+            const script_child = FindScriptChild(self, script) orelse {
+                std.log.warn("{s}: After/Every was handed a script that isn't on this object", .{@typeName(Script)});
+                return error.NotThisObjectsScript;
+            };
+            return try CodeTimers.Start(self.mManager, engine_context, .{ .mLength = length, .mRepeat = repeat, .mClock = options.Clock }, .{
+                .mKind = ScriptABI.OwnerKind.Of(Self),
+                .mScript = script_child.mID,
+                .mFnHash = CodeTimerFns.NameHash(@tagName(function)),
+            });
+        }
+
+        /// The script child of this object whose variables are at `script`
+        fn FindScriptChild(self: Self, script: *const anyopaque) ?Self {
+            var scripts = GetIterator(self, .Script);
+            while (scripts.next()) |script_child| {
+                const component = GetComponent(script_child, ScriptComponent) orelse continue;
+                const instance = ScriptValues.InstanceOf(component) orelse continue;
+                if (instance.mData == script) return script_child;
+            }
+            return null;
         }
 
         /// Stops every attached voice the object's AudioComponent is playing. Detached one-shots play on, stop one of

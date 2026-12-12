@@ -25,6 +25,7 @@ const GameContext = @import("../ECSObjects/GameContext.zig");
 const GameEvents = @import("GameEvents.zig");
 const TimerLink = @import("TimerLink.zig");
 const ActionLink = @import("ActionLink.zig");
+const CodeTimerFns = @import("CodeTimerFns.zig");
 const Tracy = @import("../Core/Tracy.zig");
 
 const Hook = ScriptABI.Hook;
@@ -43,6 +44,7 @@ pub fn Exports(comptime Script: type, comptime script_name: []const u8, comptime
     const handler_names = comptime HandlerNames(Script, script_name);
     const timer_links = comptime LinksOf(Script, .Timer);
     const action_links = comptime LinksOf(Script, .Action);
+    const code_timer_fn_names = comptime CodeTimerFns.NamesOf(Script, Owner);
 
     return struct {
         /// the instances, by the ids the engine hands out (u20 for the index, as the ECS does). Each is allocated on its
@@ -65,6 +67,8 @@ pub fn Exports(comptime Script: type, comptime script_name: []const u8, comptime
             .mTimerLinkCount = timer_link_table.len,
             .mActionLinks = &action_link_table,
             .mActionLinkCount = action_link_table.len,
+            .mCodeTimerFns = &code_timer_fn_table,
+            .mCodeTimerFnCount = code_timer_fn_table.len,
             .mDependencies = dependencies.ptr,
             .mDependencyCount = dependencies.len,
         };
@@ -72,10 +76,17 @@ pub fn Exports(comptime Script: type, comptime script_name: []const u8, comptime
         const handlers = Handlers();
         const timer_link_table = TimerLinkTable();
         const action_link_table = ActionLinkTable();
+        const code_timer_fn_table = CodeTimerFnTable();
 
         fn TimerLinkTable() [timer_links.len]ScriptABI.LinkDesc {
             var table: [timer_links.len]ScriptABI.LinkDesc = undefined;
             for (timer_links, 0..) |link, i| table[i] = .{ .mField = link.mField, .mFn = @ptrCast(TimerWrapper(link.mHandler)) };
+            return table;
+        }
+
+        fn CodeTimerFnTable() [code_timer_fn_names.len]ScriptABI.CodeTimerFn {
+            var table: [code_timer_fn_names.len]ScriptABI.CodeTimerFn = undefined;
+            for (code_timer_fn_names, 0..) |name, i| table[i] = .{ .mNameHash = CodeTimerFns.NameHash(name), .mFn = @ptrCast(TimerWrapper(name)) };
             return table;
         }
 
@@ -95,7 +106,7 @@ pub fn Exports(comptime Script: type, comptime script_name: []const u8, comptime
             }.Run;
         }
 
-        /// The C-callable function for the timer link function `name`
+        /// The C-callable function for the timer link function `name`, or a code timer's
         fn TimerWrapper(comptime name: []const u8) ScriptABI.TimerFn(Owner) {
             return &struct {
                 fn Run(ec: *EngineContext, owner: *const Owner, data: *anyopaque) callconv(.c) ScriptResult {
@@ -484,7 +495,7 @@ fn FieldsOf(comptime Script: type, comptime script_name: []const u8) [@typeInfo(
             @compileError(script_name ++ ": " ++ name ++ " needs a default value, what a new script starts with, e.g. " ++ name ++ ": " ++ @typeName(T) ++ " = ...");
         }
         const kind = FieldKind.Of(T) orelse @compileError(script_name ++ ": " ++ name ++ " is a " ++ @typeName(T) ++
-            ", which a script variable can't be. It can be f32, i32, u32, bool, an enum, a std.StaticBitSet or std.EnumSet (up to 64 bits), IM.CollisionMask, Vec2/Vec3/Vec4(f32), Entity, SceneLayer, Player, GameContext, IM.EntityRef, IM.SceneRef, IM.PlayerRef, IM.GameContextRef, IM.TimerLink(<object type>, .<function>) or IM.ActionLink(<object type>, .<function>)");
+            ", which a script variable can't be. It can be f32, i32, u32, bool, an enum, a std.StaticBitSet or std.EnumSet (up to 64 bits), IM.CollisionMask, Vec2/Vec3/Vec4(f32), Entity, SceneLayer, Player, GameContext, IM.EntityRef, IM.SceneRef, IM.PlayerRef, IM.GameContextRef, IM.TimerLink(<object type>, .<function>), IM.ActionLink(<object type>, .<function>) or IM.CodeTimer");
         fields[i] = .{
             .mName = name.ptr,
             .mKind = kind,

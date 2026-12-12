@@ -9,6 +9,7 @@ const LayerType = @import("../ECSComponents/Scene/SceneComponent.zig").LayerType
 const OverlayCanvas = @import("../Math/OverlayCanvas.zig");
 const WorldBVH = @import("WorldBVH.zig");
 const WorldClocks = @import("WorldClocks.zig");
+const CodeTimers = @import("CodeTimers.zig");
 const ActionInput = @import("../Inputs/ActionInput.zig");
 const MemoryNode = @import("Allocators.zig").MemoryNode;
 const ESceneComponents = @import("../ECSComponents/SComponents.zig").EComponents;
@@ -71,6 +72,10 @@ mPhysicsManager: PhysicsManager = .{},
 /// How much time this world's game has lived through (Core/WorldClocks.zig): what its timers, physics and animations go
 /// by, not the real clock. Moved by the scheduler on the passes this world's game runs
 mClocks: WorldClocks = .{},
+
+/// The timers started from code in this world (IM.CodeTimer), in an ECS of their own. They go by its clocks, so they
+/// live and are cleared with them
+mCodeTimers: CodeTimers = .{},
 
 /// What this world asks the program to do about the whole world, like quitting the game (Events/WorldEventData.zig)
 mEventManager: EventManagerT = .empty,
@@ -146,6 +151,7 @@ pub fn Init(self: *WorldManager, engine_context: *EngineContext) !void {
     try self.mPManager.Init(keep_allocator);
     try self.mSManager.Init(keep_allocator);
     try self.mPhysicsManager.Init(keep_allocator);
+    try self.mCodeTimers.Init(keep_allocator);
 
     const systems = &engine_context.mSystems;
     inline for (self._ECSs()) |ecs| {
@@ -160,9 +166,9 @@ pub fn Init(self: *WorldManager, engine_context: *EngineContext) !void {
     }
 }
 
-// the world's four ECSs
-fn _ECSs(self: *WorldManager) struct { *EManager.ECSManagerT, *GCManager.ECSManagerT, *PManager.ECSManagerT, *SManager.ECSManagerT } {
-    return .{ &self.mEManager.mECSManager, &self.mGCManager.mECSManager, &self.mPManager.mECSManager, &self.mSManager.mECSManager };
+// the world's ECSs: its four object types', and its code timers'
+fn _ECSs(self: *WorldManager) struct { *EManager.ECSManagerT, *GCManager.ECSManagerT, *PManager.ECSManagerT, *SManager.ECSManagerT, *CodeTimers.ECSManagerT } {
+    return .{ &self.mEManager.mECSManager, &self.mGCManager.mECSManager, &self.mPManager.mECSManager, &self.mSManager.mECSManager, &self.mCodeTimers.mECSManager };
 }
 
 /// Steps this world's physics by the frame's time
@@ -223,6 +229,7 @@ pub fn Deinit(self: *WorldManager, engine_context: *EngineContext) void {
     self.mGCManager.Deinit(engine_context);
     self.mPManager.Deinit(engine_context);
     self.mSManager.Deinit(engine_context);
+    self.mCodeTimers.Deinit(engine_context);
     self.mPhysicsManager.Deinit(self.Keep());
     self.mEventManager.Deinit(self.Keep());
     self.mGameEventManager.Deinit(self.Keep());
@@ -284,6 +291,8 @@ pub fn clearAndFree(self: *WorldManager, engine_context: *EngineContext, options
     if (options == .All or options == .EManager) self.mPhysicsManager.Reset(self.Keep());
     //a world cleared out starts its game over
     if (options == .All) self.mClocks.Reset();
+    //and its timers from code, which go by those clocks
+    if (options == .All) self.mCodeTimers.clearAndFree(engine_context);
     if (options == .All) self.mActionInput.Reset(self.Keep());
     //so does the tree
     if (options == .All or options == .EManager) self.mBVH.Clear();
@@ -332,6 +341,8 @@ pub fn Copy(self: *WorldManager, engine_context: *EngineContext, other_world: *W
     other_world.mGameEventManager.ClearAndFree(other_world.Keep());
     //nor its time: the copy's game starts at 0 (pressing Play)
     other_world.mClocks.Reset();
+    //nor its timers from code, which went by this world's clocks (the handles to them were emptied by RetargetHandles)
+    other_world.mCodeTimers.clearAndFree(engine_context);
     //nor what is pressed: nothing in the copy has been
     other_world.mActionInput.Reset(other_world.Keep());
 }

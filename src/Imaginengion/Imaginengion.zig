@@ -57,6 +57,7 @@ test {
     _ = @import("Tests/Scripts/EventScriptsTests.zig");
     _ = @import("Tests/Scripts/ScriptValuesTests.zig");
     _ = @import("Tests/Scripts/TimerLinkTests.zig");
+    _ = @import("Tests/Scripts/CodeTimerScriptTests.zig");
     _ = @import("Tests/Scripts/ActionLinkTests.zig");
     _ = @import("Tests/Scripts/ObjectFileRefTests.zig");
     _ = @import("Tests/Scripts/ScriptRunTests.zig");
@@ -91,6 +92,7 @@ test {
     _ = @import("Tests/Core/SchedulerTests.zig");
     _ = @import("Tests/Core/TimerTests.zig");
     _ = @import("Tests/Core/TimerComponentTests.zig");
+    _ = @import("Tests/Core/CodeTimerTests.zig");
     _ = @import("Tests/Core/ProfilerTests.zig");
     _ = @import("Tests/Core/AllocatorCountsTests.zig");
     _ = @import("Tests/Core/TargetPlatformsTests.zig");
@@ -157,6 +159,8 @@ pub const WorldClocks = @import("Core/WorldClocks.zig");
 pub const Timer = @import("Core/Timer.zig");
 //a script variable that runs one of the script's functions when a timer ends (see Scripts/TimerLink.zig)
 pub const TimerLink = @import("Scripts/TimerLink.zig").TimerLink;
+//a handle to a timer started from code, to cancel or read it (see Core/CodeTimers.zig)
+pub const CodeTimer = @import("ECSObjects/CodeTimer.zig");
 //a script variable that runs one of the script's functions when an action port fires (see Scripts/ActionLink.zig)
 pub const ActionLink = @import("Scripts/ActionLink.zig").ActionLink;
 

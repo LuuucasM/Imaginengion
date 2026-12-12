@@ -17,6 +17,7 @@ const Player = @import("../ECSObjects/Player.zig");
 const GameContext = @import("../ECSObjects/GameContext.zig");
 const AssetHandle = @import("../ECSObjects/AssetHandle.zig");
 const ObjectLink = @import("../ECSObjects/ObjectLink.zig");
+const CodeTimer = @import("../ECSObjects/CodeTimer.zig");
 const RefMap = @import("../ECSObjects/ECSObject.zig").RefMap;
 const Serializer = @import("../Serializer/Serializer.zig");
 const Inspector = @import("../UI/Inspector.zig");
@@ -167,6 +168,8 @@ pub fn Write(component: *const ScriptComponent, instance: Instance, jw: anytype)
                 const file_ref = At(kind.RefType(), data, field).*;
                 if (file_ref.IsSet()) try WriteField(jw, field, file_ref);
             },
+            //its timer only lives while the game runs
+            .CodeTimer => {},
         }
     }
     try jw.endObject();
@@ -239,6 +242,7 @@ pub fn Read(engine_context: *EngineContext, script: anytype, values: std.json.Va
                     .Field = @intCast(index),
                 });
             },
+            .CodeTimer => {},
         }
     }
 }
@@ -376,6 +380,8 @@ pub fn Retarget(instance: Instance, world: *WorldManager) void {
         switch (field.mKind) {
             inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| At(kind.ObjectType(), instance.mData, field).mManager = world,
             inline .EntityRef, .SceneRef, .PlayerRef, .GameContextRef => |kind| At(kind.RefType(), instance.mData, field).Retarget(world),
+            //the copy starts with no timers from code (WorldManager.Copy)
+            .CodeTimer => At(CodeTimer, instance.mData, field).Invalidate(),
             else => {},
         }
     }
@@ -389,6 +395,8 @@ pub fn RemapRefs(instance: Instance, ref_map: *const RefMap, world: *WorldManage
         switch (field.mKind) {
             inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| RemapObject(At(kind.ObjectType(), instance.mData, field), ref_map, world),
             inline .EntityRef, .SceneRef, .PlayerRef, .GameContextRef => |kind| At(kind.RefType(), instance.mData, field).RemapRefs(ref_map, world),
+            //the timer is the original's: a copy hasn't started one
+            .CodeTimer => At(CodeTimer, instance.mData, field).Invalidate(),
             else => {},
         }
     }
@@ -505,6 +513,7 @@ pub fn BuildFields(engine_context: *EngineContext, parent: Entity, root: Entity,
             .Vec4 => try builder.Vec4Field(At(Vec4, data, field), label, .{}),
             inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| _ = try builder.Ref(At(kind.ObjectType(), data, field), label, .{}),
             inline .EntityRef, .SceneRef, .PlayerRef, .GameContextRef => |kind| try builder.Struct(At(kind.RefType(), data, field), label),
+            .CodeTimer => {},
         }
     }
 }

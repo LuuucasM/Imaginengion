@@ -18,6 +18,7 @@ const PreSolveInfo = @import("../Physics/Collisions.zig").PreSolveInfo;
 const ObjectFileRef = @import("ObjectFileRef.zig").ObjectFileRef;
 const TimerLink = @import("TimerLink.zig");
 const ActionLink = @import("ActionLink.zig");
+const CodeTimer = @import("../ECSObjects/CodeTimer.zig");
 
 /// What a hook hands back: whether what it ran for goes on to the next one in line, or stops with it
 pub const ScriptResult = enum(u8) {
@@ -182,6 +183,9 @@ pub const FieldKind = enum(u8) {
     SceneActionLink,
     PlayerActionLink,
     GameContextActionLink,
+    /// a handle to a timer started from code (IM.CodeTimer). Not saved, and not shown in the editor: there is never one
+    /// outside a running game
+    CodeTimer,
 
     /// The kind of a variable of type T, null for a type a variable can't be
     pub fn Of(comptime T: type) ?FieldKind {
@@ -202,6 +206,7 @@ pub const FieldKind = enum(u8) {
             ObjectFileRef(Player) => .PlayerRef,
             ObjectFileRef(GameContext) => .GameContextRef,
             CollisionMask => .CollisionMask,
+            CodeTimer => .CodeTimer,
             else => if (TimerLink.IsTimerLink(T)) switch (T.Object) {
                 Entity => .EntityTimerLink,
                 Scene => .SceneTimerLink,
@@ -309,6 +314,10 @@ pub const ScriptInfo = extern struct {
     /// its action links (see ActionLink), in the order of its variables
     mActionLinks: [*]const LinkDesc,
     mActionLinkCount: u32,
+    /// every function a timer started from code can run (CodeTimerFns), by its name's hash, so one started on an old
+    /// build finds its function again in a new one
+    mCodeTimerFns: [*]const CodeTimerFn,
+    mCodeTimerFnCount: u32,
     /// the absolute paths of the project files it imports (found by build_script.zig), which it is built again for
     /// when one changes. Not the script's own file
     mDependencies: [*]const [*:0]const u8,
@@ -336,6 +345,18 @@ pub const ScriptInfo = extern struct {
 
     pub fn ActionLinks(self: *const ScriptInfo) []const LinkDesc {
         return self.mActionLinks[0..self.mActionLinkCount];
+    }
+
+    pub fn CodeTimerFns(self: *const ScriptInfo) []const CodeTimerFn {
+        return self.mCodeTimerFns[0..self.mCodeTimerFnCount];
+    }
+
+    /// The function called `name_hash` (CodeTimerFns.NameHash) a code timer can run, null if this build has none
+    pub fn CodeTimerFnFor(self: *const ScriptInfo, name_hash: u64) ?*const CodeTimerFn {
+        for (self.CodeTimerFns()) |*code_timer_fn| {
+            if (code_timer_fn.mNameHash == name_hash) return code_timer_fn;
+        }
+        return null;
     }
 
     pub fn Dependencies(self: *const ScriptInfo) []const [*:0]const u8 {
@@ -369,6 +390,14 @@ pub const LinkDesc = extern struct {
     /// its place among the script's variables (ScriptInfo.Fields), where the object it points at is
     mField: u32,
     /// a TimerFn or ActionFn for the script's owner type
+    mFn: *const anyopaque,
+};
+
+/// One of a script's functions a timer started from code can run (see CodeTimerFns)
+pub const CodeTimerFn = extern struct {
+    /// its name's hash (CodeTimerFns.NameHash)
+    mNameHash: u64,
+    /// a TimerFn for the script's owner type
     mFn: *const anyopaque,
 };
 

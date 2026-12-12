@@ -549,6 +549,8 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
             //the timers that ended this pass, and the script functions linked to them, before the OnUpdate scripts
             const ended_timers = try engine_context.mSystems.RunSystem(TimerSystem, engine_context, .{&engine_context.mSimulateWorld});
             try ScriptsProcessor.RunTimerLinks(engine_context, &engine_context.mSimulateWorld, ended_timers);
+            //then the functions of the timers started from code that ended
+            try ScriptsProcessor.RunCodeTimers(engine_context, &engine_context.mSimulateWorld);
 
             //the game's rules first, then each player, each scene, and what is in them
             _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnUpdateScript, .Simulate, engine_context, .{});

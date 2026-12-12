@@ -36,6 +36,8 @@ const TimerLinkScript = @import("../ECSComponents/Shared/ScriptTags.zig").TimerL
 const ActionLinkScript = @import("../ECSComponents/Shared/ScriptTags.zig").ActionLinkScript;
 const PortRef = @import("../Inputs/ActionInput.zig").PortRef;
 const TimerSystem = @import("../Core/TimerSystem.zig");
+const CodeTimer = @import("../ECSObjects/CodeTimer.zig");
+const CodeTimerComponent = @import("../ECSComponents/CTComponents.zig").CodeTimerComponent;
 const GameEvents = @import("GameEvents.zig");
 const GamePhase = GameEvents.GamePhase;
 const EntityPointerEvent = @import("../Events/PointerEventData.zig").EntityEvent;
@@ -716,6 +718,125 @@ fn RunEndedLinks(comptime ObjectType: type, engine_context: *EngineContext, worl
         };
         _ = engine_context.mTransactions.RunTransaction(engine_context, Call.Run, .{ engine_context, link, info, owner, instance }, KeepsChanges);
     }
+}
+
+/// Runs the script function of every timer started from code in `world` (owner.After, owner.Every; Core/CodeTimers.zig)
+/// that ended this pass, found by its name in the script's build as it is now, so a script built again since runs its new
+/// function. Game contexts' scripts first, then players', scenes' and entities', top of the scene stack first, the way
+/// RunScript orders them, each function in a transaction of its own like a hook. A timer that ends once goes once it has,
+/// whether its function was kept or not; a repeating one runs at most once a pass and stays until it is cancelled. A
+/// timer goes, without running, when its script child is gone, and (warned) when its script has no function by that name
+/// any more. One whose script stopped (a build that failed) runs nothing while it is stopped, so one that ends once while
+/// it is goes without running. Nothing at all in a world with no code timers
+pub fn RunCodeTimers(engine_context: *EngineContext, world: *WorldManager) !void {
+    if (world.mCodeTimers.Count() == 0) return;
+    try engine_context.mSystems.RunSystem(CodeTimersLoop, engine_context, .{world});
+}
+
+/// The loop over a world's code timers, while what their functions change waits (see Systems)
+const CodeTimersLoop = struct {
+    pub const Name = "ScriptsProcessor::RunCodeTimers";
+
+    pub fn Run(engine_context: *EngineContext, world: *WorldManager) !void {
+        const ecs = &world.mCodeTimers.mECSManager;
+        const scratch = world.Scratch();
+        const timer_ids = try ecs.GetGroup(scratch, GroupQuery{ .Component = CodeTimerComponent });
+
+        //which ended, read before any function runs: one started by a function this pass starts from now
+        var ended: std.ArrayList(CodeTimer.Type) = .empty;
+        for (timer_ids.items) |timer_id| {
+            const component = ecs.GetComponent(CodeTimerComponent, timer_id) orelse continue;
+            if (component.mCall) |call| {
+                if (!IsScriptChild(world, call)) {
+                    try ecs.DestroyEntity(engine_context, timer_id);
+                    continue;
+                }
+            }
+            const timer = &component.mTimer;
+            if (timer.EndedBetween(world.mClocks.LastNow(timer.mClock), world.mClocks.Now(timer.mClock))) try ended.append(scratch, timer_id);
+        }
+        if (ended.items.len == 0) return;
+
+        inline for (TimerSystem.ObjectTypes) |ObjectType| {
+            var calls: std.ArrayList(EndedCall) = .empty;
+            for (ended.items) |timer_id| {
+                const call = (ecs.GetComponent(CodeTimerComponent, timer_id) orelse continue).mCall orelse continue;
+                if (call.mKind == ScriptABI.OwnerKind.Of(ObjectType)) try calls.append(scratch, .{ .mTimer = timer_id, .mScript = call.mScript, .mFnHash = call.mFnHash });
+            }
+            SortCallsByStackPos(ObjectType, world, calls.items);
+            for (calls.items) |ended_call| try RunEndedCodeTimer(ObjectType, engine_context, world, ended_call);
+        }
+
+        //what ends once has, the ones with nothing to run too
+        for (ended.items) |timer_id| {
+            if (!ecs.IsActiveEntity(timer_id)) continue;
+            const component = ecs.GetComponent(CodeTimerComponent, timer_id) orelse continue;
+            if (!component.mTimer.mRepeat) try ecs.DestroyEntity(engine_context, timer_id);
+        }
+    }
+};
+
+/// A code timer that ended this pass, and what it runs
+const EndedCall = struct {
+    mTimer: CodeTimer.Type,
+    mScript: u32,
+    mFnHash: u64,
+};
+
+/// Whether the script child a code timer runs a function of is still there
+fn IsScriptChild(world: *WorldManager, call: CodeTimerComponent.Call) bool {
+    return switch (call.mKind) {
+        inline else => |kind| world.GetManager(kind.Type()).mECSManager.IsActiveEntity(call.mScript),
+    };
+}
+
+/// Top of the scene stack first, as SortByOwnerStackPos; the order they were started in where that is the same
+fn SortCallsByStackPos(comptime ObjectType: type, world: *WorldManager, calls: []EndedCall) void {
+    if (ObjectType != Entity and ObjectType != Scene) return;
+    const Sorter = struct {
+        fn StackPosOf(wm: *WorldManager, script_id: ObjectType.Type) usize {
+            return OwnerStackPos(ObjectType, wm, OwnerOf(ObjectType, wm, script_id));
+        }
+        fn lessThan(wm: *WorldManager, a: EndedCall, b: EndedCall) bool {
+            return StackPosOf(wm, b.mScript) < StackPosOf(wm, a.mScript);
+        }
+    };
+    std.mem.sort(EndedCall, calls, world, Sorter.lessThan);
+}
+
+/// Runs the function of one code timer that ended, if its script can run (see RunHook), in a transaction of its own
+fn RunEndedCodeTimer(comptime ObjectType: type, engine_context: *EngineContext, world: *WorldManager, ended_call: EndedCall) !void {
+    const ecs = &world.mCodeTimers.mECSManager;
+    const manager = world.GetManager(ObjectType);
+    if (!manager.mECSManager.IsActiveEntity(ended_call.mScript)) return;
+    const script_component = manager.GetComponent(ScriptComponent, ended_call.mScript) orelse return;
+    const instance_id = script_component.mInstance orelse return;
+    const script_asset = ScriptValues.AssetOf(script_component) orelse return;
+    if (script_asset.mStopped) return;
+    const rel_path = script_component.mScriptAssetHandle.GetFileMetaData().mRelPath.items;
+
+    const info = script_asset.GetInfo();
+    const code_timer_fn = if (script_asset.GetOwner() == ScriptABI.OwnerKind.Of(ObjectType)) info.CodeTimerFnFor(ended_call.mFnHash) else null;
+    const timer_fn = code_timer_fn orelse {
+        std.log.warn("{s}: a timer started from code ended, but the script has no function by its name to run any more (it was built again since), so the timer is dropped", .{rel_path});
+        try ecs.DestroyEntity(engine_context, ended_call.mTimer);
+        return;
+    };
+    const instance = script_asset.GetInstance(instance_id) orelse return;
+    const owner = ObjectType{ .mID = OwnerOf(ObjectType, world, ended_call.mScript), .mManager = world };
+
+    const script_zone = Tracy.ZoneInit("ScriptsProcessor::CodeTimer", @src());
+    defer script_zone.Deinit();
+    if (Tracy.enable_tracy) script_zone.Name(rel_path);
+
+    const Call = struct {
+        fn Run(context: *EngineContext, fn_ptr: *const anyopaque, call_info: *const ScriptABI.ScriptInfo, call_owner: *const ObjectType, call_instance: *anyopaque) ScriptResult {
+            if (!KeepForDiscard(context, .{ .mInfo = call_info, .mData = call_instance }, .{})) return .Error;
+            const run: ScriptABI.TimerFn(ObjectType) = @ptrCast(@alignCast(fn_ptr));
+            return run(context, call_owner, call_instance);
+        }
+    };
+    _ = engine_context.mTransactions.RunTransaction(engine_context, Call.Run, .{ engine_context, timer_fn.mFn, info, &owner, instance }, KeepsChanges);
 }
 
 /// Runs the function of every action link in `world` that `pick` picks (Scripts/ActionLink.zig): `pick.PlayerFor(port)`

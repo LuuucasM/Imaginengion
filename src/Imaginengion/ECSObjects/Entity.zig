@@ -98,6 +98,9 @@ pub const SetName = Core.SetName;
 
 pub const PlayAudio = Core.PlayAudio;
 pub const StopAudio = Core.StopAudio;
+pub const GameStep = Core.GameStep;
+pub const After = Core.After;
+pub const Every = Core.Every;
 
 pub fn CreateChild(self: Entity, engine_context: *EngineContext, child_type: ChildType, config: CreateConfig) !Entity {
     const child_entity = try Core.CreateChild(self, engine_context, child_type, config);

@@ -149,14 +149,14 @@ test "the memory tree: worlds under the engine, their ECSs under them, each ECS'
     try std.testing.expectEqualStrings("Game", game.mMemory.mName);
     try std.testing.expectEqualStrings("Playing", engine_context.mSimulateWorld.mMemory.mName);
 
-    //the four ECSs, and each of their component arrays
+    //the five ECSs (the four object types' and the code timers'), and each of their component arrays
     var ecs_count: usize = 0;
     var ecss = game.mMemory.Children();
     while (ecss.next()) |ecs| : (ecs_count += 1) {
         try std.testing.expect(ecs.mFirstChild != null);
         try std.testing.expectEqual(&game.mMemory, ecs.mParent.?);
     }
-    try std.testing.expectEqual(@as(usize, 4), ecs_count);
+    try std.testing.expectEqual(@as(usize, 5), ecs_count);
     const entity_ecs = &game.mEManager.mECSManager.mMemory;
     try std.testing.expectEqualStrings("EntityECS", entity_ecs.mName);
 
