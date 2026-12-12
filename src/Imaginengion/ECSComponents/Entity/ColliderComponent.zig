@@ -1,6 +1,10 @@
 const std = @import("std");
 const Inspector = @import("../../UI/Inspector.zig");
-const Vec3 = @import("../../Math/MathTypes.zig").Vec3;
+const MathTypes = @import("../../Math/MathTypes.zig");
+const Vec3 = MathTypes.Vec3;
+const Vec2 = MathTypes.Vec2;
+const Quat = MathTypes.Quat;
+const Layout = @import("../../UI/Layout.zig");
 const EngineContext = @import("../../Core/EngineContext.zig");
 const JsonUtils = @import("../../Serializer/JsonUtils.zig");
 const CollisionFilter = @import("../../Physics/CollisionManager.zig").CollisionFilter;
@@ -27,6 +31,10 @@ mRadius: f32 = 0.5,
 //ahead of it, a wall. Rounded, the corner is a bump it rides over. A pair's roundings add up, so rounding the
 //box that moves is enough, see GetWorldCornerRadius for how big
 mCornerRadius: f32 = 0.0,
+//the point of the shape that sits on the entity's origin, from -1 to 1 across x and y around its middle, the same as
+//a quad's pivot (ShapeComponent.Quad.Pivot): (0, -1) puts its bottom there, for a sphere the bottom of its circle.
+//Give it the quad's pivot to collide where the quad is drawn
+mPivot: Vec2(f32) = .{ .x = 0, .y = 0 },
 mCollisionFilter: CollisionFilter = .default,
 //hand this collider's solid contacts to OnPreSolve scripts every substep before the solver acts on them, which can
 //switch a contact off (e.g. a one way platform). Off by default, since that is a script call per contact per substep.
@@ -54,6 +62,25 @@ pub fn GetWorldCornerRadius(self: ColliderComponent, world_scale: Vec3(f32)) f32
 /// The sphere's radius in world units. A sphere can only grow evenly, so it takes the largest scale axis.
 pub fn GetWorldRadius(self: ColliderComponent, world_scale: Vec3(f32)) f32 {
     return self.mRadius * @max(world_scale.x, @max(world_scale.y, world_scale.z));
+}
+
+/// From the entity's origin to the shape's middle, in its own space before its rotation, at `world_scale`: zero
+/// pivoted on its middle
+pub fn PivotOffset(self: ColliderComponent, world_scale: Vec3(f32)) Vec3(f32) {
+    const half: Vec2(f32) = switch (self.mShape) {
+        .Box => .{ .x = self.mBoxSize.x * world_scale.x * 0.5, .y = self.mBoxSize.y * world_scale.y * 0.5 },
+        .Sphere => blk: {
+            const radius = self.GetWorldRadius(world_scale);
+            break :blk .{ .x = radius, .y = radius };
+        },
+    };
+    return .{ .x = -self.mPivot.x * half.x, .y = -self.mPivot.y * half.y, .z = 0 };
+}
+
+/// The shape's middle in the world, for an entity at `world_position`, turned by `world_rotation` and grown by
+/// `world_scale`: the entity's origin, moved by the pivot. Where every test and cast measures it from
+pub fn WorldCenter(self: ColliderComponent, world_position: Vec3(f32), world_rotation: Quat(f32), world_scale: Vec3(f32)) Vec3(f32) {
+    return world_position.AddVec(self.PivotOffset(world_scale).QuatRotate(world_rotation));
 }
 
 /// The collider's signed distance at a point in its own space: relative to its world position and unrotated
@@ -84,6 +111,7 @@ pub fn UIRender(self: *ColliderComponent, ui: *Inspector.Builder) !void {
         },
         .Sphere => try ui.Float(&self.mRadius, "Radius", .{ .Speed = 0.05, .Min = 0 }),
     }
+    try Layout.PivotRows(&self.mPivot, ui);
     try ui.Struct(&self.mCollisionFilter, "Collision Filter");
     try ui.Bool(&self.mPreSolveEvents, "Pre-Solve Events", .{});
 }
@@ -93,6 +121,7 @@ const Json = JsonUtils.JsonFields(ColliderComponent, .{
     .BoxSize = "mBoxSize",
     .Radius = "mRadius",
     .CornerRadius = "mCornerRadius",
+    .Pivot = "mPivot",
     .CollisionFilter = "mCollisionFilter",
     .PreSolveEvents = "mPreSolveEvents",
 });

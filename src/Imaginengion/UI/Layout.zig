@@ -197,6 +197,33 @@ pub const Anchoring = struct {
     };
 };
 
+/// A pivot field (a Vec2 in Anchoring's -1 to 1 points, e.g. ShapeComponent.Quad.Pivot) as one of Anchoring's pins
+/// (Top Left ... Bottom Right), Custom if it is at none of them: for a Choice row above the field itself
+pub const PIVOT_ACCESS = Inspector.Access{
+    .Read = struct {
+        fn Read(field: *anyopaque) Inspector.Value {
+            const pivot: *Vec2(f32) = @ptrCast(@alignCast(field));
+            for (Anchoring.PIN_POINTS, 0..) |point, i| {
+                if (pivot.x == point.x and pivot.y == point.y) return .{ .Choice = i };
+            }
+            return .{ .Choice = Anchoring.PIN_POINTS.len };
+        }
+    }.Read,
+    .Write = struct {
+        fn Write(_: *EngineContext, _: std.mem.Allocator, field: *anyopaque, written: Inspector.Value) anyerror!void {
+            if (written.Choice >= Anchoring.PIN_POINTS.len) return;
+            const pivot: *Vec2(f32) = @ptrCast(@alignCast(field));
+            pivot.* = Anchoring.PIN_POINTS[written.Choice];
+        }
+    }.Write,
+};
+
+/// The rows that edit a pivot: which pin it is on, then the point itself
+pub fn PivotRows(pivot: *Vec2(f32), ui: *Inspector.Builder) !void {
+    try ui.Choice(pivot, "Pivot On", &Anchoring.PIN_NAMES, &PIVOT_ACCESS, .{});
+    try ui.Vec2Field(pivot, "Pivot", .{ .Speed = 0.01, .Min = -1, .Max = 1, .Decimals = 2 });
+}
+
 pub const Placement = union(enum) {
     /// stacked by the parent with its other flow children
     Flow,

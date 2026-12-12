@@ -147,13 +147,15 @@ fn HitFrom(ray: Ray, nearest: RayIntersect.NearestHit(Entity)) ?PhysicsHit {
 /// `shape` swept along `ray` against one collider. The switch is exhaustive the same way TestShapes' is
 fn CastAgainst(shape: CastShape, ray: Ray, max_distance: f32, transform: *const TransformComponent, collider: *const ColliderComponent) HitInfo {
     const scale = transform.GetWorldScale();
+    //the collider's shape is where its pivot puts it
+    const center = collider.WorldCenter(transform.GetWorldPosition(), transform.GetWorldRotation(), scale);
     return switch (shape) {
         .Sphere => |radius| switch (collider.mShape) {
-            .Sphere => RayIntersect.RaySphere(ray, transform.GetWorldPosition(), collider.GetWorldRadius(scale) + radius),
+            .Sphere => RayIntersect.RaySphere(ray, center, collider.GetWorldRadius(scale) + radius),
             //the box grown by the radius all round, which rounds it by the radius on top of its own rounding
             .Box => RayIntersect.RayRoundedBox(
                 ray,
-                transform.GetWorldPosition(),
+                center,
                 transform.GetWorldRotation(),
                 collider.GetWorldHalfExtents(scale).AddVec(.FromScalar(radius)),
                 collider.GetWorldCornerRadius(scale) + radius,

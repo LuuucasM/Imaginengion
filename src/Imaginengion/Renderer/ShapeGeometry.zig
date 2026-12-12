@@ -472,12 +472,12 @@ pub fn TextBoxFromMetrics(transform: *const TransformComponent, text: *const Tex
     };
 }
 
-/// A box collider: its own size grown by its scale, in its entity's real rotation, the same box the physics
-/// tests. Its corner radius is not rounded off here: rays test the sharp box. Placed by the canvas for an overlay
+/// A box collider: its own size grown by its scale, in its entity's real rotation, its middle moved off the origin by
+/// its pivot, the same box the physics tests. Its corner radius is not rounded off here: rays test the sharp box. Placed by the canvas for an overlay
 /// entity, the same as its visuals.
 pub fn ColliderBox(transform: *const TransformComponent, collider: *const ColliderComponent, canvas: ?CanvasTransform) Box {
-    var center = transform.GetWorldPosition();
     var rotation = transform.GetWorldRotation();
+    var center = collider.WorldCenter(transform.GetWorldPosition(), rotation, transform.GetWorldScale());
     var half_extents = collider.GetWorldHalfExtents(transform.GetWorldScale());
 
     if (canvas) |c| {
@@ -496,7 +496,7 @@ pub const Sphere = struct {
 
 /// A sphere collider: its radius grown by its largest scale axis, placed by the canvas for an overlay entity.
 pub fn ColliderSphere(transform: *const TransformComponent, collider: *const ColliderComponent, canvas: ?CanvasTransform) Sphere {
-    var center = transform.GetWorldPosition();
+    var center = collider.WorldCenter(transform.GetWorldPosition(), transform.GetWorldRotation(), transform.GetWorldScale());
     var radius = collider.GetWorldRadius(transform.GetWorldScale());
 
     if (canvas) |c| {

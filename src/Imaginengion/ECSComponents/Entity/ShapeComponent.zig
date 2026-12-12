@@ -4,7 +4,7 @@ const MathTypes = @import("../../Math/MathTypes.zig");
 const Vec4 = MathTypes.Vec4;
 const Vec3 = MathTypes.Vec3;
 const Vec2 = MathTypes.Vec2;
-const Anchoring = @import("../../UI/Layout.zig").Anchoring;
+const Layout = @import("../../UI/Layout.zig");
 const JsonUtils = @import("../../Serializer/JsonUtils.zig");
 const EngineContext = @import("../../Core/EngineContext.zig");
 const ShapeComponent = @This();
@@ -42,32 +42,11 @@ pub const Quad = struct {
     pub fn UIRender(self: *Quad, ui: *Inspector.Builder) !void {
         //a negative size would turn the box inside out
         try ui.Vec2Field(&self.Size, "Size", .{ .Speed = 0.05, .Min = 0 });
-        try ui.Choice(&self.Pivot, "Pivot On", &Anchoring.PIN_NAMES, &PIVOT_ACCESS, .{});
-        try ui.Vec2Field(&self.Pivot, "Pivot", .{ .Speed = 0.01, .Min = -1, .Max = 1, .Decimals = 2 });
+        try Layout.PivotRows(&self.Pivot, ui);
         //the renderer keeps each radius to at most half the quad's smaller side
         try ui.Vec4Field(&self.CornerRadii, "Corner Radii", .{ .Speed = 0.01, .Min = 0 });
         try ui.Note("top right, bottom right, top left, bottom left");
     }
-
-    /// The pivot as one of Anchoring's points (Top Left ... Bottom Right), Custom if it is at none of them
-    const PIVOT_ACCESS = Inspector.Access{
-        .Read = struct {
-            fn Read(field: *anyopaque) Inspector.Value {
-                const pivot: *Vec2(f32) = @ptrCast(@alignCast(field));
-                for (Anchoring.PIN_POINTS, 0..) |point, i| {
-                    if (pivot.x == point.x and pivot.y == point.y) return .{ .Choice = i };
-                }
-                return .{ .Choice = Anchoring.PIN_POINTS.len };
-            }
-        }.Read,
-        .Write = struct {
-            fn Write(_: *EngineContext, _: std.mem.Allocator, field: *anyopaque, written: Inspector.Value) anyerror!void {
-                if (written.Choice >= Anchoring.PIN_POINTS.len) return;
-                const pivot: *Vec2(f32) = @ptrCast(@alignCast(field));
-                pivot.* = Anchoring.PIN_POINTS[written.Choice];
-            }
-        }.Write,
-    };
 };
 
 pub fn Deinit(_: *ShapeComponent, _: *EngineContext, _: std.mem.Allocator) void {}

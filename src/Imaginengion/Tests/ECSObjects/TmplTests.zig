@@ -23,6 +23,7 @@ const ShapeComponent = EntityComponents.ShapeComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
 const TmplRefComponent = EntityComponents.TmplRefComponent;
+const TextComponent = EntityComponents.TextComponent;
 const FileRefComponent = EntityComponents.FileRefComponent;
 const DropTargetComponent = EntityComponents.DropTargetComponent;
 const PointerSystem = @import("../../Pointer/PointerSystem.zig");
@@ -1154,6 +1155,41 @@ test "a template file dropped on a row of a template window nests a shell of it 
     const level = try world.GameWorld().NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
     const copy = try level.Spawn(engine_context, reloaded);
     try ExpectSwordCopy(FirstChild(copy), "sword", 0.0, sword_tmpl);
+}
+
+test "a template window's scripts pane shows the window's selection and takes script files" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const camera_scene = try world.GameWorld().NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const tmpl_scene = try world.TmplWorld().NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const goblin = try tmpl_scene.CreateEntity(engine_context, Entity.DefaultConfig);
+    try SetName(engine_context, goblin, "Goblin");
+    const sword = try goblin.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
+    try SetName(engine_context, sword, "Sword");
+    const tmpl = try world.SaveTmpl(goblin, "goblin.imen");
+    tmpl.RetainAsset();
+    var panel = try TmplEditPanel.Open(engine_context, tmpl, camera_scene, try world.UIScene());
+    try panel.Update(engine_context);
+
+    const title = panel.mScripts.mTitle.GetComponent(TextComponent).?.mText.items;
+    try std.testing.expectEqualStrings("Goblin", title);
+    //a script file dragged over it is taken, a texture isn't
+    const drop_target = panel.mScripts.mArea.GetComponent(DropTargetComponent).?.*;
+    const script_tile = try (try world.UIScene()).CreateEntity(engine_context, Entity.DefaultConfig);
+    _ = try script_tile.AddComponent(engine_context, try FileRefComponent.Init(script_tile.KeepFor(FileRefComponent), "Mover.zig", .Prj));
+    try std.testing.expect(PointerSystem.Takes(drop_target, script_tile));
+    const texture_tile = try (try world.UIScene()).CreateEntity(engine_context, Entity.DefaultConfig);
+    _ = try texture_tile.AddComponent(engine_context, try FileRefComponent.Init(texture_tile.KeepFor(FileRefComponent), "hero.png", .Prj));
+    try std.testing.expect(!PointerSystem.Takes(drop_target, texture_tile));
+
+    //the child's row clicked: the pane shows the child
+    const tree = &panel.mTrees.entity;
+    try panel.OnLeftClick(engine_context, tree.mRows.items[1].Header, tree.mRows.items[1].Header);
+    try panel.Update(engine_context);
+    try std.testing.expectEqualStrings("Sword", panel.mScripts.mTitle.GetComponent(TextComponent).?.mText.items);
+
+    try panel.Close(engine_context);
 }
 
 test "two open entity templates are in scenes of their own, so each preview only has its own shapes" {

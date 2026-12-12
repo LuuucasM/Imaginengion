@@ -6,10 +6,12 @@ const TransformComponent = EntityComponents.TransformComponent;
 const MathTypes = @import("../../Math/MathTypes.zig");
 const Vec3 = MathTypes.Vec3;
 const Quat = MathTypes.Quat;
+const ShapeGeometry = @import("../../Renderer/ShapeGeometry.zig");
 
 const eps: f32 = 0.0001;
 
 const ONE = Vec3(f32){ .x = 1, .y = 1, .z = 1 };
+const NO_TURN = Quat(f32){ .w = 1, .x = 0, .y = 0, .z = 0 };
 
 /// A transform whose world values are already worked out, as the transform pass would leave them.
 fn PlacedAt(position: Vec3(f32), scale: Vec3(f32)) TransformComponent {
@@ -346,4 +348,63 @@ test "a sphere sees a box's rotation" {
     //straight out of the corner toward the sphere, back in world space
     try std.testing.expectApproxEqAbs(@as(f32, 1), contact.mNormal.x, eps);
     try std.testing.expectApproxEqAbs(@as(f32, 0), contact.mNormal.y, eps);
+}
+
+//===================================== Pivots =====================================
+
+test "a box pivoted on its bottom collides from its origin up, as a bottom pivoted quad is drawn" {
+    //1 wide, 2 tall, standing on the origin: it spans y 0 to 2, where a middle pivot would span -1 to 1
+    var pipe_transform = PlacedAt(.{ .x = 0, .y = 0, .z = 0 }, ONE);
+    var pipe = Box(.{ .x = 1, .y = 2, .z = 1 });
+    pipe.mPivot = .{ .x = 0, .y = -1 };
+    var ball = Sphere(0.25);
+
+    var contact = EmptyContact();
+    var high = PlacedAt(.{ .x = 0, .y = 1.5, .z = 0 }, ONE);
+    try std.testing.expect(Collisions.TestShapes(&contact, &pipe_transform, &pipe, &high, &ball));
+    var low = PlacedAt(.{ .x = 0, .y = -0.5, .z = 0 }, ONE);
+    try std.testing.expect(!Collisions.TestShapes(&contact, &pipe_transform, &pipe, &low, &ball));
+    //just under its bottom: the gap is to y 0
+    try std.testing.expectApproxEqAbs(@as(f32, 0.25), contact.mSeparation, eps);
+
+    //and against another box, both ways round: a floor reaching up to y -0.05 is 0.05 under it, one reaching 0.05 is in it
+    var floor_transform = PlacedAt(.{ .x = 0, .y = -0.55, .z = 0 }, ONE);
+    var floor = Box(ONE);
+    try std.testing.expect(!Collisions.TestShapes(&contact, &pipe_transform, &pipe, &floor_transform, &floor));
+    try std.testing.expectApproxEqAbs(@as(f32, 0.05), contact.mSeparation, eps);
+    try std.testing.expect(!Collisions.TestShapes(&contact, &floor_transform, &floor, &pipe_transform, &pipe));
+    var raised_floor = PlacedAt(.{ .x = 0, .y = -0.45, .z = 0 }, ONE);
+    try std.testing.expect(Collisions.TestShapes(&contact, &pipe_transform, &pipe, &raised_floor, &floor));
+    try std.testing.expectApproxEqAbs(@as(f32, -0.05), contact.mSeparation, eps);
+}
+
+test "a pivot grows with scale and turns with the entity" {
+    //scaled 2 tall, the bottom pivoted box's middle is 2 up; turned a quarter left, it is 2 to the left instead
+    var pipe = Box(.{ .x = 1, .y = 2, .z = 1 });
+    pipe.mPivot = .{ .x = 0, .y = -1 };
+    const tall = pipe.WorldCenter(.{ .x = 0, .y = 0, .z = 0 }, NO_TURN, .{ .x = 1, .y = 2, .z = 1 });
+    try std.testing.expectApproxEqAbs(@as(f32, 2), tall.y, eps);
+    const turned = pipe.WorldCenter(.{ .x = 0, .y = 0, .z = 0 }, Quat(f32).FromAxisAngle(.{ .x = 0, .y = 0, .z = 1 }, std.math.pi / 2.0), ONE);
+    try std.testing.expectApproxEqAbs(@as(f32, -1), turned.x, eps);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), turned.y, eps);
+
+    //a sphere's pivot is in its radius: on its left, its middle is a radius to the right
+    var ball = Sphere(0.5);
+    ball.mPivot = .{ .x = -1, .y = 0 };
+    const ball_center = ball.WorldCenter(.{ .x = 0, .y = 0, .z = 0 }, NO_TURN, ONE);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), ball_center.x, eps);
+}
+
+test "a pivoted collider's box and sphere, what rays, the BVH and Show Colliders use, are where the tests put it" {
+    var transform = PlacedAt(.{ .x = 3, .y = 0, .z = 0 }, ONE);
+    var pipe = Box(.{ .x = 1, .y = 2, .z = 1 });
+    pipe.mPivot = .{ .x = 0, .y = -1 };
+    const box = ShapeGeometry.ColliderBox(&transform, &pipe, null);
+    try std.testing.expectApproxEqAbs(@as(f32, 3), box.Center.x, eps);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), box.Center.y, eps);
+
+    var ball = Sphere(0.5);
+    ball.mPivot = .{ .x = 0, .y = 1 };
+    const sphere = ShapeGeometry.ColliderSphere(&transform, &ball, null);
+    try std.testing.expectApproxEqAbs(@as(f32, -0.5), sphere.Center.y, eps);
 }

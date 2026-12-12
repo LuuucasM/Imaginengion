@@ -117,6 +117,11 @@ pub fn SweepShapes(contact: *Contact, origin_transform_comp: *const TransformCom
     return SweepAlong(contact, origin_transform_comp, origin_collider, target_transform_comp, target_collider, motion.DivScalar(length), length) != null;
 }
 
+/// Where a collider's shape is in the world: its entity's origin moved by its pivot (ColliderComponent.WorldCenter)
+fn CenterOf(transform: *const TransformComponent, collider: *const ColliderComponent) Vec3(f32) {
+    return collider.WorldCenter(transform.GetWorldPosition(), transform.GetWorldRotation(), transform.GetWorldScale());
+}
+
 /// SweepShapes given the path as a unit direction and a length, which can be +inf, and answering how far along it
 /// the target got before it hit: 0 when it started touching or inside, null on a miss
 pub fn SweepAlong(contact: *Contact, origin_transform_comp: *const TransformComponent, origin_collider: *const ColliderComponent, target_transform_comp: *const TransformComponent, target_collider: *const ColliderComponent, direction: Vec3(f32), length: f32) ?f32 {
@@ -148,7 +153,7 @@ pub fn SweepAlong(contact: *Contact, origin_transform_comp: *const TransformComp
 fn ShapeSphere(contact: *Contact, shape_transform_comp: *const TransformComponent, shape_collider: *const ColliderComponent, sphere_transform_comp: *const TransformComponent, sphere_collider: *const ColliderComponent) void {
     const shape_rotation = shape_transform_comp.GetWorldRotation();
     const shape_scale = shape_transform_comp.GetWorldScale();
-    const local_center = SDF.GetLocalPoint(sphere_transform_comp.GetWorldPosition(), shape_transform_comp.GetWorldPosition(), shape_rotation);
+    const local_center = SDF.GetLocalPoint(CenterOf(sphere_transform_comp, sphere_collider), CenterOf(shape_transform_comp, shape_collider), shape_rotation);
 
     const radius = sphere_collider.GetWorldRadius(sphere_transform_comp.GetWorldScale());
 
@@ -174,13 +179,13 @@ fn BoxBox(contact: *Contact, origin_transform_comp: *const TransformComponent, o
     const origin_scale = origin_transform_comp.GetWorldScale();
     const target_scale = target_transform_comp.GetWorldScale();
     const origin_box: OrientedBox = .{
-        .mCenter = origin_transform_comp.GetWorldPosition(),
+        .mCenter = CenterOf(origin_transform_comp, origin_collider),
         .mRotation = origin_transform_comp.GetWorldRotation(),
         .mHalfExtents = origin_collider.GetWorldHalfExtents(origin_scale),
         .mCornerRadius = origin_collider.GetWorldCornerRadius(origin_scale),
     };
     const target_box: OrientedBox = .{
-        .mCenter = target_transform_comp.GetWorldPosition(),
+        .mCenter = CenterOf(target_transform_comp, target_collider),
         .mRotation = target_transform_comp.GetWorldRotation(),
         .mHalfExtents = target_collider.GetWorldHalfExtents(target_scale),
         .mCornerRadius = target_collider.GetWorldCornerRadius(target_scale),

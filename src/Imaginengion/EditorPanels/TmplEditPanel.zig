@@ -1,6 +1,6 @@
 //! A window for editing one template, in the editor's own UI: a Save button, then the template's tree, a preview of it
-//! and the selected object's components side by side, with dividers to drag. Closing the window saves it and takes it
-//! away. The template is loaded from its file into its own scene in EngineContext.mTmplEditWorld, where nothing runs,
+//! and the selected object's components over its scripts side by side, with dividers to drag. Closing the window saves
+//! it and takes it away. The template is loaded from its file into its own scene in EngineContext.mTmplEditWorld, where nothing runs,
 //! and written back to the same file. The selection is the window's own, not the editor's. A scene template's tree is
 //! the scene, then its entities; players and game contexts have no preview. A template file dragged onto a row of the
 //! tree nests a copy of that template there. The editor keeps one per open template
@@ -23,6 +23,7 @@ const EntityUIEvent = @import("../Events/UIEventData.zig").EntityEvent;
 const PointerDroppedEvent = @import("../Events/PointerEventData.zig").PointerDroppedEvent;
 const HierarchyPanel = @import("HierarchyPanel.zig").HierarchyPanel;
 const ComponentsPanel = @import("ComponentsPanel.zig");
+const ScriptsPanel = @import("ScriptsPanel.zig");
 const TmplPreview = @import("TmplPreview.zig");
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
@@ -40,6 +41,8 @@ const AT = Vec2(f32){ .x = 0, .y = 0 };
 const TREE_WIDTH: f32 = 240;
 const PREVIEW_WIDTH: f32 = 360;
 const ABOVE_PANES: f32 = 80;
+/// How tall the components pane starts, the scripts pane under it taking the rest
+const COMPONENTS_HEIGHT: f32 = 260;
 
 /// The tree, for the kind of object the template is. A scene's is the scene, then its entities
 const Trees = union(enum) {
@@ -61,6 +64,8 @@ mWindow: Entity = .uninit,
 mSave: Entity = .uninit,
 mTrees: Trees = undefined,
 mComponents: ComponentsPanel = .{},
+/// The selected object's scripts, under the components: a script file dropped on it is added to that object
+mScripts: ScriptsPanel = .{},
 /// Null for templates with nothing to draw
 mPreview: ?TmplPreview = null,
 
@@ -109,7 +114,10 @@ fn BuildWindow(self: *TmplEditPanel, engine_context: *EngineContext, camera_scen
         self.mPreview = try TmplPreview.Build(engine_context, camera_scene, right.First);
         break :blk right.Second;
     } else split.Second;
-    self.mComponents = try ComponentsPanel.Build(engine_context, components_pane);
+    //the components over the scripts, both for the window's own selection
+    const object_panes = try Widgets.Split(engine_context, .{ .Entity = components_pane }, .Column, .First, COMPONENTS_HEIGHT);
+    self.mComponents = try ComponentsPanel.Build(engine_context, object_panes.First);
+    self.mScripts = try ScriptsPanel.Build(engine_context, object_panes.Second);
 
     self.mTrees = switch (self.mRoot) {
         .entity => .{ .entity = try HierarchyPanel(Entity).BuildForRoots(engine_context, tree_pane) },
@@ -132,6 +140,7 @@ pub fn Deinit(self: *TmplEditPanel, keep_allocator: std.mem.Allocator) void {
         inline else => |*tree| tree.Deinit(keep_allocator),
     }
     self.mComponents.Deinit(keep_allocator);
+    self.mScripts.Deinit(keep_allocator);
 }
 
 /// Whether its window is open. Closed, the editor saves it and takes it away (Close)
@@ -178,6 +187,7 @@ pub fn Update(self: *TmplEditPanel, engine_context: *EngineContext) !void {
         .gamecontext => |*tree| try tree.UpdateRoots(engine_context, &.{self.mRoot.gamecontext}, self.mSelected),
     }
     try self.mComponents.Update(engine_context, self.mSelected);
+    try self.mScripts.Update(engine_context, self.mSelected);
 }
 
 /// Draws its preview, sized to its pane as `ui_view` (the editor UI's camera) sees it. Inside the renderer's frame,
@@ -214,6 +224,7 @@ pub fn OnLeftClick(self: *TmplEditPanel, engine_context: *EngineContext, entity:
     if (self.mComponents.ActionOf(entity)) |action| {
         if (action != .EditUIElement) try self.mComponents.Run(engine_context, action);
     }
+    if (self.mScripts.ActionOf(entity)) |script| try ScriptsPanel.Run(engine_context, script);
 }
 
 /// A right click on `entity`: a tree row's menu opening
@@ -228,8 +239,10 @@ pub fn OnRightClick(self: *TmplEditPanel, engine_context: *EngineContext, entity
 }
 
 /// A drop on `entity`: a template file let go over a row of the tree nests a copy of it under that row's object, which
-/// is then selected (HierarchyPanel.OnTmplDrop)
+/// is then selected (HierarchyPanel.OnTmplDrop), and a script file let go over the scripts pane is added to the
+/// selected object
 pub fn OnDrop(self: *TmplEditPanel, engine_context: *EngineContext, entity: Entity, dropped: PointerDroppedEvent) !void {
+    try self.mScripts.OnDrop(engine_context, entity, dropped, self.mSelected);
     const shell = switch (self.mTrees) {
         .scene_layer => |*trees| try trees.Scene.OnTmplDrop(engine_context, entity, dropped, self.mTmpl) orelse
             try trees.Entities.OnTmplDrop(engine_context, entity, dropped, self.mTmpl),

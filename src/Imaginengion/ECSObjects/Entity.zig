@@ -129,7 +129,6 @@ pub const NewTmplShell = Core.NewTmplShell;
 
 pub const Fill = Core.Fill;
 
-
 pub const MakeTmpl = Core.MakeTmpl;
 
 pub fn GetViewComponent(self: Entity) ?*ViewComponent {
