@@ -1,10 +1,10 @@
-//! The sprite animation pass: moves every SpriteAnimComponent's clock on and sets its entity's SurfaceComponent's UVs
-//! to the frame showing. After the scripts, which pick what plays, and before drawing:
-//!     try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{ world, world.mClocks.StepSeconds(.Game) });
-//! It goes by the world's Game clock (WorldClocks), not the loop's real time, so pausing or slowing the game does the same
-//! to the animations
-//! A dt of 0 only shows each one's frame where its clock is: the editor does that for the world being edited, so an
-//! animation picked shows its first frame rather than the whole texture
+//! The sprite animation pass: hands each SpriteAnimComponent's settings to its timer with its world's clock readings
+//! (SpriteAnimComponent.Update) and sets its entity's SurfaceComponent's UVs to the frame showing. After the scripts,
+//! which pick what plays, and before drawing:
+//!     try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{world});
+//! The timers go by the world's clocks (WorldClocks), not the loop's real time, so pausing or slowing the game does the
+//! same to the animations. A world being edited has clocks that stand still, so there an animation picked shows its
+//! first frame rather than the whole texture
 const std = @import("std");
 const EngineContext = @import("../Core/EngineContext.zig");
 const WorldManager = @import("../Core/WorldManager.zig");
@@ -16,7 +16,7 @@ const SpriteAnimAsset = @import("../ECSComponents/Asset/SpriteAnimAsset.zig");
 
 pub const Name = "SpriteAnim";
 
-pub fn Run(engine_context: *EngineContext, world: *WorldManager, dt: f32) !void {
+pub fn Run(engine_context: *EngineContext, world: *WorldManager) !void {
     const zone = Tracy.ZoneInit("SpriteAnimSystem::Run", @src());
     defer zone.Deinit();
 
@@ -29,17 +29,11 @@ pub fn Run(engine_context: *EngineContext, world: *WorldManager, dt: f32) !void 
         //an animation the file hasn't (renamed, or a file that couldn't be read: the empty default)
         const anim_index = anim_component.AnimIndexIn(file) orelse continue;
 
-        //the clock counts seconds, the animation milliseconds
-        anim_component.mClock.Advance(dt, @as(f32, @floatFromInt(file.Length(anim_index))) / 1000);
+        const time_ms = anim_component.Update(&world.mClocks, file.Length(anim_index));
 
         const surface = entity.GetComponentMut(SurfaceComponent) orelse continue;
-        Paint(surface, file, file.FrameAt(anim_index, TimeMs(anim_component.mClock.mTime)));
+        Paint(surface, file, file.FrameAt(anim_index, time_ms));
     }
-}
-
-/// `seconds` in whole milliseconds, the frame it is in
-pub fn TimeMs(seconds: f32) u32 {
-    return @intFromFloat(@max(0, seconds * 1000));
 }
 
 /// Sets `surface`'s UVs to frame `frame_index` of `file`

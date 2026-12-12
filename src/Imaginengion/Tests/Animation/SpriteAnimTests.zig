@@ -1,13 +1,11 @@
-//! Sprite animation: reading a .flip file (ECSComponents/Asset/SpriteAnimAsset.zig) and which frame shows when, the
-//! clock every animation component keeps (Animation/PlaybackClock.zig), SpriteAnimComponent's playing by name hash and
-//! saving, and turning an Aseprite sheet into a .flip file (Animation/AsepriteImport.zig).
+//! Sprite animation: reading a .flip file (ECSComponents/Asset/SpriteAnimAsset.zig) and which frame shows when,
+//! SpriteAnimComponent's timer on its world's clocks (Update), its playing by name hash and saving, and turning an Aseprite sheet into a .flip file (Animation/AsepriteImport.zig).
 //! Run with `zig build test-engine`.
 const std = @import("std");
 
 const SpriteAnimAsset = @import("../../ECSComponents/Asset/SpriteAnimAsset.zig");
 const SpriteAnimComponent = @import("../../ECSComponents/Entity/SpriteAnimComponent.zig");
-const PlaybackClock = @import("../../Animation/PlaybackClock.zig");
-const SpriteAnimSystem = @import("../../Animation/SpriteAnimSystem.zig");
+const WorldClocks = @import("../../Core/WorldClocks.zig");
 const AsepriteImport = @import("../../Animation/AsepriteImport.zig");
 
 /// A bird: Flap, three frames along the top half of a texture (100, 50 and 150 ms), and Die, one frame
@@ -82,29 +80,103 @@ test "each frame shows until its end, and the last past its animation's end" {
     //the second animation's frames come after the first's
     try std.testing.expectEqual(3, file.FrameAt(1, 0));
     try std.testing.expectEqual(3, file.FrameAt(1, 5000));
-
-    //the clock's seconds, as the system turns them into milliseconds
-    try std.testing.expectEqual(1, file.FrameAt(0, SpriteAnimSystem.TimeMs(0.12)));
 }
 
-test "the clock loops, or stops at the end of what plays once" {
-    var looping: PlaybackClock = .{};
-    looping.Advance(0.25, 0.3);
-    looping.Advance(0.1, 0.3);
-    try std.testing.expectApproxEqAbs(@as(f32, 0.05), looping.mTime, 1e-5);
-    try std.testing.expect(looping.mPlaying);
+const ms = std.time.ns_per_ms;
 
-    var once: PlaybackClock = .{ .mLoop = false, .mSpeed = 2 };
-    once.Advance(0.2, 0.3);
-    try std.testing.expectEqual(@as(f32, 0.3), once.mTime);
-    try std.testing.expect(!once.mPlaying);
-    //stopped: time stays
-    once.Advance(1, 0.3);
-    try std.testing.expectEqual(@as(f32, 0.3), once.mTime);
+test "an animation goes by its world's clock: one that loops wraps round, one that plays once stops at its end" {
+    var clocks: WorldClocks = .{};
+    var looping: SpriteAnimComponent = .{};
+    //starts the first pass it is seen
+    try std.testing.expectEqual(@as(u32, 0), looping.Update(&clocks, 300));
+    clocks.Advance(250 * ms);
+    try std.testing.expectEqual(@as(u32, 250), looping.Update(&clocks, 300));
+    clocks.Advance(100 * ms);
+    try std.testing.expectEqual(@as(u32, 50), looping.Update(&clocks, 300));
+    try std.testing.expect(!looping.IsStopped());
+
+    var once: SpriteAnimComponent = .{ .mLoop = false, .mSpeed = 2 };
+    try std.testing.expectEqual(@as(u32, 0), once.Update(&clocks, 300));
+    clocks.Advance(200 * ms);
+    try std.testing.expectEqual(@as(u32, 300), once.Update(&clocks, 300));
+    try std.testing.expect(once.IsStopped());
+    //stopped: stays on its last frame
+    clocks.Advance(200 * ms);
+    try std.testing.expectEqual(@as(u32, 300), once.Update(&clocks, 300));
 
     once.Restart();
-    try std.testing.expectEqual(@as(f32, 0), once.mTime);
-    try std.testing.expect(once.mPlaying);
+    try std.testing.expectEqual(@as(u32, 0), once.Update(&clocks, 300));
+    try std.testing.expect(!once.IsStopped());
+}
+
+test "pausing the game holds an animation on the Game clock, one on the Unscaled clock goes on" {
+    var clocks: WorldClocks = .{};
+    var game: SpriteAnimComponent = .{};
+    var unscaled: SpriteAnimComponent = .{ .mClock = .Unscaled };
+    _ = game.Update(&clocks, 1000);
+    _ = unscaled.Update(&clocks, 1000);
+
+    clocks.SetPaused(true);
+    clocks.Advance(100 * ms);
+    try std.testing.expectEqual(@as(u32, 0), game.Update(&clocks, 1000));
+    try std.testing.expectEqual(@as(u32, 100), unscaled.Update(&clocks, 1000));
+
+    //slow motion
+    clocks.SetPaused(false);
+    clocks.SetScale(0.5);
+    clocks.Advance(100 * ms);
+    try std.testing.expectEqual(@as(u32, 50), game.Update(&clocks, 1000));
+    try std.testing.expectEqual(@as(u32, 200), unscaled.Update(&clocks, 1000));
+}
+
+test "a speed change, a stop or another clock carries on from the frame it is on" {
+    var clocks: WorldClocks = .{};
+    var anim: SpriteAnimComponent = .{};
+    _ = anim.Update(&clocks, 1000);
+    clocks.Advance(100 * ms);
+    try std.testing.expectEqual(@as(u32, 100), anim.Update(&clocks, 1000));
+
+    anim.mSpeed = 2;
+    try std.testing.expectEqual(@as(u32, 100), anim.Update(&clocks, 1000));
+    clocks.Advance(100 * ms);
+    try std.testing.expectEqual(@as(u32, 300), anim.Update(&clocks, 1000));
+
+    //stopped by a script, then the pass the same frame
+    anim.Stop();
+    try std.testing.expectEqual(@as(u32, 300), anim.Update(&clocks, 1000));
+    clocks.Advance(100 * ms);
+    try std.testing.expectEqual(@as(u32, 300), anim.Update(&clocks, 1000));
+    anim.mPlaying = true;
+    try std.testing.expectEqual(@as(u32, 300), anim.Update(&clocks, 1000));
+    clocks.Advance(100 * ms);
+    try std.testing.expectEqual(@as(u32, 500), anim.Update(&clocks, 1000));
+
+    //the game paused, so the two clocks read differently: onto the Unscaled one, from the same point
+    clocks.SetPaused(true);
+    clocks.Advance(100 * ms);
+    try std.testing.expectEqual(@as(u32, 500), anim.Update(&clocks, 1000));
+    anim.mClock = .Unscaled;
+    try std.testing.expectEqual(@as(u32, 500), anim.Update(&clocks, 1000));
+    clocks.Advance(100 * ms);
+    try std.testing.expectEqual(@as(u32, 700), anim.Update(&clocks, 1000));
+}
+
+test "played backwards, it starts at its end: one that loops wraps round to its end, one that plays once stops at its start" {
+    var clocks: WorldClocks = .{};
+    var looping: SpriteAnimComponent = .{ .mSpeed = -1 };
+    try std.testing.expectEqual(@as(u32, 300), looping.Update(&clocks, 300));
+    clocks.Advance(100 * ms);
+    try std.testing.expectEqual(@as(u32, 200), looping.Update(&clocks, 300));
+    clocks.Advance(250 * ms);
+    try std.testing.expectEqual(@as(u32, 250), looping.Update(&clocks, 300));
+
+    var once: SpriteAnimComponent = .{ .mSpeed = -1, .mLoop = false };
+    try std.testing.expectEqual(@as(u32, 300), once.Update(&clocks, 300));
+    clocks.Advance(250 * ms);
+    try std.testing.expectEqual(@as(u32, 50), once.Update(&clocks, 300));
+    clocks.Advance(100 * ms);
+    try std.testing.expectEqual(@as(u32, 0), once.Update(&clocks, 300));
+    try std.testing.expect(once.IsStopped());
 }
 
 test "Play finds animations by a hash made when it compiles, and leaves the one it has alone" {
@@ -122,16 +194,16 @@ test "Play finds animations by a hash made when it compiles, and leaves the one 
     try std.testing.expectEqualStrings("Die", anim.GetAnimName());
 
     //asked again every frame: carries on, and a one-shot that ended stays ended
-    anim.mClock.mTime = 0.2;
-    anim.mClock.mPlaying = false;
+    anim.mRestart = false;
+    anim.mPlaying = false;
     anim.Play("Die");
-    try std.testing.expectEqual(@as(f32, 0.2), anim.mClock.mTime);
+    try std.testing.expect(!anim.mRestart);
     try std.testing.expect(anim.IsStopped());
 
-    //by a name only known running, the same
+    //by a name only known running, the same: another one starts over
     try anim.PlayByName("Flap");
     try std.testing.expect(!anim.IsStopped());
-    try std.testing.expectEqual(@as(f32, 0), anim.mClock.mTime);
+    try std.testing.expect(anim.mRestart);
     try std.testing.expectEqual(@as(?u32, 0), anim.AnimIndexIn(&file));
     const too_long: [SpriteAnimComponent.MAX_NAME_LEN + 1]u8 = @splat('x');
     try std.testing.expectError(error.NameTooLong, anim.PlayByName(&too_long));
@@ -159,21 +231,25 @@ test "an animation's place is looked for again when its file is read with them m
 test "a sprite animation is saved with its animation by name and read back" {
     var anim: SpriteAnimComponent = .{};
     anim.Play("Flap");
-    anim.mClock.mSpeed = 1.5;
-    anim.mClock.mLoop = false;
+    anim.mSpeed = -1.5;
+    anim.mLoop = false;
+    anim.mClock = .Unscaled;
 
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
     var write_stream: std.json.Stringify = .{ .writer = &out.writer };
     try write_stream.write(anim);
-    try std.testing.expectEqualStrings("{\"File\":null,\"Anim\":\"Flap\",\"Speed\":1.5,\"Loop\":false,\"Playing\":true}", out.written());
+    try std.testing.expectEqualStrings("{\"File\":null,\"Anim\":\"Flap\",\"Speed\":-1.5,\"Loop\":false,\"Playing\":true,\"Clock\":\"Unscaled\"}", out.written());
 
     const parsed = try std.json.parseFromSlice(SpriteAnimComponent, std.testing.allocator, out.written(), .{});
     defer parsed.deinit();
     try std.testing.expectEqualStrings("Flap", parsed.value.GetAnimName());
     try std.testing.expectEqual(SpriteAnimAsset.NameHash("Flap"), parsed.value.mHash);
-    try std.testing.expectEqual(@as(f32, 1.5), parsed.value.mClock.mSpeed);
-    try std.testing.expect(!parsed.value.mClock.mLoop);
+    try std.testing.expectEqual(@as(f32, -1.5), parsed.value.mSpeed);
+    try std.testing.expect(!parsed.value.mLoop);
+    try std.testing.expectEqual(WorldClocks.Clock.Unscaled, parsed.value.mClock);
+    //a loaded one starts over when it is first seen
+    try std.testing.expect(parsed.value.mRestart);
     try std.testing.expect(!parsed.value.mFile.IsIDValid());
 }
 

@@ -273,7 +273,7 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
     {
         const animation_zone = Tracy.ZoneInit("Animation Section", @src());
         defer animation_zone.Deinit();
-        try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{ game_world, game_world.mClocks.StepSeconds(.Game) });
+        try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{game_world});
     }
     //-------------Animation End----------------
 

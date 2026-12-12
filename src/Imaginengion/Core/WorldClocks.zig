@@ -2,10 +2,11 @@
 //! They only move on a pass the world's game runs (the scheduler moves them, Scheduler.BeginLoop), so a world being
 //! edited stands still and a played one starts at 0 (Reset, when Play copies a world into it).
 //!
-//! Gameplay reads the Game clock: timers, and through its step the physics and the animations. The Unscaled clock moves
-//! with it while the world runs but is never to be paused or slowed down, for what has to keep going while the game is
-//! paused, like a pause menu's own timers. Neither can be paused or scaled yet: when they can, it is only how Advance
-//! moves the Game clock that changes, and everything reading it follows.
+//! Gameplay reads the Game clock: timers, and through its step the physics, the animations and scripts' OnUpdate
+//! (owner.GameStep()). Pausing the game holds it still and slow motion moves it slower (SetPaused, SetScale), and
+//! everything reading it follows. The Unscaled clock moves the whole step whenever the world runs, whatever the pause or
+//! speed, for what has to keep going while the game is paused: a pause menu's own timers, and input. Neither setting is
+//! saved: a world whose game starts over (Reset) starts unpaused at speed 1.
 //!
 //! Each clock keeps where it was last pass too, so "did this happen this pass" is a compare between the two, with
 //! nothing written to what is being checked.
@@ -32,6 +33,10 @@ const Times = struct {
 };
 
 mClocks: std.EnumArray(Clock, Times) = .initFill(.{}),
+/// The game is paused: the Game clock holds still while the world runs
+mPaused: bool = false,
+/// How fast the Game clock goes compared with the Unscaled one: 1 as made, 0.5 slow motion, 2 twice as fast
+mScale: f32 = 1,
 
 /// A pass the world's game runs, `dt_ns` after the last one
 pub fn Advance(self: *WorldClocks, dt_ns: i64) void {
@@ -39,8 +44,36 @@ pub fn Advance(self: *WorldClocks, dt_ns: i64) void {
     for (std.enums.values(Clock)) |clock| {
         const times = self.mClocks.getPtr(clock);
         times.mLast = times.mNow;
-        times.mNow += step;
+        times.mNow += switch (clock) {
+            .Game => self.GameStepOf(step),
+            .Unscaled => step,
+        };
     }
+}
+
+/// How far the Game clock moves in a pass `step` long
+fn GameStepOf(self: *const WorldClocks, step: i64) i64 {
+    if (self.mPaused) return 0;
+    if (self.mScale == 1) return step;
+    return @intFromFloat(@round(@as(f64, @floatFromInt(step)) * self.mScale));
+}
+
+/// Pauses the game (true) or goes on with it (false), from the next pass
+pub fn SetPaused(self: *WorldClocks, paused: bool) void {
+    self.mPaused = paused;
+}
+
+pub fn IsPaused(self: *const WorldClocks) bool {
+    return self.mPaused;
+}
+
+/// How fast the game goes from the next pass: 1 as made, 0.5 slow motion. Never backwards: below 0 counts as 0
+pub fn SetScale(self: *WorldClocks, scale: f32) void {
+    self.mScale = @max(scale, 0);
+}
+
+pub fn Scale(self: *const WorldClocks) f32 {
+    return self.mScale;
 }
 
 /// A pass the world's game doesn't run: the clocks stand still, and nothing reads as having happened this pass

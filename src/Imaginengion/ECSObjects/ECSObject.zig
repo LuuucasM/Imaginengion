@@ -259,6 +259,13 @@ pub fn Core(comptime Self: type) type {
             return self.mManager;
         }
 
+        /// How long this pass was in its world's game time, in seconds: the dt for moving gameplay in OnUpdate. 0 while
+        /// the game is paused, shorter in slow motion (WorldClocks). engine_context.mDT is the real loop time, which
+        /// keeps going while the game is paused
+        pub fn GameStep(self: Self) f32 {
+            return self.GetWorld().mClocks.StepSeconds(.Game);
+        }
+
         pub fn GetName(self: Self) []const u8 {
             return GetComponent(self, NameComponent).?.*.mName.items;
         }

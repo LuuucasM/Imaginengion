@@ -11,6 +11,7 @@ const Script = @This();
 //Hooks: take the // off any you want. Return .Continue to let the next script have its turn, .Handled to stop it here, .Failed when what it was for couldn't happen. An error (try) is logged and hands back .Error. After .Failed or .Error, what the hook changed is dropped
 
 //every frame, before the physics step
+//owner.GameStep() is how long the frame was in game time, in seconds (0 while the game is paused): move gameplay by it
 pub fn OnUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.Player) !IM.ScriptResult {
     _ = .{ self, engine_context, owner };
     return .Continue;

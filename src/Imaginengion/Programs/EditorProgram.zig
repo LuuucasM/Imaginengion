@@ -597,10 +597,10 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         const animation_zone = Tracy.ZoneInit("Animation Section", @src());
         defer animation_zone.Deinit();
         //what is being edited only shows the frame its clip starts on, so a sheet picked shows a frame, not the whole image
-        try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{ &engine_context.mGameWorld, @as(f32, 0) });
-        try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{ &engine_context.mTmplEditWorld, @as(f32, 0) });
+        try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{&engine_context.mGameWorld});
+        try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{&engine_context.mTmplEditWorld});
         if (self.mEditorState == .Play) {
-            try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{ &engine_context.mSimulateWorld, engine_context.mSimulateWorld.mClocks.StepSeconds(.Game) });
+            try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{&engine_context.mSimulateWorld});
         }
     }
     //-------------Animation End----------------
@@ -1291,6 +1291,7 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
     if (e._InputCode == .F5) {
         try self.OnChangeEditorStateEvent(engine_context);
     }
+    if (e._InputCode == .F8 and e._Repeat == 0) self.TogglePause(engine_context);
     //the shader heatmap's own shortcut, which works however hard the heatmap makes the menus to read: off, each count in
     //turn, then off again
     if (e._InputCode == .F6) {
@@ -1404,6 +1405,15 @@ pub fn OnChangeEditorStateEvent(self: *EditorProgram, engine_context: *EngineCon
     }
 }
 
+/// Pauses the game being played, or goes on with it: the same Game clock pause its own scripts set (WorldClocks), so
+/// what goes by the Unscaled clock (input, a pause menu's timers) keeps going, and the game can unpause it. Nothing while
+/// stopped: Play starts a fresh world, unpaused
+fn TogglePause(self: *EditorProgram, engine_context: *EngineContext) void {
+    if (self.mEditorState != .Play) return;
+    const clocks = &engine_context.mSimulateWorld.mClocks;
+    clocks.SetPaused(!clocks.IsPaused());
+}
+
 fn RenderRenderTargets(self: *EditorProgram, engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("EditorProgram::RenderRenderTargets", @src());
     defer zone.Deinit();
@@ -1458,6 +1468,8 @@ fn UpdateMenuBar(self: *EditorProgram, engine_context: *EngineContext) !void {
         .Selected = if (self.mSelectedObj) |selected_object| selected_object.Kind() else null,
         //stopping is always allowed, starting needs a run player that can be drawn
         .CanPlayStop = self.mEditorState == .Play or (if (self.mRunPlayer) |run_player| run_player.GetRenderView() != null else false),
+        .Playing = self.mEditorState == .Play,
+        .Paused = engine_context.mSimulateWorld.mClocks.IsPaused(),
         .PlayPreview = self.mShowPlayPreview,
         .VSync = engine_context.mRenderer.mPresentMode == .VSync,
         .Heatmap = engine_context.mRenderer.mHeatmap,
@@ -1613,6 +1625,7 @@ fn RunMenuAction(self: *EditorProgram, engine_context: *EngineContext, action: E
         },
         .PickTheme => try self.PickTheme(engine_context),
         .PlayStop => try self.OnChangeEditorStateEvent(engine_context),
+        .TogglePause => self.TogglePause(engine_context),
         .TogglePlayPreview => self.mShowPlayPreview = !self.mShowPlayPreview,
         //made at the start of the next pass, between frames, wherever in this one it was asked for
         .ToggleVSync => try engine_context.mSystemEventManager.Insert(keep_allocator, .FrameStart, .{

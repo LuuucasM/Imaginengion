@@ -70,6 +70,8 @@ pub const Action = union(enum) {
     TogglePanel: Panel,
     PickTheme,
     PlayStop,
+    /// pause the game being played if it is going, go on with it if it is paused (its Game clock, WorldClocks)
+    TogglePause,
     TogglePlayPreview,
     /// make the player the one the play preview follows, or stop following it if it already is
     FollowPlayer: Player,
@@ -112,6 +114,10 @@ pub const State = struct {
     Selected: ?ObjectKind,
     /// whether Play/Stop can be used: stopping always, starting with a run player that can be drawn
     CanPlayStop: bool,
+    /// whether a game is being played, so it can be paused
+    Playing: bool = false,
+    /// whether the game being played is paused
+    Paused: bool = false,
     PlayPreview: bool,
     /// whether frames wait for the screen's refresh (Renderer.mPresentMode)
     VSync: bool,
@@ -142,6 +148,7 @@ mCollisionLayers: Entity = .uninit,
 mLightChannels: Entity = .uninit,
 mExportGame: Entity = .uninit,
 mPlayStop: Entity = .uninit,
+mPause: Entity = .uninit,
 mPlayPreview: Entity = .uninit,
 mVSync: Entity = .uninit,
 /// The Shader Heatmap submenu's items: Off, and one per count it can show
@@ -192,6 +199,8 @@ pub fn Build(engine_context: *EngineContext, bar: Entity) !EditorMenuBar {
     _ = try self.Add(engine_context, editor, "UI Theme...", item_options, .PickTheme);
     const play_menu = try Widgets.Submenu(engine_context, editor, "Play Menu");
     self.mPlayStop = try self.Add(engine_context, play_menu, "Play/Stop", .{ .Shortcut = "F5" }, .PlayStop);
+    //the same pause a game's own scripts set: what goes by the Unscaled clock (input, a pause menu) keeps going
+    self.mPause = try self.Add(engine_context, play_menu, "Pause Game", .{ .Checkable = true, .Shortcut = "F8" }, .TogglePause);
     self.mPlayPreview = try self.Add(engine_context, editor, "Use Preview Panel", check_options, .TogglePlayPreview);
     self.mPlayersMenu = try Widgets.Submenu(engine_context, editor, "Player Camera");
     _ = try Widgets.Separator(engine_context, .{ .Entity = editor });
@@ -253,6 +262,8 @@ pub fn Update(self: *EditorMenuBar, engine_context: *EngineContext, state: State
     try WidgetActions.SetDisabled(engine_context, self.mExportEntity, state.Selected != .Entity);
     try WidgetActions.SetDisabled(engine_context, self.mSaveProject, !state.ProjectOpen);
     try WidgetActions.SetDisabled(engine_context, self.mPlayStop, !state.CanPlayStop);
+    try WidgetActions.SetDisabled(engine_context, self.mPause, !state.Playing);
+    try WidgetActions.SetChecked(engine_context, self.mPause, state.Playing and state.Paused);
 
     try self.UpdatePlayers(engine_context, state.Players);
     for (self.mPlayerItems.items) |entry| {

@@ -1,5 +1,5 @@
-//! Pausing a world's physics (PhysicsManager.SetPaused): no steps while paused, no catching up on the paused time
-//! afterwards, and a world copied for play starting unpaused. No window and no GPU.
+//! Pausing a world's game (WorldClocks.SetPaused) and its physics: no steps while paused, no catching up on the paused
+//! time afterwards, and a world copied for play starting unpaused. No window and no GPU.
 //! Run with `zig build test-engine`.
 const std = @import("std");
 
@@ -55,7 +55,7 @@ test "a paused world's bodies stand still, and carry on without catching up on t
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const physics = &engine_context.mEditorWorld.mPhysicsManager;
+    const clocks = &engine_context.mEditorWorld.mClocks;
     const scene = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
 
     //6 units a second is 0.1 a step, and every frame here is one step long
@@ -66,8 +66,8 @@ test "a paused world's bodies stand still, and carry on without catching up on t
     const before = PositionOf(body);
     const velocity_before = body.GetComponent(RigidBodyComponent).?.GetVelocity();
 
-    physics.SetPaused(true);
-    try std.testing.expect(physics.IsPaused());
+    clocks.SetPaused(true);
+    try std.testing.expect(clocks.IsPaused());
     for (0..30) |_| {
         engine_context.mScheduler.BeginLoop(engine_context, 0, &.{.Editor});
         try engine_context.mEditorWorld.OnPhysicsUpdate(engine_context);
@@ -77,7 +77,7 @@ test "a paused world's bodies stand still, and carry on without catching up on t
     try std.testing.expectEqual(velocity_before, body.GetComponent(RigidBodyComponent).?.GetVelocity());
 
     //one frame after carrying on is one step, not the 30 paused ones as well
-    physics.SetPaused(false);
+    clocks.SetPaused(false);
     engine_context.mScheduler.BeginLoop(engine_context, 0, &.{.Editor});
     try engine_context.mEditorWorld.OnPhysicsUpdate(engine_context);
     try std.testing.expectApproxEqAbs(@as(f32, 0.2), PositionOf(body).x, eps);
@@ -89,9 +89,9 @@ test "a world copied for play starts unpaused, whatever the world it came from" 
     const engine_context = world.mEngineContext;
 
     //the play world as a game quit while paused left it
-    engine_context.mSimulateWorld.mPhysicsManager.SetPaused(true);
+    engine_context.mSimulateWorld.mClocks.SetPaused(true);
 
     //what pressing play again does
     try engine_context.mEditorWorld.Copy(engine_context, &engine_context.mSimulateWorld);
-    try std.testing.expect(!engine_context.mSimulateWorld.mPhysicsManager.IsPaused());
+    try std.testing.expect(!engine_context.mSimulateWorld.mClocks.IsPaused());
 }

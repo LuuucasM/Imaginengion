@@ -8,6 +8,7 @@ const Scheduler = @import("../../Core/Scheduler.zig");
 const PhysicsManager = @import("../../Physics/PhysicsManager.zig");
 const AudioManager = @import("../../AudioManager/AudioManager.zig");
 const WorldClocks = @import("../../Core/WorldClocks.zig");
+const Timer = @import("../../Core/Timer.zig");
 
 /// An engine context nothing has been started on: all the scheduler reads is plain data
 fn NewContext() !*EngineContext {
@@ -38,24 +39,6 @@ test "physics steps are decided at the start of the pass, per world, the leftove
     try std.testing.expectEqual(@as(u32, 0), scheduler.HowMany(.Physics, .Simulate));
     //and the world that was stepped last pass takes none this one
     try std.testing.expectEqual(@as(u32, 0), scheduler.HowMany(.Physics, .Game));
-}
-
-test "a paused world takes no steps and builds no time up" {
-    const engine_context = try NewContext();
-    defer std.heap.page_allocator.destroy(engine_context);
-    const scheduler = &engine_context.mScheduler;
-    const physics = &engine_context.mGameWorld.mPhysicsManager;
-
-    physics.SetPaused(true);
-    engine_context.mDT = 30 * PhysicsManager.PHYSICS_DT;
-    scheduler.BeginLoop(engine_context, 0, &.{.Game});
-    try std.testing.expectEqual(@as(u32, 0), scheduler.HowMany(.Physics, .Game));
-
-    //carrying on is one step for one step's time, not the paused ones as well
-    physics.SetPaused(false);
-    engine_context.mDT = PhysicsManager.PHYSICS_DT;
-    scheduler.BeginLoop(engine_context, 0, &.{.Game});
-    try std.testing.expectEqual(@as(u32, 1), scheduler.HowMany(.Physics, .Game));
 }
 
 test "no pass renders without a renderer to take a frame from, whatever the frame limit says" {
@@ -149,4 +132,77 @@ test "a long pass moves the clocks, and so physics, at most MAX_STEP_NS" {
     //a quarter second is 15 steps; f32 rounding in the leftover time may leave the last one for the next pass
     const steps = scheduler.HowMany(.Physics, .Game);
     try std.testing.expect(steps >= 14 and steps <= 15);
+}
+
+test "a paused game's Game clock, and so its physics, stands still while the Unscaled clock moves on" {
+    const engine_context = try NewContext();
+    defer std.heap.page_allocator.destroy(engine_context);
+    const scheduler = &engine_context.mScheduler;
+    const clocks = &engine_context.mGameWorld.mClocks;
+
+    engine_context.mDT = 0.125;
+    const eighth: i64 = 125 * std.time.ns_per_ms;
+    clocks.SetPaused(true);
+    try std.testing.expect(clocks.IsPaused());
+    scheduler.BeginLoop(engine_context, 0, &.{.Game});
+    try std.testing.expectEqual(@as(i64, 0), clocks.Now(.Game));
+    try std.testing.expectEqual(@as(i64, 0), clocks.Step(.Game));
+    try std.testing.expectEqual(@as(f32, 0), clocks.StepSeconds(.Game));
+    try std.testing.expectEqual(eighth, clocks.Now(.Unscaled));
+    try std.testing.expectEqual(@as(u32, 0), scheduler.HowMany(.Physics, .Game));
+
+    //going on is one pass's time, not the paused ones as well
+    clocks.SetPaused(false);
+    scheduler.BeginLoop(engine_context, 0, &.{.Game});
+    try std.testing.expectEqual(eighth, clocks.Now(.Game));
+    try std.testing.expectEqual(2 * eighth, clocks.Now(.Unscaled));
+}
+
+test "a scaled game's Game clock moves the pass times the scale, the Unscaled clock the whole pass" {
+    const engine_context = try NewContext();
+    defer std.heap.page_allocator.destroy(engine_context);
+    const scheduler = &engine_context.mScheduler;
+    const clocks = &engine_context.mGameWorld.mClocks;
+
+    engine_context.mDT = 0.125;
+    const eighth: i64 = 125 * std.time.ns_per_ms;
+    clocks.SetScale(0.5);
+    scheduler.BeginLoop(engine_context, 0, &.{.Game});
+    try std.testing.expectEqual(@divExact(eighth, 2), clocks.Step(.Game));
+    try std.testing.expectEqual(eighth, clocks.Step(.Unscaled));
+
+    clocks.SetScale(2);
+    scheduler.BeginLoop(engine_context, 0, &.{.Game});
+    try std.testing.expectEqual(2 * eighth, clocks.Step(.Game));
+
+    //never backwards
+    clocks.SetScale(-1);
+    try std.testing.expectEqual(@as(f32, 0), clocks.Scale());
+    scheduler.BeginLoop(engine_context, 0, &.{.Game});
+    try std.testing.expectEqual(@as(i64, 0), clocks.Step(.Game));
+}
+
+test "a timer on the Game clock doesn't end while the game is paused, one on the Unscaled clock does" {
+    const engine_context = try NewContext();
+    defer std.heap.page_allocator.destroy(engine_context);
+    const scheduler = &engine_context.mScheduler;
+    const clocks = &engine_context.mGameWorld.mClocks;
+
+    const game_timer = Timer.Init(clocks.Now(.Game), Timer.Seconds(0.1), false, .Game);
+    const unscaled_timer = Timer.Init(clocks.Now(.Unscaled), Timer.Seconds(0.1), false, .Unscaled);
+    clocks.SetPaused(true);
+    engine_context.mDT = 0.125;
+    scheduler.BeginLoop(engine_context, 0, &.{.Game});
+    try std.testing.expect(!game_timer.EndedBetween(clocks.LastNow(.Game), clocks.Now(.Game)));
+    try std.testing.expect(!game_timer.Done(clocks.Now(.Game)));
+    try std.testing.expect(unscaled_timer.EndedBetween(clocks.LastNow(.Unscaled), clocks.Now(.Unscaled)));
+}
+
+test "a game starting over is unpaused at speed 1" {
+    var clocks: WorldClocks = .{};
+    clocks.SetPaused(true);
+    clocks.SetScale(0.25);
+    clocks.Reset();
+    try std.testing.expect(!clocks.IsPaused());
+    try std.testing.expectEqual(@as(f32, 1), clocks.Scale());
 }

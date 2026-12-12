@@ -30,9 +30,6 @@ pub const SUB_STEP_DT: f32 = PHYSICS_DT / @as(f32, @floatFromInt(SUB_STEPS));
 /// whoever steps the world processes it afterwards, see ProcessEvents
 mEventManager: EventManagerT = .empty,
 
-/// While true the world's physics stands still, see SetPaused
-mPaused: bool = false,
-
 _CollisionManager: CollisionManager = .empty,
 _InternalData: InternalData = .empty,
 
@@ -60,33 +57,19 @@ pub fn ProcessEvents(self: *PhysicsManager, comptime event_category: EventData.E
     self.mEventManager.ClearCategory(world.Keep(), event_category, .ClearRetainingCapacity);
 }
 
-/// Pauses or carries on the world's physics, e.g. from a pause menu's script. While paused there are no physics steps:
-/// nothing moves by its velocity, no forces or gravity, no collisions or their scripts, and no OnPhysicsUpdate scripts.
-/// Time doesn't build up meanwhile, so carrying on doesn't run the paused time's steps all at once. Only the physics
-/// stops: OnUpdate scripts still run, and one that moves things itself checks IsPaused
-pub fn SetPaused(self: *PhysicsManager, paused: bool) void {
-    self.mPaused = paused;
-}
-
-pub fn IsPaused(self: PhysicsManager) bool {
-    return self.mPaused;
-}
-
 /// Drops everything carried from one step to the next: the leftover time, which pairs were touching,
 /// and any events not processed yet. For when the owning world's entities are cleared out or replaced,
-/// since their ids then mean different objects. Unpauses too: pressing play copies a world through this, and a game
-/// quit while paused starts running the next time
+/// since their ids then mean different objects
 pub fn Reset(self: *PhysicsManager, keep_allocator: std.mem.Allocator) void {
-    self.mPaused = false;
     self._InternalData = .empty;
     self._CollisionManager.Reset(keep_allocator);
     self.mEventManager.EventsReset(keep_allocator, .ClearRetainingCapacity);
 }
 
 /// How many fixed steps are due once `dt` more seconds have passed, taken off the leftover time. Asked by the scheduler
-/// at the start of a pass of the loop (Scheduler.BeginLoop). A paused world builds no time up to catch up on later
+/// at the start of a pass of the loop (Scheduler.BeginLoop), with the Game clock's step: a paused game (WorldClocks)
+/// hands it 0, so there are no steps and no time builds up to catch up on later
 pub fn TakeDueSteps(self: *PhysicsManager, dt: f32) u32 {
-    if (self.mPaused) return 0;
     self._InternalData.Accumulator += dt;
     var steps: u32 = 0;
     while (self._InternalData.Accumulator >= PHYSICS_DT) : (self._InternalData.Accumulator -= PHYSICS_DT) steps += 1;
@@ -99,8 +82,6 @@ pub fn OnUpdate(self: *PhysicsManager, engine_context: *EngineContext, world_man
     const zone = Tracy.ZoneInit("PhysicsManager::OnUpdate", @src());
     defer zone.Deinit();
 
-    //paused since the pass started (a script in OnUpdate): its steps are dropped, not kept for later
-    if (self.mPaused) return;
     const world_type = engine_context.TypeOfWorld(world_manager) orelse return;
 
     //fixed steps run this frame: normally 0 or 1, and climbing means physics is falling behind real time

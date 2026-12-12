@@ -113,6 +113,13 @@ pub fn SetSpeed(self: *Timer, now: i64, speed: f32) void {
     self.mSpeed = speed;
 }
 
+/// Goes on from `elapsed` of its own time at `now`, at the speed it has: a jump to a point in it, or the same point
+/// carried over to another clock (mClock changed, `now` on the new one). Left paused if it was
+pub fn SetElapsed(self: *Timer, now: i64, elapsed: i64) void {
+    self.mAnchorTime = now;
+    self.mAnchorElapsed = elapsed;
+}
+
 /// Remembers where it is at `now`, so it can go on from there differently
 fn Anchor(self: *Timer, now: i64) void {
     self.mAnchorElapsed = self.Elapsed(now);

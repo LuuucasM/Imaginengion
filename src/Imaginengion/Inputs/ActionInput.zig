@@ -302,7 +302,7 @@ fn CodePush(self: *ActionInput, world: *WorldManager, ref: PortRef, on: bool) !v
         if (self.StillHeld(ref)) return;
     }
     const was_on = port.mOn;
-    port.Push(on, world.mClocks.Now(.Game), .uninit);
+    port.Push(on, world.mClocks.Now(.Unscaled), .uninit);
     if (port.mOn == was_on) return;
     try self.MarkChanged(world, ref);
     try self.mPushed.append(world.Keep(), .{ .mRef = ref, .mDown = on });
@@ -374,7 +374,7 @@ fn Pressed(self: *ActionInput, engine_context: *EngineContext, world: *WorldMana
     if (matches.items.len == 0) return .Continue;
 
     const table = try PortTable.Build(world, scratch_allocator);
-    const now = world.mClocks.Now(.Game);
+    const now = world.mClocks.Now(.Unscaled);
     var result: ScriptResult = .Continue;
     for (matches.items, 0..) |match, i| {
         //each player once, at its first match
@@ -427,7 +427,7 @@ fn PressesAt(matches: []const Match, owner: Player, level: usize, action: Action
 }
 
 fn Released(self: *ActionInput, engine_context: *EngineContext, world: *WorldManager, button: Button) !void {
-    const now = world.mClocks.Now(.Game);
+    const now = world.mClocks.Now(.Unscaled);
     var i: usize = 0;
     while (i < self.mPresses.items.len) {
         if (!self.mPresses.items[i].mButton.Eql(button)) {

@@ -1,6 +1,12 @@
 //! Plays one of a .flip file's animations (SpriteAnimAsset) on its entity: the sprite animation system
-//! (Animation/SpriteAnimSystem.zig) moves its clock on each frame and sets the entity's SurfaceComponent's UVs to the
-//! frame that is showing. The texture is the surface's own, picked there; the surface knows nothing of this, so an
+//! (Animation/SpriteAnimSystem.zig) sets the entity's SurfaceComponent's UVs to the frame that is showing each pass.
+//! How far in it is is a timer (Core/Timer.zig) on one of its world's clocks, so pausing or slowing the game does the
+//! same to it, and one on the Unscaled clock keeps going while the game is paused.
+//!
+//! Play, Restart, Stop, the inspector and loading only set what it should be doing (mSpeed, mLoop, mPlaying, mClock,
+//! mRestart): a timer needs its clock's reading to start over, stop or change speed, which the component can't look
+//! up. The animation pass has the world, and hands them to the timer with this pass's reading (Update). It runs after
+//! the scripts, so what a script asks for starts this pass. The texture is the surface's own, picked there; the surface knows nothing of this, so an
 //! entity without one shows nothing. Which animation plays and when is up to the developer and the scripts:
 //!     const anim = owner.GetComponentMut(IM.EntityComponents.SpriteAnimComponent) orelse return .Continue;
 //!     anim.Play("Flap");
@@ -9,7 +15,8 @@ const std = @import("std");
 const Inspector = @import("../../UI/Inspector.zig");
 const EngineContext = @import("../../Core/EngineContext.zig");
 const AssetHandle = @import("../../ECSObjects/AssetHandle.zig");
-const PlaybackClock = @import("../../Animation/PlaybackClock.zig");
+const Timer = @import("../../Core/Timer.zig");
+const WorldClocks = @import("../../Core/WorldClocks.zig");
 const SpriteAnimAsset = @import("../Asset/SpriteAnimAsset.zig");
 
 const SpriteAnimComponent = @This();
@@ -51,8 +58,19 @@ mName: ShortName = .{},
 mHash: u64 = FIRST_ANIM,
 /// Where the animation was last found among the file's, so it is only looked for again when it changes
 mIndex: u32 = NO_INDEX,
-/// How far into it it is and how it moves on. Its time isn't saved: a loaded one starts from the start
-mClock: PlaybackClock = .{},
+/// How fast it plays: 1 as it was made, 2 twice as fast, 0 held still, -1 backwards
+mSpeed: f32 = 1,
+/// Starts over at its end (its start, backwards), or stops there
+mLoop: bool = true,
+/// Whether it moves on. Turned off when what doesn't loop reaches its end
+mPlaying: bool = true,
+/// The world clock it goes by: Game, or Unscaled to keep going while the game is paused
+mClock: Timer.Clock = .Game,
+/// It is to start over on the next pass (Play, Restart). Set as made and loaded, so it starts when the pass first sees
+/// it, on its world's clock
+mRestart: bool = true,
+/// How far into its animation it is. Only Update changes it, from the settings above; not saved
+mTimer: Timer = .{},
 
 pub fn Deinit(self: *SpriteAnimComponent, _: *EngineContext, _: std.mem.Allocator) void {
     self.mFile.ReleaseAsset();
@@ -81,7 +99,7 @@ pub fn PlayByName(self: *SpriteAnimComponent, name: []const u8) error{NameTooLon
 fn PlayHashed(self: *SpriteAnimComponent, name: []const u8, hash: u64) void {
     if (self.mHash == hash) return;
     self.SetAnim(name, hash);
-    self.mClock.Restart();
+    self.Restart();
 }
 
 fn SetAnim(self: *SpriteAnimComponent, name: []const u8, hash: u64) void {
@@ -94,19 +112,61 @@ fn HashOf(name: []const u8) u64 {
     return if (name.len == 0) FIRST_ANIM else SpriteAnimAsset.NameHash(name);
 }
 
-/// Plays its animation again from the start
+/// Plays its animation again from the start (its end, backwards), from this pass
 pub fn Restart(self: *SpriteAnimComponent) void {
-    self.mClock.Restart();
+    self.mRestart = true;
+    self.mPlaying = true;
 }
 
-/// Holds it on the frame it is on. Setting mClock.mPlaying carries on from there
+/// Holds it on the frame it is on. Setting mPlaying carries on from there
 pub fn Stop(self: *SpriteAnimComponent) void {
-    self.mClock.mPlaying = false;
+    self.mPlaying = false;
 }
 
 /// Whether an animation that doesn't loop has reached its end, or it was stopped
 pub fn IsStopped(self: *const SpriteAnimComponent) bool {
-    return !self.mClock.mPlaying;
+    return !self.mPlaying;
+}
+
+/// Hands what it should be doing to its timer with `clocks`' readings this pass, for an animation `length_ms` long, and
+/// returns how many milliseconds into the animation the frame to show is. The animation pass calls it once a pass
+pub fn Update(self: *SpriteAnimComponent, clocks: *const WorldClocks, length_ms: u32) u32 {
+    const timer = &self.mTimer;
+    const length: i64 = @as(i64, length_ms) * std.time.ns_per_ms;
+    //onto the clock it is to go by, from where it was on the other one
+    if (timer.mClock != self.mClock) {
+        const elapsed = timer.Elapsed(clocks.Now(timer.mClock));
+        timer.mClock = self.mClock;
+        timer.SetElapsed(clocks.Now(timer.mClock), elapsed);
+    }
+    const now = clocks.Now(timer.mClock);
+    if (timer.mSpeed != self.mSpeed) timer.SetSpeed(now, self.mSpeed);
+    //looping turned on or off, or another length (its file read again): carries on from the same point inside it
+    if (timer.mRepeat != self.mLoop or timer.mLength != length) {
+        timer.SetElapsed(now, Inside(timer.Elapsed(now), length, timer.mRepeat, timer.mSpeed < 0));
+        timer.mRepeat = self.mLoop;
+        timer.mLength = length;
+    }
+    if (self.mRestart) {
+        self.mRestart = false;
+        timer.Restart(now);
+    }
+    if (self.mPlaying) timer.Resume(now) else timer.Pause(now);
+    //what plays once stops at its end, as if stopped there
+    if (self.mPlaying and timer.Done(now)) {
+        self.mPlaying = false;
+        timer.Pause(now);
+    }
+    return @intCast(@divFloor(Inside(timer.Elapsed(now), length, self.mLoop, self.mSpeed < 0), std.time.ns_per_ms));
+}
+
+/// `elapsed` as a point inside an animation `length` long: held at its ends for one that plays once, wrapped round for
+/// one that loops. Wrapped going forwards it is from 0 up to just before its end; going backwards from just after 0 up to
+/// its end, so that starting over at its end shows its last frame, not its first
+fn Inside(elapsed: i64, length: i64, loop: bool, backwards: bool) i64 {
+    if (length <= 0) return 0;
+    if (!loop) return std.math.clamp(elapsed, 0, length);
+    return if (backwards) length - @mod(-elapsed, length) else @mod(elapsed, length);
 }
 
 /// The animation's name, empty for the file's first
@@ -141,16 +201,17 @@ pub fn UIRender(self: *SpriteAnimComponent, ui: *Inspector.Builder) !void {
         //the whole component, since which animation is which depends on its file
         try ui.Choice(self, "Animation", names, &ANIM_ACCESS, .{});
     }
-    try ui.Float(&self.mClock.mSpeed, "Speed", .{ .Speed = 0.01, .Min = 0, .Decimals = 2 });
-    try ui.Bool(&self.mClock.mLoop, "Loop", .{});
-    try ui.Bool(&self.mClock.mPlaying, "Playing", .{});
+    try ui.Float(&self.mSpeed, "Speed", .{ .Speed = 0.01, .Decimals = 2 });
+    try ui.Bool(&self.mLoop, "Loop", .{});
+    try ui.Bool(&self.mPlaying, "Playing", .{});
+    try ui.Enum(Timer.Clock, &self.mClock, "Clock", .{});
 }
 
 /// A new file picked: an animation of the old one means nothing in it, so it plays the new one's first
 fn OnFileChanged(component: *anyopaque) void {
     const self: *SpriteAnimComponent = @ptrCast(@alignCast(component));
     self.SetAnim("", FIRST_ANIM);
-    self.mClock.mTime = 0;
+    self.mRestart = true;
 }
 
 /// The animation as its place among its file's. One the file hasn't is past the end, which shows as no choice
@@ -174,7 +235,7 @@ const ANIM_ACCESS = Inspector.Access{
                 return;
             }
             self.SetAnim(name, HashOf(name));
-            self.mClock.mTime = 0;
+            self.mRestart = true;
         }
     }.Write,
 };
@@ -190,15 +251,17 @@ const Saved = struct {
     Speed: f32 = 1,
     Loop: bool = true,
     Playing: bool = true,
+    Clock: Timer.Clock = .Game,
 };
 
 pub fn jsonStringify(self: *const SpriteAnimComponent, jw: anytype) !void {
     try jw.write(Saved{
         .File = self.mFile,
         .Anim = self.GetAnimName(),
-        .Speed = self.mClock.mSpeed,
-        .Loop = self.mClock.mLoop,
-        .Playing = self.mClock.mPlaying,
+        .Speed = self.mSpeed,
+        .Loop = self.mLoop,
+        .Playing = self.mPlaying,
+        .Clock = self.mClock,
     });
 }
 
@@ -206,7 +269,10 @@ pub fn jsonParse(scratch_allocator: std.mem.Allocator, reader: anytype, options:
     const saved = try std.json.innerParse(Saved, scratch_allocator, reader, options);
     var component = SpriteAnimComponent{
         .mFile = saved.File,
-        .mClock = .{ .mSpeed = saved.Speed, .mLoop = saved.Loop, .mPlaying = saved.Playing },
+        .mSpeed = saved.Speed,
+        .mLoop = saved.Loop,
+        .mPlaying = saved.Playing,
+        .mClock = saved.Clock,
     };
     //a name too long for the component was never saved by it: a hand edit, left to the first animation
     if (saved.Anim.len <= MAX_NAME_LEN) component.SetAnim(saved.Anim, HashOf(saved.Anim));
