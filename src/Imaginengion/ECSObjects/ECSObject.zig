@@ -270,6 +270,17 @@ pub fn Core(comptime Self: type) type {
             return self.GetWorld().mClocks.StepSeconds(.Game);
         }
 
+        /// Its world's random numbers for gameplay (WorldManager.Random), shared by everything in that world:
+        ///     const gap = std.math.lerp(MIN_GAP, MAX_GAP, owner.Random(engine_context).float(f32));
+        pub fn Random(self: Self, engine_context: *EngineContext) std.Random {
+            return self.GetWorld().Random(engine_context);
+        }
+
+        /// Starts its world's random numbers over from `seed`, so a run can be played again with the same ones
+        pub fn SeedRandom(self: Self, seed: u64) void {
+            self.GetWorld().SeedRandom(seed);
+        }
+
         pub fn GetName(self: Self) []const u8 {
             return GetComponent(self, NameComponent).?.*.mName.items;
         }

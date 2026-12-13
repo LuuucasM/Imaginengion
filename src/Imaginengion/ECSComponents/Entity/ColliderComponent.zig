@@ -43,9 +43,22 @@ mPreSolveEvents: bool = false,
 
 pub fn Deinit(_: *ColliderComponent, _: *EngineContext, _: std.mem.Allocator) void {}
 
-/// The box's half extents in world units: its full size, grown by the transform's scale, halved.
+/// The box's half extents in world units: its full size, grown by the transform's scale, halved. A size below 0 is 0
+/// (the BVH build sets it to 0 and warns, FixNegativeSize), never a box turned inside out
 pub fn GetWorldHalfExtents(self: ColliderComponent, world_scale: Vec3(f32)) Vec3(f32) {
-    return self.mBoxSize.MulVec(world_scale).MulScalar(0.5);
+    const size: Vec3(f32) = .{ .x = @max(self.mBoxSize.x, 0), .y = @max(self.mBoxSize.y, 0), .z = @max(self.mBoxSize.z, 0) };
+    return size.MulVec(world_scale).MulScalar(0.5);
+}
+
+/// Sizes below 0 (a script working one out wrong) brought up to 0: each axis of the box, the radius and the corner
+/// radius. Whether there was one to fix, for the caller to warn about
+pub fn FixNegativeSize(self: *ColliderComponent) bool {
+    const box = self.mBoxSize;
+    if (box.x >= 0 and box.y >= 0 and box.z >= 0 and self.mRadius >= 0 and self.mCornerRadius >= 0) return false;
+    self.mBoxSize = .{ .x = @max(box.x, 0), .y = @max(box.y, 0), .z = @max(box.z, 0) };
+    self.mRadius = @max(self.mRadius, 0);
+    self.mCornerRadius = @max(self.mCornerRadius, 0);
+    return true;
 }
 
 /// The box's corner radius in world units: grown by the transform's smallest scale axis, since a rounding can only
@@ -59,16 +72,20 @@ pub fn GetWorldCornerRadius(self: ColliderComponent, world_scale: Vec3(f32)) f32
     return std.math.clamp(radius, 0.0, @max(smallest_half, 0.0));
 }
 
-/// The sphere's radius in world units. A sphere can only grow evenly, so it takes the largest scale axis.
+/// The sphere's radius in world units. A sphere can only grow evenly, so it takes the largest scale axis. A radius
+/// below 0 is 0, the same as a box's size
 pub fn GetWorldRadius(self: ColliderComponent, world_scale: Vec3(f32)) f32 {
-    return self.mRadius * @max(world_scale.x, @max(world_scale.y, world_scale.z));
+    return @max(self.mRadius, 0) * @max(world_scale.x, @max(world_scale.y, world_scale.z));
 }
 
 /// From the entity's origin to the shape's middle, in its own space before its rotation, at `world_scale`: zero
 /// pivoted on its middle
 pub fn PivotOffset(self: ColliderComponent, world_scale: Vec3(f32)) Vec3(f32) {
     const half: Vec2(f32) = switch (self.mShape) {
-        .Box => .{ .x = self.mBoxSize.x * world_scale.x * 0.5, .y = self.mBoxSize.y * world_scale.y * 0.5 },
+        .Box => blk: {
+            const half_extents = self.GetWorldHalfExtents(world_scale);
+            break :blk .{ .x = half_extents.x, .y = half_extents.y };
+        },
         .Sphere => blk: {
             const radius = self.GetWorldRadius(world_scale);
             break :blk .{ .x = radius, .y = radius };

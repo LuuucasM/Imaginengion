@@ -89,6 +89,8 @@ pub const SetName = Core.SetName;
 pub const PlayAudio = Core.PlayAudio;
 pub const StopAudio = Core.StopAudio;
 pub const GameStep = Core.GameStep;
+pub const Random = Core.Random;
+pub const SeedRandom = Core.SeedRandom;
 pub const After = Core.After;
 pub const Every = Core.Every;
 

@@ -205,7 +205,7 @@ fn RowValues(row: Entity) Vec2(f32) {
     var fields = row.GetIterator(.Child);
     while (fields.next()) |field| {
         const attrib = field.GetComponent(AttribComponent) orelse continue;
-        if (index < 2) values[index] = @floatCast(attrib.mData.AsFloat());
+        if (index < 2) values[index] = attrib.mData.AsFloat(f32);
         index += 1;
     }
     return .{ .x = values[0], .y = values[1] };
@@ -218,7 +218,7 @@ fn ShowRow(row: Entity, values: Vec2(f32)) void {
     while (fields.next()) |field| {
         const attrib = field.GetComponentMut(AttribComponent) orelse continue;
         const value: f64 = if (index == 0) values.x else values.y;
-        if (attrib.mData.AsFloat() != value) attrib.mData.SetFromFloat(value);
+        if (attrib.mData.AsFloat(f64) != value) attrib.mData.SetFromFloat(value);
         index += 1;
     }
 }

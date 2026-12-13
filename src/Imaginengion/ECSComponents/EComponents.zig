@@ -70,6 +70,8 @@ pub const UntypedScriptTag = ScriptTags.UntypedScriptTag;
 pub const GameEventScript = ScriptTags.GameEventScript;
 pub const TimerLinkScript = ScriptTags.TimerLinkScript;
 pub const ActionLinkScript = ScriptTags.ActionLinkScript;
+pub const OnSpawnScript = ScriptTags.EntityOnSpawnScript;
+pub const SpawnedScript = ScriptTags.SpawnedScript;
 
 ///This is an array of all the components that Entity can have
 /// It is used to be passed to the ECS
@@ -141,6 +143,8 @@ pub const ComponentsList = [_]type{
     GameEventScript,
     TimerLinkScript,
     ActionLinkScript,
+    OnSpawnScript,
+    SpawnedScript,
 };
 
 ///This is an array of components that should be serialized
@@ -230,6 +234,7 @@ pub const ScriptsList = [_]type{
     OnCollisionEndScript,
     OnPreSolveScript,
     OnPhysicsUpdateScript,
+    OnSpawnScript,
 };
 
 pub const EComponents = enum(u16) {
@@ -271,6 +276,8 @@ pub const EComponents = enum(u16) {
     GameEventScript = ListInd(&ComponentsList, GameEventScript),
     TimerLinkScript = ListInd(&ComponentsList, TimerLinkScript),
     ActionLinkScript = ListInd(&ComponentsList, ActionLinkScript),
+    OnSpawnScript = ListInd(&ComponentsList, OnSpawnScript),
+    SpawnedScript = ListInd(&ComponentsList, SpawnedScript),
     ViewComponent = ListInd(&ComponentsList, ViewComponent),
     ScreenComponent = ListInd(&ComponentsList, ScreenComponent),
     TmplRefComponent = ListInd(&ComponentsList, TmplRefComponent),

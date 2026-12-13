@@ -124,10 +124,10 @@ fn Drag(self: *NumberFieldSystem, engine_context: *EngineContext, field: Entity,
     const input = &engine_context.mInputManager;
     const fine = input.IsKeyPressed(.LSHIFT) or input.IsKeyPressed(.RSHIFT);
     const step = StepOf(settings, attrib.mData) * if (fine) FINE_FACTOR else 1;
-    const wanted = settings.Clamp(attrib.mData.AsFloat() + self.mRemainder + @as(f64, units) * step);
+    const wanted = settings.Clamp(attrib.mData.AsFloat(f64) + self.mRemainder + @as(f64, units) * step);
     try SetValue(engine_context, field, wanted);
     //only what rounding to a whole number left: what a type's own floor cut off (a u32 at 0) isn't owed back
-    self.mRemainder = std.math.clamp(wanted - attrib.mData.AsFloat(), -0.5, 0.5);
+    self.mRemainder = std.math.clamp(wanted - attrib.mData.AsFloat(f64), -0.5, 0.5);
 }
 
 /// How much a field's value moves per unit dragged: its speed, or for a size (a float with a lowest value and no
@@ -136,7 +136,7 @@ fn StepOf(settings: NumberFieldComponent, value: AttribComponent.ValueTypes) f64
     const speed: f64 = settings.mSpeed;
     const is_size = value == .float32 and settings.mMin != null and settings.mMax == null;
     if (!is_size) return speed;
-    return @max(@abs(value.AsFloat()) * SIZE_SHARE, speed * SIZE_LEAST_SHARE);
+    return @max(@abs(value.AsFloat(f64)) * SIZE_SHARE, speed * SIZE_LEAST_SHARE);
 }
 
 /// Sets a field's value to `number` within its limits, and sends ValueChanged if that changed it

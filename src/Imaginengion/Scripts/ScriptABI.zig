@@ -86,12 +86,15 @@ pub const Hook = enum(u8) {
     OnSceneStart,
     /// once, when the game starts
     OnGameStart,
+    /// once, when the owner comes into the running game: spawned, or already in the scene when the game starts. Before
+    /// its first OnUpdate
+    OnSpawn,
 
     /// Whether a script on an object of type `owner` can have this hook
     pub fn Takes(self: Hook, owner: OwnerKind) bool {
         return switch (owner) {
             .Entity => switch (self) {
-                .OnUpdate, .OnLateUpdate, .OnCollisionBegin, .OnCollisionEnd, .OnPreSolve, .OnPhysicsUpdate, .OnPointerEvent, .OnUIEvent => true,
+                .OnUpdate, .OnLateUpdate, .OnCollisionBegin, .OnCollisionEnd, .OnPreSolve, .OnPhysicsUpdate, .OnPointerEvent, .OnUIEvent, .OnSpawn => true,
                 else => false,
             },
             .Scene => switch (self) {
@@ -112,7 +115,7 @@ pub const Hook = enum(u8) {
     /// What the hook is handed after (self, engine context, owner), as the script writes it
     pub fn Params(comptime self: Hook) []const type {
         return switch (self) {
-            .OnUpdate, .OnLateUpdate, .OnSceneStart, .OnGameStart => &.{},
+            .OnUpdate, .OnLateUpdate, .OnSceneStart, .OnGameStart, .OnSpawn => &.{},
             //the other entity, and the contact as the owner sees it
             .OnCollisionBegin, .OnCollisionEnd => &.{ Entity, *const CollisionInfo },
             //the contact can be switched off through the info

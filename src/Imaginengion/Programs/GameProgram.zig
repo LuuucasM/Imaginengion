@@ -244,6 +244,8 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnUpdateScript, .Game, engine_context, .{});
         _ = try ScriptsProcessor.RunScript(Player, PlayerOnUpdateScript, .Game, engine_context, .{});
         _ = try ScriptsProcessor.RunScript(Scene, SceneOnUpdateScript, .Game, engine_context, .{});
+        //entities spawned since the last pass, every one on the first: OnSpawn before their first OnUpdate
+        try ScriptsProcessor.RunSpawnHooks(engine_context, game_world);
         _ = try ScriptsProcessor.RunScript(Entity, OnUpdateScript, .Game, engine_context, .{});
         //the links of the action ports code pushed, the OnUpdate scripts' pushes among them
         try engine_context.mSystems.RunSystem(ActionInput.RunPushedLinks, engine_context, .{game_world});

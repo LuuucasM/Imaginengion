@@ -556,6 +556,8 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
             _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnUpdateScript, .Simulate, engine_context, .{});
             _ = try ScriptsProcessor.RunScript(Player, PlayerOnUpdateScript, .Simulate, engine_context, .{});
             _ = try ScriptsProcessor.RunScript(Scene, SceneOnUpdateScript, .Simulate, engine_context, .{});
+            //entities spawned since the last pass, every one on the first: OnSpawn before their first OnUpdate
+            try ScriptsProcessor.RunSpawnHooks(engine_context, &engine_context.mSimulateWorld);
             _ = try ScriptsProcessor.RunScript(Entity, OnUpdateScript, .Simulate, engine_context, .{});
             //the links of the action ports code pushed, the OnUpdate scripts' pushes among them
             try engine_context.mSystems.RunSystem(ActionInput.RunPushedLinks, engine_context, .{&engine_context.mSimulateWorld});
@@ -565,6 +567,8 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnUpdateScript, .Editor, engine_context, .{});
         _ = try ScriptsProcessor.RunScript(Player, PlayerOnUpdateScript, .Editor, engine_context, .{});
         _ = try ScriptsProcessor.RunScript(Scene, SceneOnUpdateScript, .Editor, engine_context, .{});
+        //entities spawned since the last pass, every one on the first: OnSpawn before their first OnUpdate
+        try ScriptsProcessor.RunSpawnHooks(engine_context, &engine_context.mEditorWorld);
         _ = try ScriptsProcessor.RunScript(Entity, OnUpdateScript, .Editor, engine_context, .{});
         try engine_context.mSystems.RunSystem(ActionInput.RunPushedLinks, engine_context, .{&engine_context.mEditorWorld});
         try ScriptsProcessor.ProcessGameEvents(engine_context, &engine_context.mEditorWorld, .AfterUpdate);
@@ -629,9 +633,11 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
     {
         const assets_zone = Tracy.ZoneInit("Assets Section", @src());
         defer assets_zone.Deinit();
-        //scripts whose files changed last frame, before OnUpdate clears what changed
-        const script_worlds = [_]*WorldManager{ &engine_context.mGameWorld, &engine_context.mEditorWorld, &engine_context.mTmplEditWorld, &engine_context.mSimulateWorld };
-        try ScriptsProcessor.SyncScripts(engine_context, if (self.mEditorState == .Play) &script_worlds else script_worlds[0..3]);
+        //scripts whose files changed last frame, before OnUpdate clears what changed. The asset world too: the templates
+        //loaded there are what Spawn copies, tags and all, so a template's script with stale hook tags would hand them
+        //to every copy (a hook added to the script would never run on one)
+        const script_worlds = [_]*WorldManager{ &engine_context.mGameWorld, &engine_context.mEditorWorld, &engine_context.mTmplEditWorld, &engine_context.mAssetWorld, &engine_context.mSimulateWorld };
+        try ScriptsProcessor.SyncScripts(engine_context, if (self.mEditorState == .Play) &script_worlds else script_worlds[0..4]);
         try engine_context.mAssetManager.OnUpdate(engine_context);
     }
     //-------------End Assets Update ------------------
@@ -1255,8 +1261,10 @@ pub fn OnEditorEvent(editor_program: *anyopaque, engine_context: *EngineContext,
         .SelectObjectEvent => |e| self.mSelectedObj = e.mObject,
         .MakeTmplEvent => |e| switch (e.mObject) {
             inline else => |object| {
+                //a copy of its name: making the template deletes the object, and its name with it
+                const name = try engine_context.ProgramScratch().dupe(u8, object.GetName());
                 const saved = self.MakeTmpl(engine_context, object);
-                try self.NoticeSave(engine_context, object.GetName(), saved);
+                try self.NoticeSave(engine_context, name, saved);
             },
         },
         .OpenTmplEvent => |e| self.OpenTmpl(engine_context, e.mTmpl) catch |err| {

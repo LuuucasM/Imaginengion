@@ -408,3 +408,28 @@ test "a pivoted collider's box and sphere, what rays, the BVH and Show Colliders
     const sphere = ShapeGeometry.ColliderSphere(&transform, &ball, null);
     try std.testing.expectApproxEqAbs(@as(f32, -0.5), sphere.Center.y, eps);
 }
+
+test "a collider with a size below 0 is 0 there, not a box turned inside out, and is fixed once" {
+    //a pipe whose height a script worked out below 0: a box with no height, which a ball right over its middle
+    //touches but one beside it doesn't
+    var pipe_transform = PlacedAt(.{ .x = 0, .y = 0, .z = 0 }, ONE);
+    var pipe = Box(.{ .x = 1, .y = -3, .z = 1 });
+    try std.testing.expectEqual(@as(f32, 0), pipe.GetWorldHalfExtents(ONE).y);
+    var ball = Sphere(0.25);
+    var contact = EmptyContact();
+    var above = PlacedAt(.{ .x = 0, .y = 0.5, .z = 0 }, ONE);
+    try std.testing.expect(!Collisions.TestShapes(&contact, &pipe_transform, &pipe, &above, &ball));
+    try std.testing.expectApproxEqAbs(@as(f32, 0.25), contact.mSeparation, eps);
+
+    //a radius below 0 is a point
+    var negative_ball = Sphere(-1);
+    try std.testing.expectEqual(@as(f32, 0), negative_ball.GetWorldRadius(ONE));
+
+    //the BVH build sets them to 0 for good, so each is warned about once
+    try std.testing.expect(pipe.FixNegativeSize());
+    try std.testing.expectEqual(@as(f32, 0), pipe.mBoxSize.y);
+    try std.testing.expectEqual(@as(f32, 1), pipe.mBoxSize.x);
+    try std.testing.expect(!pipe.FixNegativeSize());
+    try std.testing.expect(negative_ball.FixNegativeSize());
+    try std.testing.expectEqual(@as(f32, 0), negative_ball.mRadius);
+}

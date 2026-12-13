@@ -332,8 +332,9 @@ pub fn QuadBox(transform: *const TransformComponent, quad: ShapeComponent.Quad, 
     const world_scale = transform.GetWorldScale();
     var rotation = transform.GetWorldRotation();
     var center = transform.GetWorldPosition().AddVec(quad.PivotOffset(world_scale).QuatRotate(rotation));
-    var half_x = quad.Size.x * world_scale.x * 0.5;
-    var half_y = quad.Size.y * world_scale.y * 0.5;
+    //a size below 0 is 0 (the BVH build sets it to 0 and warns), never a box turned inside out
+    var half_x = @max(quad.Size.x, 0) * world_scale.x * 0.5;
+    var half_y = @max(quad.Size.y, 0) * world_scale.y * 0.5;
 
     if (canvas) |c| {
         center = c.ToWorldPoint(center);
@@ -345,7 +346,8 @@ pub fn QuadBox(transform: *const TransformComponent, quad: ShapeComponent.Quad, 
     //corners and border grow with the quad, by its smaller axis so a rounded corner stays round. Neither can be
     //more than half the smaller side: past that the corners would overlap, and the border would cover it all
     const size_scale = @min(world_scale.x, world_scale.y) * if (canvas) |c| c.Scale else 1.0;
-    const most = @min(half_x, half_y);
+    //never below 0, even for a scale below 0, so the clamps below always have a range
+    const most = @max(@min(half_x, half_y), 0);
     const radii = quad.CornerRadii.MulScalar(size_scale);
 
     return .{

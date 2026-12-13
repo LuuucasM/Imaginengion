@@ -38,6 +38,7 @@ const MaskComponent = EntityComponents.MaskComponent;
 const MergeComponent = EntityComponents.MergeComponent;
 const MainObjectComponent = EntityComponents.MainObjectComponent;
 const ShapeComponent = EntityComponents.ShapeComponent;
+const NameComponent = EntityComponents.NameComponent;
 const EntityChildComponent = @import("../ECS/Components.zig").ChildComponent(Entity.Type);
 const EntityECS = @import("../ECSManagers/EManager.zig").ECSManagerT;
 const GameLayerTag = EntityComponents.GameLayerTag;
@@ -128,6 +129,7 @@ const Builder = struct {
             const surface = entity.GetComponent(SurfaceComponent).?;
             if (!surface.mShouldRender) continue;
             const transform = entity.GetComponent(TransformComponent) orelse continue;
+            if (ShapeGeometry.QuadOfMut(entity)) |q| WarnNegativeSize(entity, q);
             const quad = ShapeGeometry.QuadOf(entity);
             const text = entity.GetComponent(TextComponent);
             if (quad == null and text == null) continue;
@@ -184,6 +186,7 @@ const Builder = struct {
         zone.Value(colliders.items.len);
         for (colliders.items) |entity_id| {
             const entity = world.GetEntity(entity_id);
+            WarnNegativeColliderSize(entity, entity.GetComponentMut(ColliderComponent).?);
             const bounds = ColliderBounds(entity) orelse continue;
             try self.Add(entity, .Collider, 0, bounds, BVH.Mask.PHYSICS);
         }
@@ -365,6 +368,26 @@ pub fn OutOfRoom(comptime FontT: type, transform: *const TransformComponent, tex
 }
 
 /// Whether `box` is wholly outside one of the masks' grown quads in `room` (Builder.RoomOf)
+/// A quad given a size below 0 (a script working one out wrong) is set to 0 there, which draws nothing, and warned
+/// about once: set to 0, it isn't seen again. Every drawn quad comes through here each frame
+fn WarnNegativeSize(entity: Entity, quad: *ShapeComponent.Quad) void {
+    const size = quad.Size;
+    if (!quad.FixNegativeSize()) return;
+    const name = if (entity.GetComponent(NameComponent)) |n| n.mName.items else "an entity";
+    std.log.warn("{s}'s quad was given a size below 0 ({d}, {d}), so it is set to 0 and draws nothing", .{ name, size.x, size.y });
+}
+
+/// WarnNegativeSize for a collider: its box size, radius or corner radius below 0 is set to 0 there, and warned about
+/// once. Every collider comes through here each frame
+fn WarnNegativeColliderSize(entity: Entity, collider: *ColliderComponent) void {
+    const box = collider.mBoxSize;
+    const radius = collider.mRadius;
+    const corner_radius = collider.mCornerRadius;
+    if (!collider.FixNegativeSize()) return;
+    const name = if (entity.GetComponent(NameComponent)) |n| n.mName.items else "an entity";
+    std.log.warn("{s}'s collider was given a size below 0 (box {d}, {d}, {d}, radius {d}, corner radius {d}), so it is set to 0 there", .{ name, box.x, box.y, box.z, radius, corner_radius });
+}
+
 fn CutOff(room: []const ShapeGeometry.Box, box: ShapeGeometry.Box) bool {
     for (room) |mask_box| {
         if (ShapeGeometry.OutsideMaskBox(box, mask_box)) return true;

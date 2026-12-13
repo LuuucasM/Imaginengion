@@ -77,6 +77,12 @@ mClocks: WorldClocks = .{},
 /// live and are cleared with them
 mCodeTimers: CodeTimers = .{},
 
+/// This world's random numbers for gameplay (Random): one seeded generator, cheap to draw from, and the same numbers
+/// again from the same seed (SeedRandom), for repeating a run. Null until first asked for, when it is seeded from the
+/// OS. A world copied (pressing Play) or cleared out starts unseeded again, so each play gets numbers of its own.
+/// Numbers drawn by a hook that fails are not given back: the hook's transaction doesn't cover it
+mRandom: ?std.Random.DefaultPrng = null,
+
 /// What this world asks the program to do about the whole world, like quitting the game (Events/WorldEventData.zig)
 mEventManager: EventManagerT = .empty,
 
@@ -281,6 +287,22 @@ pub fn Dispatch(self: *WorldManager, engine_context: *EngineContext, event: anyt
     return ScriptsProcessor.RunEventHandlers(engine_context, self, GameEvents.IdOf(T), &event);
 }
 
+/// This world's random numbers: `random.float(f32)` from 0 to 1, `random.intRangeAtMost(i32, 1, 6)` and the rest of
+/// std.Random. Seeded from the OS the first time it is asked for, unless SeedRandom seeded it
+pub fn Random(self: *WorldManager, engine_context: *EngineContext) std.Random {
+    if (self.mRandom == null) {
+        var seed: u64 = undefined;
+        engine_context.Io().random(std.mem.asBytes(&seed));
+        self.mRandom = .init(seed);
+    }
+    return self.mRandom.?.random();
+}
+
+/// Starts this world's random numbers over from `seed`: the same seed gives the same numbers in the same order
+pub fn SeedRandom(self: *WorldManager, seed: u64) void {
+    self.mRandom = .init(seed);
+}
+
 pub fn clearAndFree(self: *WorldManager, engine_context: *EngineContext, options: ClearAndFreeOptions) void {
     //what a run holds names the entities going
     std.debug.assert(engine_context.mSystems.mRunDepth == 0);
@@ -294,6 +316,8 @@ pub fn clearAndFree(self: *WorldManager, engine_context: *EngineContext, options
     //and its timers from code, which go by those clocks
     if (options == .All) self.mCodeTimers.clearAndFree(engine_context);
     if (options == .All) self.mActionInput.Reset(self.Keep());
+    //and its random numbers, seeded anew when next asked for
+    if (options == .All) self.mRandom = null;
     //so does the tree
     if (options == .All or options == .EManager) self.mBVH.Clear();
     //asks about the world that is going. Safe from inside this world's own ProcessEvents: its loop sees the list empty
@@ -345,6 +369,8 @@ pub fn Copy(self: *WorldManager, engine_context: *EngineContext, other_world: *W
     other_world.mCodeTimers.clearAndFree(engine_context);
     //nor what is pressed: nothing in the copy has been
     other_world.mActionInput.Reset(other_world.Keep());
+    //nor where its random numbers had got to: the copy's are seeded anew, so each play gets its own
+    other_world.mRandom = null;
 }
 
 /// Points every object handle (Entity, GameContext, Player, Scene) held in this world's components at

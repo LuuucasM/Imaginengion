@@ -13,8 +13,15 @@ const Script = @This();
 
 //Hooks: take the // off any you want. Return .Continue to let the next script have its turn, .Handled to stop it here, .Failed when what it was for couldn't happen. An error (try) is logged and hands back .Error. After .Failed or .Error, what the hook changed is dropped
 
+//once, when it comes into the running game (spawned, or in the scene when the game starts), before its first OnUpdate
+//pub fn OnSpawn(self: *Script, engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult {
+//    _ = .{ self, engine_context, owner };
+//    return .Continue;
+//}
+
 //every frame, before the physics step
 //owner.GameStep() is how long the frame was in game time, in seconds (0 while the game is paused): move gameplay by it
+//owner.Random(engine_context) gives random numbers: .float(f32) from 0 to 1, .intRangeAtMost(i32, 1, 6)
 pub fn OnUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult {
     _ = .{ self, engine_context, owner };
     return .Continue;

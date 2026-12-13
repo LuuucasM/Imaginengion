@@ -33,6 +33,14 @@ pub const Quad = struct {
     //corner. So it is what the entity's translation places, and what its scale and rotation grow and turn it around
     Pivot: Vec2(f32) = .{ .x = 0, .y = 0 },
 
+    /// A size below 0 (a script working one out wrong) brought up to 0 on each axis, which draws nothing. Whether
+    /// there was one to fix, for the caller to warn about
+    pub fn FixNegativeSize(self: *Quad) bool {
+        if (self.Size.x >= 0 and self.Size.y >= 0) return false;
+        self.Size = .{ .x = @max(self.Size.x, 0), .y = @max(self.Size.y, 0) };
+        return true;
+    }
+
     /// From the entity's origin to the quad's middle, in the entity's own space before its rotation, at `scale` (its
     /// world scale, or its own for placing it in its parent): zero for a quad pivoted on its middle
     pub fn PivotOffset(self: Quad, scale: Vec3(f32)) Vec3(f32) {

@@ -5,6 +5,7 @@ const EntitySceneComponent = Components.EntitySceneComponent;
 const NameComponent = Components.NameComponent;
 const ScriptComponent = Components.ScriptComponent;
 const TransformComponent = Components.TransformComponent;
+const TextComponent = Components.TextComponent;
 const TransformDirtyTag = Components.TransformDirtyTag;
 const RigidBodyComponent = Components.RigidBodyComponent;
 const StaticBodyTag = Components.StaticBodyTag;
@@ -99,6 +100,8 @@ pub const SetName = Core.SetName;
 pub const PlayAudio = Core.PlayAudio;
 pub const StopAudio = Core.StopAudio;
 pub const GameStep = Core.GameStep;
+pub const Random = Core.Random;
+pub const SeedRandom = Core.SeedRandom;
 pub const After = Core.After;
 pub const Every = Core.Every;
 
@@ -236,6 +239,16 @@ pub fn ClearTransformDirty(self: Entity, engine_context: *EngineContext) !void {
 pub fn MarkLayoutDirty(self: Entity, engine_context: *EngineContext) !void {
     if (self.HasComponent(LayoutDirtyTag)) return;
     _ = try self.AddComponent(engine_context, LayoutDirtyTag{});
+}
+
+/// The way to change an entity's text from code: replaces its TextComponent's text and marks it for layout
+/// (MarkLayoutDirty), since a new text can be another size. Text that says that already is left alone, so it isn't
+/// laid out again for nothing. An entity with no TextComponent is a no-op, like SetTranslation
+pub fn SetText(self: Entity, engine_context: *EngineContext, text: []const u8) !void {
+    const text_component = self.GetComponentMut(TextComponent) orelse return;
+    if (std.mem.eql(u8, text_component.mText.items, text)) return;
+    try text_component.SetText(self.KeepFor(TextComponent), text);
+    try self.MarkLayoutDirty(engine_context);
 }
 
 /// Removed synchronously, like ClearTransformDirty: a change after the layout pass then tags again instead of being

@@ -1,3 +1,13 @@
 - do we need both colliders to be pointing to each other or can we have a 1 sided collision instead of having to manually set everything two way even tho it doesnt matter sometimes
 - change bindings for the engine. i still feel a bit awkward with just about all the bindings but the play one. moving the camera around, no binding for opening colliders, no binding for opening the profiler
-- have scripts be compiled in parallel in threads 
+- have scripts be compiled in parallel in threads
+	- this might have to be something like instead of specific to scripts, just getting assets is done asynchronously which kind of sounds like the beginning of asset streaming / async loads which is could be a lot of work
+	- This point came up because when i drag scenes and stuff with scripts into the editor and it has to compile the scripts it freezes the entire editor
+- i feel like building UI still feels a bit awkward. 
+	- for text and for quads you have to decide the size, AND its placement and its percentage on the screen so even if you set the percent to 10% you still have to pump up the font size or quad size. 
+	- I have never used the LayoutComponent, only LayoutItemComponent and ive never used UIElementComponent either
+		- This may be because these simple 2d games to have complex menus, not a visual story or anything like that
+	- the viewport and play are not showing the same thing with the UI
+		- in my current game the score is in the corner in the play panel but its sort of offset on the viewport which means we cant really make a UI without the play panel because they will not show the same things...?
+		- it has to do with how zoomed in the camera is?? when i make the viewport window larger the ui zooms in and it becomes bigger and more in place but if i make the viewport panel smaller it moves the position
+- i cant tell what different files are in the content browser panel lol cutting off after a few letters means i cant see past the first few letters lol and the icons for each kind of file is too similar. so i cant really use it as a context clue either. maybe we can redesign all the engine icons

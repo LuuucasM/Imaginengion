@@ -18,6 +18,7 @@ pub fn OnGameStart(self: *Script, engine_context: *IM.EngineContext, owner: IM.G
 
 //every frame, before every other OnUpdate and the physics step
 //owner.GameStep() is how long the frame was in game time, in seconds (0 while the game is paused): move gameplay by it
+//owner.Random(engine_context) gives random numbers: .float(f32) from 0 to 1, .intRangeAtMost(i32, 1, 6)
 //pub fn OnUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.GameContext) !IM.ScriptResult {
 //    _ = .{ self, engine_context, owner };
 //    return .Continue;

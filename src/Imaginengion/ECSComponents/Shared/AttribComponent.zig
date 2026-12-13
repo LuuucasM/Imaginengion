@@ -20,12 +20,13 @@ pub const ValueTypes = union(ValueEnum) {
     bool: bool,
     pub const default: ValueTypes = .{ .uint32 = 0 };
 
-    /// The value as a float, whatever its type: 1 or 0 for a bool
-    pub fn AsFloat(self: ValueTypes) f64 {
+    /// The value as a float of `float_type` (f32, f64...), whatever its type: 1 or 0 for a bool
+    pub fn AsFloat(self: ValueTypes, comptime float_type: type) float_type {
+        comptime std.debug.assert(_VerifyFloatType(float_type));
         return switch (self) {
             .uint32 => |v| @floatFromInt(v),
             .int32 => |v| @floatFromInt(v),
-            .float32 => |v| v,
+            .float32 => |v| @floatCast(v),
             .bool => |v| if (v) 1 else 0,
         };
     }
@@ -57,3 +58,8 @@ pub fn UIRender(self: *AttribComponent, ui: *Inspector.Builder) !void {
 const Json = JsonUtils.JsonFields(AttribComponent, .{ .Data = "mData" });
 pub const jsonStringify = Json.jsonStringify;
 pub const jsonParse = Json.jsonParse;
+
+fn _VerifyFloatType(float_type: type) bool {
+    const type_info = @typeInfo(float_type);
+    if (type_info == .float) return true else return false;
+}

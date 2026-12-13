@@ -59,6 +59,7 @@ test {
     _ = @import("Tests/Scripts/ScriptValuesTests.zig");
     _ = @import("Tests/Scripts/TimerLinkTests.zig");
     _ = @import("Tests/Scripts/CodeTimerScriptTests.zig");
+    _ = @import("Tests/Scripts/OnSpawnTests.zig");
     _ = @import("Tests/Scripts/ActionLinkTests.zig");
     _ = @import("Tests/Scripts/FileVariableTests.zig");
     _ = @import("Tests/Scripts/ScriptRunTests.zig");
@@ -88,6 +89,7 @@ test {
     _ = @import("Tests/EditorPanels/PlayPreviewTests.zig");
     _ = @import("Tests/EditorPanels/AssetHandlesPanelTests.zig");
     _ = @import("Tests/Core/WorldCopyTests.zig");
+    _ = @import("Tests/Core/WorldRandomTests.zig");
     _ = @import("Tests/Core/WorldBVHTests.zig");
     _ = @import("Tests/Core/EngineStatsTests.zig");
     _ = @import("Tests/Core/SchedulerTests.zig");

@@ -367,6 +367,32 @@ test "an entity that is no longer in any layout just loses its tag" {
     try ExpectXY(3, 4, plain);
 }
 
+test "Entity.SetText changes the text and marks it for layout, but not when it says that already" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const scene = try world.DrawnOverlay();
+
+    const score = try New(engine_context, scene, null);
+    _ = try score.AddComponent(engine_context, TextComponent{});
+    try score.SetText(engine_context, "12");
+    try std.testing.expectEqualStrings("12", score.GetComponent(TextComponent).?.mText.items);
+    try std.testing.expect(score.HasComponent(LayoutDirtyTag));
+
+    //laid out, then given the same text: nothing to lay out again
+    try world.Update();
+    try std.testing.expect(!score.HasComponent(LayoutDirtyTag));
+    try score.SetText(engine_context, "12");
+    try std.testing.expect(!score.HasComponent(LayoutDirtyTag));
+    try score.SetText(engine_context, "13");
+    try std.testing.expect(score.HasComponent(LayoutDirtyTag));
+
+    //no text on it: nothing happens
+    const plain = try New(engine_context, scene, null);
+    try plain.SetText(engine_context, "nothing");
+    try std.testing.expect(!plain.HasComponent(LayoutDirtyTag));
+}
+
 //---------------------------the screen an overlay fits---------------------------
 
 const CameraView = @import("../../Renderer/Renderer.zig").CameraView;

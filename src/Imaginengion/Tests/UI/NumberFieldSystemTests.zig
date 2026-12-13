@@ -236,5 +236,5 @@ test "values keep their type through floats" {
     value = .{ .bool = false };
     value.SetFromFloat(0.1);
     try std.testing.expect(value.bool);
-    try std.testing.expectEqual(@as(f64, 1), value.AsFloat());
+    try std.testing.expectEqual(@as(f64, 1), value.AsFloat(f64));
 }

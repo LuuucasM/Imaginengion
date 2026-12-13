@@ -22,6 +22,25 @@ pub const EntityOnLateUpdateScript = struct {
     pub fn Deinit(_: *EntityOnLateUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
+/// Runs once for the owner when it comes into the running game, before its first OnUpdate: when it is spawned (a
+/// template's copy, an entity made from code), and for every entity already in the scenes when the game starts. See
+/// ScriptsProcessor.RunSpawnHooks, which marks each script child it has run with SpawnedScript
+pub const EntityOnSpawnScript = struct {
+    pub const Editable: bool = false;
+    pub const Name: []const u8 = "EntityOnSpawnScript";
+    pub const Hook: ScriptHook = .OnSpawn;
+    pub fn Deinit(_: *EntityOnSpawnScript, _: *EngineContext, _: std.mem.Allocator) void {}
+};
+
+/// On a script child whose OnSpawn has run, so it never runs again: not even when its script is built again, which
+/// gives it its hook tags anew. Never saved, so a scene loaded runs its entities' OnSpawn again. Not on anything in a
+/// world no game runs in (the one being edited, templates), so a copy made from one (pressing Play, Spawn) has none
+pub const SpawnedScript = struct {
+    pub const Editable: bool = false;
+    pub const Name: []const u8 = "SpawnedScript";
+    pub fn Deinit(_: *SpawnedScript, _: *EngineContext, _: std.mem.Allocator) void {}
+};
+
 /// Runs once when the owner's collider starts touching another one (see CollisionBeginEvent), whatever
 /// it touched: the script itself checks what it hit.
 /// Handed the entity it hit and the contact as the owner sees it

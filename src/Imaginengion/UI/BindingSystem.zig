@@ -158,7 +158,7 @@ fn Shown(binding: FieldBindingComponent, value: Inspector.Value) Inspector.Value
 /// The value a widget holds, as its field keeps it: a converted number back in its kept form
 fn ValueOf(binding: FieldBindingComponent, widget: Entity) ?Inspector.Value {
     const shown: Inspector.Value = switch (binding.mAccess.Read(FieldOf(binding) orelse return null)) {
-        .Number => .{ .Number = (widget.GetComponent(AttribComponent) orelse return null).mData.AsFloat() },
+        .Number => .{ .Number = (widget.GetComponent(AttribComponent) orelse return null).mData.AsFloat(f64) },
         .Bool => .{ .Bool = widget.HasComponent(SelectedTag) },
         .Choice => .{ .Choice = WidgetActions.ChosenIndex(widget) orelse return null },
         .Color => .{ .Color = WidgetActions.ColorOf(widget) },
@@ -180,7 +180,7 @@ fn Show(engine_context: *EngineContext, widget: Entity, value: Inspector.Value) 
     switch (value) {
         .Number => |number| {
             const attrib = widget.GetComponentMut(AttribComponent) orelse return;
-            if (attrib.mData.AsFloat() != number) attrib.mData.SetFromFloat(number);
+            if (attrib.mData.AsFloat(f64) != number) attrib.mData.SetFromFloat(number);
         },
         .Bool => |checked| try widget.SetTag(engine_context, SelectedTag, checked),
         .Choice => |index| try WidgetActions.ShowChosen(engine_context, widget, index),
@@ -235,7 +235,7 @@ fn DegreesOf(row: Entity) Vec3(f32) {
     var axis: usize = 0;
     while (numbers.next()) |number| {
         const attrib = number.GetComponent(AttribComponent) orelse continue;
-        if (axis < 3) degrees[axis] = @floatCast(attrib.mData.AsFloat());
+        if (axis < 3) degrees[axis] = attrib.mData.AsFloat(f32);
         axis += 1;
     }
     return .{ .x = degrees[0], .y = degrees[1], .z = degrees[2] };

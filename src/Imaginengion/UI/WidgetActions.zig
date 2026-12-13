@@ -210,14 +210,10 @@ pub fn HoverMenuBarButton(engine_context: *EngineContext, button: Entity) !void 
     }
 }
 
-/// Puts `text` on a label (or the label in `entity`, see UIManager.LabelOf), if it doesn't say that already: new text has
-/// to be laid out again, so a label that already says it is left alone
+/// Puts `text` on a label, or the label in `entity` (a button's, see UIManager.LabelOf), with Entity.SetText
 pub fn SetText(engine_context: *EngineContext, entity: Entity, text: []const u8) !void {
     const label = UIManager.LabelOf(entity) orelse return;
-    const text_component = label.GetComponentMut(TextComponent).?;
-    if (std.mem.eql(u8, text_component.mText.items, text)) return;
-    try text_component.SetText(label.KeepFor(TextComponent), text);
-    try label.MarkLayoutDirty(engine_context);
+    try label.SetText(engine_context, text);
 }
 
 /// Puts `text` on a line (SetText), folded away while it says nothing: a panel's message that is only sometimes there
@@ -263,7 +259,7 @@ pub fn ColorOf(color_field: Entity) Vec4(f32) {
     while (children.next()) |child| {
         if (index == channels.len) break;
         const attrib = child.GetComponent(AttribComponent) orelse continue;
-        channels[index] = @floatCast(attrib.mData.AsFloat());
+        channels[index] = attrib.mData.AsFloat(f32);
         index += 1;
     }
     return .{ .x = channels[0], .y = channels[1], .z = channels[2], .w = channels[3] };

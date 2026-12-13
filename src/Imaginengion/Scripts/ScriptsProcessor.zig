@@ -34,6 +34,8 @@ const UntypedScriptTag = @import("../ECSComponents/Shared/ScriptTags.zig").Untyp
 const GameEventScript = @import("../ECSComponents/Shared/ScriptTags.zig").GameEventScript;
 const TimerLinkScript = @import("../ECSComponents/Shared/ScriptTags.zig").TimerLinkScript;
 const ActionLinkScript = @import("../ECSComponents/Shared/ScriptTags.zig").ActionLinkScript;
+const OnSpawnScript = EComponents.OnSpawnScript;
+const SpawnedScript = EComponents.SpawnedScript;
 const PortRef = @import("../Inputs/ActionInput.zig").PortRef;
 const TimerSystem = @import("../Core/TimerSystem.zig");
 const CodeTimer = @import("../ECSObjects/CodeTimer.zig");
@@ -728,6 +730,54 @@ fn RunEndedLinks(comptime ObjectType: type, engine_context: *EngineContext, worl
 /// timer goes, without running, when its script child is gone, and (warned) when its script has no function by that name
 /// any more. One whose script stopped (a build that failed) runs nothing while it is stopped, so one that ends once while
 /// it is goes without running. Nothing at all in a world with no code timers
+/// How many times RunSpawnHooks looks again for scripts to run: an OnSpawn that spawns something has that run in the
+/// next round, so a chain of spawns this deep all run before their first OnUpdate. Deeper ones wait for the next pass
+const SPAWN_ROUNDS = 8;
+
+/// Runs OnSpawn once for every entity script child in `world` that hasn't run it yet (EntityOnSpawnScript without
+/// SpawnedScript): the entities spawned since the last pass, and on the first pass every entity in the scenes. Each
+/// is marked SpawnedScript before its hook runs, so it never runs again, even when the hook fails. Once a pass, right
+/// before the entities' OnUpdate, so anything spawned by the game context, the players, the scenes or a timer this pass
+/// runs OnSpawn first. One after another, top scene first, like the start hooks
+pub fn RunSpawnHooks(engine_context: *EngineContext, world: *WorldManager) !void {
+    if (comptime !ScriptAsset.HookIsUsed(Entity, .OnSpawn)) return;
+    //which have run, so a round can't run one again while its mark is still waiting to land (a run inside another)
+    var ran: std.AutoHashMapUnmanaged(Entity.Type, void) = .empty;
+    for (0..SPAWN_ROUNDS) |_| {
+        //each round its own system run, so what one spawned has landed for the next to find
+        const count = try engine_context.mSystems.RunSystem(SpawnHooksLoop, engine_context, .{ world, &ran });
+        if (count == 0) return;
+    }
+}
+
+/// One round of RunSpawnHooks: how many it ran
+const SpawnHooksLoop = struct {
+    pub const Name = "ScriptsProcessor::RunSpawnHooks";
+
+    pub fn Run(engine_context: *EngineContext, world: *WorldManager, ran: *std.AutoHashMapUnmanaged(Entity.Type, void)) !usize {
+        const scratch = world.Scratch();
+        const manager = world.GetManager(Entity);
+        const OnSpawnQuery = GroupQuery{ .Component = OnSpawnScript };
+        const SpawnedQuery = GroupQuery{ .Component = SpawnedScript };
+        const script_ids = try manager.GetGroup(scratch, GroupQuery{ .Not = .{ .mFirst = &OnSpawnQuery, .mSecond = &SpawnedQuery } });
+        SortByOwnerStackPos(Entity, world, script_ids.items);
+
+        var count: usize = 0;
+        for (script_ids.items) |script_id| {
+            if (!manager.mECSManager.IsActiveEntity(script_id)) continue;
+            if ((try ran.getOrPut(scratch, script_id)).found_existing) continue;
+            const script = Entity{ .mID = script_id, .mManager = world };
+            _ = try script.AddComponent(engine_context, SpawnedScript{});
+            count += 1;
+
+            const script_component = manager.GetComponent(ScriptComponent, script_id) orelse continue;
+            const owner = Entity{ .mID = OwnerOf(Entity, world, script_id), .mManager = world };
+            _ = RunHook(Entity, OnSpawnScript, engine_context, script_component, &owner, .{});
+        }
+        return count;
+    }
+};
+
 pub fn RunCodeTimers(engine_context: *EngineContext, world: *WorldManager) !void {
     if (world.mCodeTimers.Count() == 0) return;
     try engine_context.mSystems.RunSystem(CodeTimersLoop, engine_context, .{world});

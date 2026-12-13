@@ -149,7 +149,7 @@ fn PixelsOf(panel: *const UVEditorPanel) [4]f32 {
     var values: [4]f32 = undefined;
     const rows = [_]Entity{ panel.mShown.?.Corner, panel.mShown.?.Size };
     for (rows, 0..) |row, r| {
-        for (RowFields(row), 0..) |field, i| values[r * 2 + i] = @floatCast(field.GetComponent(AttribComponent).?.mData.AsFloat());
+        for (RowFields(row), 0..) |field, i| values[r * 2 + i] = field.GetComponent(AttribComponent).?.mData.AsFloat(f32);
     }
     return values;
 }
