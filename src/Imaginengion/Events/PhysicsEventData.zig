@@ -68,6 +68,10 @@ pub const CollisionBeginEvent = struct {
     mNormal: Vec3(f32),
     //one of the two is a trigger, so they passed through each other instead of being pushed apart
     mIsTrigger: bool,
+    //the sides this is for, whose scripts are told: those that collide with the other (Contact.mOriginCares), or only
+    //the one that started or stopped colliding with it while they were touching
+    mOriginCares: bool = true,
+    mTargetCares: bool = true,
 };
 
 /// Two colliders that touched on the last physics substep no longer do on this one, the counterpart of a
@@ -84,4 +88,8 @@ pub const CollisionEndEvent = struct {
     mTargetCollider: Entity,
     //one of the two was a trigger
     mIsTrigger: bool,
+    //the sides this is for, whose scripts are told: those that collide with the other (Contact.mOriginCares), or only
+    //the one that started or stopped colliding with it while they were touching
+    mOriginCares: bool = true,
+    mTargetCares: bool = true,
 };

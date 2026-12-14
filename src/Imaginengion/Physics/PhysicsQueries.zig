@@ -20,7 +20,8 @@ pub const QueryOptions = struct {
     /// how far along the ray to look, in world units
     MaxDistance: f32 = inf,
     /// the collision layers it hits: a collider is hit when it is on one of them (its CategoryMask shares a layer with
-    /// this). Every layer by default. A collider on no layer collides with nothing in the step, and is not hit here either
+    /// this). Every layer by default. A collider on no layer is never hit here, the same as nothing else collides with
+    /// it in the step
     CategoryMask: CollisionMask = .full,
     /// triggers are passed through unless this is set
     HitTriggers: bool = false,

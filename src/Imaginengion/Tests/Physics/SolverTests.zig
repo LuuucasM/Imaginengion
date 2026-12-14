@@ -457,10 +457,175 @@ test "a pair whose filter stops it colliding ends, though the two still overlap"
     try RunSubstep(&collision_manager, engine_context);
     try std.testing.expectEqual(@as(usize, 0), QueuedCount(engine_context, .CollisionEnd));
 
-    //e.g. a Frogger turtle diving: it no longer responds to the frog sitting on it
+    //e.g. a Frogger turtle diving: it goes off the layer the frog sitting on it collides with. The frog is told it
+    //ended; the turtle, which still collides with the frog, goes on touching it
+    pair.wall.GetComponentMut(ColliderComponent).?.mCollisionFilter.CategoryMask.unset(0);
+    try RunSubstep(&collision_manager, engine_context);
+    const ends = try QueuedEnds(engine_context);
+    try std.testing.expectEqual(@as(usize, 1), ends.len);
+    try std.testing.expectEqual(pair.ball.mID, ends[0].mOrigin.mID);
+    try std.testing.expect(ends[0].mOriginCares and !ends[0].mTargetCares);
+
+    //the turtle not colliding with the frog either ends it for the turtle too
     pair.wall.GetComponentMut(ColliderComponent).?.mCollisionFilter.RespondMask.unset(0);
     try RunSubstep(&collision_manager, engine_context);
-    try std.testing.expectEqual(@as(usize, 1), QueuedCount(engine_context, .CollisionEnd));
+    const both_ended = try QueuedEnds(engine_context);
+    try std.testing.expectEqual(@as(usize, 2), both_ended.len);
+    try std.testing.expect(!both_ended[1].mOriginCares and both_ended[1].mTargetCares);
+
+    //and surfacing again begins it again for both
+    pair.wall.GetComponentMut(ColliderComponent).?.mCollisionFilter.CategoryMask.set(0);
+    pair.wall.GetComponentMut(ColliderComponent).?.mCollisionFilter.RespondMask.set(0);
+    try RunSubstep(&collision_manager, engine_context);
+    try std.testing.expectEqual(@as(usize, 2), QueuedCount(engine_context, .CollisionBegin));
+}
+
+test "a side that starts colliding with the other while they touch is told it began" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const scene = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+
+    var collision_manager: CollisionManager = .empty;
+    try collision_manager.Init(engine_context.Keep());
+    defer collision_manager.Deinit(engine_context.Keep());
+
+    const pair = try WallAndBall(engine_context, scene, .{ .x = 0, .y = 0, .z = 0 });
+    pair.wall.GetComponentMut(ColliderComponent).?.mCollisionFilter.IsTrigger = true;
+    pair.wall.GetComponentMut(ColliderComponent).?.mCollisionFilter.RespondMask = .empty;
+    try RunSubstep(&collision_manager, engine_context);
+    try std.testing.expectEqual(@as(usize, 1), QueuedCount(engine_context, .CollisionBegin));
+
+    pair.wall.GetComponentMut(ColliderComponent).?.mCollisionFilter.RespondMask.set(0);
+    try RunSubstep(&collision_manager, engine_context);
+    try std.testing.expectEqual(@as(usize, 2), QueuedCount(engine_context, .CollisionBegin));
+    const begin = QueuedCollisions(engine_context)[1].CollisionBegin;
+    try std.testing.expect(!begin.mOriginCares and begin.mTargetCares);
+    try std.testing.expectEqual(@as(usize, 0), QueuedCount(engine_context, .CollisionEnd));
+}
+
+//------------------------------one-sided collisions------------------------------
+//each side of a pair decides for itself whether it collides with the other (its Collides With has a layer the other is
+//on), and only a side that does is moved by the contact or told about it
+
+/// Takes a collider off every layer it collides with, so it collides with nothing (others can still collide with it)
+fn CollidesWithNothing(entity: Entity) void {
+    entity.GetComponentMut(ColliderComponent).?.mCollisionFilter.RespondMask = .empty;
+}
+
+test "a ball stops at a wall that collides with nothing, and only the ball is told" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const scene = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+
+    var collision_manager: CollisionManager = .empty;
+    try collision_manager.Init(engine_context.Keep());
+    defer collision_manager.Deinit(engine_context.Keep());
+
+    //a bird and a pipe: the pipe doesn't collide with anything, the bird collides with pipes
+    const pair = try WallAndBall(engine_context, scene, .{ .x = 5, .y = 0, .z = 0 });
+    CollidesWithNothing(pair.wall);
+
+    try ExpectBallStoppedByWall(engine_context, &collision_manager, pair.ball, pair.wall);
+    const begin = QueuedCollisions(engine_context)[0].CollisionBegin;
+    try std.testing.expectEqual(pair.ball.mID, begin.mOrigin.mID);
+    try std.testing.expect(begin.mOriginCares and !begin.mTargetCares);
+
+    try pair.ball.SetTranslation(engine_context, .{ .x = -3, .y = 0, .z = 0 });
+    try RunSubstep(&collision_manager, engine_context);
+    const ends = try QueuedEnds(engine_context);
+    try std.testing.expectEqual(@as(usize, 1), ends.len);
+    try std.testing.expect(ends[0].mOriginCares and !ends[0].mTargetCares);
+}
+
+test "a ball that collides with nothing goes through a wall that collides with everything" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const scene = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+
+    var collision_manager: CollisionManager = .empty;
+    try collision_manager.Init(engine_context.Keep());
+    defer collision_manager.Deinit(engine_context.Keep());
+
+    //a ghost and a wall: the wall collides with every layer, the ghost with none
+    const pair = try WallAndBall(engine_context, scene, .{ .x = 5, .y = 0, .z = 0 });
+    pair.wall.GetComponentMut(ColliderComponent).?.mCollisionFilter.RespondMask = .full;
+    CollidesWithNothing(pair.ball);
+
+    try RunCollisionPasses(&collision_manager, engine_context);
+    try std.testing.expectApproxEqAbs(@as(f32, 5), VelocityOf(pair.ball).x, eps);
+    try std.testing.expectEqual(@as(f32, -0.9), pair.ball.GetComponent(TransformComponent).?.GetTranslation().x);
+
+    //the wall, which collides with the ghost, is told it is in it; the ghost isn't
+    try std.testing.expectEqual(@as(usize, 1), QueuedCount(engine_context, .CollisionBegin));
+    const begin = QueuedCollisions(engine_context)[0].CollisionBegin;
+    try std.testing.expect(!begin.mOriginCares and begin.mTargetCares);
+}
+
+test "of two moving balls only one of which collides with the other, it is stopped as if the other were solid and the other goes on" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const scene = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+
+    var collision_manager: CollisionManager = .empty;
+    try collision_manager.Init(engine_context.Keep());
+    defer collision_manager.Deinit(engine_context.Keep());
+
+    //0.1 into each other, the left one heading right into the right one, which is heading up
+    const left = try MakeBall(engine_context, scene, .{ .x = -0.45, .y = 0, .z = 0 }, .{ .x = 5, .y = 0, .z = 0 });
+    const right = try MakeBall(engine_context, scene, .{ .x = 0.45, .y = 0, .z = 0 }, .{ .x = 0, .y = 3, .z = 0 });
+    CollidesWithNothing(right);
+
+    try RunCollisionPasses(&collision_manager, engine_context);
+
+    //the left one loses all its speed into the other and is pushed back out by all of the overlap past the slop
+    try std.testing.expectApproxEqAbs(@as(f32, 0), VelocityOf(left).x, eps);
+    try std.testing.expectApproxEqAbs(@as(f32, -0.522), left.GetComponent(TransformComponent).?.GetTranslation().x, eps);
+    //the right one isn't touched
+    try std.testing.expectApproxEqAbs(@as(f32, 0), VelocityOf(right).x, eps);
+    try std.testing.expectApproxEqAbs(@as(f32, 3), VelocityOf(right).y, eps);
+    try std.testing.expectEqual(@as(f32, 0.45), right.GetComponent(TransformComponent).?.GetTranslation().x);
+}
+
+test "a trigger tells only the sides that collide with the other" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const scene = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+
+    var collision_manager: CollisionManager = .empty;
+    try collision_manager.Init(engine_context.Keep());
+    defer collision_manager.Deinit(engine_context.Keep());
+
+    //a score gate that collides with nothing: only the ball passing it is told
+    const pair = try WallAndBall(engine_context, scene, .{ .x = 0, .y = 0, .z = 0 });
+    pair.wall.GetComponentMut(ColliderComponent).?.mCollisionFilter.IsTrigger = true;
+    CollidesWithNothing(pair.wall);
+    try RunSubstep(&collision_manager, engine_context);
+    try std.testing.expectEqual(@as(usize, 1), QueuedCount(engine_context, .CollisionBegin));
+    const begin = QueuedCollisions(engine_context)[0].CollisionBegin;
+    try std.testing.expect(begin.mIsTrigger and begin.mOriginCares and !begin.mTargetCares);
+}
+
+test "a kinematic body stops at another that doesn't collide with it, which goes on" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const scene = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+
+    //a gap of 2, closed from both sides; only the left one collides with the other
+    const left = try MakeKinematicBox(engine_context, scene, .{ .x = 0, .y = 0, .z = 0 }, .{ .x = 40, .y = 0, .z = 0 });
+    const right = try MakeKinematicBox(engine_context, scene, .{ .x = 3, .y = 0, .z = 0 }, .{ .x = -20, .y = 0, .z = 0 });
+    CollidesWithNothing(right);
+
+    //they meet at the end of the second frame (60 a second closing a gap of 2)
+    for (0..3) |_| try PhysicsFrame(engine_context);
+    //the left one stops its own part of the closing; the right one keeps going, into it
+    try std.testing.expectApproxEqAbs(@as(f32, 0), VelocityOf(left).x, eps);
+    try std.testing.expectApproxEqAbs(@as(f32, -20), VelocityOf(right).x, eps);
 }
 
 test "deleting one side ends its collisions, and only the side still there runs its end scripts" {

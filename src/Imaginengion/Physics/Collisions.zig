@@ -28,6 +28,11 @@ pub const Contact = struct {
     mNormal: Vec3(f32),
     //the gap between the two along mNormal: negative while they overlap, by how deep
     mSeparation: f32,
+    //whether each side collides with the other (its "Collides With" has a layer the other is on), see
+    //CollisionManager.GetCollisionType. A side that doesn't is not moved by the contact, as if the other side were
+    //not there for it, and isn't told when it begins and ends. At least one of the two always does
+    mOriginCares: bool = true,
+    mTargetCares: bool = true,
 
     //what the solver found and did on this substep, see CollisionManager.SolveVelocities
     //how fast the two were closing along mNormal before the solver did anything, which the bounce is worked out from

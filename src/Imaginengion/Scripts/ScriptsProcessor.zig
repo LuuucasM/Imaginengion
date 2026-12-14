@@ -303,18 +303,19 @@ fn KeepsChanges(result: ScriptResult) bool {
     };
 }
 
-/// Runs the OnCollisionBegin scripts of both entities in a collision that has just begun. Meant for
+/// Runs the OnCollisionBegin scripts of the entities in a collision that has just begun, each one that collides with the
+/// other (Contact.mOriginCares): a pipe colliding with nothing isn't told a bird hit it. Meant for
 /// after the physics step and never during it: a script is free to move or delete things, which the
 /// step's contact lists could not survive.
 pub fn RunCollisionBeginScripts(engine_context: *EngineContext, event: CollisionBeginEvent) !void {
     //each side is told about the contact as it sees it, so the normal always points at the other one
-    try RunCollisionScripts(OnCollisionBeginScript, engine_context, event.mOrigin, event.mTarget, &CollisionInfo{
+    if (event.mOriginCares) try RunCollisionScripts(OnCollisionBeginScript, engine_context, event.mOrigin, event.mTarget, &CollisionInfo{
         .mNormal = event.mNormal,
         .mIsTrigger = event.mIsTrigger,
         .mSelfCollider = event.mOriginCollider,
         .mOtherCollider = event.mTargetCollider,
     });
-    try RunCollisionScripts(OnCollisionBeginScript, engine_context, event.mTarget, event.mOrigin, &CollisionInfo{
+    if (event.mTargetCares) try RunCollisionScripts(OnCollisionBeginScript, engine_context, event.mTarget, event.mOrigin, &CollisionInfo{
         .mNormal = event.mNormal.Neg(),
         .mIsTrigger = event.mIsTrigger,
         .mSelfCollider = event.mTargetCollider,
@@ -322,13 +323,13 @@ pub fn RunCollisionBeginScripts(engine_context: *EngineContext, event: Collision
     });
 }
 
-/// Runs the OnCollisionEnd scripts of both entities in a collision that has just ended, after the physics step the
-/// same as RunCollisionBeginScripts. A collision also ends when one side is deleted, so a side that is gone is
+/// Runs the OnCollisionEnd scripts of the entities in a collision that has just ended, each one that collides with the
+/// other, after the physics step, the same as RunCollisionBeginScripts. A collision also ends when one side is deleted, so a side that is gone is
 /// skipped and the other is still told: its script checks other.IsActive() before reading anything off it
 pub fn RunCollisionEndScripts(engine_context: *EngineContext, event: CollisionEndEvent) !void {
     //apart, or one side gone, so there is no direction between them
     const no_normal = std.mem.zeroes(@FieldType(CollisionInfo, "mNormal"));
-    if (event.mOrigin.IsActive()) {
+    if (event.mOriginCares and event.mOrigin.IsActive()) {
         try RunCollisionScripts(OnCollisionEndScript, engine_context, event.mOrigin, event.mTarget, &CollisionInfo{
             .mNormal = no_normal,
             .mIsTrigger = event.mIsTrigger,
@@ -336,7 +337,7 @@ pub fn RunCollisionEndScripts(engine_context: *EngineContext, event: CollisionEn
             .mOtherCollider = event.mTargetCollider,
         });
     }
-    if (event.mTarget.IsActive()) {
+    if (event.mTargetCares and event.mTarget.IsActive()) {
         try RunCollisionScripts(OnCollisionEndScript, engine_context, event.mTarget, event.mOrigin, &CollisionInfo{
             .mNormal = no_normal,
             .mIsTrigger = event.mIsTrigger,

@@ -114,6 +114,9 @@ const Touch = struct {
     mTarget: Entity,
     mOriginBody: Entity,
     mTargetBody: Entity,
+    //which sides collide with the other, and so are told when it ends too (Contact.mOriginCares)
+    mOriginCares: bool,
+    mTargetCares: bool,
 
     fn Init(contact: Contact, contact_ind: usize, is_trigger: bool) Touch {
         return .{
@@ -124,6 +127,8 @@ const Touch = struct {
             .mTarget = contact.mTarget,
             .mOriginBody = contact.mOriginBody,
             .mTargetBody = contact.mTargetBody,
+            .mOriginCares = contact.mOriginCares,
+            .mTargetCares = contact.mTargetCares,
         };
     }
 
@@ -337,6 +342,8 @@ fn AddBroadPair(self: *CollisionManager, world_manager: *WorldManager, origin: B
         .mTargetBody = world_manager.GetEntity(target.mBody),
         .mNormal = Vec3(f32){ .x = 0, .y = 0, .z = 0 },
         .mSeparation = 0,
+        .mOriginCares = Cares(collider_origin, collider_target),
+        .mTargetCares = Cares(collider_target, collider_origin),
         .mStopOnly = pairing == .StopOnly,
     };
 
@@ -443,21 +450,30 @@ pub fn UpdateTouching(self: *CollisionManager, keep_allocator: std.mem.Allocator
             try QueueCollisionEnd(keep_allocator, event_manager, last[last_ind]);
         }
 
+        const contact = if (touch.mIsTrigger) self._OverlapContacts.items[touch.mContactInd] else self._BlockingContacts.items[touch.mContactInd];
         if (last_ind < last.len and last[last_ind].mKey == touch.mKey) {
-            //still touching, which is what keeps a pair from being reported every substep it is in contact
+            //still touching, which is what keeps a pair from being reported every substep it is in contact. But each
+            //side is told on its own: one that stopped colliding with the other meanwhile (a turtle diving, off the
+            //frog's layer) is told it ended, and one that started is told it began
+            const was = last[last_ind];
             last_ind += 1;
+            //the broad pass may have swapped which side it calls the origin
+            const same_way = was.mOrigin.mID == touch.mOrigin.mID;
+            const origin_cared = if (same_way) was.mOriginCares else was.mTargetCares;
+            const target_cared = if (same_way) was.mTargetCares else was.mOriginCares;
+            if ((origin_cared and !touch.mOriginCares) or (target_cared and !touch.mTargetCares)) {
+                var ended = touch;
+                ended.mOriginCares = origin_cared and !touch.mOriginCares;
+                ended.mTargetCares = target_cared and !touch.mTargetCares;
+                try QueueCollisionEnd(keep_allocator, event_manager, ended);
+            }
+            if ((!origin_cared and touch.mOriginCares) or (!target_cared and touch.mTargetCares)) {
+                try QueueCollisionBegin(keep_allocator, event_manager, contact, touch.mIsTrigger, !origin_cared and touch.mOriginCares, !target_cared and touch.mTargetCares);
+            }
             continue;
         }
 
-        const contact = if (touch.mIsTrigger) self._OverlapContacts.items[touch.mContactInd] else self._BlockingContacts.items[touch.mContactInd];
-        try event_manager.Insert(keep_allocator, .PostPhysics, .{ .CollisionBegin = .{
-            .mOrigin = contact.mOriginBody,
-            .mTarget = contact.mTargetBody,
-            .mOriginCollider = contact.mOrigin,
-            .mTargetCollider = contact.mTarget,
-            .mNormal = contact.mNormal,
-            .mIsTrigger = touch.mIsTrigger,
-        } });
+        try QueueCollisionBegin(keep_allocator, event_manager, contact, touch.mIsTrigger, contact.mOriginCares, contact.mTargetCares);
     }
     //whatever is left of last is past every key touching now
     for (last[last_ind..]) |touch| {
@@ -469,7 +485,21 @@ pub fn UpdateTouching(self: *CollisionManager, keep_allocator: std.mem.Allocator
     std.mem.swap(std.ArrayList(Touch), &self._TouchingLast, &self._TouchingNow);
 }
 
-/// A pair from the last substep that is not touching on this one
+/// A pair that touches on this substep and didn't on the last, told to the sides given
+fn QueueCollisionBegin(keep_allocator: std.mem.Allocator, event_manager: *PhysicsEventManager, contact: Contact, is_trigger: bool, origin_told: bool, target_told: bool) !void {
+    try event_manager.Insert(keep_allocator, .PostPhysics, .{ .CollisionBegin = .{
+        .mOrigin = contact.mOriginBody,
+        .mTarget = contact.mTargetBody,
+        .mOriginCollider = contact.mOrigin,
+        .mTargetCollider = contact.mTarget,
+        .mNormal = contact.mNormal,
+        .mIsTrigger = is_trigger,
+        .mOriginCares = origin_told,
+        .mTargetCares = target_told,
+    } });
+}
+
+/// A pair from the last substep that is not touching on this one, told to the sides that collided with the other
 fn QueueCollisionEnd(keep_allocator: std.mem.Allocator, event_manager: *PhysicsEventManager, touch: Touch) !void {
     try event_manager.Insert(keep_allocator, .PostPhysics, .{ .CollisionEnd = .{
         .mOrigin = touch.mOriginBody,
@@ -477,6 +507,8 @@ fn QueueCollisionEnd(keep_allocator: std.mem.Allocator, event_manager: *PhysicsE
         .mOriginCollider = touch.mOrigin,
         .mTargetCollider = touch.mTarget,
         .mIsTrigger = touch.mIsTrigger,
+        .mOriginCares = touch.mOriginCares,
+        .mTargetCares = touch.mTargetCares,
     } });
 }
 
@@ -555,7 +587,7 @@ pub fn SolveVelocities(self: *CollisionManager, dt: f32) void {
             const q_rb_origin = contact.mOriginBody.GetComponentMut(RigidBodyComponent);
             const q_rb_target = contact.mTargetBody.GetComponentMut(RigidBodyComponent);
 
-            if (InvMassOf(q_rb_origin) == 0 and InvMassOf(q_rb_target) == 0) continue;
+            if (InvMassOf(q_rb_origin, contact.mOriginCares) == 0 and InvMassOf(q_rb_target, contact.mTargetCares) == 0) continue;
 
             StopAtSurface(contact, q_rb_origin, q_rb_target, dt);
             ApplyFriction(contact, q_rb_origin, q_rb_target);
@@ -566,7 +598,7 @@ pub fn SolveVelocities(self: *CollisionManager, dt: f32) void {
         const q_rb_origin = contact.mOriginBody.GetComponentMut(RigidBodyComponent);
         const q_rb_target = contact.mTargetBody.GetComponentMut(RigidBodyComponent);
 
-        if (InvMassOf(q_rb_origin) == 0 and InvMassOf(q_rb_target) == 0) continue;
+        if (InvMassOf(q_rb_origin, contact.mOriginCares) == 0 and InvMassOf(q_rb_target, contact.mTargetCares) == 0) continue;
 
         Bounce(contact, q_rb_origin, q_rb_target);
     }
@@ -592,13 +624,16 @@ fn StopOnlyAtSurface(contact: *Contact, q_rb_origin: ?*RigidBodyComponent, q_rb_
     const allowed_closing = @max(contact.mSeparation, 0.0) / dt;
     if (normal_velocity >= -allowed_closing) return; //they won't get past the surface at this speed
 
+    //a side that doesn't collide with the other (Contact.mOriginCares) keeps all of its speed, and the other is stopped
+    //as if the first were standing still: it only loses its own part of the closing
     const too_fast = -(normal_velocity + allowed_closing);
-    const origin_closing = @max(VelocityOf(contact.mOriginBody, q_rb_origin).Dot(contact.mNormal), 0.0);
-    const target_closing = @max(-VelocityOf(contact.mTargetBody, q_rb_target).Dot(contact.mNormal), 0.0);
-    const closing = origin_closing + target_closing;
+    const origin_closing = if (contact.mOriginCares) @max(VelocityOf(contact.mOriginBody, q_rb_origin).Dot(contact.mNormal), 0.0) else 0.0;
+    const target_closing = if (contact.mTargetCares) @max(-VelocityOf(contact.mTargetBody, q_rb_target).Dot(contact.mNormal), 0.0) else 0.0;
+    const both_closing = @max(VelocityOf(contact.mOriginBody, q_rb_origin).Dot(contact.mNormal), 0.0) + @max(-VelocityOf(contact.mTargetBody, q_rb_target).Dot(contact.mNormal), 0.0);
+    if (origin_closing + target_closing <= 0.0) return;
 
-    if (q_rb_origin) |rb_origin| rb_origin.AddVelocity(contact.mNormal.MulScalar(-too_fast * origin_closing / closing));
-    if (q_rb_target) |rb_target| rb_target.AddVelocity(contact.mNormal.MulScalar(too_fast * target_closing / closing));
+    if (Moved(q_rb_origin, contact.mOriginCares)) |rb_origin| rb_origin.AddVelocity(contact.mNormal.MulScalar(-too_fast * origin_closing / both_closing));
+    if (Moved(q_rb_target, contact.mTargetCares)) |rb_target| rb_target.AddVelocity(contact.mNormal.MulScalar(too_fast * target_closing / both_closing));
     contact.mImpulse += too_fast;
 }
 
@@ -644,7 +679,7 @@ pub fn CorrectPositions(self: *CollisionManager, world_manager: *WorldManager, e
         const q_rb_origin = contact.mOriginBody.GetComponentMut(RigidBodyComponent);
         const q_rb_target = contact.mTargetBody.GetComponentMut(RigidBodyComponent);
 
-        if (InvMassOf(q_rb_origin) == 0 and InvMassOf(q_rb_target) == 0) continue;
+        if (InvMassOf(q_rb_origin, contact.mOriginCares) == 0 and InvMassOf(q_rb_target, contact.mTargetCares) == 0) continue;
 
         //only one of these is ever above 0: the first needs an overlap, the second a gap
         const push_apart = @max(-contact.mSeparation - SLOP, 0.0) * PERCENT;
@@ -675,26 +710,32 @@ pub fn EndPass(self: *CollisionManager, engine_context: *EngineContext) void {
     self._OverlapContacts.clearRetainingCapacity();
 }
 
+/// Whether a collider collides with another: its "Collides With" (RespondMask) has a layer the other is on
+fn Cares(collider: *const ColliderComponent, other: *const ColliderComponent) bool {
+    return collider.mCollisionFilter.RespondMask.intersects(other.mCollisionFilter.CategoryMask);
+}
+
+/// What a pair does: nothing when neither collides with the other (Cares). Each side decides for itself, so one that
+/// collides with the other is enough: a bird colliding with pipes is stopped by a pipe that collides with nothing, and
+/// a ghost that doesn't collide with walls goes through them whatever the walls collide with. Which sides do is kept on
+/// the contact (Contact.mOriginCares), for the solver and the begin and end events
 fn GetCollisionType(collider_origin: *const ColliderComponent, collider_target: *const ColliderComponent) CollisionType {
-    const origin_filter = collider_origin.mCollisionFilter;
-    const target_filter = collider_target.mCollisionFilter;
-    //each has to be on a layer the other collides with
-    if (!origin_filter.CategoryMask.intersects(target_filter.RespondMask) or !target_filter.CategoryMask.intersects(origin_filter.RespondMask)) {
-        return .Ignore;
-    }
-
-    //if we get here we collide but we need to check trigger to see first
-
-    if (collider_origin.mCollisionFilter.IsTrigger or collider_target.mCollisionFilter.IsTrigger) {
-        return .Overlap;
-    }
-
+    if (!Cares(collider_origin, collider_target) and !Cares(collider_target, collider_origin)) return .Ignore;
+    if (collider_origin.mCollisionFilter.IsTrigger or collider_target.mCollisionFilter.IsTrigger) return .Overlap;
     return .Block;
 }
 
-/// A collider without a rigid body cannot be moved by the solver, which is exactly a static body
-fn InvMassOf(q_rb: ?*const RigidBodyComponent) f32 {
+/// How pushable a side of a contact is: not at all without a rigid body, which is exactly a static body, or when it
+/// doesn't collide with the other side (Contact.mOriginCares), which it then meets as if it were static
+fn InvMassOf(q_rb: ?*const RigidBodyComponent, cares: bool) f32 {
+    if (!cares) return 0.0;
     return if (q_rb) |rb| rb._InvMass else 0.0;
+}
+
+/// The rigid body the solver may change the velocity of on one side of a contact: none on a side that doesn't
+/// collide with the other (Contact.mOriginCares)
+fn Moved(q_rb: ?*RigidBodyComponent, cares: bool) ?*RigidBodyComponent {
+    return if (cares) q_rb else null;
 }
 
 /// How far past its shape a collider can reach in one substep: as far as its body moves at the speed it has now, plus
@@ -768,7 +809,7 @@ fn ApplyFriction(contact: *Contact, q_rb_origin: ?*RigidBodyComponent, q_rb_targ
     const max_impulse = coefficient * contact.mImpulse;
 
     //the impulse on the target that would stop the sliding outright, added to what was already dragged
-    const inv_mass_sum = InvMassOf(q_rb_origin) + InvMassOf(q_rb_target);
+    const inv_mass_sum = InvMassOf(q_rb_origin, contact.mOriginCares) + InvMassOf(q_rb_target, contact.mTargetCares);
     const stopping = RelativeTangentVelocity(contact.*, q_rb_origin, q_rb_target).MulScalar(-1.0 / inv_mass_sum);
     var total = contact.mFrictionImpulse.AddVec(stopping);
     const total_len = total.Len();
@@ -776,16 +817,16 @@ fn ApplyFriction(contact: *Contact, q_rb_origin: ?*RigidBodyComponent, q_rb_targ
 
     const impulse = total.SubVec(contact.mFrictionImpulse);
     contact.mFrictionImpulse = total;
-    if (q_rb_origin) |rb_origin| rb_origin.ApplyImpulse(impulse.Neg());
-    if (q_rb_target) |rb_target| rb_target.ApplyImpulse(impulse);
+    if (Moved(q_rb_origin, contact.mOriginCares)) |rb_origin| rb_origin.ApplyImpulse(impulse.Neg());
+    if (Moved(q_rb_target, contact.mTargetCares)) |rb_target| rb_target.ApplyImpulse(impulse);
 }
 
 /// Pushes the pair apart along the normal with an impulse of `magnitude`, split by how pushable each side is.
 /// Callers make sure at least one side has a nonzero inverse mass
 fn ApplyNormalImpulse(contact: *Contact, q_rb_origin: ?*RigidBodyComponent, q_rb_target: ?*RigidBodyComponent, magnitude: f32) void {
     const impulse = contact.mNormal.MulScalar(magnitude);
-    if (q_rb_origin) |rb_origin| rb_origin.ApplyImpulse(impulse.Neg());
-    if (q_rb_target) |rb_target| rb_target.ApplyImpulse(impulse);
+    if (Moved(q_rb_origin, contact.mOriginCares)) |rb_origin| rb_origin.ApplyImpulse(impulse.Neg());
+    if (Moved(q_rb_target, contact.mTargetCares)) |rb_target| rb_target.ApplyImpulse(impulse);
     contact.mImpulse += magnitude;
 }
 
@@ -798,7 +839,7 @@ fn StopAtSurface(contact: *Contact, q_rb_origin: ?*RigidBodyComponent, q_rb_targ
     const allowed_closing = @max(contact.mSeparation, 0.0) / dt;
     if (normal_velocity >= -allowed_closing) return; //they won't get past the surface at this speed
 
-    const magnitude = -(normal_velocity + allowed_closing) / (InvMassOf(q_rb_origin) + InvMassOf(q_rb_target));
+    const magnitude = -(normal_velocity + allowed_closing) / (InvMassOf(q_rb_origin, contact.mOriginCares) + InvMassOf(q_rb_target, contact.mTargetCares));
     ApplyNormalImpulse(contact, q_rb_origin, q_rb_target, magnitude);
 }
 
@@ -817,7 +858,7 @@ fn Bounce(contact: *Contact, q_rb_origin: ?*RigidBodyComponent, q_rb_target: ?*R
     const normal_velocity = RelativeNormalVelocity(contact.*, q_rb_origin, q_rb_target);
     if (normal_velocity >= leaving_speed) return;
 
-    const magnitude = (leaving_speed - normal_velocity) / (InvMassOf(q_rb_origin) + InvMassOf(q_rb_target));
+    const magnitude = (leaving_speed - normal_velocity) / (InvMassOf(q_rb_origin, contact.mOriginCares) + InvMassOf(q_rb_target, contact.mTargetCares));
     ApplyNormalImpulse(contact, q_rb_origin, q_rb_target, magnitude);
     contact.mBounce = restitution;
 }
@@ -828,8 +869,8 @@ fn MoveAlongNormal(engine_context: *EngineContext, contact: Contact, q_rb_origin
     //the main objects, which their colliders on convenience children follow through the transform hierarchy
     const entity_origin = contact.mOriginBody;
     const entity_target = contact.mTargetBody;
-    const inv_mass_origin = InvMassOf(q_rb_origin);
-    const inv_mass_target = InvMassOf(q_rb_target);
+    const inv_mass_origin = InvMassOf(q_rb_origin, contact.mOriginCares);
+    const inv_mass_target = InvMassOf(q_rb_target, contact.mTargetCares);
 
     const correction = contact.mNormal.MulScalar(distance / (inv_mass_origin + inv_mass_target));
 
