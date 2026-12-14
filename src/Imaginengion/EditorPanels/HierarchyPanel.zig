@@ -16,7 +16,6 @@
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
-const EditorShortcuts = @import("../Programs/EditorShortcuts.zig");
 const WorldManager = @import("../Core/WorldManager.zig");
 const Entity = @import("../ECSObjects/Entity.zig");
 const Scene = @import("../ECSObjects/Scene.zig");
@@ -213,8 +212,8 @@ pub fn HierarchyPanel(comptime T: type) type {
                     try self.AddItem(engine_context, ui_menu, &self.mRowItems, kind.Name(), .{ .NewUIChild = kind });
                 }
             }
-            try self.AddItemWith(engine_context, self.mRowMenu, &self.mRowItems, "New Action", .NewAction, .{ .Shortcut = NEW_ACTION_SHORTCUT });
-            if (T == Player) try self.AddItemWith(engine_context, self.mRowMenu, &self.mRowItems, "New Control", .NewControl, .{ .Shortcut = NEW_CONTROL_SHORTCUT });
+            try self.AddItemWith(engine_context, self.mRowMenu, &self.mRowItems, "New Action", .NewAction, .{});
+            if (T == Player) try self.AddItemWith(engine_context, self.mRowMenu, &self.mRowItems, "New Control", .NewControl, .{});
             try self.AddRowItem(engine_context, "Make Template", .MakeTemplate);
             try self.AddRowItem(engine_context, try std.fmt.allocPrint(engine_context.ProgramScratch(), "Duplicate {s}", .{type_name}), .Duplicate);
             try self.AddRowItem(engine_context, try std.fmt.allocPrint(engine_context.ProgramScratch(), "Delete {s}", .{type_name}), .Delete);
@@ -666,10 +665,6 @@ pub fn HierarchyPanel(comptime T: type) type {
         }
     };
 }
-
-/// The shortcuts for New Action and New Control, on the selected object (EditorProgram's keys)
-pub const NEW_ACTION_SHORTCUT = EditorShortcuts.Text(.NewAction);
-pub const NEW_CONTROL_SHORTCUT = EditorShortcuts.Text(.NewControl);
 
 /// A new child of `object` (any of the four object types) holding an action port with no action picked yet, named
 /// "Action": one more thing it can be told to do

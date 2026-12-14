@@ -49,15 +49,17 @@ pub const Action = union(enum) {
     NewOverlayScene,
     OpenScene,
     /// save the file the selected object is kept in over itself (asking for one the first time): a selected entity's
-    /// scene, or the selected scene, player or game context. Ctrl+S
+    /// scene, or the selected scene, player or game context
     Save,
-    /// save the file the selected object is kept in, as Save does, to a file picked now. Ctrl+Shift+S
+    /// save the file the selected object is kept in, as Save does, to a file picked now
     SaveAs,
     /// write the selected entity on its own, to an entity file picked now, leaving its scene as it is
     ExportEntity,
     NewProject,
     OpenProject,
-    SaveProject,
+    /// write the project file and its settings files (collision layer names, light channels, buses...), none of the
+    /// scenes, players or game contexts
+    SaveProjectSettings,
     /// show the Project Settings panel if it is hidden, hide it if it is shown
     ToggleProjectSettings,
     /// show the Collision Layer Names panel if it is hidden, hide it if it is shown
@@ -140,7 +142,7 @@ const ItemAction = struct {
 
 mActions: std.ArrayList(ItemAction) = .empty,
 mPanelItems: std.EnumArray(Panel, Entity) = .initFill(.uninit),
-mSaveProject: Entity = .uninit,
+mSaveProjectSettings: Entity = .uninit,
 mSave: Entity = .uninit,
 mSaveAs: Entity = .uninit,
 mExportEntity: Entity = .uninit,
@@ -180,7 +182,7 @@ pub fn Build(engine_context: *EngineContext, bar: Entity) !EditorMenuBar {
     _ = try Widgets.Separator(engine_context, .{ .Entity = file });
     _ = try self.Add(engine_context, file, "New Project", item_options, .NewProject);
     _ = try self.Add(engine_context, file, "Open Project", item_options, .OpenProject);
-    self.mSaveProject = try self.Add(engine_context, file, "Save Project", item_options, .SaveProject);
+    self.mSaveProjectSettings = try self.Add(engine_context, file, "Save Project Settings", .{ .Shortcut = EditorShortcuts.Text(.SaveProjectSettings) }, .SaveProjectSettings);
     _ = try Widgets.Separator(engine_context, .{ .Entity = file });
     _ = try self.Add(engine_context, file, "Exit", item_options, .Exit);
 
@@ -193,7 +195,9 @@ pub fn Build(engine_context: *EngineContext, bar: Entity) !EditorMenuBar {
 
     const window = try Widgets.Menu(engine_context, bar, "Window");
     for (std.enums.values(Panel)) |panel| {
-        self.mPanelItems.set(panel, try self.Add(engine_context, window, panel.Title(), check_options, .{ .TogglePanel = panel }));
+        var options = check_options;
+        if (panel == .Profiler) options.Shortcut = EditorShortcuts.Text(.ToggleProfiler);
+        self.mPanelItems.set(panel, try self.Add(engine_context, window, panel.Title(), options, .{ .TogglePanel = panel }));
     }
 
     const editor = try Widgets.Menu(engine_context, bar, "Editor");
@@ -214,9 +218,9 @@ pub fn Build(engine_context: *EngineContext, bar: Entity) !EditorMenuBar {
         self.mHeatmapItems.set(metric, try self.Add(engine_context, heatmap, HeatmapTitle(metric), check_options, .{ .SetHeatmap = metric }));
     }
     //a debug view: every collider drawn see-through with its edges marked, in every view the editor draws
-    self.mShowColliders = try self.Add(engine_context, editor, "Show Colliders", check_options, .ToggleShowColliders);
+    self.mShowColliders = try self.Add(engine_context, editor, "Show Colliders", .{ .Checkable = true, .Shortcut = EditorShortcuts.Text(.ToggleShowColliders) }, .ToggleShowColliders);
     //a debug view: what each of the project's cameras sees, see-through with its edges marked, while editing
-    self.mShowCameraViews = try self.Add(engine_context, editor, "Show Camera Views", check_options, .ToggleShowCameraViews);
+    self.mShowCameraViews = try self.Add(engine_context, editor, "Show Camera Views", .{ .Checkable = true, .Shortcut = EditorShortcuts.Text(.ToggleShowCameraViews) }, .ToggleShowCameraViews);
     return self;
 }
 
@@ -261,7 +265,7 @@ pub fn Update(self: *EditorMenuBar, engine_context: *EngineContext, state: State
     try WidgetActions.SetDisabled(engine_context, self.mSave, state.Selected == null);
     try WidgetActions.SetDisabled(engine_context, self.mSaveAs, state.Selected == null);
     try WidgetActions.SetDisabled(engine_context, self.mExportEntity, state.Selected != .Entity);
-    try WidgetActions.SetDisabled(engine_context, self.mSaveProject, !state.ProjectOpen);
+    try WidgetActions.SetDisabled(engine_context, self.mSaveProjectSettings, !state.ProjectOpen);
     try WidgetActions.SetDisabled(engine_context, self.mPlayStop, !state.CanPlayStop);
     try WidgetActions.SetDisabled(engine_context, self.mPause, !state.Playing);
     try WidgetActions.SetChecked(engine_context, self.mPause, state.Playing and state.Paused);

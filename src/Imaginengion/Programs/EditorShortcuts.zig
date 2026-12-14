@@ -16,16 +16,16 @@ pub const Command = enum {
     NextHeatmap,
     /// the editor UI's next render writes its camera, shapes and BVH to a file (Renderer/BVHDump.zig)
     DumpBVH,
+    ToggleShowColliders,
+    ToggleShowCameraViews,
+    ToggleProfiler,
     HandlesOff,
     HandlesMove,
-    HandlesScale,
     HandlesRotate,
-    /// a new child of the selected object holding an action port
-    NewAction,
-    /// a new child of the selected player holding a control
-    NewControl,
+    HandlesScale,
     Save,
     SaveAs,
+    SaveProjectSettings,
 };
 
 /// The modifiers held with a key. Left and right count the same
@@ -57,19 +57,24 @@ pub const Shortcut = struct {
     When: When = .Always,
 };
 
+/// Common things on the left side of the keyboard (5 T G B and leftward, Esc, Tab, Space, the modifiers, F1-F5), the
+/// right hand being on the mouse; rare ones (the debug views) anywhere. Bare F4 stays free: Alt is the camera's key,
+/// and Alt+F4 closes the window
 pub const SHORTCUTS = std.EnumArray(Command, Shortcut).init(.{
     .PlayStop = .{ .Key = .F5 },
-    .TogglePause = .{ .Key = .F8 },
+    .TogglePause = .{ .Key = .F5, .Mods = .{ .Shift = true } },
     .NextHeatmap = .{ .Key = .F6 },
     .DumpBVH = .{ .Key = .F7 },
+    .ToggleShowColliders = .{ .Key = .F9 },
+    .ToggleShowCameraViews = .{ .Key = .F10 },
+    .ToggleProfiler = .{ .Key = .F12 },
     .HandlesOff = .{ .Key = .Q, .When = .Stopped },
     .HandlesMove = .{ .Key = .W, .When = .Stopped },
-    .HandlesScale = .{ .Key = .E, .When = .Stopped },
-    .HandlesRotate = .{ .Key = .R, .When = .Stopped },
-    .NewAction = .{ .Key = .A, .Mods = .{ .Ctrl = true, .Shift = true } },
-    .NewControl = .{ .Key = .C, .Mods = .{ .Ctrl = true, .Shift = true } },
+    .HandlesRotate = .{ .Key = .E, .When = .Stopped },
+    .HandlesScale = .{ .Key = .R, .When = .Stopped },
     .Save = .{ .Key = .S, .Mods = .{ .Ctrl = true } },
     .SaveAs = .{ .Key = .S, .Mods = .{ .Ctrl = true, .Shift = true } },
+    .SaveProjectSettings = .{ .Key = .S, .Mods = .{ .Ctrl = true, .Alt = true } },
 });
 
 comptime {

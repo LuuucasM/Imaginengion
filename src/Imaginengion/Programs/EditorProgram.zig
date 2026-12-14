@@ -124,7 +124,6 @@ const UVEditorPanel = @import("../EditorPanels/UVEditorPanel.zig");
 const UIManager = @import("../UI/UIManager.zig");
 const UIECSEvent = UIManager.ECSManagerT.ECSEventManager.EventType;
 const HierarchyPanel = @import("../EditorPanels/HierarchyPanel.zig").HierarchyPanel;
-const HierarchyParts = @import("../EditorPanels/HierarchyPanel.zig");
 
 const WorldManager = @import("../Core/WorldManager.zig");
 const WorldBVH = @import("../Core/WorldBVH.zig");
@@ -265,7 +264,7 @@ mGameContextPanel: HierarchyPanel(GameContext) = .{},
 
 mSelectedObj: ?SelectedObject = null,
 
-/// Which handles are over the selected entity (TransformGizmo): W picks move, E scale, R rotate, Q none at all, which
+/// Which handles are over the selected entity (TransformGizmo): W picks move, E rotate, R scale, Q none at all, which
 /// is what the editor starts with
 mHandleMode: ?TransformGizmo.Mode = null,
 /// The handle being dragged (TransformGizmo), from a left press on it to the release
@@ -1316,24 +1315,25 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
     return true;
 }
 
-/// What an editor shortcut (EditorShortcuts) does
+/// What an editor shortcut (EditorShortcuts) does: what its menu item does, for the ones that have one
 fn RunShortcut(self: *EditorProgram, engine_context: *EngineContext, command: EditorShortcuts.Command) !void {
     switch (command) {
-        .PlayStop => try self.OnChangeEditorStateEvent(engine_context),
-        .TogglePause => self.TogglePause(engine_context),
+        .PlayStop => try self.RunMenuAction(engine_context, .PlayStop),
+        .TogglePause => try self.RunMenuAction(engine_context, .TogglePause),
         //works however hard the heatmap makes the menus to read
         .NextHeatmap => engine_context.mRenderer.mHeatmap = Renderer.HeatMetric.Next(engine_context.mRenderer.mHeatmap),
         .DumpBVH => self.mDumpBVH = true,
+        .ToggleShowColliders => try self.RunMenuAction(engine_context, .ToggleShowColliders),
+        .ToggleShowCameraViews => try self.RunMenuAction(engine_context, .ToggleShowCameraViews),
+        .ToggleProfiler => try self.RunMenuAction(engine_context, .{ .TogglePanel = .Profiler }),
         //the handles over the selected entity, only shown while stopped
         .HandlesOff => self.SetHandleMode(null),
         .HandlesMove => self.SetHandleMode(.Move),
-        .HandlesScale => self.SetHandleMode(.Scale),
         .HandlesRotate => self.SetHandleMode(.Rotate),
-        //as the hierarchy rows' menus do
-        .NewAction => try self.NewPartOfSelected(engine_context, .Action),
-        .NewControl => try self.NewPartOfSelected(engine_context, .Control),
-        .Save => try self.SaveSelected(engine_context, false),
-        .SaveAs => try self.SaveSelected(engine_context, true),
+        .HandlesScale => self.SetHandleMode(.Scale),
+        .Save => try self.RunMenuAction(engine_context, .Save),
+        .SaveAs => try self.RunMenuAction(engine_context, .SaveAs),
+        .SaveProjectSettings => try self.RunMenuAction(engine_context, .SaveProjectSettings),
     }
 }
 
@@ -1342,28 +1342,6 @@ fn RunShortcut(self: *EditorProgram, engine_context: *EngineContext, command: Ed
 fn OnGameButton(self: *EditorProgram, engine_context: *EngineContext, button: ActionInput.Button, down: bool, reach: ActionInput.Reach) !ScriptsProcessor.ScriptResult {
     if (self.mEditorState != .Play) return .Continue;
     return try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ &engine_context.mSimulateWorld, button, down, reach });
-}
-
-/// A new child of the selected object holding an action port, or of the selected player holding a control, which is
-/// selected in its place
-fn NewPartOfSelected(self: *EditorProgram, engine_context: *EngineContext, part: enum { Action, Control }) !void {
-    const selected = self.mSelectedObj orelse return;
-    if (!selected.IsActive()) return;
-    self.mSelectedObj = switch (part) {
-        .Action => switch (selected) {
-            .entity => |entity| .{ .entity = try HierarchyParts.NewAction(engine_context, entity) },
-            .scene_layer => |scene| .{ .scene_layer = try HierarchyParts.NewAction(engine_context, scene) },
-            .player => |player| .{ .player = try HierarchyParts.NewAction(engine_context, player) },
-            .gamecontext => |game_context| .{ .gamecontext = try HierarchyParts.NewAction(engine_context, game_context) },
-        },
-        .Control => switch (selected) {
-            .player => |player| .{ .player = try HierarchyParts.NewControl(engine_context, player) },
-            else => {
-                std.log.warn("A control goes on a player: select one to add it to", .{});
-                return;
-            },
-        },
-    };
 }
 
 /// Asks for a theme file and makes it the editor's theme, for this session: how the editor looks, not the game (a
@@ -1486,9 +1464,10 @@ fn UpdateMenuBar(self: *EditorProgram, engine_context: *EngineContext) !void {
 }
 
 /// Saves the file the selected object is kept in: an entity's is its scene's, a scene, player or game context is its own.
-/// `as` asks for the file, otherwise it goes over the one it was last saved to or loaded from (asking the first time)
+/// `as` asks for the file, otherwise it goes over the one it was last saved to or loaded from (asking the first time).
+/// With nothing selected the save notice says so: the menu items are greyed out then, but the keys still get here
 fn SaveSelected(self: *EditorProgram, engine_context: *EngineContext, as: bool) !void {
-    const selected_object = self.mSelectedObj orelse return;
+    const selected_object = self.mSelectedObj orelse return try self.mSaveNotice.Show(engine_context, "Select something to save", .{});
     switch (selected_object) {
         .entity => |entity| try self.SaveObject(engine_context, entity.GetComponent(EntitySceneComponent).?.mScene, as),
         inline else => |object| try self.SaveObject(engine_context, object, as),
@@ -1611,7 +1590,7 @@ fn RunMenuAction(self: *EditorProgram, engine_context: *EngineContext, action: E
         },
         .ToggleCollisionLayers => try self.mCollisionLayersPanel.Toggle(engine_context),
         .ToggleLightChannels => try self.mLightChannelsPanel.Toggle(engine_context),
-        .SaveProject => if (engine_context.mProject.IsOpen()) try self.NoticeSave(engine_context, "project", engine_context.mProject.Save(engine_context)),
+        .SaveProjectSettings => if (engine_context.mProject.IsOpen()) try self.NoticeSave(engine_context, "project settings", engine_context.mProject.Save(engine_context)),
         .ToggleProjectSettings => try self.mProjectSettingsPanel.Toggle(engine_context),
         .ExportGame => try self.StartGameExport(engine_context),
         .Exit => try engine_context.mSystemEventManager.Insert(keep_allocator, .WindowEvent, .{

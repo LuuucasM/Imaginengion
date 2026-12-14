@@ -57,7 +57,7 @@ test "each item has its action, and the editor's state shows as check marks and 
     var menu_bar = try EditorMenuBar.Build(engine_context, world.mBar);
     defer menu_bar.Deinit(engine_context.ProgramKeep());
 
-    try std.testing.expectEqual(EditorMenuBar.Action.SaveProject, menu_bar.ActionOf(menu_bar.mSaveProject).?);
+    try std.testing.expectEqual(EditorMenuBar.Action.SaveProjectSettings, menu_bar.ActionOf(menu_bar.mSaveProjectSettings).?);
     try std.testing.expectEqual(EditorMenuBar.Action.ToggleProjectSettings, menu_bar.ActionOf(menu_bar.mProjectSettings).?);
     try std.testing.expectEqual(EditorMenuBar.Panel.Profiler, menu_bar.ActionOf(menu_bar.mPanelItems.get(.Profiler)).?.TogglePanel);
     //a menu itself is no item
@@ -68,7 +68,7 @@ test "each item has its action, and the editor's state shows as check marks and 
     try std.testing.expect(!WidgetActions.IsChecked(menu_bar.mPanelItems.get(.Profiler)));
     try std.testing.expect(!WidgetActions.IsChecked(menu_bar.mPlayPreview));
     //no project to save
-    try std.testing.expect(menu_bar.mSaveProject.HasComponent(DisabledTag));
+    try std.testing.expect(menu_bar.mSaveProjectSettings.HasComponent(DisabledTag));
     try std.testing.expect(menu_bar.mProjectSettings.HasComponent(DisabledTag));
     try std.testing.expect(!menu_bar.mPlayStop.HasComponent(DisabledTag));
 }
