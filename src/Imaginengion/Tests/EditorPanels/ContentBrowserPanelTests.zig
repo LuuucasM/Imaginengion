@@ -20,6 +20,8 @@ const LayoutComponent = EntityComponents.LayoutComponent;
 const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const DragSourceComponent = EntityComponents.DragSourceComponent;
 const FileRefComponent = EntityComponents.FileRefComponent;
+const LoadFailedTag = @import("../../ECSComponents/AComponents.zig").LoadFailedTag;
+const EngineFiles = @import("../../GameBuild/EngineFiles.zig");
 
 const TestBrowser = struct {
     mEngineContext: *EngineContext,
@@ -96,6 +98,75 @@ const TestBrowser = struct {
     }
 };
 
+/// A stand-in font whose letters are all `advance` wide at font size 1, put on every tile's name as the style pass
+/// would. The real fonts need the GPU, so the font is an asset whose load has failed, which hands back the default
+/// font, filled in here. Its kernings are freed by FreeStandInFont
+fn GiveNamesStandInFont(browser: *TestBrowser, advance: f32, size: f32) !void {
+    const engine_context = browser.mEngineContext;
+    const asset_manager = &engine_context.mAssetManager;
+    for (&asset_manager._internal.DefaultTextAsset.mGlyphs) |*glyph| glyph.* = .{
+        .mPlaneMin = .{ .x = 0, .y = 0.7 },
+        .mPlaneMax = .{ .x = advance, .y = 0 },
+        .mAdvance = advance,
+        .mKernings = .init(engine_context.Keep()),
+    };
+    //a font file that is there, as making a handle opens it, marked as failed so it is never read
+    const font = try asset_manager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = EngineFiles.DEFAULT_FONT, .path_type = .Eng } });
+    defer {
+        var handle = font;
+        handle.ReleaseAsset();
+    }
+    _ = try asset_manager.mECSManager.AddComponentSync(engine_context, font.mID, LoadFailedTag{});
+    for (browser.mPanel.mTiles.items) |tile| {
+        var parts = tile.Entity.GetIterator(.Child);
+        _ = parts.next().?; //the icon
+        const text = parts.next().?.GetComponentMut(TextComponent).?;
+        font.RetainAsset();
+        text.mTextAssetHandle = font;
+        text.mFontSize = size;
+    }
+}
+
+fn FreeStandInFont(engine_context: *EngineContext) void {
+    for (&engine_context.mAssetManager._internal.DefaultTextAsset.mGlyphs) |*glyph| glyph.mKernings.deinit();
+}
+
+test "a long name goes on to a second line once it has a font, and is cut on that one, keeping its type" {
+    const browser = try TestBrowser.Init();
+    defer browser.Deinit();
+    const engine_context = browser.mEngineContext;
+    defer FreeStandInFont(engine_context);
+    try browser.WriteFile("Short.png");
+    try browser.WriteFile("MediumLengthy.png");
+    try browser.WriteFile("AVeryLongFileNameThatGoesOn.png");
+    try browser.Open();
+    try browser.Update();
+
+    //shown whole while the names have no font
+    var names: [8][]const u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 4), browser.Names(&names));
+    try std.testing.expectEqualStrings("AVeryLongFileNameThatGoesOn.png", names[1]);
+
+    //every letter 8 wide: 9 to a line
+    try std.testing.expectEqual(@as(f32, 9), @floor(ContentBrowserPanel.NAME_ROOM / 8));
+    try GiveNamesStandInFont(browser, 0.5, 16);
+    try browser.Update();
+    _ = browser.Names(&names);
+    try std.testing.expectEqualStrings("AVeryLong\nFil...png", names[1]);
+    try std.testing.expectEqualStrings("MediumLen\ngthy.png", names[2]);
+    try std.testing.expectEqualStrings("Short.png", names[3]);
+
+    //a smaller font fits more of it: 18 to a line
+    for (browser.mPanel.mTiles.items) |tile| {
+        var parts = tile.Entity.GetIterator(.Child);
+        _ = parts.next().?;
+        parts.next().?.GetComponentMut(TextComponent).?.mFontSize = 8;
+    }
+    try browser.Update();
+    _ = browser.Names(&names);
+    try std.testing.expectEqualStrings("AVeryLongFileNameT\nhatGoesOn.png", names[1]);
+    try std.testing.expectEqualStrings("MediumLengthy.png", names[2]);
+}
 test "a tile per folder and shown file, folders first, each by name, others left out and long names shortened" {
     const browser = try TestBrowser.Init();
     defer browser.Deinit();
@@ -120,7 +191,8 @@ test "a tile per folder and shown file, folders first, each by name, others left
     try std.testing.expectEqual(@as(usize, 8), browser.Names(&names));
     try std.testing.expectEqualStrings("EngineAssets", names[0]);
     try std.testing.expectEqualStrings("Sprites", names[1]);
-    try std.testing.expectEqualStrings("AVeryL...png", names[2]);
+    //as much of the start of the name as fits the tile with "..." and its type, measured in the font it is drawn in
+    try std.testing.expectEqualStrings("AVeryLongFileName.png", names[2]);
     try std.testing.expectEqualStrings("Level.imsc", names[3]);
     try std.testing.expectEqualStrings("Mover.zig", names[4]);
     try std.testing.expectEqualStrings("PHOTO.JPG", names[5]);

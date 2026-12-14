@@ -20,6 +20,8 @@ const Serializer = @import("../Serializer/Serializer.zig");
 const SpriteAnimAsset = @import("../ECSComponents/Asset/SpriteAnimAsset.zig");
 const AsepriteImport = @import("../Animation/AsepriteImport.zig");
 const UIManager = @import("../UI/UIManager.zig");
+const TextLayout = @import("../Renderer/TextLayout.zig");
+const TextAsset = @import("../ECSComponents/Asset/TextAsset.zig");
 const Widgets = @import("../UI/Widgets.zig");
 const WidgetActions = @import("../UI/WidgetActions.zig");
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
@@ -27,14 +29,18 @@ const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const DragSourceComponent = EntityComponents.DragSourceComponent;
 const FileRefComponent = EntityComponents.FileRefComponent;
+const TextComponent = EntityComponents.TextComponent;
 
 const ContentBrowserPanel = @This();
 
 /// How wide a tile is, and the gap between tiles
 const TILE_WIDTH: f32 = 80;
 const TILE_GAP: f32 = 4;
-/// The most of a name a tile shows: a longer one is shortened to fit, ending in "..."
-const MAX_NAME_LEN = 12;
+/// How wide a line of a tile's name can be: the tile less its padding on both sides (Widgets.Tile). A wider name goes
+/// on to the next line
+pub const NAME_ROOM: f32 = TILE_WIDTH - Widgets.PADDING;
+/// How many lines a tile's name can take: a longer one is cut on the last, with "..." in it
+pub const NAME_LINES = 2;
 /// The longest file type, dot included, a shortened name keeps at its end
 const MAX_EXTENSION_LEN = 5;
 /// The engine's assets folder, from the engine's folder (an engine file's path starts with it)
@@ -147,6 +153,9 @@ const Tile = struct {
     /// where its name is in mNames
     NameStart: usize,
     NameLen: usize,
+    /// the font and size its shown name was fit to (FitNames), NullObject for not fit yet
+    FitFont: AssetHandle.Type = AssetHandle.NullObject,
+    FitSize: f32 = 0,
 };
 
 /// The panel's content, in its pane
@@ -280,6 +289,7 @@ pub fn Update(self: *ContentBrowserPanel, engine_context: *EngineContext) !void 
         if (self.mGrid != null) try self.Rebuild(engine_context, &.{});
         return try WidgetActions.ShowLine(engine_context, self.mMessage, "Open a project to see its files");
     }
+    try self.FitNames(engine_context);
     self.mSinceListed += engine_context.mDT;
     if (self.mSinceListed < REFRESH_SECONDS and self.mGrid != null) return;
     self.mSinceListed = 0;
@@ -504,8 +514,8 @@ fn Rebuild(self: *ContentBrowserPanel, engine_context: *EngineContext, listing: 
 
 fn AddTile(self: *ContentBrowserPanel, engine_context: *EngineContext, grid: Entity, kind: Kind, name: []const u8) !void {
     const keep_allocator = engine_context.ProgramKeep();
-    const shown = try ShortName(engine_context.ProgramScratch(), name);
-    const tile = try Widgets.Tile(engine_context, .{ .Entity = grid }, self.mIcons.Of(kind), shown, TILE_WIDTH);
+    //shown whole until its label has a font to fit it to (FitNames)
+    const tile = try Widgets.Tile(engine_context, .{ .Entity = grid }, self.mIcons.Of(kind), name, TILE_WIDTH);
     switch (kind) {
         .Back, .Folder, .EngineAssets => {},
         //a file can be dragged, carrying which file it is
@@ -518,17 +528,74 @@ fn AddTile(self: *ContentBrowserPanel, engine_context: *EngineContext, grid: Ent
     try self.mNames.appendSlice(keep_allocator, name);
 }
 
-/// `name`, shortened to MAX_NAME_LEN letters with "..." in it if it is longer. The file's type is kept at the end, so
-/// files of one name are told apart: "TacoRegular.ttf" is "TacoRe...ttf", its atlas "TacoRe...png". Counted in letters,
-/// not bytes
-fn ShortName(scratch_allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
-    const letters = std.unicode.utf8CountCodepoints(name) catch return name;
-    if (letters <= MAX_NAME_LEN) return name;
-    //the type without its dot, if it is short enough to leave room for some of the name
+/// The font and size a tile's name is drawn in
+pub const NameFont = struct {
+    Font: *const TextAsset,
+    Size: f32,
+
+    /// How wide `text` is drawn in it, as layout measures it
+    pub fn Width(self: NameFont, text: []const u8) f32 {
+        return TextLayout.Measure(TextAsset, text, self.Font, self.Size, 0).Size().x;
+    }
+};
+
+/// Fits each tile's name to the width of its tile in the font and size its label is drawn in, once it has them and
+/// again whenever they change (the theme's style pass gives them, after the tile is made, so a new tile shows its
+/// whole name for a frame). Two lookups a tile when nothing changed
+fn FitNames(self: *ContentBrowserPanel, engine_context: *EngineContext) !void {
+    for (self.mTiles.items, 0..) |*tile, i| {
+        const label = UIManager.LabelOf(tile.Entity) orelse continue;
+        const text = label.GetComponent(TextComponent) orelse continue;
+        if (!text.mTextAssetHandle.IsIDValid()) continue;
+        if (text.mTextAssetHandle.mID == tile.FitFont and text.mFontSize == tile.FitSize) continue;
+        const font = text.mTextAssetHandle.GetAsset(engine_context, TextAsset) catch continue;
+        tile.FitFont = text.mTextAssetHandle.mID;
+        tile.FitSize = text.mFontSize;
+        const shown = try FitName(engine_context.ProgramScratch(), self.NameOf(i), .{ .Font = font, .Size = text.mFontSize });
+        try label.SetText(engine_context, shown);
+    }
+}
+
+/// `name` on up to NAME_LINES lines NAME_ROOM wide in `font`, broken wherever a line is full (layout measures text
+/// unwrapped, so the breaks are line breaks in the text). What doesn't fit on the last line is cut with "..." in it,
+/// keeping the file's type at the end, so files of one name are still told apart: "TacoRegular.ttf" and its atlas end
+/// in "...ttf" and "...png". As it is with no font to measure it in, or if it isn't UTF-8
+fn FitName(scratch_allocator: std.mem.Allocator, name: []const u8, font: ?NameFont) ![]const u8 {
+    const fit = font orelse return name;
+    if (!std.unicode.utf8ValidateSlice(name)) return name;
+    if (fit.Width(name) <= NAME_ROOM) return name;
+
+    var shown: std.ArrayList(u8) = .empty;
+    var rest = name;
+    for (0..NAME_LINES - 1) |_| {
+        const line_len = try LongestStart(scratch_allocator, fit, rest, "");
+        try shown.appendSlice(scratch_allocator, rest[0..line_len]);
+        try shown.append(scratch_allocator, '\n');
+        rest = rest[line_len..];
+        if (fit.Width(rest) <= NAME_ROOM) {
+            try shown.appendSlice(scratch_allocator, rest);
+            return shown.items;
+        }
+    }
+    //the last line: as much as fits with "..." and the type without its dot, if that is short enough to leave room for
+    //some of the name
     const extension = std.fs.path.extension(name);
     const ending = if (extension.len > 1 and extension.len <= MAX_EXTENSION_LEN) extension[1..] else "";
-    var view = std.unicode.Utf8View.initUnchecked(name).iterator();
+    const cut = try std.fmt.allocPrint(scratch_allocator, "...{s}", .{ending});
+    try shown.appendSlice(scratch_allocator, rest[0..try LongestStart(scratch_allocator, fit, rest, cut)]);
+    try shown.appendSlice(scratch_allocator, cut);
+    return shown.items;
+}
+
+/// How many bytes of the start of `text` fit in NAME_ROOM with `after` behind them, one more letter at a time until
+/// the next would run past it. At least one letter when nothing comes after, so a full line always moves on
+fn LongestStart(scratch_allocator: std.mem.Allocator, fit: NameFont, text: []const u8, after: []const u8) !usize {
+    var letters = std.unicode.Utf8View.initUnchecked(text).iterator();
     var kept: usize = 0;
-    for (0..MAX_NAME_LEN - 3 - ending.len) |_| kept += (view.nextCodepointSlice() orelse break).len;
-    return try std.fmt.allocPrint(scratch_allocator, "{s}...{s}", .{ name[0..kept], ending });
+    while (letters.nextCodepointSlice()) |letter| {
+        const longer = try std.fmt.allocPrint(scratch_allocator, "{s}{s}", .{ text[0 .. kept + letter.len], after });
+        if (fit.Width(longer) > NAME_ROOM and (kept > 0 or after.len > 0)) break;
+        kept += letter.len;
+    }
+    return kept;
 }
