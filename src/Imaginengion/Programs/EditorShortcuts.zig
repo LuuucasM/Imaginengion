@@ -1,0 +1,108 @@
+//! Every keyboard shortcut of the editor, in one table: the key, the modifiers held with it, and whether it works only
+//! while stopped. EditorProgram.OnKeyboardPressedEvent finds a press here and runs its command; the menus show a
+//! command's keys with Text, so what they say and what the keys do can't drift apart.
+//!
+//! A shortcut is the editor's alone: while playing the game never hears it (see .claude/notes/editor-controls-plan.md
+//! for the scheme these keys follow)
+const std = @import("std");
+const InputEnums = @import("../Inputs/InputEnums.zig");
+const ScanCodes = InputEnums.ScanCodes;
+const InputManager = @import("../Inputs/Input.zig");
+
+pub const Command = enum {
+    PlayStop,
+    TogglePause,
+    /// the shader heatmap: off, each count in turn, then off again
+    NextHeatmap,
+    /// the editor UI's next render writes its camera, shapes and BVH to a file (Renderer/BVHDump.zig)
+    DumpBVH,
+    HandlesOff,
+    HandlesMove,
+    HandlesScale,
+    HandlesRotate,
+    /// a new child of the selected object holding an action port
+    NewAction,
+    /// a new child of the selected player holding a control
+    NewControl,
+    Save,
+    SaveAs,
+};
+
+/// The modifiers held with a key. Left and right count the same
+pub const Mods = struct {
+    Ctrl: bool = false,
+    Shift: bool = false,
+    Alt: bool = false,
+
+    /// The modifiers held now, also while a text input has the keyboard
+    pub fn Held(input: *const InputManager) Mods {
+        return .{
+            .Ctrl = input.IsKeyPressedUnfiltered(.LCTRL) or input.IsKeyPressedUnfiltered(.RCTRL),
+            .Shift = input.IsKeyPressedUnfiltered(.LSHIFT) or input.IsKeyPressedUnfiltered(.RSHIFT),
+            .Alt = input.IsKeyPressedUnfiltered(.LALT) or input.IsKeyPressedUnfiltered(.RALT),
+        };
+    }
+};
+
+pub const When = enum {
+    Always,
+    /// only while the game is stopped: in Play the key is the game's
+    Stopped,
+};
+
+pub const Shortcut = struct {
+    Key: ScanCodes,
+    /// exactly these held, no more: Ctrl+S is Save and Ctrl+Shift+S Save As
+    Mods: Mods = .{},
+    When: When = .Always,
+};
+
+pub const SHORTCUTS = std.EnumArray(Command, Shortcut).init(.{
+    .PlayStop = .{ .Key = .F5 },
+    .TogglePause = .{ .Key = .F8 },
+    .NextHeatmap = .{ .Key = .F6 },
+    .DumpBVH = .{ .Key = .F7 },
+    .HandlesOff = .{ .Key = .Q, .When = .Stopped },
+    .HandlesMove = .{ .Key = .W, .When = .Stopped },
+    .HandlesScale = .{ .Key = .E, .When = .Stopped },
+    .HandlesRotate = .{ .Key = .R, .When = .Stopped },
+    .NewAction = .{ .Key = .A, .Mods = .{ .Ctrl = true, .Shift = true } },
+    .NewControl = .{ .Key = .C, .Mods = .{ .Ctrl = true, .Shift = true } },
+    .Save = .{ .Key = .S, .Mods = .{ .Ctrl = true } },
+    .SaveAs = .{ .Key = .S, .Mods = .{ .Ctrl = true, .Shift = true } },
+});
+
+comptime {
+    //two commands on the same keys would leave one of them unreachable
+    const commands = std.enums.values(Command);
+    for (commands, 0..) |a, i| {
+        for (commands[i + 1 ..]) |b| {
+            const sa = SHORTCUTS.get(a);
+            const sb = SHORTCUTS.get(b);
+            if (sa.Key == sb.Key and std.meta.eql(sa.Mods, sb.Mods)) {
+                @compileError("EditorShortcuts: " ++ @tagName(a) ++ " and " ++ @tagName(b) ++ " have the same keys");
+            }
+        }
+    }
+}
+
+/// The command `key` pressed with `mods` runs, null if none. `stopped` is whether the game is stopped
+pub fn Find(key: ScanCodes, mods: Mods, stopped: bool) ?Command {
+    for (std.enums.values(Command)) |command| {
+        const shortcut = SHORTCUTS.get(command);
+        if (shortcut.Key != key or !std.meta.eql(shortcut.Mods, mods)) continue;
+        if (shortcut.When == .Stopped and !stopped) continue;
+        return command;
+    }
+    return null;
+}
+
+/// A command's keys as a menu shows them, e.g. "Ctrl+Shift+S". Inline so the text is known at compile time, for a
+/// title to be put together from it
+pub inline fn Text(comptime command: Command) []const u8 {
+    const shortcut = comptime SHORTCUTS.get(command);
+    return comptime (if (shortcut.Mods.Ctrl) "Ctrl+" else "") ++
+        (if (shortcut.Mods.Shift) "Shift+" else "") ++
+        (if (shortcut.Mods.Alt) "Alt+" else "") ++
+        @tagName(shortcut.Key);
+}

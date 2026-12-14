@@ -18,6 +18,7 @@ const TransformSystem = @import("../Physics/TransformSystem.zig");
 const SpriteAnimSystem = @import("../Animation/SpriteAnimSystem.zig");
 const TimerSystem = @import("../Core/TimerSystem.zig");
 const ActionInput = @import("../Inputs/ActionInput.zig");
+const EditorShortcuts = @import("EditorShortcuts.zig");
 const RayCast = @import("../Physics/RayCast.zig");
 
 const Assets = @import("../ECSComponents/AComponents.zig");
@@ -1289,6 +1290,17 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
         return true;
     }
 
+    //an editor shortcut is the editor's alone: the game never hears it, the key only held for the game's modifiers as
+    //one the editor's UI took is. Once per press, not again while the key repeats
+    const mods = EditorShortcuts.Mods.Held(&engine_context.mInputManager);
+    if (EditorShortcuts.Find(e._InputCode, mods, self.mEditorState == .Stop)) |command| {
+        if (e._Repeat == 0) {
+            _ = try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, true, .None);
+            try self.RunShortcut(engine_context, command);
+        }
+        return true;
+    }
+
     if (self.mEditorState == .Play) {
         //the game's action ports, then its UI: when that takes the key it does at its own scene's turn, so only the
         //ports in the scenes above hear it, and a link of theirs handing back .Handled keeps it from the UI too. A key
@@ -1301,48 +1313,28 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
         }
     }
 
-    if (e._InputCode == .F5) {
-        try self.OnChangeEditorStateEvent(engine_context);
-    }
-    if (e._InputCode == .F8 and e._Repeat == 0) self.TogglePause(engine_context);
-    //the shader heatmap's own shortcut, which works however hard the heatmap makes the menus to read: off, each count in
-    //turn, then off again
-    if (e._InputCode == .F6) {
-        engine_context.mRenderer.mHeatmap = Renderer.HeatMetric.Next(engine_context.mRenderer.mHeatmap);
-    }
-    //the BVH dump: the editor UI's next render writes its camera, shapes and BVH to a file (Renderer/BVHDump.zig)
-    if (e._InputCode == .F7 and e._Repeat == 0) {
-        self.mDumpBVH = true;
-    }
-    //the handles over the selected entity: Q none, W move, E scale, R rotate. Only while stopped, where they're shown: in Play
-    //the keys are the game's. Not with Ctrl, which is for the editor's other shortcuts
-    if (self.mEditorState == .Stop and e._Repeat == 0) {
-        const input = &engine_context.mInputManager;
-        if (!input.IsKeyPressedUnfiltered(.LCTRL) and !input.IsKeyPressedUnfiltered(.RCTRL)) switch (e._InputCode) {
-            .Q => self.SetHandleMode(null),
-            .W => self.SetHandleMode(.Move),
-            .E => self.SetHandleMode(.Scale),
-            .R => self.SetHandleMode(.Rotate),
-            else => {},
-        };
-    }
-    //New Action (Ctrl+Shift+A) on the selected object and New Control (Ctrl+Shift+C) on the selected player, as their
-    //rows' menus do: once per press
-    if ((e._InputCode == .A or e._InputCode == .C) and e._Repeat == 0) {
-        const input = &engine_context.mInputManager;
-        const ctrl = input.IsKeyPressedUnfiltered(.LCTRL) or input.IsKeyPressedUnfiltered(.RCTRL);
-        const shift = input.IsKeyPressedUnfiltered(.LSHIFT) or input.IsKeyPressedUnfiltered(.RSHIFT);
-        if (ctrl and shift) try self.NewPartOfSelected(engine_context, if (e._InputCode == .A) .Action else .Control);
-    }
-    //File > Save and Save As...: once per press, not again while S is held
-    if (e._InputCode == .S and e._Repeat == 0) {
-        const input = &engine_context.mInputManager;
-        if (input.IsKeyPressedUnfiltered(.LCTRL) or input.IsKeyPressedUnfiltered(.RCTRL)) {
-            try self.SaveSelected(engine_context, input.IsKeyPressedUnfiltered(.LSHIFT) or input.IsKeyPressedUnfiltered(.RSHIFT));
-        }
-    }
-
     return true;
+}
+
+/// What an editor shortcut (EditorShortcuts) does
+fn RunShortcut(self: *EditorProgram, engine_context: *EngineContext, command: EditorShortcuts.Command) !void {
+    switch (command) {
+        .PlayStop => try self.OnChangeEditorStateEvent(engine_context),
+        .TogglePause => self.TogglePause(engine_context),
+        //works however hard the heatmap makes the menus to read
+        .NextHeatmap => engine_context.mRenderer.mHeatmap = Renderer.HeatMetric.Next(engine_context.mRenderer.mHeatmap),
+        .DumpBVH => self.mDumpBVH = true,
+        //the handles over the selected entity, only shown while stopped
+        .HandlesOff => self.SetHandleMode(null),
+        .HandlesMove => self.SetHandleMode(.Move),
+        .HandlesScale => self.SetHandleMode(.Scale),
+        .HandlesRotate => self.SetHandleMode(.Rotate),
+        //as the hierarchy rows' menus do
+        .NewAction => try self.NewPartOfSelected(engine_context, .Action),
+        .NewControl => try self.NewPartOfSelected(engine_context, .Control),
+        .Save => try self.SaveSelected(engine_context, false),
+        .SaveAs => try self.SaveSelected(engine_context, true),
+    }
 }
 
 /// A key or mouse button going down or up, for the game being played: its action ports (ActionInput.OnButton, whose

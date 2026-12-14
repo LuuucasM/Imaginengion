@@ -16,6 +16,7 @@
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
+const EditorShortcuts = @import("../Programs/EditorShortcuts.zig");
 const WorldManager = @import("../Core/WorldManager.zig");
 const Entity = @import("../ECSObjects/Entity.zig");
 const Scene = @import("../ECSObjects/Scene.zig");
@@ -666,10 +667,9 @@ pub fn HierarchyPanel(comptime T: type) type {
     };
 }
 
-/// The shortcuts for New Action and New Control, on the selected object (EditorProgram's keys): Shift, so they are
-/// not Copy and Select All
-pub const NEW_ACTION_SHORTCUT = "Ctrl+Shift+A";
-pub const NEW_CONTROL_SHORTCUT = "Ctrl+Shift+C";
+/// The shortcuts for New Action and New Control, on the selected object (EditorProgram's keys)
+pub const NEW_ACTION_SHORTCUT = EditorShortcuts.Text(.NewAction);
+pub const NEW_CONTROL_SHORTCUT = EditorShortcuts.Text(.NewControl);
 
 /// A new child of `object` (any of the four object types) holding an action port with no action picked yet, named
 /// "Action": one more thing it can be told to do

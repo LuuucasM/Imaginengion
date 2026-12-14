@@ -12,6 +12,7 @@ const ObjectKind = @import("../Serializer/Serializer.zig").ObjectKind;
 const Widgets = @import("../UI/Widgets.zig");
 const WidgetActions = @import("../UI/WidgetActions.zig");
 const HeatMetric = @import("../Renderer/SDFRayMarcher.zig").HeatMetric;
+const EditorShortcuts = @import("EditorShortcuts.zig");
 
 const EditorMenuBar = @This();
 
@@ -173,8 +174,8 @@ pub fn Build(engine_context: *EngineContext, bar: Entity) !EditorMenuBar {
     _ = try self.Add(engine_context, new_scene, "New Game Scene", item_options, .NewGameScene);
     _ = try self.Add(engine_context, new_scene, "New Overlay Scene", item_options, .NewOverlayScene);
     _ = try self.Add(engine_context, file, "Open Scene", item_options, .OpenScene);
-    self.mSave = try self.Add(engine_context, file, "Save", .{ .Shortcut = "Ctrl+S" }, .Save);
-    self.mSaveAs = try self.Add(engine_context, file, "Save As...", .{ .Shortcut = "Ctrl+Shift+S" }, .SaveAs);
+    self.mSave = try self.Add(engine_context, file, "Save", .{ .Shortcut = EditorShortcuts.Text(.Save) }, .Save);
+    self.mSaveAs = try self.Add(engine_context, file, "Save As...", .{ .Shortcut = EditorShortcuts.Text(.SaveAs) }, .SaveAs);
     self.mExportEntity = try self.Add(engine_context, file, "Export Entity...", item_options, .ExportEntity);
     _ = try Widgets.Separator(engine_context, .{ .Entity = file });
     _ = try self.Add(engine_context, file, "New Project", item_options, .NewProject);
@@ -198,16 +199,16 @@ pub fn Build(engine_context: *EngineContext, bar: Entity) !EditorMenuBar {
     const editor = try Widgets.Menu(engine_context, bar, "Editor");
     _ = try self.Add(engine_context, editor, "UI Theme...", item_options, .PickTheme);
     const play_menu = try Widgets.Submenu(engine_context, editor, "Play Menu");
-    self.mPlayStop = try self.Add(engine_context, play_menu, "Play/Stop", .{ .Shortcut = "F5" }, .PlayStop);
+    self.mPlayStop = try self.Add(engine_context, play_menu, "Play/Stop", .{ .Shortcut = EditorShortcuts.Text(.PlayStop) }, .PlayStop);
     //the same pause a game's own scripts set: what goes by the Unscaled clock (input, a pause menu) keeps going
-    self.mPause = try self.Add(engine_context, play_menu, "Pause Game", .{ .Checkable = true, .Shortcut = "F8" }, .TogglePause);
+    self.mPause = try self.Add(engine_context, play_menu, "Pause Game", .{ .Checkable = true, .Shortcut = EditorShortcuts.Text(.TogglePause) }, .TogglePause);
     self.mPlayPreview = try self.Add(engine_context, editor, "Use Preview Panel", check_options, .TogglePlayPreview);
     self.mPlayersMenu = try Widgets.Submenu(engine_context, editor, "Player Camera");
     _ = try Widgets.Separator(engine_context, .{ .Entity = editor });
     self.mVSync = try self.Add(engine_context, editor, "VSync", check_options, .ToggleVSync);
-    //a debug view: each pixel colored by how much work its ray did, from none up to red, over the picture dimmed. F6
-    //steps through it from the keyboard (EditorProgram.OnKeyboardPressedEvent)
-    const heatmap = try Widgets.Submenu(engine_context, editor, "Shader Heatmap (F6)");
+    //a debug view: each pixel colored by how much work its ray did, from none up to red, over the picture dimmed. Its
+    //shortcut steps through it from the keyboard
+    const heatmap = try Widgets.Submenu(engine_context, editor, "Shader Heatmap (" ++ EditorShortcuts.Text(.NextHeatmap) ++ ")");
     self.mHeatmapOff = try self.Add(engine_context, heatmap, "Off", check_options, .{ .SetHeatmap = null });
     inline for (comptime std.enums.values(HeatMetric)) |metric| {
         self.mHeatmapItems.set(metric, try self.Add(engine_context, heatmap, HeatmapTitle(metric), check_options, .{ .SetHeatmap = metric }));

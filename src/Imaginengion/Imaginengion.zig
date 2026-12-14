@@ -109,6 +109,7 @@ test {
     _ = @import("Tests/Core/ProjectTests.zig");
     _ = @import("Tests/Programs/GameProgramTests.zig");
     _ = @import("Tests/Programs/GameStatsTests.zig");
+    _ = @import("Tests/Programs/EditorShortcutsTests.zig");
     _ = @import("Tests/Programs/GameExportTests.zig");
     _ = @import("Tests/AudioManager/BusSaveTests.zig");
     _ = @import("Tests/AudioManager/VoiceSourceTests.zig");
