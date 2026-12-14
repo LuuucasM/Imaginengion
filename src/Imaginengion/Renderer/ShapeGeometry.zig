@@ -111,13 +111,14 @@ pub const ViewShapes = struct {
 };
 
 /// A world's screen space in front of this camera, the canvas every one of its overlay scenes is on: their entities'
-/// transforms are in canvas units and this is what places them in the world
+/// transforms are in canvas units and this is what places them in the world. Its units are sized by the view's screen
+/// (CameraView.Screen), which is all of the view unless it only stands in for the game's screen
 pub fn WorldCanvas(world: *const WorldManager, camera_view: CameraView) CanvasTransform {
     return OverlayCanvas.ComputeCanvasTransform(
         camera_view.Pose,
         camera_view.TanHalfFov,
         camera_view.TargetHeight,
-        world.OverlayPixelsPerUnit(camera_view.TargetHeight, camera_view.DisplayScale),
+        world.OverlayPixelsPerUnit(camera_view.ScreenHeight(), camera_view.DisplayScale),
     );
 }
 

@@ -39,6 +39,10 @@ mFovScale: f32 = 1,
 mPerspectiveNear: f32 = DEFAULT_NEAR,
 mPerspectiveFar: f32 = DEFAULT_FAR,
 mAreaRect: Vec4(f32) = .{ .x = 0.0, .y = 0.0, .z = 1.0, .w = 1.0 },
+//the shape (width over height) of the screen its overlays are laid out for and drawn on, centered in what it draws as
+//big as fits: null for all of what it draws. Set on a view that stands in for the game's screen without being it, the
+//editor camera's. Never saved
+mScreenShape: ?f32 = null,
 
 pub fn Deinit(_: *ViewComponent, _: *EngineContext, _: std.mem.Allocator) void {}
 
@@ -66,6 +70,10 @@ pub fn SetViewportSize(self: *ViewComponent, width: usize, height: usize, fov_sc
         self.mAspectRatio = 0.0;
     }
     self.RecalculateProjection();
+}
+
+pub fn SetScreenShape(self: *ViewComponent, shape: ?f32) void {
+    self.mScreenShape = shape;
 }
 
 /// The params that turn a pixel of this viewpoint's render target into a view space ray. Both

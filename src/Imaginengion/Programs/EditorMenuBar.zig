@@ -85,6 +85,8 @@ pub const Action = union(enum) {
     /// draw every collider as well, or stop drawing them
     ToggleShowColliders,
     ToggleShowCameraViews,
+    /// outline the game's screen in the viewport, or stop outlining it
+    ToggleShowGameScreen,
 };
 
 /// A Shader Heatmap item's text: what it counts, and the count shown fully red
@@ -130,6 +132,8 @@ pub const State = struct {
     ShowColliders: bool = false,
     /// whether the project's cameras' views are drawn (Renderer.mShowCameraViews)
     ShowCameraViews: bool = false,
+    /// whether the game's screen is outlined in the viewport (EditorProgram.mShowGameScreen)
+    ShowGameScreen: bool = false,
     /// the players the play preview can follow, and the one it does
     Players: []const Player,
     Following: ?Player,
@@ -159,6 +163,7 @@ mHeatmapOff: Entity = .uninit,
 mHeatmapItems: std.EnumArray(HeatMetric, Entity) = .initFill(.uninit),
 mShowColliders: Entity = .uninit,
 mShowCameraViews: Entity = .uninit,
+mShowGameScreen: Entity = .uninit,
 /// The Player Camera submenu, and its items, one per player, in the order of the players
 mPlayersMenu: Entity = .uninit,
 mPlayerItems: std.ArrayList(ItemAction) = .empty,
@@ -221,6 +226,8 @@ pub fn Build(engine_context: *EngineContext, bar: Entity) !EditorMenuBar {
     self.mShowColliders = try self.Add(engine_context, editor, "Show Colliders", .{ .Checkable = true, .Shortcut = EditorShortcuts.Text(.ToggleShowColliders) }, .ToggleShowColliders);
     //a debug view: what each of the project's cameras sees, see-through with its edges marked, while editing
     self.mShowCameraViews = try self.Add(engine_context, editor, "Show Camera Views", .{ .Checkable = true, .Shortcut = EditorShortcuts.Text(.ToggleShowCameraViews) }, .ToggleShowCameraViews);
+    //where the game's screen is in the viewport, the HUD laid out for it: outlined in light grey
+    self.mShowGameScreen = try self.Add(engine_context, editor, "Show Game Screen", .{ .Checkable = true, .Shortcut = EditorShortcuts.Text(.ToggleShowGameScreen) }, .ToggleShowGameScreen);
     return self;
 }
 
@@ -254,6 +261,7 @@ pub fn Update(self: *EditorMenuBar, engine_context: *EngineContext, state: State
     }
     try WidgetActions.SetChecked(engine_context, self.mShowColliders, state.ShowColliders);
     try WidgetActions.SetChecked(engine_context, self.mShowCameraViews, state.ShowCameraViews);
+    try WidgetActions.SetChecked(engine_context, self.mShowGameScreen, state.ShowGameScreen);
     try WidgetActions.SetChecked(engine_context, self.mCollisionLayers, state.CollisionLayersShown);
     try WidgetActions.SetChecked(engine_context, self.mLightChannels, state.LightChannelsShown);
     try WidgetActions.SetChecked(engine_context, self.mProjectSettings, state.ProjectSettingsShown);

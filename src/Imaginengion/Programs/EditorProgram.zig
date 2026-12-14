@@ -323,6 +323,12 @@ mViewportQuads: std.ArrayList(Entity) = .empty,
 mPlayQuads: std.ArrayList(Entity) = .empty,
 /// Whether the main viewport is shown (the Window menu's Viewport)
 mShowViewport: bool = true,
+/// The light grey outline of the game's screen over the editor camera's view (GameScreenShape), in mViewportArea in
+/// front of its viewport quad: made the first time it is needed. A press on it is a press on the view (ViewOfHit)
+mScreenFrame: ?Entity = null,
+/// Whether mScreenFrame is drawn (Editor > Show Game Screen). The editor camera's HUD is laid out for the game's
+/// screen whether or not it is
+mShowGameScreen: bool = true,
 /// F7 was pressed: the editor UI's next render dumps its BVH (Renderer.mDumpOverlayBVH)
 mDumpBVH: bool = false,
 
@@ -1252,15 +1258,20 @@ fn UIUnder(self: *const EditorProgram, engine_context: *EngineContext, window_pi
     defer zone.Deinit();
     const ui_view = self.EditorUIView(engine_context, window_pixel) orelse return null;
     const hit = try self.CastEditorUI(engine_context, ui_view);
-    return .{ .UIView = ui_view, .Hit = hit, .View = if (hit) |ui_hit| self.ViewOfHit(ui_hit, ui_view) else null };
+    return .{ .UIView = ui_view, .Hit = hit, .View = if (hit) |ui_hit| self.ViewOfHit(engine_context, ui_hit, ui_view) else null };
 }
 
-/// The view a ray into the editor's own UI hit, if what it hit is a viewport quad showing the world being edited
-fn ViewOfHit(self: *const EditorProgram, hit: RayCast.RayHit, ui_view: PointerSystem.View) ?ViewUnderMouse {
-    const viewport = hit.Entity.GetComponent(DisplayComponent) orelse return null;
+/// The view a ray into the editor's own UI hit, if what it hit is a viewport quad showing the world being edited, or
+/// the game screen's outline over the editor camera's
+fn ViewOfHit(self: *const EditorProgram, engine_context: *EngineContext, hit: RayCast.RayHit, ui_view: PointerSystem.View) ?ViewUnderMouse {
+    const quad = if (self.mScreenFrame != null and hit.Entity.Eq(self.mScreenFrame.?))
+        self.ViewportQuadOf(engine_context, self.mEditorViewportPlayer) orelse return null
+    else
+        hit.Entity;
+    const viewport = quad.GetComponent(DisplayComponent) orelse return null;
     //only a view into the world being edited, or the editor camera's: a template preview's camera sees another world
     if (viewport.mPlayer.mManager != self.mActiveWorld and !self.IsEditorCamera(viewport.mPlayer)) return null;
-    const pixel = Viewports.ViewPixelOnRay(hit.Entity, ui_view.Ray, ui_view.CameraView, .OnView) orelse return null;
+    const pixel = Viewports.ViewPixelOnRay(quad, ui_view.Ray, ui_view.CameraView, .OnView) orelse return null;
     return .{ .Camera = viewport.mPlayer, .World = self.mActiveWorldType, .Pixel = pixel };
 }
 
@@ -1549,6 +1560,7 @@ fn RunShortcut(self: *EditorProgram, engine_context: *EngineContext, command: Ed
         .DumpBVH => self.mDumpBVH = true,
         .ToggleShowColliders => try self.RunMenuAction(engine_context, .ToggleShowColliders),
         .ToggleShowCameraViews => try self.RunMenuAction(engine_context, .ToggleShowCameraViews),
+        .ToggleShowGameScreen => try self.RunMenuAction(engine_context, .ToggleShowGameScreen),
         .ToggleProfiler => try self.RunMenuAction(engine_context, .{ .TogglePanel = .Profiler }),
         //the handles over the selected entity, only shown while stopped
         .HandlesOff => self.SetHandleMode(null),
@@ -1767,6 +1779,7 @@ fn UpdateMenuBar(self: *EditorProgram, engine_context: *EngineContext) !void {
         .Heatmap = engine_context.mRenderer.mHeatmap,
         .ShowColliders = engine_context.mRenderer.mShowColliders,
         .ShowCameraViews = engine_context.mRenderer.mShowCameraViews,
+        .ShowGameScreen = self.mShowGameScreen,
         .Players = players.items,
         .Following = self.mRunPlayer,
     });
@@ -1927,6 +1940,7 @@ fn RunMenuAction(self: *EditorProgram, engine_context: *EngineContext, action: E
         .SetHeatmap => |metric| engine_context.mRenderer.mHeatmap = metric,
         .ToggleShowColliders => engine_context.mRenderer.mShowColliders = !engine_context.mRenderer.mShowColliders,
         .ToggleShowCameraViews => engine_context.mRenderer.mShowCameraViews = !engine_context.mRenderer.mShowCameraViews,
+        .ToggleShowGameScreen => self.mShowGameScreen = !self.mShowGameScreen,
         .FollowPlayer => |player| {
             const already = if (self.mRunPlayer) |run_player| run_player.mID == player.mID else false;
             self.mRunPlayer = if (already) null else player;
@@ -2015,10 +2029,78 @@ fn UpdateShell(self: *EditorProgram, engine_context: *EngineContext) !void {
     }
     try SyncViewQuads(engine_context, self.mShell.mPlayArea, &self.mPlayQuads, play_views.items, self.mShowPlayPreview, "Play View");
 
+    //the editor camera's HUD on the game's screen, outlined, rather than fitted to the viewport's own shape
+    const screen_shape = self.GameScreenShape(engine_context);
+    self.mEditorViewportEntity.GetComponentMut(ViewComponent).?.SetScreenShape(screen_shape);
+    try self.SyncScreenFrame(engine_context, screen_shape);
+
     //the views of the game outlined while it has the keyboard, so which of the two has it always shows
     const outlined = self.mEditorState == .Play and self.mGameHasKeys;
     for (self.mPlayQuads.items) |quad| SetOutline(quad, outlined);
     for (self.mViewportQuads.items) |quad| SetOutline(quad, outlined and !self.mShowPlayPreview);
+}
+
+/// The shape (width over height) of the game's screen the editor camera lays its HUD out for and outlines
+/// (mScreenFrame): the play preview's first view while it shows one, so the two lay the HUD out the same, otherwise the
+/// game's screen shape (ScreenFit)
+pub fn GameScreenShape(self: *const EditorProgram, engine_context: *EngineContext) f32 {
+    if (self.mShowPlayPreview) {
+        for (self.mPlayQuads.items) |quad| {
+            const player = quad.GetComponent(DisplayComponent).?.mPlayer;
+            if (!player.IsActive()) continue;
+            const view = (player.GetRenderView() orelse continue).mView;
+            if (view.mViewportWidth == 0 or view.mViewportHeight == 0) continue;
+            return @as(f32, @floatFromInt(view.mViewportWidth)) / @as(f32, @floatFromInt(view.mViewportHeight));
+        }
+    }
+    return engine_context.mScreenFit.Aspect();
+}
+
+/// The game screen's outline: light grey, a pixel wide
+const SCREEN_FRAME_COLOR = Vec4(f32){ .x = 0.75, .y = 0.75, .z = 0.75, .w = 0.8 };
+const SCREEN_FRAME_WIDTH: f32 = 1;
+
+/// Puts the game screen's outline (mScreenFrame) over the editor camera's viewport quad: the biggest `shape` that fits
+/// in it, centered. Hidden while the editor camera isn't shown, or Show Game Screen is off
+fn SyncScreenFrame(self: *EditorProgram, engine_context: *EngineContext, shape: f32) !void {
+    const quad = self.ViewportQuadOf(engine_context, self.mEditorViewportPlayer);
+    const shown = self.mShowGameScreen and self.mShowViewport and quad != null;
+    if (self.mScreenFrame == null) {
+        if (!shown) return;
+        const frame = try self.mShell.mViewportArea.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
+        try frame.SetName(engine_context, "Game Screen");
+        var surface = SurfaceComponent{ .mBorderWidth = SCREEN_FRAME_WIDTH, .mBorderColor = SCREEN_FRAME_COLOR };
+        surface.mTexOptions.mColor.w = 0;
+        try Widgets.AddQuad(engine_context, frame, .{}, surface);
+        _ = try frame.AddComponent(engine_context, LayoutItemComponent{});
+        //in front of the viewport quads, which are at its depth
+        try frame.SetTranslation(engine_context, .{ .x = 0, .y = 0, .z = Widgets.DEPTH_STEP });
+        self.mScreenFrame = frame;
+    }
+    const frame = self.mScreenFrame.?;
+    frame.GetComponentMut(SurfaceComponent).?.mShouldRender = shown;
+    if (!shown) return;
+
+    //where SyncViewQuads just put the quad
+    const item = quad.?.GetComponent(LayoutItemComponent).?;
+    const width = switch (item.mWidth) {
+        .Fixed => |w| w,
+        else => return,
+    };
+    const height = switch (item.mHeight) {
+        .Fixed => |h| h,
+        else => return,
+    };
+    const corner = switch (item.mPlacement) {
+        .Anchored => |anchoring| anchoring.Offset,
+        .Flow => return,
+    };
+    const placed = ScreenFit.Place(shape, 1, width, height);
+    try SetLayoutItem(engine_context, frame, .{
+        .mWidth = .{ .Fixed = shape * placed.Scale },
+        .mHeight = .{ .Fixed = placed.Scale },
+        .mPlacement = .{ .Anchored = TopLeftAt(corner.x + placed.X, -corner.y + placed.Y) },
+    });
 }
 
 /// How wide the outline round a view of the game is while it has the keyboard, in the editor UI's units, and its color

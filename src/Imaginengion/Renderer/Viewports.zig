@@ -41,7 +41,7 @@ pub fn ShownTarget(viewport: DisplayComponent) ?*Backend.Target {
 pub fn PixelSizeOf(entity: Entity, camera_view: CameraView) ?PixelSize {
     const quad = ShapeGeometry.QuadOf(entity) orelse return null;
     if (entity.GetLayer() != .OverlayLayer) return null;
-    const pixels_per_unit = entity.mManager.OverlayPixelsPerUnit(camera_view.TargetHeight, camera_view.DisplayScale);
+    const pixels_per_unit = entity.mManager.OverlayPixelsPerUnit(camera_view.ScreenHeight(), camera_view.DisplayScale);
     return .{
         .Width = @intFromFloat(@max(@round(quad.Size.x * pixels_per_unit), 0)),
         .Height = @intFromFloat(@max(@round(quad.Size.y * pixels_per_unit), 0)),

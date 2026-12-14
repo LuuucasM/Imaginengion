@@ -13,6 +13,7 @@ const Texture2D = Assets.Texture2D;
 const WorldManager = @import("../Core/WorldManager.zig");
 
 const MathTypes = @import("../Math/MathTypes.zig");
+const ScreenFit = @import("ScreenFit.zig");
 const Vec2 = MathTypes.Vec2;
 const Vec3 = MathTypes.Vec3;
 const Vec4 = MathTypes.Vec4;
@@ -197,6 +198,17 @@ pub const CameraView = struct {
     TargetHeight: f32,
     FarDistance: f32, //game layer shapes past this aren't drawn (overlay uses OverlayFarDistance)
     DisplayScale: f32, //the OS display scale, what ConstantPixelSize overlays size by
+    /// The size in pixels of the screen the world's overlays are laid out for and sized by, centered in the target:
+    /// null for all of the target. Smaller in a view that only stands in for the game's screen (ViewComponent.mScreenShape)
+    Screen: ?Vec2(f32) = null,
+
+    pub fn ScreenWidth(self: CameraView) f32 {
+        return if (self.Screen) |screen| screen.x else self.TargetWidth;
+    }
+
+    pub fn ScreenHeight(self: CameraView) f32 {
+        return if (self.Screen) |screen| screen.y else self.TargetHeight;
+    }
 
     /// How far the overlay pass traces through this view, the renderer and picking alike
     pub fn OverlayFarDistance(self: CameraView) f32 {
@@ -207,14 +219,23 @@ pub const CameraView = struct {
     /// The view of a camera entity, from its transform and viewpoint. The viewpoint's size has to
     /// already be set for this frame, since the target height comes from it.
     pub fn FromViewpoint(transform: *const TransformComponent, viewpoint: *const ViewComponent, display_scale: f32) CameraView {
+        const width: f32 = @floatFromInt(viewpoint.mViewportWidth);
+        const height: f32 = @floatFromInt(viewpoint.mViewportHeight);
         return .{
             .Pose = .{ .Position = transform.GetWorldPosition(), .Rotation = transform.GetWorldRotation() },
             .TanHalfFov = viewpoint.TanHalfFov(),
-            .TargetWidth = @floatFromInt(viewpoint.mViewportWidth),
-            .TargetHeight = @floatFromInt(viewpoint.mViewportHeight),
+            .TargetWidth = width,
+            .TargetHeight = height,
             .FarDistance = viewpoint.mPerspectiveFar,
             .DisplayScale = display_scale,
+            .Screen = if (viewpoint.mScreenShape) |shape| ScreenIn(shape, width, height) else null,
         };
+    }
+
+    /// The size of a screen of `shape` (width over height) as big as fits in a `width` by `height` target
+    pub fn ScreenIn(shape: f32, width: f32, height: f32) Vec2(f32) {
+        const placed = ScreenFit.Place(shape, 1, width, height);
+        return .{ .x = shape * placed.Scale, .y = placed.Scale };
     }
 
     /// The ray this view traces through `pixel`, the same one the shaders build for it.

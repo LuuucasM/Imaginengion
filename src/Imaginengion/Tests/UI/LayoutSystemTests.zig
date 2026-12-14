@@ -396,6 +396,8 @@ test "Entity.SetText changes the text and marks it for layout, but not when it s
 //---------------------------the screen an overlay fits---------------------------
 
 const CameraView = @import("../../Renderer/Renderer.zig").CameraView;
+const ShapeGeometry = @import("../../Renderer/ShapeGeometry.zig");
+const OverlayCanvas = @import("../../Math/OverlayCanvas.zig");
 
 /// A view drawing into a width x height target
 fn ViewOf(width: f32, height: f32, display_scale: f32) CameraView {
@@ -445,6 +447,61 @@ test "drawing an overlay records its screen, and only a changed screen lays it o
     try std.testing.expect(corner.HasComponent(LayoutDirtyTag));
     try world.Update();
     try ExpectXY(450, 515, corner);
+}
+
+test "a view standing in for the game's screen lays the HUD out for the game's screen, not its own shape" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const game_world = &engine_context.mEditorWorld;
+
+    game_world.mOverlayScaleMode = .ScaleWithScreen;
+    const scene = try game_world.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
+    const corner = try Element(engine_context, scene, null, .{
+        .mWidth = .{ .Fixed = 100 },
+        .mHeight = .{ .Fixed = 50 },
+        .mPlacement = .{ .Anchored = .{ .Anchor = .{ .x = 1, .y = 1 }, .Pivot = .{ .x = 1, .y = 1 } } },
+    }, .{});
+    const scenes = [_]Scene.Type{scene.mID};
+
+    //the editor camera's view, a tall panel, with a 16:9 screen in it: the same 1920 by 1080 the game's window has
+    var tall = ViewOf(800, 1200, 1);
+    tall.Screen = CameraView.ScreenIn(16.0 / 9.0, 800, 1200);
+    try engine_context.mSystems.RunSystem(LayoutSystem.RecordViewArea, engine_context, .{ game_world, &scenes, tall });
+    try world.Update();
+    try ExpectXY(910, 515, corner);
+
+    //drawn the same: the screen's 1080 canvas units tall cover its 450 pixels of the panel's 1200, at the canvas's
+    //distance
+    const canvas = ShapeGeometry.WorldCanvas(game_world, tall);
+    const panel_height = 2 * OverlayCanvas.CANVAS_DISTANCE * tall.TanHalfFov;
+    try std.testing.expectApproxEqAbs(panel_height * 450.0 / 1200.0, canvas.Scale * 1080, eps);
+
+    //and a wide panel's is the same screen
+    var wide = ViewOf(3000, 900, 1);
+    wide.Screen = CameraView.ScreenIn(16.0 / 9.0, 3000, 900);
+    try engine_context.mSystems.RunSystem(LayoutSystem.RecordViewArea, engine_context, .{ game_world, &scenes, wide });
+    try std.testing.expect(!corner.HasComponent(LayoutDirtyTag));
+}
+
+test "a screen a rounding off from the one recorded is the same screen" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const game_world = &engine_context.mEditorWorld;
+
+    game_world.mOverlayScaleMode = .ScaleWithScreen;
+    const scene = try game_world.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
+    const corner = try Element(engine_context, scene, null, Fixed(10, 10), .{});
+    const scenes = [_]Scene.Type{scene.mID};
+
+    //the play preview's 1001 by 563, and the editor camera's frame of that shape in a bigger panel
+    try engine_context.mSystems.RunSystem(LayoutSystem.RecordViewArea, engine_context, .{ game_world, &scenes, ViewOf(1001, 563, 1) });
+    try world.Update();
+    var editor_view = ViewOf(1700, 1100, 1);
+    editor_view.Screen = CameraView.ScreenIn(1001.0 / 563.0, 1700, 1100);
+    try engine_context.mSystems.RunSystem(LayoutSystem.RecordViewArea, engine_context, .{ game_world, &scenes, editor_view });
+    try std.testing.expect(!corner.HasComponent(LayoutDirtyTag));
 }
 
 test "a constant pixel size world's overlays fit its size in pixels over the display scale, every one the same" {
@@ -929,7 +986,6 @@ test "a child laid out in a panel in the world is gathered for drawing where lay
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const ShapeGeometry = @import("../../Renderer/ShapeGeometry.zig");
 
     const scene = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
     const panel = try New(engine_context, scene, null);

@@ -213,7 +213,7 @@ fn ViewLines(_: *const PickingDebugPanel, engine_context: *EngineContext, editor
 
     //the canvas point under the mouse for each overlay scene this view shows, placed the same way the renderer placed
     //it (see ShapeGeometry.WorldCanvas): the world's one screen space, which they all share
-    const pixels_per_unit = world.OverlayPixelsPerUnit(camera_view.TargetHeight, camera_view.DisplayScale);
+    const pixels_per_unit = world.OverlayPixelsPerUnit(camera_view.ScreenHeight(), camera_view.DisplayScale);
     const canvas = ShapeGeometry.WorldCanvas(world, camera_view);
     for (view_scenes.Overlays) |scene_id| {
         const scene = world.GetScene(scene_id);

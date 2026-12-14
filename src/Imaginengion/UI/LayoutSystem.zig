@@ -109,21 +109,26 @@ pub fn MarkSceneDirty(scene: Scene, engine_context: *EngineContext) !void {
 }
 
 /// Each overlay scene in `overlay_scenes` records the screen this view draws it on, in its own canvas units (the
-/// view's size in pixels over the world's pixels per unit): what its layout roots fit into. When that changes,
-/// because the view was resized or the world's scale mode changed, its trees are laid out again. Run by the renderer
-/// as it draws each view, so a scene drawn by several views of different sizes fits the last one drawn. A system from
-/// the world's entity ECS:
+/// view's screen in pixels, CameraView.Screen, over the world's pixels per unit): what its layout roots fit into. When
+/// that changes, because the view was resized or the world's scale mode changed, its trees are laid out again. Run by
+/// the renderer as it draws each view, so a scene drawn by several views of different shapes fits the last one drawn.
+/// The editor camera's screen is the game's screen shape or the play preview's (EditorProgram.GameScreenShape), so it
+/// and the play preview agree. A change of less than AREA_SLACK either way is no change: two views of the same shape at
+/// different sizes work it out with different rounding. A system from the world's entity ECS:
 ///
 ///     try engine_context.mSystems.RunSystem(LayoutSystem.RecordViewArea, engine_context, .{ world, overlay_scenes, camera_view });
+/// How much a recorded screen can be off by, in canvas units, and still be the same screen (RecordViewArea)
+pub const AREA_SLACK: f32 = 0.01;
+
 pub const RecordViewArea = struct {
     pub const Name = "RecordViewArea";
 
     pub fn Run(engine_context: *EngineContext, world: *WorldManager, overlay_scenes: []const Scene.Type, camera_view: CameraView) !void {
         //every overlay scene of the world is on the one screen space, so they all fit into the same area
-        const pixels_per_unit = world.OverlayPixelsPerUnit(camera_view.TargetHeight, camera_view.DisplayScale);
+        const pixels_per_unit = world.OverlayPixelsPerUnit(camera_view.ScreenHeight(), camera_view.DisplayScale);
         //a view with no size has nothing to fit into, and would divide by nothing
         if (pixels_per_unit <= 0) return;
-        const area = Vec2(f32){ .x = camera_view.TargetWidth / pixels_per_unit, .y = camera_view.TargetHeight / pixels_per_unit };
+        const area = Vec2(f32){ .x = camera_view.ScreenWidth() / pixels_per_unit, .y = camera_view.ScreenHeight() / pixels_per_unit };
         for (overlay_scenes) |scene_id| {
             const scene = world.GetScene(scene_id);
             if (!scene.IsActive() or scene.GetLayer() != .OverlayLayer) continue;
@@ -131,7 +136,7 @@ pub const RecordViewArea = struct {
             const scene_component = scene.GetComponentMut(SceneComponent).?;
 
             if (scene_component.mLayoutArea) |old_area| {
-                if (old_area.x == area.x and old_area.y == area.y) continue;
+                if (@abs(old_area.x - area.x) < AREA_SLACK and @abs(old_area.y - area.y) < AREA_SLACK) continue;
             }
             scene_component.mLayoutArea = area;
             try MarkSceneDirty(scene, engine_context);
