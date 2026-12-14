@@ -78,6 +78,9 @@ pub const Place = struct {
     Stopped: bool,
     /// whether the mouse is over the viewport or a hierarchy panel
     OverEditing: bool,
+    /// whether the editor camera is flying (right mouse held over its view): the stopped-only keys are its then,
+    /// W A S D Q E flying it and Shift making it faster, so Shift+A doesn't open the Add menu
+    Flying: bool = false,
 };
 
 /// Common things on the left side of the keyboard (5 T G B and leftward, Esc, Tab, Space, the modifiers, F1-F5), the
@@ -125,7 +128,7 @@ pub fn Find(key: ScanCodes, mods: Mods, place: Place) ?Command {
     for (std.enums.values(Command)) |command| {
         const shortcut = SHORTCUTS.get(command);
         if (shortcut.Key != key or !std.meta.eql(shortcut.Mods, mods)) continue;
-        if (shortcut.When == .Stopped and !place.Stopped) continue;
+        if (shortcut.When == .Stopped and (!place.Stopped or place.Flying)) continue;
         if (shortcut.Over == .Editing and !place.OverEditing) continue;
         return command;
     }

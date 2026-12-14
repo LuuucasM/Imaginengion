@@ -524,6 +524,7 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
 
         //where the mouse is and what it is over, before the presses and clicks below that land on it
         try self.UpdatePointer(engine_context);
+        try self.UpdateEditorCameraState(engine_context);
 
         var window_event_callback = EngineContext.WindowEventCallback{ .mCtx = self, .mCallbackFn = OnSystemEvent };
         callback_list.append(&window_event_callback.mNode);
@@ -916,7 +917,7 @@ pub fn OnSystemEvent(editor_program: *anyopaque, engine_context: *EngineContext,
         .MouseClicked => |e| {
             try engine_context.mPointerSystem.OnClicked(engine_context, e._ButtonCode, e._Clicks);
             //a click, not a press: a left drag rotates the editor camera instead. One on a move handle grabbed it
-            if (e._ButtonCode == .BUTTON_LEFT and !self.mPressOnHandle) try self.OnViewportClick(engine_context, .{ .x = e._MouseX, .y = e._MouseY });
+            if (e._ButtonCode == .BUTTON_LEFT and !self.mPressOnHandle and !IsCameraHeld(engine_context)) try self.OnViewportClick(engine_context, .{ .x = e._MouseX, .y = e._MouseY });
         },
         else => {},
     }
@@ -1017,6 +1018,37 @@ fn UpdatePointer(self: *EditorProgram, engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("EditorProgram::UpdatePointer", @src());
     defer zone.Deinit();
     try engine_context.mPointerSystem.Update(engine_context, try self.PointerInput(engine_context));
+}
+
+/// What the editor camera's script is told this frame (InputManager.EditorCameraState): whether the mouse is over its
+/// view, whether the letters are the editor's, and on a frame the wheel turned the direction through the mouse
+fn UpdateEditorCameraState(self: *EditorProgram, engine_context: *EngineContext) !void {
+    const input = &engine_context.mInputManager;
+    const state = &input.mEditorCamera;
+    state.Keys = self.mEditorState == .Stop;
+    state.MouseRay = null;
+    //playing without the play preview, the viewport shows the game's players instead
+    const shows_camera = self.mShowViewport and !(self.mEditorState == .Play and !self.mShowPlayPreview);
+    state.Hovered = shows_camera and self.IsPointerOver(engine_context, self.mShell.mViewportArea);
+    if (state.Hovered and input.GetMouseScrolled().y != 0) {
+        if (try self.EditorCameraRayAt(engine_context, input.GetMousePosition(), .OnView)) |ray| state.MouseRay = ray.Dir;
+    }
+}
+
+/// Whether a key is held that makes a left press the editor camera's (EditorCameraInput): Alt turns it, Space slides it
+/// (only while stopped: in Play Space is the game's)
+fn IsCameraHeld(engine_context: *EngineContext) bool {
+    const input = &engine_context.mInputManager;
+    if (input.IsKeyPressed(.LALT) or input.IsKeyPressed(.RALT)) return true;
+    return input.mEditorCamera.Keys and input.IsKeyPressed(.SPACE);
+}
+
+/// Whether the mouse is over `entity` or something inside it, with nothing in front
+fn IsPointerOver(_: *const EditorProgram, engine_context: *EngineContext, entity: Entity) bool {
+    for (engine_context.mPointerSystem.mHovered.items) |hovered| {
+        if (hovered.Eq(entity)) return true;
+    }
+    return false;
 }
 
 /// Where the mouse is and what it is over this frame, for UpdatePointer
@@ -1360,7 +1392,11 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
 
     //an editor shortcut is the editor's alone: the game never hears it, the key only held for the game's modifiers as
     //one the editor's UI took is. Once per press, not again while the key repeats
-    const place = EditorShortcuts.Place{ .Stopped = self.mEditorState == .Stop, .OverEditing = self.IsPointerOverEditing(engine_context) };
+    const place = EditorShortcuts.Place{
+        .Stopped = self.mEditorState == .Stop,
+        .OverEditing = self.IsPointerOverEditing(engine_context),
+        .Flying = engine_context.mInputManager.mEditorCamera.Flying,
+    };
     if (EditorShortcuts.Find(e._InputCode, mods, place)) |command| {
         if (e._Repeat == 0) {
             _ = try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, true, .None);
@@ -1389,7 +1425,7 @@ fn GameKeyPressed(self: *EditorProgram, engine_context: *EngineContext, e: Windo
 fn GiveGameKeys(self: *EditorProgram, engine_context: *EngineContext) !void {
     if (self.mGameHasKeys or self.mEditorState != .Play) return;
     self.mGameHasKeys = true;
-    engine_context.mInputManager.mEditorInputOff = true;
+    engine_context.mInputManager.mEditorCamera.Off = true;
     var buffer: [ControlInput.SHOWN_LEN]u8 = undefined;
     try self.mSaveNotice.Show(engine_context, "Game has the keyboard: {s} to get it back", .{engine_context.mPlayKeyboard.mTakeBack.ShownText(&buffer)});
 }
@@ -1398,7 +1434,7 @@ fn GiveGameKeys(self: *EditorProgram, engine_context: *EngineContext) !void {
 /// while the game asks for it locked
 fn TakeBackKeys(self: *EditorProgram, engine_context: *EngineContext) void {
     self.mGameHasKeys = false;
-    engine_context.mInputManager.mEditorInputOff = false;
+    engine_context.mInputManager.mEditorCamera.Off = false;
 }
 
 /// After the game's scripts of a pass: whether they asked for the mouse locked (InputManager.RequestRelativeMouse). The
@@ -2127,12 +2163,12 @@ fn EditorCameraRayAt(self: *EditorProgram, engine_context: *EngineContext, windo
     return pointer_view.Ray;
 }
 
-/// A left press: on one of the handles it grabs that handle, and the click it may become selects nothing. Alt held is
-/// the editor camera turning, not a grab
+/// A left press: on one of the handles it grabs that handle, and the click it may become selects nothing. Alt or Space
+/// held is the editor camera turning or sliding, not a grab
 fn OnHandlePress(self: *EditorProgram, engine_context: *EngineContext) !void {
     self.mPressOnHandle = false;
     self.mHandleDrag = null;
-    if (engine_context.mInputManager.IsKeyPressed(.LALT)) return;
+    if (IsCameraHeld(engine_context)) return;
     const entity = self.HandlesEntity() orelse return;
     const handles = self.HandlesOf(engine_context, entity) orelse return;
     const ray = try self.EditorCameraRayAt(engine_context, engine_context.mInputManager.GetMousePosition(), .OnView) orelse return;

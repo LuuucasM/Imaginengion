@@ -34,9 +34,25 @@ mKeyboardTaken: bool,
 /// the next frame (Window.PollInputEvents). Asked for again every frame, so it can never be left on by something that
 /// stopped asking
 mRelativeMouseRequested: bool,
-/// Set by the editor while the game being played has the keyboard and mouse (PlayKeyboard): the editor's own input
-/// scripts, its camera, don't react to them
-mEditorInputOff: bool,
+/// Set by the editor once a frame for its camera's script (EditorCameraInput), which only it reads
+mEditorCamera: EditorCameraState,
+
+/// What the editor camera's script needs to know that only the editor can see
+pub const EditorCameraState = struct {
+    /// the game being played has the keyboard and mouse (PlayKeyboard): the camera reacts to neither
+    Off: bool = false,
+    /// the mouse is over the editor camera's view, not a window or panel in front of it: drags and the wheel start
+    /// only there
+    Hovered: bool = false,
+    /// the letters and Space are the editor's (stopped): flying with W A S D Q E and Space + drag. In Play they are the
+    /// game's
+    Keys: bool = true,
+    /// the direction through the mouse into the editor camera's view, on a frame the wheel turned over it, for zooming
+    /// toward the mouse
+    MouseRay: ?MathTypes.Vec3(f32) = null,
+    /// set by the script: it is flying (right mouse held), so the editor's stopped-only keys are its until it lets go
+    Flying: bool = false,
+};
 
 pub const empty: InputManager = .{
     ._KeyPressedSet = .empty,
@@ -49,7 +65,7 @@ pub const empty: InputManager = .{
     ._MouseDownPositions = .initFill(null),
     .mKeyboardTaken = false,
     .mRelativeMouseRequested = false,
-    .mEditorInputOff = false,
+    .mEditorCamera = .{},
 };
 
 pub fn IsKeyPressed(self: *const InputManager, key: InputEnums.ScanCodes) bool {
