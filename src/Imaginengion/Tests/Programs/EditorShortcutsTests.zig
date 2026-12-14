@@ -39,6 +39,13 @@ test "a command's keys as the menus show them" {
     try std.testing.expectEqualStrings("Shift+F5", EditorShortcuts.Text(.TogglePause));
 }
 
+test "F frames the selection and Shift+F everything, over the viewport or hierarchy while stopped" {
+    try std.testing.expectEqual(EditorShortcuts.Command.FrameSelected, Find(.F, .{}, EDITING).?);
+    try std.testing.expectEqual(EditorShortcuts.Command.FrameAll, Find(.F, .{ .Shift = true }, EDITING).?);
+    try std.testing.expectEqual(@as(?EditorShortcuts.Command, null), Find(.F, .{}, STOPPED));
+    try std.testing.expectEqual(@as(?EditorShortcuts.Command, null), Find(.F, .{}, PLAYING));
+}
+
 test "while the editor camera flies the stopped-only keys are its, the rest still the editor's" {
     const flying = EditorShortcuts.Place{ .Stopped = true, .OverEditing = true, .Flying = true };
     try std.testing.expectEqual(@as(?EditorShortcuts.Command, null), Find(.W, .{}, flying));

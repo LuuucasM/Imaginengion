@@ -34,6 +34,9 @@ pub const Command = enum {
     Rename,
     /// what can be made for the selected object, in a menu where the mouse is (EditorPanels/AddMenu.zig)
     AddMenu,
+    /// the editor camera slid to show the selected object, or everything in the scenes being edited
+    FrameSelected,
+    FrameAll,
 };
 
 /// The modifiers held with a key. Left and right count the same
@@ -107,10 +110,13 @@ pub const SHORTCUTS = std.EnumArray(Command, Shortcut).init(.{
     .Deselect = .{ .Key = .ESCAPE, .When = .Stopped, .Over = .Editing },
     .Rename = .{ .Key = .F2, .When = .Stopped, .Over = .Editing },
     .AddMenu = .{ .Key = .A, .Mods = .{ .Shift = true }, .When = .Stopped, .Over = .Editing },
+    .FrameSelected = .{ .Key = .F, .When = .Stopped, .Over = .Editing },
+    .FrameAll = .{ .Key = .F, .Mods = .{ .Shift = true }, .When = .Stopped, .Over = .Editing },
 });
 
 comptime {
-    //two commands on the same keys would leave one of them unreachable
+    //two commands on the same keys would leave one of them unreachable. Every pair: more than the default quota
+    @setEvalBranchQuota(10_000);
     const commands = std.enums.values(Command);
     for (commands, 0..) |a, i| {
         for (commands[i + 1 ..]) |b| {

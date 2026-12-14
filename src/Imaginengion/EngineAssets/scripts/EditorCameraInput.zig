@@ -32,7 +32,8 @@ const LOOK: u32 = 1;
 /// middle mouse, or left mouse with Space held
 const SLIDE: u32 = 2;
 const SPACE_SLIDE: u32 = 3;
-/// with Alt held: left turns, middle slides, right dollies, for a mouse or trackpad without a good middle button
+/// with Alt held: left orbits (around what the press was on, see _OrbitPoint), middle slides, right dollies, for a
+/// mouse or trackpad without a good middle button
 const ALT_TURN: u32 = 4;
 const ALT_SLIDE: u32 = 5;
 const ALT_DOLLY: u32 = 6;
@@ -42,11 +43,23 @@ const LEFT: u32 = 1;
 const MIDDLE: u32 = 2;
 const RIGHT: u32 = 4;
 
+/// How far in front of the camera an orbit goes around when it has nothing better (no hit, no orbit before)
+const ORBIT_IN_FRONT: f32 = 10;
+/// How long F's slide takes, in seconds
+const FRAME_SLIDE_TIME: f32 = 0.25;
+
 /// The drag going on, NONE between drags
 _Drag: u32 = NONE,
 /// Which buttons were down last frame
 _Down: u32 = 0,
 _FlySpeed: f32 = START_FLY_SPEED,
+/// What Alt + left drags turn around: what the press was on, else the last one, else a point in front
+_OrbitPoint: Vec3(f32) = Vec3(f32).Zero,
+_HasOrbitPoint: bool = false,
+/// F's slide: from where to where, and how far along (in seconds). Not sliding while _SlideTime is past its end
+_SlideFrom: Vec3(f32) = Vec3(f32).Zero,
+_SlideTo: Vec3(f32) = Vec3(f32).Zero,
+_SlideTime: f32 = FRAME_SLIDE_TIME,
 
 /// Stock editor script, on the editor camera: moves it the way the editor's controls say
 /// (.claude/notes/editor-controls-plan.md). A drag only starts with a press over its view (InputManager.mEditorCamera,
@@ -70,21 +83,54 @@ pub fn OnUpdate(self: *EditorCameraInput, engine_context: *EngineContext, owner:
         return .Continue;
     }
 
-    if (self._Drag != NONE and down & ButtonOf(self._Drag) == 0) self._Drag = NONE;
-    if (self._Drag == NONE and state.Hovered and pressed != 0) self._Drag = Start(input, state.Keys, pressed);
-    state.Flying = self._Drag == LOOK;
-    if (self._Drag != NONE) input.RequestRelativeMouse();
-
-    const shift = state.Keys and (input.IsKeyPressed(.LSHIFT) or input.IsKeyPressed(.RSHIFT));
-    const fast: f32 = if (shift) FAST else 1;
-    const mouse_delta = input.GetMousePositionDelta();
-    const wheel = input.GetMouseScrolled().y;
-
     const transform = owner.GetComponent(TransformComponent).?;
     var translation = transform.GetTranslation();
     var rotation = transform.GetRotation();
     var moved = false;
     var turned = false;
+
+    if (self._Drag != NONE and down & ButtonOf(self._Drag) == 0) self._Drag = NONE;
+    if (self._Drag == NONE and state.Hovered and pressed != 0) {
+        self._Drag = Start(input, state.Keys, pressed);
+        if (self._Drag == ALT_TURN) {
+            if (state.PressHit) |hit| {
+                self._OrbitPoint = hit;
+            } else if (!self._HasOrbitPoint) {
+                self._OrbitPoint = translation.AddVec(rotation.GetForwardDir().MulScalar(ORBIT_IN_FRONT));
+            }
+            self._HasOrbitPoint = true;
+        }
+    }
+    state.Flying = self._Drag == LOOK;
+    if (self._Drag != NONE) input.RequestRelativeMouse();
+
+    //F / Shift+F: slide to see it from where the camera faces now, and orbit around it from then on
+    if (state.FrameTo) |frame| {
+        state.FrameTo = null;
+        self._SlideFrom = translation;
+        self._SlideTo = frame.Center.SubVec(rotation.GetForwardDir().MulScalar(frame.Distance));
+        self._SlideTime = 0;
+        self._OrbitPoint = frame.Center;
+        self._HasOrbitPoint = true;
+    }
+    if (self._SlideTime < FRAME_SLIDE_TIME) {
+        //a drag or the wheel takes the camera back
+        if (self._Drag != NONE or input.GetMouseScrolled().y != 0) {
+            self._SlideTime = FRAME_SLIDE_TIME;
+        } else {
+            self._SlideTime = @min(self._SlideTime + engine_context.mDT, FRAME_SLIDE_TIME);
+            const t = self._SlideTime / FRAME_SLIDE_TIME;
+            //eased out: quick at first, settling in
+            const eased = 1 - (1 - t) * (1 - t) * (1 - t);
+            translation = self._SlideFrom.Lerp(self._SlideTo, eased);
+            moved = true;
+        }
+    }
+
+    const shift = state.Keys and (input.IsKeyPressed(.LSHIFT) or input.IsKeyPressed(.RSHIFT));
+    const fast: f32 = if (shift) FAST else 1;
+    const mouse_delta = input.GetMousePositionDelta();
+    const wheel = input.GetMouseScrolled().y;
 
     switch (self._Drag) {
         LOOK => {
@@ -105,8 +151,14 @@ pub fn OnUpdate(self: *EditorCameraInput, engine_context: *EngineContext, owner:
             moved = true;
         },
         ALT_TURN => {
-            rotation = Turn(rotation, mouse_delta);
+            //around the orbit point: the camera's offset from it turns by what the camera turned
+            const turned_to = Turn(rotation, mouse_delta);
+            const offset = translation.SubVec(self._OrbitPoint);
+            const change = turned_to.MulQuat(rotation.Conjugate());
+            translation = self._OrbitPoint.AddVec(offset.QuatRotate(change));
+            rotation = turned_to;
             turned = true;
+            moved = true;
         },
         ALT_DOLLY => {
             translation.AddEqVec(rotation.GetForwardDir().MulScalar(mouse_delta.y * DOLLY_SPEED * fast));

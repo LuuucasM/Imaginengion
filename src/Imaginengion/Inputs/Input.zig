@@ -52,6 +52,17 @@ pub const EditorCameraState = struct {
     MouseRay: ?MathTypes.Vec3(f32) = null,
     /// set by the script: it is flying (right mouse held), so the editor's stopped-only keys are its until it lets go
     Flying: bool = false,
+    /// on the frame a left press with Alt went down over the view: where the ray under the mouse hit something, the
+    /// point the orbit goes around. Null when it hit nothing
+    PressHit: ?MathTypes.Vec3(f32) = null,
+    /// set by the editor (F / Shift+F), taken by the script: slide to see Center from Distance away, facing the way it
+    /// faces now, and orbit around Center from then on
+    FrameTo: ?FrameTarget = null,
+
+    pub const FrameTarget = struct {
+        Center: MathTypes.Vec3(f32),
+        Distance: f32,
+    };
 };
 
 pub const empty: InputManager = .{

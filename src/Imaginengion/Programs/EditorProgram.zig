@@ -50,6 +50,7 @@ const Layout = @import("../UI/Layout.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
 const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const ViewComponent = EntityComponents.ViewComponent;
+const Aabb = @import("../Math/Aabb.zig");
 
 const WindowEventData = @import("../Events/WindowEventData.zig");
 const WindowEvent = WindowEventData.EventT;
@@ -904,6 +905,11 @@ pub fn OnSystemEvent(editor_program: *anyopaque, engine_context: *EngineContext,
                 }
             }
             if (e._ButtonCode == .BUTTON_LEFT) try self.OnHandlePress(engine_context);
+            //an Alt + left drag over the editor camera's view orbits around what the press was on
+            const camera_state = &engine_context.mInputManager.mEditorCamera;
+            if (e._ButtonCode == .BUTTON_LEFT and camera_state.Hovered and !camera_state.Off and IsAltHeld(engine_context)) {
+                camera_state.PressHit = try self.HitUnderMouse(engine_context);
+            }
             try engine_context.mPointerSystem.OnPressed(engine_context, e._ButtonCode);
             //a click on the editor's own UI is never the game's
             const reach: ActionInput.Reach = if (self.mPointerOverGame) ActionInput.ClickReach(&engine_context.mPointerSystem, &engine_context.mSimulateWorld) else .None;
@@ -1027,6 +1033,7 @@ fn UpdateEditorCameraState(self: *EditorProgram, engine_context: *EngineContext)
     const state = &input.mEditorCamera;
     state.Keys = self.mEditorState == .Stop;
     state.MouseRay = null;
+    state.PressHit = null;
     //playing without the play preview, the viewport shows the game's players instead
     const shows_camera = self.mShowViewport and !(self.mEditorState == .Play and !self.mShowPlayPreview);
     state.Hovered = shows_camera and self.IsPointerOver(engine_context, self.mShell.mViewportArea);
@@ -1039,8 +1046,93 @@ fn UpdateEditorCameraState(self: *EditorProgram, engine_context: *EngineContext)
 /// (only while stopped: in Play Space is the game's)
 fn IsCameraHeld(engine_context: *EngineContext) bool {
     const input = &engine_context.mInputManager;
-    if (input.IsKeyPressed(.LALT) or input.IsKeyPressed(.RALT)) return true;
+    if (IsAltHeld(engine_context)) return true;
     return input.mEditorCamera.Keys and input.IsKeyPressed(.SPACE);
+}
+
+fn IsAltHeld(engine_context: *EngineContext) bool {
+    const input = &engine_context.mInputManager;
+    return input.IsKeyPressed(.LALT) or input.IsKeyPressed(.RALT);
+}
+
+/// Where the ray under the mouse into the editor camera's view hits something, null if it hits nothing
+fn HitUnderMouse(self: *EditorProgram, engine_context: *EngineContext) !?Vec3(f32) {
+    const view = try self.ViewUnder(engine_context, engine_context.mInputManager.GetMousePosition()) orelse return null;
+    if (!self.IsEditorCamera(view.Camera)) return null;
+    const hit = try self.CastAtView(engine_context, view) orelse return null;
+    return hit.Position;
+}
+
+/// How much room F leaves around what it frames, and how big something with no size is taken to be
+const FRAME_MARGIN: f32 = 1.2;
+const FRAME_MIN_RADIUS: f32 = 0.5;
+const FRAME_NO_SIZE_RADIUS: f32 = 2;
+
+/// What F / Shift+F frame
+const Framed = union(enum) {
+    Entity: Entity,
+    Scene: Scene,
+    All,
+};
+
+/// Tells the editor camera to slide so `what` fills most of its view, keeping the way it faces: the selected entity
+/// with what is under it, the selected scene with everything in it, or everything in the scenes being edited. Sized by
+/// the boxes the renderer and picking use (WorldBVH), an entity with none as FRAME_NO_SIZE_RADIUS round its position.
+/// F with a player or game context selected, or nothing, frames nothing
+fn FrameView(self: *EditorProgram, engine_context: *EngineContext, all: bool) void {
+    const framed: Framed = if (all) .All else framed: {
+        const selected = self.mSelectedObj orelse return;
+        if (!selected.IsActive()) return;
+        break :framed switch (selected) {
+            .entity => |entity| .{ .Entity = entity },
+            .scene_layer => |scene| .{ .Scene = scene },
+            else => return,
+        };
+    };
+    var center: Vec3(f32) = undefined;
+    var radius: f32 = FRAME_NO_SIZE_RADIUS;
+    if (self.BoundsOf(framed)) |bounds| {
+        center = bounds.Center();
+        radius = @max(bounds.Max.SubVec(bounds.Min).Len() * 0.5, FRAME_MIN_RADIUS);
+    } else switch (framed) {
+        .Entity => |entity| center = entity.GetComponent(TransformComponent).?.GetWorldPosition(),
+        else => return,
+    }
+    //the narrower of its two sides decides: the sphere round what is framed fits that way, so it fits the other too
+    const view = self.mEditorViewportEntity.GetComponent(ViewComponent).?;
+    const tan_half = @min(view.TanHalfFov(), view.TanHalfFov() * view.mAspectRatio);
+    const distance = radius / @sin(std.math.atan(tan_half)) * FRAME_MARGIN;
+    engine_context.mInputManager.mEditorCamera.FrameTo = .{ .Center = center, .Distance = distance };
+}
+
+/// The box round everything of `framed` in the edited world's game layer tree: drawn things and colliders, not the
+/// see-through area visuals (camera views can be huge). Null when it has none
+fn BoundsOf(self: *EditorProgram, framed: Framed) ?Aabb {
+    const world = self.mActiveWorld;
+    const tree = &world.mBVH.mGame;
+    var bounds: ?Aabb = null;
+    for (tree.mItems.items, tree.mBVHItems.items) |item, bvh_item| {
+        if (item.Kind == .Area) continue;
+        const entity = world.GetEntity(item.Entity);
+        if (!entity.IsActive()) continue;
+        const counts = switch (framed) {
+            .All => true,
+            .Scene => |scene| entity.GetComponent(EntitySceneComponent).?.mScene.Eq(scene),
+            .Entity => |root| IsUnder(entity, root),
+        };
+        if (!counts) continue;
+        bounds = if (bounds) |so_far| so_far.Union(bvh_item.Bounds) else bvh_item.Bounds;
+    }
+    return bounds;
+}
+
+/// Whether `entity` is `root` or somewhere under it
+fn IsUnder(entity: Entity, root: Entity) bool {
+    var at: ?Entity = entity;
+    while (at) |current| : (at = current.GetParent()) {
+        if (current.Eq(root)) return true;
+    }
+    return false;
 }
 
 /// Whether the mouse is over `entity` or something inside it, with nothing in front
@@ -1470,6 +1562,8 @@ fn RunShortcut(self: *EditorProgram, engine_context: *EngineContext, command: Ed
         .Duplicate => try self.DuplicateSelected(engine_context),
         .Deselect => self.mSelectedObj = null,
         .AddMenu => try self.mAddMenu.Open(engine_context, self.mSelectedObj, self.mWorkingScene),
+        .FrameSelected => self.FrameView(engine_context, false),
+        .FrameAll => self.FrameView(engine_context, true),
         //the Components panel shown in its tab, and its Name field given the keyboard once it is built for the selection
         .Rename => if (self.mSelectedObj != null) {
             if (!self.mComponentsPanel.IsOpen()) try self.mComponentsPanel.Toggle(engine_context);
