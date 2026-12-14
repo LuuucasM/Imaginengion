@@ -14,6 +14,8 @@ const EditorCameraInput = @This();
 /// return .Handled and it will stop at this layer
 pub fn OnUpdate(_: *EditorCameraInput, engine_context: *EngineContext, owner: Entity) ScriptResult {
     const input_context = &engine_context.mInputManager;
+    //the game being played has the keyboard and mouse
+    if (input_context.mEditorInputOff) return .Continue;
     if (input_context.IsKeyPressed(.LALT) == true) {
         //all per pixel of mouse movement. pan and zoom are world units, rotate is radians
         //(0.004 rad is about 0.23 degrees, so a 400px drag turns roughly 90 degrees)

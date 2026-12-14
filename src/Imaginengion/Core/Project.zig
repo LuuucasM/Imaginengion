@@ -33,6 +33,7 @@ const SETTINGS_OWNERS = [_][]const u8{
     "mLightChannels",
     "mTargetPlatforms",
     "mScreenFit",
+    "mPlayKeyboard",
 };
 
 const STRINGIFY_OPTIONS: std.json.Stringify.Options = .{ .whitespace = .indent_2 };

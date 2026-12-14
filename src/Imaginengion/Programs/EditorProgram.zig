@@ -19,6 +19,7 @@ const SpriteAnimSystem = @import("../Animation/SpriteAnimSystem.zig");
 const TimerSystem = @import("../Core/TimerSystem.zig");
 const ActionInput = @import("../Inputs/ActionInput.zig");
 const EditorShortcuts = @import("EditorShortcuts.zig");
+const ControlInput = @import("../Inputs/ControlInput.zig");
 const RayCast = @import("../Physics/RayCast.zig");
 
 const Assets = @import("../ECSComponents/AComponents.zig");
@@ -35,6 +36,7 @@ const TransformComponent = EntityComponents.TransformComponent;
 const EntityUUIDComponent = EntityComponents.UUIDComponent;
 const OnUpdateScript = EntityComponents.OnUpdateScript;
 const DisplayComponent = EntityComponents.DisplayComponent;
+const SurfaceComponent = EntityComponents.SurfaceComponent;
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
 const Viewports = @import("../Renderer/Viewports.zig");
 const TransformGizmo = @import("../EditorPanels/TransformGizmo.zig");
@@ -284,6 +286,14 @@ mPointerCamera: ?Player = null,
 /// Whether the pointer is over a view of the game being played this frame, rather than the editor's own UI: only then
 /// does a mouse button reach the game's action ports
 mPointerOverGame: bool = false,
+/// While playing: whether the game has the keyboard and mouse, every key but the take-back combo (PlayKeyboard),
+/// rather than the editor. Given by a click in a view of the game or the game locking the mouse, taken back by the combo
+/// or a click on the editor's UI while the mouse isn't locked
+mGameHasKeys: bool = false,
+/// Whether the game's scripts asked for the mouse locked (InputManager.RequestRelativeMouse) this pass, and the pass
+/// before: a new ask gives the game the keyboard
+mGameLocksMouse: bool = false,
+mGameLockedMouseBefore: bool = false,
 mRunPlayer: ?Player = null,
 
 //editor UI stuff: the editor's own UI, an overlay only the editor UI player sees, drawn to the whole window
@@ -546,6 +556,9 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         defer game_logic_zone.Deinit();
 
         if (self.mEditorState == .Play) {
+            //whether the game asks for the mouse locked this pass, after its OnUpdate and late update scripts
+            self.mGameLockedMouseBefore = self.mGameLocksMouse;
+            self.mGameLocksMouse = false;
             //the timers that ended this pass, and the script functions linked to them, before the OnUpdate scripts
             const ended_timers = try engine_context.mSystems.RunSystem(TimerSystem, engine_context, .{&engine_context.mSimulateWorld});
             try ScriptsProcessor.RunTimerLinks(engine_context, &engine_context.mSimulateWorld, ended_timers);
@@ -563,6 +576,7 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
             try engine_context.mSystems.RunSystem(ActionInput.RunPushedLinks, engine_context, .{&engine_context.mSimulateWorld});
             //before the step, so what reacts is simulated this frame too
             try ScriptsProcessor.ProcessGameEvents(engine_context, &engine_context.mSimulateWorld, .AfterUpdate);
+            self.NoteGameMouseLock(engine_context);
         }
         _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnUpdateScript, .Editor, engine_context, .{});
         _ = try ScriptsProcessor.RunScript(Player, PlayerOnUpdateScript, .Editor, engine_context, .{});
@@ -621,6 +635,11 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
             _ = try ScriptsProcessor.RunScript(Player, PlayerOnLateUpdateScript, .Simulate, engine_context, .{});
             _ = try ScriptsProcessor.RunScript(Scene, SceneOnLateUpdateScript, .Simulate, engine_context, .{});
             _ = try ScriptsProcessor.RunScript(Entity, OnLateUpdateScript, .Simulate, engine_context, .{});
+            self.NoteGameMouseLock(engine_context);
+            //the game locking the mouse (an FPS's mouse look) gives it the keyboard: the editor's UI can't be used
+            //with the mouse locked anyway. Only a new lock, so taking the keyboard back while the game still asks
+            //for one keeps it, the mouse free
+            if (self.mGameLocksMouse and !self.mGameLockedMouseBefore) try self.GiveGameKeys(engine_context);
         }
         _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnLateUpdateScript, .Editor, engine_context, .{});
         _ = try ScriptsProcessor.RunScript(Player, PlayerOnLateUpdateScript, .Editor, engine_context, .{});
@@ -863,6 +882,15 @@ pub fn OnSystemEvent(editor_program: *anyopaque, engine_context: *EngineContext,
         .KeyboardPressed => |e| _ = try self.OnKeyboardPressedEvent(engine_context, e),
         .KeyboardReleased => |e| _ = try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, false, .All),
         .MousePressed => |e| {
+            //a click in a view of the game gives it the keyboard, one on the editor's UI takes it back (the mouse can't
+            //get there while the game has it locked)
+            if (self.mEditorState == .Play) {
+                if (self.mPointerOverGame) {
+                    try self.GiveGameKeys(engine_context);
+                } else if (self.mGameHasKeys and !self.mGameLocksMouse) {
+                    self.TakeBackKeys(engine_context);
+                }
+            }
             if (e._ButtonCode == .BUTTON_LEFT) try self.OnHandlePress(engine_context);
             try engine_context.mPointerSystem.OnPressed(engine_context, e._ButtonCode);
             //a click on the editor's own UI is never the game's
@@ -1279,9 +1307,25 @@ pub fn OnEditorEvent(editor_program: *anyopaque, engine_context: *EngineContext,
 
 pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineContext, e: WindowEventData.KeyboardPressedEvent) !bool {
     const ui_manager = &engine_context.mUIManager;
+    const key_taker = try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, e._InputCode });
+    const editor_taker: ?UIManager.KeyTaker = if (key_taker) |taker| (if (taker.World == &engine_context.mEditorWorld) taker else null) else null;
+    const game_taker = if (editor_taker == null) key_taker else null;
+
+    //the game has the keyboard: every key is its, but the one that takes it back
+    if (self.mEditorState == .Play and self.mGameHasKeys) {
+        if (engine_context.mPlayKeyboard.IsTakeBack(e._InputCode, &engine_context.mInputManager)) {
+            if (e._Repeat == 0) {
+                _ = try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, true, .None);
+                self.TakeBackKeys(engine_context);
+            }
+            return true;
+        }
+        try self.GameKeyPressed(engine_context, e, game_taker);
+        return true;
+    }
+
     //the editor's own UI is over everything in the window, so when it takes a key (a text input with the keyboard, the
     //top popup's Escape) the game never hears it
-    const editor_taker: ?UIManager.KeyTaker = if (try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, e._InputCode })) |taker| (if (taker.World == &engine_context.mEditorWorld) taker else null) else null;
     if (editor_taker) |taker| {
         //held for the game's modifiers all the same, but pressing none of its ports
         if (e._Repeat == 0) _ = try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, true, .None);
@@ -1300,19 +1344,46 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
         return true;
     }
 
-    if (self.mEditorState == .Play) {
-        //the game's action ports, then its UI: when that takes the key it does at its own scene's turn, so only the
-        //ports in the scenes above hear it, and a link of theirs handing back .Handled keeps it from the UI too. A key
-        //held down repeating is the same press
-        const key_taker = try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, e._InputCode });
-        var result: ScriptsProcessor.ScriptResult = .Continue;
-        if (e._Repeat == 0) result = try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, true, ActionInput.KeyReach(key_taker, &engine_context.mSimulateWorld));
-        if (key_taker) |taker| {
-            if (result == .Continue) try ui_manager.OnKeyTaken(engine_context, taker, e);
-        }
-    }
-
+    if (self.mEditorState == .Play) try self.GameKeyPressed(engine_context, e, game_taker);
     return true;
+}
+
+/// A key for the game being played: its action ports, then its UI (`taker`, the game's UI taking the key, if it does):
+/// when that takes the key it does at its own scene's turn, so only the ports in the scenes above hear it, and a link
+/// of theirs handing back .Handled keeps it from the UI too. A key held down repeating is the same press
+fn GameKeyPressed(self: *EditorProgram, engine_context: *EngineContext, e: WindowEventData.KeyboardPressedEvent, taker: ?UIManager.KeyTaker) !void {
+    var result: ScriptsProcessor.ScriptResult = .Continue;
+    if (e._Repeat == 0) result = try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, true, ActionInput.KeyReach(taker, &engine_context.mSimulateWorld));
+    if (taker) |game_taker| {
+        if (result == .Continue) try engine_context.mUIManager.OnKeyTaken(engine_context, game_taker, e);
+    }
+}
+
+/// The game being played gets the keyboard and mouse: every key but the take-back combo, and the editor camera stops
+/// listening. The notice says how to get them back
+fn GiveGameKeys(self: *EditorProgram, engine_context: *EngineContext) !void {
+    if (self.mGameHasKeys or self.mEditorState != .Play) return;
+    self.mGameHasKeys = true;
+    engine_context.mInputManager.mEditorInputOff = true;
+    var buffer: [ControlInput.SHOWN_LEN]u8 = undefined;
+    try self.mSaveNotice.Show(engine_context, "Game has the keyboard: {s} to get it back", .{engine_context.mPlayKeyboard.mTakeBack.ShownText(&buffer)});
+}
+
+/// The editor has the keyboard and mouse again: the game only gets letters, Space and Escape, and the mouse is free even
+/// while the game asks for it locked
+fn TakeBackKeys(self: *EditorProgram, engine_context: *EngineContext) void {
+    self.mGameHasKeys = false;
+    engine_context.mInputManager.mEditorInputOff = false;
+}
+
+/// After the game's scripts of a pass: whether they asked for the mouse locked (InputManager.RequestRelativeMouse). The
+/// editor's own scripts run after them, so an ask by then is the game's. While the editor has the keyboard the ask is
+/// dropped, keeping the mouse free for the editor
+fn NoteGameMouseLock(self: *EditorProgram, engine_context: *EngineContext) void {
+    const input = &engine_context.mInputManager;
+    if (!input.mRelativeMouseRequested) return;
+    self.mGameLocksMouse = true;
+    if (!self.mGameHasKeys) input.mRelativeMouseRequested = false;
 }
 
 /// What an editor shortcut (EditorShortcuts) does: what its menu item does, for the ones that have one
@@ -1370,6 +1441,10 @@ pub fn OnChangeEditorStateEvent(self: *EditorProgram, engine_context: *EngineCon
         engine_context.mPointerSystem.Reset();
         engine_context.mUIManager.Reset(engine_context);
         self.mPointerCamera = null;
+        //the editor has the keyboard and mouse again, for the next play too
+        self.TakeBackKeys(engine_context);
+        self.mGameLocksMouse = false;
+        self.mGameLockedMouseBefore = false;
         engine_context.mSimulateWorld.clearAndFree(engine_context, .All);
     } else {
         //only start when the run player can actually be drawn, otherwise play shows nothing
@@ -1700,6 +1775,21 @@ fn UpdateShell(self: *EditorProgram, engine_context: *EngineContext) !void {
         }
     }
     try SyncViewQuads(engine_context, self.mShell.mPlayArea, &self.mPlayQuads, play_views.items, self.mShowPlayPreview, "Play View");
+
+    //the views of the game outlined while it has the keyboard, so which of the two has it always shows
+    const outlined = self.mEditorState == .Play and self.mGameHasKeys;
+    for (self.mPlayQuads.items) |quad| SetOutline(quad, outlined);
+    for (self.mViewportQuads.items) |quad| SetOutline(quad, outlined and !self.mShowPlayPreview);
+}
+
+/// How wide the outline round a view of the game is while it has the keyboard, in the editor UI's units, and its color
+const GAME_KEYS_OUTLINE_WIDTH: f32 = 3;
+const GAME_KEYS_OUTLINE_COLOR = Vec4(f32){ .x = 1.0, .y = 0.6, .z = 0.1, .w = 1 };
+
+fn SetOutline(quad: Entity, outlined: bool) void {
+    const surface = quad.GetComponentMut(SurfaceComponent) orelse return;
+    surface.mBorderWidth = if (outlined) GAME_KEYS_OUTLINE_WIDTH else 0;
+    if (outlined) surface.mBorderColor = GAME_KEYS_OUTLINE_COLOR;
 }
 
 /// A view to show, and the part of its area its viewpoint's area rect asks for (x, y, width, height, 0 to 1)

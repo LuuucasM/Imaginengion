@@ -7,6 +7,7 @@ const CollisionLayers = @import("../Physics/CollisionLayers.zig").CollisionLayer
 const LightComponent = @import("../ECSComponents/Entity/LightComponent.zig");
 const TargetPlatforms = @import("TargetPlatforms.zig");
 const ScreenFit = @import("../Renderer/ScreenFit.zig");
+const PlayKeyboard = @import("../Inputs/PlayKeyboard.zig");
 const MemoryLimits = @import("MemoryLimits.zig");
 const InputManager = @import("../Inputs/Input.zig");
 const Renderer = @import("../Renderer/Renderer.zig");
@@ -129,6 +130,8 @@ mLightChannels: LightComponent.ChannelNames = .{},
 mTargetPlatforms: TargetPlatforms = .{},
 /// The screen shape the game is made for and what fills a window of another shape, kept per project
 mScreenFit: ScreenFit = .{},
+/// The combo that takes the keyboard back from a game played in the editor, kept per project
+mPlayKeyboard: PlayKeyboard = .{},
 mInputManager: InputManager = .empty,
 mRenderer: Renderer = .{},
 /// What every GPU texture, buffer and sampler the engine makes takes, counted per owner by the backend that made it

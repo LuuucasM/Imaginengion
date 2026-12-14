@@ -34,6 +34,9 @@ mKeyboardTaken: bool,
 /// the next frame (Window.PollInputEvents). Asked for again every frame, so it can never be left on by something that
 /// stopped asking
 mRelativeMouseRequested: bool,
+/// Set by the editor while the game being played has the keyboard and mouse (PlayKeyboard): the editor's own input
+/// scripts, its camera, don't react to them
+mEditorInputOff: bool,
 
 pub const empty: InputManager = .{
     ._KeyPressedSet = .empty,
@@ -46,6 +49,7 @@ pub const empty: InputManager = .{
     ._MouseDownPositions = .initFill(null),
     .mKeyboardTaken = false,
     .mRelativeMouseRequested = false,
+    .mEditorInputOff = false,
 };
 
 pub fn IsKeyPressed(self: *const InputManager, key: InputEnums.ScanCodes) bool {

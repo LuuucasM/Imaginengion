@@ -8,6 +8,8 @@
 //!     window of another shape, more of the world or black bars, each with a line saying what it does
 //!   - the target platforms (TargetPlatforms), a row each: a button making it the target the editor checks the game's
 //!     memory against, its name, its CPU and video memory budgets in MB, and a Remove button; and an Add Platform button
+//!   - the take-back combo (PlayKeyboard): the key that gets the keyboard back from a game played in the editor, in a
+//!     "press a key" box, with a Default button for Shift + F1
 //! A file setting shows its file, or "Not set" while it has none, in a box a file from the Content Browser can be
 //! dropped on (OnDrop), and has a Browse... button that picks the file with a file dialog (ActionOf, Run). The fields
 //! are given the project's settings again whenever they change (Project.mVersion, TargetPlatforms.mVersion), however
@@ -24,6 +26,9 @@ const UIManager = @import("../UI/UIManager.zig");
 const TargetPlatforms = @import("../Core/TargetPlatforms.zig");
 const PlatformBudgets = @import("../GameBuild/PlatformBudgets.zig");
 const ScreenFit = @import("../Renderer/ScreenFit.zig");
+const PlayKeyboard = @import("../Inputs/PlayKeyboard.zig");
+const ControlInput = @import("../Inputs/ControlInput.zig");
+const InputCaptureComponent = @import("../ECSComponents/UIComponents.zig").InputCaptureComponent;
 const PointerDroppedEvent = @import("../Events/PointerEventData.zig").PointerDroppedEvent;
 const EntityUIEvent = @import("../Events/UIEventData.zig").EntityEvent;
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
@@ -69,6 +74,8 @@ pub const Action = union(enum) {
     MakeTarget: usize,
     RemovePlatform: usize,
     AddPlatform,
+    /// the take-back combo back to Shift + F1
+    DefaultTakeBack,
 };
 
 /// A target platform's row and its parts' entities: the text fields' texts, which TextSubmitted is sent from
@@ -109,6 +116,9 @@ mExtraSpace: Entity = .uninit,
 mExtraSpaceHelp: Entity = .uninit,
 /// The screen settings the fields were last given (ScreenFit.mVersion)
 mShownScreen: ?u32 = null,
+/// The take-back combo's "press a key" box (PlayKeyboard) and its Default button
+mTakeBack: Entity = .uninit,
+mTakeBackDefault: Entity = .uninit,
 
 /// Builds the window, closed, at the top of `scene`
 pub fn Build(engine_context: *EngineContext, scene: Scene) !ProjectSettingsPanel {
@@ -148,6 +158,12 @@ pub fn Build(engine_context: *EngineContext, scene: Scene) !ProjectSettingsPanel
     _ = try Widgets.Label(engine_context, .{ .Entity = content }, "Target platforms: memory budgets in MB, the game's memory checked against the target's. CPU, video, and the GPU scratch part of video (per-frame data and uploads), which the game takes when it starts");
     for (&self.mPlatforms) |*platform| platform.* = try PlatformRowOf(engine_context, content);
     self.mAddPlatform = try Widgets.Button(engine_context, .{ .Entity = content }, "Add Platform");
+
+    _ = try Widgets.Separator(engine_context, .{ .Entity = content });
+    _ = try Widgets.Label(engine_context, .{ .Entity = content }, "Playing in the editor: clicking the game's view gives the game every key. This key gets the keyboard back");
+    const take_back_row = try NamedRow(engine_context, content, "Take Back Keys");
+    self.mTakeBack = try Widgets.InputBox(engine_context, .{ .Entity = take_back_row }, "");
+    self.mTakeBackDefault = try Widgets.Button(engine_context, .{ .Entity = take_back_row }, "Default");
 
     try WidgetActions.CloseWindow(engine_context, self.mWindow);
     return self;
@@ -219,6 +235,7 @@ pub fn Update(self: *ProjectSettingsPanel, engine_context: *EngineContext) !void
     if (!self.IsOpen()) return;
     try self.ShowPlatforms(engine_context);
     try self.ShowScreen(engine_context);
+    try self.ShowTakeBack(engine_context);
     const project = &engine_context.mProject;
     if (self.mShownVersion == project.mVersion) return;
     try WidgetActions.SetText(engine_context, self.mName, project.GetName());
@@ -259,6 +276,20 @@ fn ShowScreen(self: *ProjectSettingsPanel, engine_context: *EngineContext) !void
     self.mShownScreen = fit.mVersion;
 }
 
+/// The take-back box shows the combo, unless it is waiting for one: also after a wait that caught nothing (a click
+/// elsewhere), which leaves it saying "Press a key..."
+fn ShowTakeBack(self: *ProjectSettingsPanel, engine_context: *EngineContext) !void {
+    if (engine_context.mUIManager.mInputCaptureSystem.Waiting()) |waiting| {
+        if (waiting.Eq(self.mTakeBack)) return;
+    }
+    const label = UIManager.LabelOf(self.mTakeBack) orelse return;
+    var buffer: [ControlInput.SHOWN_LEN]u8 = undefined;
+    const shown = engine_context.mPlayKeyboard.mTakeBack.ShownText(&buffer);
+    const text = label.GetComponent(TextComponent) orelse return;
+    if (std.mem.eql(u8, text.mText.items, shown)) return;
+    try WidgetActions.SetText(engine_context, label, shown);
+}
+
 /// Shows or hides a row, through its layout item
 fn SetShown(engine_context: *EngineContext, entity: Entity, shown: bool) !void {
     const item = entity.GetComponentMut(LayoutItemComponent) orelse return;
@@ -279,6 +310,7 @@ pub fn ActionOf(self: *const ProjectSettingsPanel, button: Entity) ?Action {
         if (self.mEntries.get(entry).Browse.Eq(button)) return .{ .BrowseEntry = entry };
     }
     if (self.mAddPlatform.Eq(button)) return .AddPlatform;
+    if (self.mTakeBackDefault.Eq(button)) return .DefaultTakeBack;
     for (self.mPlatforms, 0..) |row, index| {
         if (row.Target.Eq(button)) return .{ .MakeTarget = index };
         if (row.Remove.Eq(button)) return .{ .RemovePlatform = index };
@@ -306,6 +338,7 @@ pub fn Run(engine_context: *EngineContext, action: Action) !void {
             error.TooManyPlatforms => std.log.warn("A project has at most {d} target platforms", .{TargetPlatforms.MAX_PLATFORMS}),
             else => return err,
         },
+        .DefaultTakeBack => engine_context.mPlayKeyboard.SetTakeBack(PlayKeyboard.DEFAULT_TAKE_BACK) catch unreachable,
     }
 }
 
@@ -329,7 +362,15 @@ pub fn OnUIEvent(self: *ProjectSettingsPanel, engine_context: *EngineContext, ev
     const submitted = switch (event.mEvent) {
         .TextSubmitted => |e| e.mTarget,
         .ValueChanged => {
-            //one event per entity in the chain: the dropdown's own
+            //one event per entity in the chain: the take-back box's own, with what it caught
+            if (event.mEntity.Eq(self.mTakeBack)) {
+                const capture = UIManager.GetUIComponent(self.mTakeBack, InputCaptureComponent) orelse return;
+                engine_context.mPlayKeyboard.SetTakeBack(capture.mCaptured) catch |err| switch (err) {
+                    error.NotAKey => std.log.warn("The take-back combo has to be a key, maybe with modifier keys: the game's view takes mouse buttons as the game's clicks", .{}),
+                };
+                return;
+            }
+            //the dropdown's own
             if (!event.mEntity.Eq(self.mExtraSpace)) return;
             const index = WidgetActions.ChosenIndex(self.mExtraSpace) orelse return;
             engine_context.mScreenFit.SetExtraSpace(@enumFromInt(index));
