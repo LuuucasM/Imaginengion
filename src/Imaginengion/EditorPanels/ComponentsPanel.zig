@@ -34,6 +34,8 @@ const UIElementComponent = EntityComponents.UIElementComponent;
 const TmplRefComponent = EntityComponents.TmplRefComponent;
 const SceneComponent = @import("../ECSComponents/SComponents.zig").SceneComponent;
 const UIComponents = @import("../ECSComponents/UIComponents.zig");
+const FieldBindingComponent = UIComponents.FieldBindingComponent;
+const NameComponent = @import("../ECSComponents/Shared/NameComponent.zig");
 
 const ComponentsPanel = @This();
 
@@ -139,6 +141,29 @@ pub fn Update(self: *ComponentsPanel, engine_context: *EngineContext, selected: 
     if (stale) try self.Rebuild(engine_context, object, present);
     try WidgetActions.ShowLine(engine_context, self.mTitle, object.Name());
     try WidgetActions.ShowLine(engine_context, self.mMessage, if (present == 0) "No components yet. Right click to add one" else "");
+}
+
+/// Gives the keyboard to the Name field of the object it was built for (F2), its text emptied so typing replaces it:
+/// Escape puts it back. False if the object has no Name field shown
+pub fn FocusName(self: *const ComponentsPanel, engine_context: *EngineContext) !bool {
+    const built = self.mBuiltFor orelse return false;
+    if (!built.IsActive()) return false;
+    const name: *anyopaque = switch (built) {
+        inline else => |object| object.GetComponentMut(NameComponent) orelse return false,
+    };
+    var widgets = try engine_context.mUIManager.Elements(engine_context.Scratch(), FieldBindingComponent, null);
+    while (widgets.Next()) |owned| {
+        const binding = owned.Element.GetComponent(FieldBindingComponent).?;
+        if (binding.mClear != null or binding.mCopies) continue;
+        if (binding.mResolve(binding.mObject) != name) continue;
+        const field = owned.Owner;
+        const focus = &engine_context.mUIManager.mFocusSystem;
+        if (!try focus.Focus(engine_context, field)) return false;
+        try WidgetActions.SetText(engine_context, field, "");
+        focus.mCaret = 0;
+        return true;
+    }
+    return false;
 }
 
 /// What a click on `entity` does: one of its buttons, or a component menu's Add or Delete. Null for anything else

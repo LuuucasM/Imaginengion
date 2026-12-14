@@ -4,25 +4,31 @@ const std = @import("std");
 const EditorShortcuts = @import("../../Programs/EditorShortcuts.zig");
 const Find = EditorShortcuts.Find;
 
+/// Stopped with the mouse elsewhere than the viewport and the hierarchy panels, playing, and stopped with the mouse
+/// over one of them
+const STOPPED = EditorShortcuts.Place{ .Stopped = true, .OverEditing = false };
+const PLAYING = EditorShortcuts.Place{ .Stopped = false, .OverEditing = true };
+const EDITING = EditorShortcuts.Place{ .Stopped = true, .OverEditing = true };
+
 test "a press finds its command only with exactly its modifiers" {
-    try std.testing.expectEqual(EditorShortcuts.Command.Save, Find(.S, .{ .Ctrl = true }, true).?);
-    try std.testing.expectEqual(EditorShortcuts.Command.SaveAs, Find(.S, .{ .Ctrl = true, .Shift = true }, true).?);
+    try std.testing.expectEqual(EditorShortcuts.Command.Save, Find(.S, .{ .Ctrl = true }, STOPPED).?);
+    try std.testing.expectEqual(EditorShortcuts.Command.SaveAs, Find(.S, .{ .Ctrl = true, .Shift = true }, STOPPED).?);
     //S alone is no shortcut, and nor is a modifier too many
-    try std.testing.expectEqual(@as(?EditorShortcuts.Command, null), Find(.S, .{}, true));
-    try std.testing.expectEqual(EditorShortcuts.Command.SaveProjectSettings, Find(.S, .{ .Ctrl = true, .Alt = true }, true).?);
-    try std.testing.expectEqual(@as(?EditorShortcuts.Command, null), Find(.S, .{ .Ctrl = true, .Shift = true, .Alt = true }, true));
-    try std.testing.expectEqual(@as(?EditorShortcuts.Command, null), Find(.W, .{ .Ctrl = true }, true));
-    try std.testing.expectEqual(EditorShortcuts.Command.TogglePause, Find(.F5, .{ .Shift = true }, false).?);
+    try std.testing.expectEqual(@as(?EditorShortcuts.Command, null), Find(.S, .{}, STOPPED));
+    try std.testing.expectEqual(EditorShortcuts.Command.SaveProjectSettings, Find(.S, .{ .Ctrl = true, .Alt = true }, STOPPED).?);
+    try std.testing.expectEqual(@as(?EditorShortcuts.Command, null), Find(.S, .{ .Ctrl = true, .Shift = true, .Alt = true }, STOPPED));
+    try std.testing.expectEqual(@as(?EditorShortcuts.Command, null), Find(.W, .{ .Ctrl = true }, STOPPED));
+    try std.testing.expectEqual(EditorShortcuts.Command.TogglePause, Find(.F5, .{ .Shift = true }, PLAYING).?);
 }
 
 test "the handle keys are the editor's while stopped and the game's in Play, F-keys are the editor's in both" {
-    try std.testing.expectEqual(EditorShortcuts.Command.HandlesMove, Find(.W, .{}, true).?);
-    try std.testing.expectEqual(EditorShortcuts.Command.HandlesRotate, Find(.E, .{}, true).?);
-    try std.testing.expectEqual(EditorShortcuts.Command.HandlesScale, Find(.R, .{}, true).?);
-    try std.testing.expectEqual(@as(?EditorShortcuts.Command, null), Find(.W, .{}, false));
-    try std.testing.expectEqual(EditorShortcuts.Command.PlayStop, Find(.F5, .{}, true).?);
-    try std.testing.expectEqual(EditorShortcuts.Command.PlayStop, Find(.F5, .{}, false).?);
-    try std.testing.expectEqual(EditorShortcuts.Command.ToggleShowColliders, Find(.F9, .{}, false).?);
+    try std.testing.expectEqual(EditorShortcuts.Command.HandlesMove, Find(.W, .{}, STOPPED).?);
+    try std.testing.expectEqual(EditorShortcuts.Command.HandlesRotate, Find(.E, .{}, STOPPED).?);
+    try std.testing.expectEqual(EditorShortcuts.Command.HandlesScale, Find(.R, .{}, STOPPED).?);
+    try std.testing.expectEqual(@as(?EditorShortcuts.Command, null), Find(.W, .{}, PLAYING));
+    try std.testing.expectEqual(EditorShortcuts.Command.PlayStop, Find(.F5, .{}, STOPPED).?);
+    try std.testing.expectEqual(EditorShortcuts.Command.PlayStop, Find(.F5, .{}, PLAYING).?);
+    try std.testing.expectEqual(EditorShortcuts.Command.ToggleShowColliders, Find(.F9, .{}, PLAYING).?);
 }
 
 test "a command's keys as the menus show them" {
@@ -31,4 +37,16 @@ test "a command's keys as the menus show them" {
     try std.testing.expectEqualStrings("Ctrl+Alt+S", EditorShortcuts.Text(.SaveProjectSettings));
     try std.testing.expectEqualStrings("F5", EditorShortcuts.Text(.PlayStop));
     try std.testing.expectEqualStrings("Shift+F5", EditorShortcuts.Text(.TogglePause));
+}
+
+test "the editing keys need the mouse over the viewport or a hierarchy panel, while stopped" {
+    try std.testing.expectEqual(EditorShortcuts.Command.Delete, Find(.DELETE, .{}, EDITING).?);
+    try std.testing.expectEqual(EditorShortcuts.Command.Duplicate, Find(.D, .{ .Ctrl = true }, EDITING).?);
+    try std.testing.expectEqual(EditorShortcuts.Command.Deselect, Find(.ESCAPE, .{}, EDITING).?);
+    try std.testing.expectEqual(EditorShortcuts.Command.Rename, Find(.F2, .{}, EDITING).?);
+    //elsewhere, or in Play, where Escape is the game's
+    try std.testing.expectEqual(@as(?EditorShortcuts.Command, null), Find(.DELETE, .{}, STOPPED));
+    try std.testing.expectEqual(@as(?EditorShortcuts.Command, null), Find(.ESCAPE, .{}, PLAYING));
+    try std.testing.expectEqualStrings("Del", EditorShortcuts.Text(.Delete));
+    try std.testing.expectEqualStrings("Ctrl+D", EditorShortcuts.Text(.Duplicate));
 }

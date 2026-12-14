@@ -294,6 +294,8 @@ mGameHasKeys: bool = false,
 /// before: a new ask gives the game the keyboard
 mGameLocksMouse: bool = false,
 mGameLockedMouseBefore: bool = false,
+/// F2 was pressed: the Components panel's Name field gets the keyboard once the panel is built for the selection
+mRenameWanted: bool = false,
 mRunPlayer: ?Player = null,
 
 //editor UI stuff: the editor's own UI, an overlay only the editor UI player sees, drawn to the whole window
@@ -1336,7 +1338,8 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
     //an editor shortcut is the editor's alone: the game never hears it, the key only held for the game's modifiers as
     //one the editor's UI took is. Once per press, not again while the key repeats
     const mods = EditorShortcuts.Mods.Held(&engine_context.mInputManager);
-    if (EditorShortcuts.Find(e._InputCode, mods, self.mEditorState == .Stop)) |command| {
+    const place = EditorShortcuts.Place{ .Stopped = self.mEditorState == .Stop, .OverEditing = self.IsPointerOverEditing(engine_context) };
+    if (EditorShortcuts.Find(e._InputCode, mods, place)) |command| {
         if (e._Repeat == 0) {
             _ = try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, true, .None);
             try self.RunShortcut(engine_context, command);
@@ -1405,7 +1408,44 @@ fn RunShortcut(self: *EditorProgram, engine_context: *EngineContext, command: Ed
         .Save => try self.RunMenuAction(engine_context, .Save),
         .SaveAs => try self.RunMenuAction(engine_context, .SaveAs),
         .SaveProjectSettings => try self.RunMenuAction(engine_context, .SaveProjectSettings),
+        .Delete => try self.DeleteSelected(engine_context),
+        .Duplicate => try self.DuplicateSelected(engine_context),
+        .Deselect => self.mSelectedObj = null,
+        //the Components panel shown in its tab, and its Name field given the keyboard once it is built for the selection
+        .Rename => if (self.mSelectedObj != null) {
+            if (!self.mComponentsPanel.IsOpen()) try self.mComponentsPanel.Toggle(engine_context);
+            try EditorShell.ShowPage(engine_context, self.mShell.mComponentsPage);
+            self.mRenameWanted = true;
+        },
     }
+}
+
+/// Whether the mouse is over the viewport or a hierarchy panel, where the editing shortcuts work
+fn IsPointerOverEditing(self: *const EditorProgram, engine_context: *EngineContext) bool {
+    for (engine_context.mPointerSystem.mHovered.items) |entity| {
+        if (self.mShell.IsEditingArea(entity)) return true;
+    }
+    return false;
+}
+
+/// Deletes the selected object, as its hierarchy row's Delete does, and selects nothing
+fn DeleteSelected(self: *EditorProgram, engine_context: *EngineContext) !void {
+    const selected = self.mSelectedObj orelse return;
+    self.mSelectedObj = null;
+    if (!selected.IsActive()) return;
+    switch (selected) {
+        inline else => |object| try object.Delete(engine_context),
+    }
+}
+
+/// A copy of the selected object next to it, under the same parent, as its hierarchy row's Duplicate makes, which is
+/// selected in its place
+fn DuplicateSelected(self: *EditorProgram, engine_context: *EngineContext) !void {
+    const selected = self.mSelectedObj orelse return;
+    if (!selected.IsActive()) return;
+    self.mSelectedObj = switch (selected) {
+        inline else => |object, tag| @unionInit(SelectedObject, @tagName(tag), try object.Duplicate(engine_context)),
+    };
 }
 
 /// A key or mouse button going down or up, for the game being played: its action ports (ActionInput.OnButton, whose
@@ -1743,6 +1783,10 @@ fn UpdateShell(self: *EditorProgram, engine_context: *EngineContext) !void {
     try self.mUVEditorPanel.Update(engine_context);
     try self.mScriptsPanel.Update(engine_context, self.mSelectedObj);
     try self.mComponentsPanel.Update(engine_context, self.mSelectedObj);
+    if (self.mRenameWanted) {
+        self.mRenameWanted = false;
+        _ = try self.mComponentsPanel.FocusName(engine_context);
+    }
     //the world being edited: the game's, or its copy while playing
     try self.mScenePanel.Update(engine_context, self.mActiveWorld, self.mSelectedObj);
     try self.mEntityPanel.Update(engine_context, self.mActiveWorld, self.mSelectedObj);

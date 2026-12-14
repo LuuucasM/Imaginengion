@@ -8,6 +8,7 @@ const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
 const Entity = @import("../ECSObjects/Entity.zig");
 const Widgets = @import("../UI/Widgets.zig");
+const WidgetActions = @import("../UI/WidgetActions.zig");
 const MathTypes = @import("../Math/MathTypes.zig");
 const Vec2 = MathTypes.Vec2;
 const Vec3 = MathTypes.Vec3;
@@ -94,6 +95,34 @@ fn ViewArea(engine_context: *EngineContext, page: Entity, name: []const u8) !Ent
 fn SingleTab(engine_context: *EngineContext, pane: Entity, title: []const u8) !Entity {
     const tabs = try Widgets.Tabs(engine_context, .{ .Entity = pane });
     return try Widgets.AddTab(engine_context, tabs, title);
+}
+
+/// Whether `entity` is where the selected object is worked on: the viewport's area or a hierarchy tab's page, for the
+/// editing shortcuts (EditorShortcuts.Over.Editing)
+pub fn IsEditingArea(self: EditorShell, entity: Entity) bool {
+    for ([_]Entity{ self.mViewportArea, self.mScenesPage, self.mEntitiesPage, self.mPlayersPage, self.mGameContextsPage }) |area| {
+        if (area.Eq(entity)) return true;
+    }
+    return false;
+}
+
+/// Shows `page`, one of the tab pages it built, as clicking its tab does. A page's place among the pages is its tab's
+/// among the tab bar's tabs (Widgets.AddTab)
+pub fn ShowPage(engine_context: *EngineContext, page: Entity) !void {
+    const pages = page.GetParent() orelse return;
+    const tabs = pages.GetParent() orelse return;
+    var parts = tabs.GetIterator(.Child);
+    const bar = parts.next() orelse return;
+    var place: usize = 0;
+    var pages_iter = pages.GetIterator(.Child);
+    while (pages_iter.next()) |other| : (place += 1) {
+        if (other.Eq(page)) break;
+    } else return;
+    var tabs_iter = bar.GetIterator(.Child);
+    var index: usize = 0;
+    while (tabs_iter.next()) |tab| : (index += 1) {
+        if (index == place) return try WidgetActions.SelectTab(engine_context, tab, page);
+    }
 }
 
 /// Shows or hides the play preview under the viewport, and the divider above it

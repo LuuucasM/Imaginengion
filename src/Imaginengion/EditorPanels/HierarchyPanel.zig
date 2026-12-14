@@ -16,6 +16,7 @@
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
+const EditorShortcuts = @import("../Programs/EditorShortcuts.zig");
 const WorldManager = @import("../Core/WorldManager.zig");
 const Entity = @import("../ECSObjects/Entity.zig");
 const Scene = @import("../ECSObjects/Scene.zig");
@@ -215,8 +216,10 @@ pub fn HierarchyPanel(comptime T: type) type {
             try self.AddItemWith(engine_context, self.mRowMenu, &self.mRowItems, "New Action", .NewAction, .{});
             if (T == Player) try self.AddItemWith(engine_context, self.mRowMenu, &self.mRowItems, "New Control", .NewControl, .{});
             try self.AddRowItem(engine_context, "Make Template", .MakeTemplate);
-            try self.AddRowItem(engine_context, try std.fmt.allocPrint(engine_context.ProgramScratch(), "Duplicate {s}", .{type_name}), .Duplicate);
-            try self.AddRowItem(engine_context, try std.fmt.allocPrint(engine_context.ProgramScratch(), "Delete {s}", .{type_name}), .Delete);
+            //the keys work on the editor's selection, which a template window's tree doesn't pick
+            const keys = mode == .World;
+            try self.AddItemWith(engine_context, self.mRowMenu, &self.mRowItems, try std.fmt.allocPrint(engine_context.ProgramScratch(), "Duplicate {s}", .{type_name}), .Duplicate, .{ .Shortcut = if (keys) EditorShortcuts.Text(.Duplicate) else null });
+            try self.AddItemWith(engine_context, self.mRowMenu, &self.mRowItems, try std.fmt.allocPrint(engine_context.ProgramScratch(), "Delete {s}", .{type_name}), .Delete, .{ .Shortcut = if (keys) EditorShortcuts.Text(.Delete) else null });
             return self;
         }
 

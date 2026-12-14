@@ -26,6 +26,12 @@ pub const Command = enum {
     Save,
     SaveAs,
     SaveProjectSettings,
+    /// the selected object, as its hierarchy row's menu does
+    Delete,
+    Duplicate,
+    Deselect,
+    /// the keyboard into the selected object's Name field, in the Components panel
+    Rename,
 };
 
 /// The modifiers held with a key. Left and right count the same
@@ -50,11 +56,26 @@ pub const When = enum {
     Stopped,
 };
 
+pub const Over = enum {
+    Anywhere,
+    /// only with the mouse over the viewport or a hierarchy panel, where the selected object is being worked on
+    Editing,
+};
+
 pub const Shortcut = struct {
     Key: ScanCodes,
     /// exactly these held, no more: Ctrl+S is Save and Ctrl+Shift+S Save As
     Mods: Mods = .{},
     When: When = .Always,
+    Over: Over = .Anywhere,
+};
+
+/// What a press's command depends on besides its keys
+pub const Place = struct {
+    /// whether the game is stopped
+    Stopped: bool,
+    /// whether the mouse is over the viewport or a hierarchy panel
+    OverEditing: bool,
 };
 
 /// Common things on the left side of the keyboard (5 T G B and leftward, Esc, Tab, Space, the modifiers, F1-F5), the
@@ -75,6 +96,11 @@ pub const SHORTCUTS = std.EnumArray(Command, Shortcut).init(.{
     .Save = .{ .Key = .S, .Mods = .{ .Ctrl = true } },
     .SaveAs = .{ .Key = .S, .Mods = .{ .Ctrl = true, .Shift = true } },
     .SaveProjectSettings = .{ .Key = .S, .Mods = .{ .Ctrl = true, .Alt = true } },
+    //on the right, but X would lose an object for good with one stray key while there is no undo
+    .Delete = .{ .Key = .DELETE, .When = .Stopped, .Over = .Editing },
+    .Duplicate = .{ .Key = .D, .Mods = .{ .Ctrl = true }, .When = .Stopped, .Over = .Editing },
+    .Deselect = .{ .Key = .ESCAPE, .When = .Stopped, .Over = .Editing },
+    .Rename = .{ .Key = .F2, .When = .Stopped, .Over = .Editing },
 });
 
 comptime {
@@ -91,12 +117,13 @@ comptime {
     }
 }
 
-/// The command `key` pressed with `mods` runs, null if none. `stopped` is whether the game is stopped
-pub fn Find(key: ScanCodes, mods: Mods, stopped: bool) ?Command {
+/// The command `key` pressed with `mods` runs at `place`, null if none
+pub fn Find(key: ScanCodes, mods: Mods, place: Place) ?Command {
     for (std.enums.values(Command)) |command| {
         const shortcut = SHORTCUTS.get(command);
         if (shortcut.Key != key or !std.meta.eql(shortcut.Mods, mods)) continue;
-        if (shortcut.When == .Stopped and !stopped) continue;
+        if (shortcut.When == .Stopped and !place.Stopped) continue;
+        if (shortcut.Over == .Editing and !place.OverEditing) continue;
         return command;
     }
     return null;
@@ -109,5 +136,14 @@ pub inline fn Text(comptime command: Command) []const u8 {
     return comptime (if (shortcut.Mods.Ctrl) "Ctrl+" else "") ++
         (if (shortcut.Mods.Shift) "Shift+" else "") ++
         (if (shortcut.Mods.Alt) "Alt+" else "") ++
-        @tagName(shortcut.Key);
+        KeyName(shortcut.Key);
+}
+
+/// A key's name as the menus show it
+fn KeyName(comptime key: ScanCodes) []const u8 {
+    return switch (key) {
+        .DELETE => "Del",
+        .ESCAPE => "Esc",
+        else => @tagName(key),
+    };
 }
