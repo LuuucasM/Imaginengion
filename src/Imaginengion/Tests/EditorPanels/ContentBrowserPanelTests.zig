@@ -98,6 +98,43 @@ const TestBrowser = struct {
     }
 };
 
+test "a .zig file's icon is read off what the engine's templates write in it" {
+    const ZigIcon = ContentBrowserPanel.ZigIcon;
+    //every template as the editor's New Script / New Enum writes it
+    for (ContentBrowserPanel.SCRIPT_TEMPLATES, [_]ContentBrowserPanel.Icon{ .EntityScript, .SceneScript, .PlayerScript, .GameContextScript, .GameEvent }) |template, icon| {
+        try std.testing.expectEqual(icon, ZigIcon(template.Text, "Mover"));
+    }
+    try std.testing.expectEqual(ContentBrowserPanel.Icon.Enum, ZigIcon("const IM = @import(\"IM\");\npub const Color = enum {\n    Red,\n};\n", "Color"));
+
+    //an enum named after another file is not this file's enum, and comments don't count
+    try std.testing.expectEqual(ContentBrowserPanel.Icon.Script, ZigIcon("pub const Other = enum { A };\n", "Color"));
+    try std.testing.expectEqual(ContentBrowserPanel.Icon.Script, ZigIcon("// fn OnUpdate(owner: IM.Entity)\nconst x = 1;\n", "Mover"));
+    //the owner type alone, and only its whole name
+    try std.testing.expectEqual(ContentBrowserPanel.Icon.PlayerScript, ZigIcon("pub fn OnUpdate(self: *S, ec: *EC, owner: Player) !R {}\n", "Mover"));
+    try std.testing.expectEqual(ContentBrowserPanel.Icon.Script, ZigIcon("pub fn Run(owner: EntityList) void {}\n", "Mover"));
+    try std.testing.expectEqual(ContentBrowserPanel.Icon.Script, ZigIcon("", "Empty"));
+}
+
+test "object files and the engine's .zig files get their own icons" {
+    const browser = try TestBrowser.Init();
+    defer browser.Deinit();
+    try browser.WriteFile("Hero.imen");
+    try browser.WriteFile("Level.imsc");
+    try browser.WriteFile("One.impl");
+    try browser.WriteFile("Game.imgc");
+    try browser.mTmpDir.dir.writeFile(browser.Io(), .{ .sub_path = "Mover.zig", .data = ContentBrowserPanel.SCRIPT_TEMPLATES[0].Text });
+    try browser.mTmpDir.dir.writeFile(browser.Io(), .{ .sub_path = "Color.zig", .data = "pub const Color = enum { Red };\n" });
+    try browser.Open();
+    try browser.Update();
+
+    //the tiles in name order after EngineAssets: Color, Game, Hero, Level, Mover, One
+    const want = [_]ContentBrowserPanel.Icon{ .Enum, .GameContextFile, .EntityFile, .SceneFile, .EntityScript, .PlayerFile };
+    try std.testing.expectEqual(want.len + 1, browser.mPanel.mTiles.items.len);
+    for (want, browser.mPanel.mTiles.items[1..]) |icon, tile| {
+        try std.testing.expectEqual(icon, tile.Icon);
+    }
+}
+
 /// A stand-in font whose letters are all `advance` wide at font size 1, put on every tile's name as the style pass
 /// would. The real fonts need the GPU, so the font is an asset whose load has failed, which hands back the default
 /// font, filled in here. Its kernings are freed by FreeStandInFont

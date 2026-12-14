@@ -74,47 +74,50 @@ const ENUM_TEMPLATE_NAME = "EnumName";
 /// What a tile is
 pub const Kind = enum { Back, Folder, EngineAssets, Texture, Object, Script, Audio, Font, Theme, Animation };
 
-/// The icon each kind of tile shows
+/// The icon a tile shows: finer than its Kind, which says what it does. Each is ICONS_PATH/<its name>.png, drawn by
+/// Tools/Icons/MakeIcons.ps1: the colour says what a file is, the symbol which (an object file's or a script's object
+/// type)
+pub const Icon = enum {
+    Back,
+    Folder,
+    EngineAssets,
+    Texture,
+    EntityFile,
+    SceneFile,
+    PlayerFile,
+    GameContextFile,
+    /// a .zig file that doesn't look like any of the ones below (ZigIcon)
+    Script,
+    EntityScript,
+    SceneScript,
+    PlayerScript,
+    GameContextScript,
+    GameEvent,
+    Enum,
+    Audio,
+    Font,
+    Theme,
+    Animation,
+};
+
+const ICONS_PATH = "src/Imaginengion/EngineAssets/textures/icons/";
+
+/// The textures of the icons
 pub const Icons = struct {
-    Back: AssetHandle = .uninit,
-    Folder: AssetHandle = .uninit,
-    Texture: AssetHandle = .uninit,
-    Object: AssetHandle = .uninit,
-    Script: AssetHandle = .uninit,
-    Audio: AssetHandle = .uninit,
-    Font: AssetHandle = .uninit,
-    Theme: AssetHandle = .uninit,
-    Animation: AssetHandle = .uninit,
+    mTextures: std.EnumArray(Icon, AssetHandle) = .initFill(.uninit),
 
     /// The engine's icon textures
     pub fn Load(engine_context: *EngineContext) !Icons {
-        const Get = struct {
-            fn Texture(ec: *EngineContext, rel_path: []const u8) !AssetHandle {
-                return try ec.mAssetManager.GetAssetHandle(ec, .{ .File = .{ .rel_path = rel_path, .path_type = .Eng } });
-            }
-        };
-        return .{
-            .Back = try Get.Texture(engine_context, "src/Imaginengion/EngineAssets/textures/backarrowicon.png"),
-            .Folder = try Get.Texture(engine_context, "src/Imaginengion/EngineAssets/textures/foldericon.png"),
-            .Texture = try Get.Texture(engine_context, "src/Imaginengion/EngineAssets/textures/pngicon.png"),
-            .Object = try Get.Texture(engine_context, "src/Imaginengion/EngineAssets/textures/sceneicon.png"),
-            .Script = try Get.Texture(engine_context, "src/Imaginengion/EngineAssets/textures/scripticon.png"),
-            .Audio = try Get.Texture(engine_context, "src/Imaginengion/EngineAssets/textures/mp3.png"),
-            .Font = try Get.Texture(engine_context, "src/Imaginengion/EngineAssets/textures/fonticon.png"),
-            .Theme = try Get.Texture(engine_context, "src/Imaginengion/EngineAssets/textures/themeicon.png"),
-            .Animation = try Get.Texture(engine_context, "src/Imaginengion/EngineAssets/textures/flipicon.png"),
-        };
+        var icons = Icons{};
+        errdefer icons.Release();
+        inline for (comptime std.enums.values(Icon)) |icon| {
+            icons.mTextures.set(icon, try engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = ICONS_PATH ++ @tagName(icon) ++ ".png", .path_type = .Eng } }));
+        }
+        return icons;
     }
 
     fn Release(self: *Icons) void {
-        inline for (@typeInfo(Icons).@"struct".field_names) |name| @field(self, name).ReleaseAsset();
-    }
-
-    fn Of(self: Icons, kind: Kind) AssetHandle {
-        return switch (kind) {
-            .EngineAssets => self.Folder,
-            inline else => |tag| @field(self, @tagName(tag)),
-        };
+        for (&self.mTextures.values) |*texture| texture.ReleaseAsset();
     }
 };
 
@@ -150,6 +153,7 @@ const Listed = struct {
 const Tile = struct {
     Entity: Entity,
     Kind: Kind,
+    Icon: Icon,
     /// where its name is in mNames
     NameStart: usize,
     NameLen: usize,
@@ -505,17 +509,87 @@ fn Rebuild(self: *ContentBrowserPanel, engine_context: *EngineContext, listing: 
     const grid = try Widgets.Grid(engine_context, .{ .Entity = self.mArea }, TILE_GAP);
     self.mGrid = grid;
     if (self.mInEngine or self.mPath.items.len > self.mRoot.items.len) {
-        try self.AddTile(engine_context, grid, .Back, "Back");
+        try self.AddTile(engine_context, grid, .Back, .Back, "Back");
     } else {
-        try self.AddTile(engine_context, grid, .EngineAssets, "EngineAssets");
+        try self.AddTile(engine_context, grid, .EngineAssets, .EngineAssets, "EngineAssets");
     }
-    for (listing) |listed| try self.AddTile(engine_context, grid, listed.Kind, listed.Name);
+    //a .zig file's icon is read out of it: here, when the tiles are built, not at each listing
+    const io = engine_context.Io();
+    var dir = std.Io.Dir.openDirAbsolute(io, self.mPath.items, .{}) catch null;
+    defer if (dir) |*open| open.close(io);
+    for (listing) |listed| {
+        const icon = IconOf(listed.Kind, listed.Name) orelse zig: {
+            const opened = dir orelse break :zig Icon.Script;
+            const source = opened.readFileAlloc(io, listed.Name, engine_context.ProgramScratch(), .limited(MAX_ZIG_READ)) catch break :zig Icon.Script;
+            break :zig ZigIcon(source, std.fs.path.stem(listed.Name));
+        };
+        try self.AddTile(engine_context, grid, listed.Kind, icon, listed.Name);
+    }
 }
 
-fn AddTile(self: *ContentBrowserPanel, engine_context: *EngineContext, grid: Entity, kind: Kind, name: []const u8) !void {
+/// How much of a .zig file is read to tell what it is (ZigIcon): a bigger one is shown as a plain script
+const MAX_ZIG_READ = 256 * 1024;
+
+/// The icon of a listed file or folder, null for a .zig file, which only its text tells (ZigIcon)
+fn IconOf(kind: Kind, name: []const u8) ?Icon {
+    return switch (kind) {
+        .Back => .Back,
+        .Folder => .Folder,
+        .EngineAssets => .EngineAssets,
+        .Texture => .Texture,
+        .Audio => .Audio,
+        .Font => .Font,
+        .Theme => .Theme,
+        .Animation => .Animation,
+        .Script => null,
+        .Object => switch (Serializer.ObjectKindOf(std.fs.path.extension(name)).?) {
+            .Entity => .EntityFile,
+            .Scene => .SceneFile,
+            .Player => .PlayerFile,
+            .GameContext => .GameContextFile,
+        },
+    };
+}
+
+/// What a .zig file is, by what the engine's templates write in each (Scripts/Templates/), outside comments: an enum
+/// file holds `pub const <its file's name> = enum` (as EnumAsset reads it), a game event a `Phase: IM.GamePhase`, and a
+/// script hooks whose owner is the object type it goes on (`owner: IM.Entity`, IM.SceneLayer, IM.Player,
+/// IM.GameContext, or the type's name alone). Read off the text, not compiled, so a file written some other way is
+/// shown as a plain script. `stem` is the file's name without its type
+pub fn ZigIcon(source: []const u8, stem: []const u8) Icon {
+    var lines = std.mem.splitScalar(u8, source, '\n');
+    while (lines.next()) |raw_line| {
+        const line = std.mem.trim(u8, raw_line, " \t\r");
+        if (std.mem.startsWith(u8, line, "//")) continue;
+        if (std.mem.startsWith(u8, line, "pub const ") and std.mem.startsWith(u8, line["pub const ".len..], stem)) {
+            const after = std.mem.trimStart(u8, line["pub const ".len + stem.len ..], " ");
+            if (std.mem.startsWith(u8, after, "=") and std.mem.startsWith(u8, std.mem.trimStart(u8, after[1..], " "), "enum")) return .Enum;
+        }
+        if (std.mem.indexOf(u8, line, "GamePhase") != null) return .GameEvent;
+        if (std.mem.indexOf(u8, line, "owner: ")) |at| {
+            var owner_type = line[at + "owner: ".len ..];
+            if (std.mem.startsWith(u8, owner_type, "IM.")) owner_type = owner_type["IM.".len..];
+            const owners = [_]struct { []const u8, Icon }{
+                .{ "Entity", .EntityScript },
+                .{ "SceneLayer", .SceneScript },
+                .{ "Player", .PlayerScript },
+                .{ "GameContext", .GameContextScript },
+            };
+            for (owners) |owner| {
+                if (!std.mem.startsWith(u8, owner_type, owner[0])) continue;
+                //the whole name, not the start of a longer one (Entity, not EntityList)
+                const rest = owner_type[owner[0].len..];
+                if (rest.len == 0 or !(std.ascii.isAlphanumeric(rest[0]) or rest[0] == '_')) return owner[1];
+            }
+        }
+    }
+    return .Script;
+}
+
+fn AddTile(self: *ContentBrowserPanel, engine_context: *EngineContext, grid: Entity, kind: Kind, icon: Icon, name: []const u8) !void {
     const keep_allocator = engine_context.ProgramKeep();
     //shown whole until its label has a font to fit it to (FitNames)
-    const tile = try Widgets.Tile(engine_context, .{ .Entity = grid }, self.mIcons.Of(kind), name, TILE_WIDTH);
+    const tile = try Widgets.Tile(engine_context, .{ .Entity = grid }, self.mIcons.mTextures.get(icon), name, TILE_WIDTH);
     switch (kind) {
         .Back, .Folder, .EngineAssets => {},
         //a file can be dragged, carrying which file it is
@@ -524,7 +598,7 @@ fn AddTile(self: *ContentBrowserPanel, engine_context: *EngineContext, grid: Ent
             _ = try tile.AddComponent(engine_context, try FileRefComponent.Init(tile.KeepFor(FileRefComponent), try self.RelPath(engine_context.ProgramScratch(), name), self.CurrentPathType()));
         },
     }
-    try self.mTiles.append(keep_allocator, .{ .Entity = tile, .Kind = kind, .NameStart = self.mNames.items.len, .NameLen = name.len });
+    try self.mTiles.append(keep_allocator, .{ .Entity = tile, .Kind = kind, .Icon = icon, .NameStart = self.mNames.items.len, .NameLen = name.len });
     try self.mNames.appendSlice(keep_allocator, name);
 }
 
