@@ -32,6 +32,8 @@ pub const Command = enum {
     Deselect,
     /// the keyboard into the selected object's Name field, in the Components panel
     Rename,
+    /// what can be made for the selected object, in a menu where the mouse is (EditorPanels/AddMenu.zig)
+    AddMenu,
 };
 
 /// The modifiers held with a key. Left and right count the same
@@ -101,6 +103,7 @@ pub const SHORTCUTS = std.EnumArray(Command, Shortcut).init(.{
     .Duplicate = .{ .Key = .D, .Mods = .{ .Ctrl = true }, .When = .Stopped, .Over = .Editing },
     .Deselect = .{ .Key = .ESCAPE, .When = .Stopped, .Over = .Editing },
     .Rename = .{ .Key = .F2, .When = .Stopped, .Over = .Editing },
+    .AddMenu = .{ .Key = .A, .Mods = .{ .Shift = true }, .When = .Stopped, .Over = .Editing },
 });
 
 comptime {

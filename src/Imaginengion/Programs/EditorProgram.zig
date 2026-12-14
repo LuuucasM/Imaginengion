@@ -44,6 +44,7 @@ const CameraRay = @import("../Math/CameraRay.zig");
 const ShapeGeometry = @import("../Renderer/ShapeGeometry.zig");
 const ScreenFit = @import("../Renderer/ScreenFit.zig");
 const Widgets = @import("../UI/Widgets.zig");
+const WidgetActions = @import("../UI/WidgetActions.zig");
 const OverlayCanvas = @import("../Math/OverlayCanvas.zig");
 const Layout = @import("../UI/Layout.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
@@ -120,6 +121,8 @@ const ScriptsPanel = @import("../EditorPanels/ScriptsPanel.zig");
 const ProfilerPanel = @import("../EditorPanels/ProfilerPanel.zig");
 const Profiler = @import("../Core/Profiler.zig");
 const SaveNotice = @import("../EditorPanels/SaveNotice.zig");
+const AddMenu = @import("../EditorPanels/AddMenu.zig");
+const HierarchyParts = @import("../EditorPanels/HierarchyPanel.zig");
 const PickingDebugPanel = @import("../EditorPanels/PickingDebugPanel.zig");
 const UIElementPanel = @import("../EditorPanels/UIElementPanel.zig");
 const UVEditorPanel = @import("../EditorPanels/UVEditorPanel.zig");
@@ -245,6 +248,11 @@ mScriptsPanel: ScriptsPanel = .{},
 mProfilerPanel: ProfilerPanel = .{},
 /// The box in the editor UI's bottom right corner saying what was just saved, or how a game export went
 mSaveNotice: SaveNotice = .{},
+/// What can be made for the selected object, opened where the mouse is (Shift+A)
+mAddMenu: AddMenu = .{},
+/// The scene last worked in: the selected scene, or the selected entity's. Where the Add menu's New Entity goes with
+/// nothing selected
+mWorkingScene: ?Scene = null,
 /// Project > Export Game's build while it runs
 mGameExport: GameExport = .{},
 /// The Picking Debug window, in the editor UI
@@ -375,6 +383,7 @@ pub fn Init(self: *EditorProgram, engine_context: *EngineContext, _: std.process
     self.mMenuBar = try EditorMenuBar.Build(engine_context, self.mShell.mMenuBar);
     self.mProfilerPanel = try ProfilerPanel.Build(engine_context, self.mEditorUIScene, .Editor);
     self.mSaveNotice = try SaveNotice.Build(engine_context, self.mEditorUIScene);
+    self.mAddMenu = try AddMenu.Build(engine_context, self.mEditorUIRoot);
     self.mAssetHandlesPanel = try AssetHandlesPanel.Build(engine_context, self.mEditorUIScene);
     self.mAudioBusesPanel = try AudioBusesPanel.Build(engine_context, self.mEditorUIScene);
     self.mCollisionLayersPanel = try CollisionLayersPanel.Build(engine_context, self.mEditorUIScene);
@@ -931,6 +940,7 @@ pub fn OnPointerEvent(editor_program: *anyopaque, engine_context: *EngineContext
     switch (event.mEvent) {
         .PointerClicked => |click| if (click.mButton == .BUTTON_LEFT and self.mEventScripts.ShouldRun(event.*)) {
             if (self.mMenuBar.ActionOf(entity)) |action| try self.RunMenuAction(engine_context, action);
+            if (self.mAddMenu.ActionOf(entity)) |item| try self.RunAddItem(engine_context, item);
             if (self.mAudioBusesPanel.ActionOf(entity)) |action| try AudioBusesPanel.Run(engine_context, action);
             if (self.mProjectSettingsPanel.ActionOf(entity)) |action| try ProjectSettingsPanel.Run(engine_context, action);
             if (self.mUIElementPanel.ActionOf(entity)) |action| try self.mUIElementPanel.Run(engine_context, action);
@@ -1335,9 +1345,21 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
         return true;
     }
 
+    const mods = EditorShortcuts.Mods.Held(&engine_context.mInputManager);
+
+    //an item's letter picks it while the Add menu is open
+    if (self.mEditorState == .Stop and std.meta.eql(mods, EditorShortcuts.Mods{}) and self.mAddMenu.IsOpen(engine_context)) {
+        if (self.mAddMenu.KeyItem(e._InputCode)) |item| {
+            if (e._Repeat == 0) {
+                try WidgetActions.ClosePopups(engine_context);
+                try self.RunAddItem(engine_context, item);
+            }
+            return true;
+        }
+    }
+
     //an editor shortcut is the editor's alone: the game never hears it, the key only held for the game's modifiers as
     //one the editor's UI took is. Once per press, not again while the key repeats
-    const mods = EditorShortcuts.Mods.Held(&engine_context.mInputManager);
     const place = EditorShortcuts.Place{ .Stopped = self.mEditorState == .Stop, .OverEditing = self.IsPointerOverEditing(engine_context) };
     if (EditorShortcuts.Find(e._InputCode, mods, place)) |command| {
         if (e._Repeat == 0) {
@@ -1411,12 +1433,52 @@ fn RunShortcut(self: *EditorProgram, engine_context: *EngineContext, command: Ed
         .Delete => try self.DeleteSelected(engine_context),
         .Duplicate => try self.DuplicateSelected(engine_context),
         .Deselect => self.mSelectedObj = null,
+        .AddMenu => try self.mAddMenu.Open(engine_context, self.mSelectedObj, self.mWorkingScene),
         //the Components panel shown in its tab, and its Name field given the keyboard once it is built for the selection
         .Rename => if (self.mSelectedObj != null) {
             if (!self.mComponentsPanel.IsOpen()) try self.mComponentsPanel.Toggle(engine_context);
             try EditorShell.ShowPage(engine_context, self.mShell.mComponentsPage);
             self.mRenameWanted = true;
         },
+    }
+}
+
+/// Makes what an Add menu item asks for, for the selected object (or in the scene last worked in, with nothing
+/// selected), as the hierarchy rows' menus do, and selects it
+fn RunAddItem(self: *EditorProgram, engine_context: *EngineContext, item: AddMenu.Item) !void {
+    const selected = if (self.mSelectedObj) |object| (if (object.IsActive()) object else null) else null;
+    const made: ?SelectedObject = switch (item) {
+        .NewChild => if (selected) |object| switch (object) {
+            .entity => |entity| .{ .entity = try entity.CreateChild(engine_context, .Entity, Entity.DefaultConfig) },
+            else => null,
+        } else null,
+        .NewEntity => scene: {
+            const scene = if (selected) |object| switch (object) {
+                .scene_layer => |scene| scene,
+                else => break :scene null,
+            } else self.mWorkingScene orelse break :scene null;
+            if (!scene.IsActive()) break :scene null;
+            break :scene .{ .entity = try scene.CreateEntity(engine_context, Entity.DefaultConfig) };
+        },
+        .NewAction => if (selected) |object| switch (object) {
+            inline else => |o, tag| @unionInit(SelectedObject, @tagName(tag), try HierarchyParts.NewAction(engine_context, o)),
+        } else null,
+        .NewControl => if (selected) |object| switch (object) {
+            .player => |player| .{ .player = try HierarchyParts.NewControl(engine_context, player) },
+            else => null,
+        } else null,
+    };
+    if (made) |object| self.mSelectedObj = object;
+}
+
+/// Keeps the scene the selection is in, or is, as the scene last worked in
+fn NoteWorkingScene(self: *EditorProgram) void {
+    const selected = self.mSelectedObj orelse return;
+    if (!selected.IsActive()) return;
+    switch (selected) {
+        .entity => |entity| self.mWorkingScene = entity.GetComponent(EntitySceneComponent).?.mScene,
+        .scene_layer => |scene| self.mWorkingScene = scene,
+        else => {},
     }
 }
 
@@ -1483,6 +1545,8 @@ pub fn OnChangeEditorStateEvent(self: *EditorProgram, engine_context: *EngineCon
         self.mPointerCamera = null;
         //the editor has the keyboard and mouse again, for the next play too
         self.TakeBackKeys(engine_context);
+        //a scene of the world that's about to go
+        self.mWorkingScene = null;
         self.mGameLocksMouse = false;
         self.mGameLockedMouseBefore = false;
         engine_context.mSimulateWorld.clearAndFree(engine_context, .All);
@@ -1771,6 +1835,7 @@ fn UpdateShell(self: *EditorProgram, engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("EditorProgram::UpdateShell", @src());
     defer zone.Deinit();
     try self.mShell.ShowPlayPreview(engine_context, self.mShowPlayPreview);
+    self.NoteWorkingScene();
     try self.UpdateMenuBar(engine_context);
     try self.CheckBudgets(engine_context);
     try self.mProfilerPanel.Update(engine_context, &Profiler.gMain);

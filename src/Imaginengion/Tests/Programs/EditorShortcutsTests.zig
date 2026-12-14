@@ -44,6 +44,8 @@ test "the editing keys need the mouse over the viewport or a hierarchy panel, wh
     try std.testing.expectEqual(EditorShortcuts.Command.Duplicate, Find(.D, .{ .Ctrl = true }, EDITING).?);
     try std.testing.expectEqual(EditorShortcuts.Command.Deselect, Find(.ESCAPE, .{}, EDITING).?);
     try std.testing.expectEqual(EditorShortcuts.Command.Rename, Find(.F2, .{}, EDITING).?);
+    try std.testing.expectEqual(EditorShortcuts.Command.AddMenu, Find(.A, .{ .Shift = true }, EDITING).?);
+    try std.testing.expectEqual(@as(?EditorShortcuts.Command, null), Find(.A, .{}, EDITING));
     //elsewhere, or in Play, where Escape is the game's
     try std.testing.expectEqual(@as(?EditorShortcuts.Command, null), Find(.DELETE, .{}, STOPPED));
     try std.testing.expectEqual(@as(?EditorShortcuts.Command, null), Find(.ESCAPE, .{}, PLAYING));
