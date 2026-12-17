@@ -26,6 +26,8 @@ mAccess: *const Inspector.Access,
 /// What has to happen after the component is edited (dirty tags and the like). True when that changed what the
 /// inspector shows, so it is built again
 mAfterEdit: *const fn (*EngineContext, Inspector.ObjectRef) anyerror!bool,
+/// What an edit of the field is called in the undo history ("Edit Transform"), with the object's name after it
+mStepName: []const u8 = "Edit",
 /// The field's own, after it is edited
 mOnChange: ?Inspector.OnChange = null,
 /// How a number is shown, if not as it is kept

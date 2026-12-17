@@ -117,9 +117,9 @@ fn DragOn(engine_context: *EngineContext, panel: *UVEditorPanel, button: MouseCo
     try ui.OnPointerEvent(engine_context, .{ .mEntity = image, .mEvent = .{ .PointerReleased = .{ .mButton = button, .mPosition = .{ .x = 0, .y = 0, .z = 0 }, .mTarget = image } } });
 
     const Forward = struct {
-        fn OnEvent(listener: *UVEditorPanel, _: *EngineContext, event: *const UIEvent) !EventResult {
+        fn OnEvent(listener: *UVEditorPanel, context: *EngineContext, event: *const UIEvent) !EventResult {
             switch (event.*) {
-                .Entity => |e| listener.OnUIEvent(e),
+                .Entity => |e| try listener.OnUIEvent(context, e),
                 else => {},
             }
             return .Continue;
@@ -160,10 +160,10 @@ fn ExpectPixels(expected: [4]f32, panel: *const UVEditorPanel) !void {
 }
 
 /// `value` typed into one of a pixel row's numbers (0 X, 1 Y), with the ValueChanged it sends to it and its row
-fn TypeInto(panel: *UVEditorPanel, row: Entity, index: usize, value: f32) void {
+fn TypeInto(engine_context: *EngineContext, panel: *UVEditorPanel, row: Entity, index: usize, value: f32) !void {
     const field = RowFields(row)[index];
     field.GetComponentMut(AttribComponent).?.mData.SetFromFloat(value);
-    for ([_]Entity{ field, row }) |to| panel.OnUIEvent(.{ .mEntity = to, .mEvent = .{ .ValueChanged = .{ .mTarget = field } } });
+    for ([_]Entity{ field, row }) |to| try panel.OnUIEvent(engine_context, .{ .mEntity = to, .mEvent = .{ .ValueChanged = .{ .mTarget = field } } });
 }
 
 /// The outline over the part shown: the picker's only one
@@ -247,15 +247,15 @@ test "the texture is shown with an outline on the part shown, and a left drag on
     //pixels typed in: the 8 x 5 part's corner moved to (16, 8), so 8 + 5 down from the top is 19 up from the bottom.
     //The surface is still turned over across, and stays so
     try panel.Update(engine_context);
-    TypeInto(&panel, panel.mShown.?.Corner, 0, 16);
-    TypeInto(&panel, panel.mShown.?.Corner, 1, 8);
+    try TypeInto(engine_context, &panel, panel.mShown.?.Corner, 0, 16);
+    try TypeInto(engine_context, &panel, panel.mShown.?.Corner, 1, 8);
     try ExpectVec2(.{ .x = 24.0 / 64.0, .y = 19.0 / 32.0 }, surface.mTexOptions.mTextureUV0);
     try ExpectVec2(.{ .x = 16.0 / 64.0, .y = 24.0 / 32.0 }, surface.mTexOptions.mTextureUV1);
     //then, not turned over, its size to 32 x 16
     std.mem.swap(f32, &surface.mTexOptions.mTextureUV0.x, &surface.mTexOptions.mTextureUV1.x);
     try panel.Update(engine_context);
-    TypeInto(&panel, panel.mShown.?.Size, 0, 32);
-    TypeInto(&panel, panel.mShown.?.Size, 1, 16);
+    try TypeInto(engine_context, &panel, panel.mShown.?.Size, 0, 32);
+    try TypeInto(engine_context, &panel, panel.mShown.?.Size, 1, 16);
     try ExpectVec2(.{ .x = 16.0 / 64.0, .y = 8.0 / 32.0 }, surface.mTexOptions.mTextureUV0);
     try ExpectVec2(.{ .x = 48.0 / 64.0, .y = 24.0 / 32.0 }, surface.mTexOptions.mTextureUV1);
     try panel.Update(engine_context);

@@ -7,6 +7,7 @@
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
+const Histories = @import("../Undo/Histories.zig");
 const Entity = @import("../ECSObjects/Entity.zig");
 const Widgets = @import("../UI/Widgets.zig");
 const WidgetActions = @import("../UI/WidgetActions.zig");
@@ -122,7 +123,7 @@ pub fn ActionOf(self: *const ScriptsPanel, item: Entity) ?SelectedObject {
 /// Deletes a script, at the end of the frame. The rows are built again the next frame, seeing it has gone
 pub fn Run(engine_context: *EngineContext, script: SelectedObject) !void {
     switch (script) {
-        inline else => |object| try object.Delete(engine_context),
+        inline else => |object| try Histories.Record(engine_context, object, Histories.StepName(engine_context, "Delete Script", object), @TypeOf(object).Delete, .{ object, engine_context }),
     }
 }
 
@@ -157,8 +158,9 @@ pub fn OnDrop(self: ScriptsPanel, engine_context: *EngineContext, on: Entity, dr
         std.log.warn("{s} is a {s} script, which doesn't go on a {s}", .{ rel_path, @tagName(owner), @tagName(object) });
         return;
     }
+    const name = std.fmt.allocPrint(engine_context.ProgramScratch(), "Add Script {s}", .{std.fs.path.stem(rel_path)}) catch "Add Script";
     switch (object) {
-        inline else => |typed| try typed.AddComponentScript(engine_context, rel_path, file_ref.mPathType),
+        inline else => |typed| try Histories.Record(engine_context, typed, name, @TypeOf(typed).AddComponentScript, .{ typed, engine_context, rel_path, file_ref.mPathType }),
     }
 }
 

@@ -24,6 +24,9 @@ pub const Command = enum {
     HandlesMove,
     HandlesRotate,
     HandlesScale,
+    /// take back the newest editor change, or make the next taken back one again (Undo/Apply.zig)
+    Undo,
+    Redo,
     Save,
     SaveAs,
     SaveProjectSettings,
@@ -103,10 +106,12 @@ pub const SHORTCUTS = std.EnumArray(Command, Shortcut).init(.{
     .HandlesMove = .{ .Key = .W, .When = .Stopped },
     .HandlesRotate = .{ .Key = .E, .When = .Stopped },
     .HandlesScale = .{ .Key = .R, .When = .Stopped },
+    .Undo = .{ .Key = .Z, .Mods = .{ .Ctrl = true }, .When = .Stopped },
+    .Redo = .{ .Key = .Z, .Mods = .{ .Ctrl = true, .Shift = true }, .When = .Stopped },
     .Save = .{ .Key = .S, .Mods = .{ .Ctrl = true } },
     .SaveAs = .{ .Key = .S, .Mods = .{ .Ctrl = true, .Shift = true } },
     .SaveProjectSettings = .{ .Key = .S, .Mods = .{ .Ctrl = true, .Alt = true } },
-    //on the right, but X would lose an object for good with one stray key while there is no undo
+    //on the right, but where people look for it (Luke, 2026-12-17)
     .Delete = .{ .Key = .DELETE, .When = .Stopped, .Over = .Editing },
     .Duplicate = .{ .Key = .D, .Mods = .{ .Ctrl = true }, .When = .Stopped, .Over = .Editing },
     .Deselect = .{ .Key = .ESCAPE, .When = .Stopped, .Over = .Editing },

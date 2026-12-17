@@ -199,6 +199,8 @@ pub const Builder = struct {
     /// the Keep of the component's array (KeepOfFor), for what an edit gives a field to own
     mKeepOf: *const fn (ObjectRef) std.mem.Allocator,
     mAfterEdit: *const fn (*EngineContext, ObjectRef) anyerror!bool,
+    /// What an edit of one of its fields is called in the undo history ("Edit Transform", StepNameOf)
+    mStepName: []const u8 = "Edit",
 
     pub fn Float(self: *Builder, field: *f32, label: []const u8, options: NumberOptions) !void {
         try self.Number(f32, field, label, options);
@@ -526,6 +528,7 @@ pub const Builder = struct {
             .mOffset = @intFromPtr(field) - self.mBase,
             .mAccess = access,
             .mAfterEdit = self.mAfterEdit,
+            .mStepName = self.mStepName,
             .mOnChange = options.OnChange,
             .mConvert = options.Convert,
             .mRoot = self.mRoot,
@@ -584,7 +587,22 @@ pub fn ForComponent(engine_context: *EngineContext, parent: Entity, root: Entity
         .mResolve = ResolveFor(@TypeOf(object), component_type),
         .mKeepOf = KeepOfFor(@TypeOf(object), component_type),
         .mAfterEdit = AfterEditFor(@TypeOf(object), component_type),
+        .mStepName = StepNameOf(component_type),
     };
+}
+
+/// What an edit of a field of `component_type` is called in the undo history: "Edit" and the type's name without
+/// "Component" ("Edit Transform"), "Rename" for a name
+pub fn StepNameOf(comptime component_type: type) []const u8 {
+    const short = comptime ShortNameOf(component_type);
+    if (comptime std.mem.eql(u8, short, "Name")) return "Rename";
+    return "Edit " ++ short;
+}
+
+/// A component type's name without "Component" on the end: "Transform"
+pub fn ShortNameOf(comptime component_type: type) []const u8 {
+    const name: []const u8 = if (@hasDecl(component_type, "Name")) component_type.Name else @typeName(component_type);
+    return comptime if (std.mem.endsWith(u8, name, "Component")) name[0 .. name.len - "Component".len] else name;
 }
 
 /// The Keep of the array an object's component of one type is in (the object's KeepFor): what a field of it owns, like
@@ -610,8 +628,9 @@ fn ResolveFor(comptime object_type: type, comptime component_type: type) *const 
 
 /// What has to happen after a component of one type is edited, the edits going straight into its fields: a transform's
 /// world transform worked out again, a layout setting laid out again, a rigid body kept in step with its mass, a typed
-/// quad size kept (KeepQuadSize). True when that changed what the inspector shows
-fn AfterEditFor(comptime object_type: type, comptime component_type: type) *const fn (*EngineContext, ObjectRef) anyerror!bool {
+/// quad size kept (KeepQuadSize). True when that changed what the inspector shows. Undo runs it too, after it puts a
+/// component's old value back (Undo/Apply.zig)
+pub fn AfterEditFor(comptime object_type: type, comptime component_type: type) *const fn (*EngineContext, ObjectRef) anyerror!bool {
     return &struct {
         fn AfterEdit(engine_context: *EngineContext, object: ObjectRef) anyerror!bool {
             //a scroll or popup setting changes how the element's entity is laid out, a style name how it looks

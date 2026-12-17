@@ -14,6 +14,7 @@ const Entity = @import("../ECSObjects/Entity.zig");
 const UIElement = @import("../ECSObjects/UIElement.zig");
 const Widgets = @import("../UI/Widgets.zig");
 const Inspector = @import("../UI/Inspector.zig");
+const Histories = @import("../Undo/Histories.zig");
 
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
@@ -154,14 +155,33 @@ pub fn ComponentList(comptime ObjectType: type, comptime components: []const typ
             return null;
         }
 
-        /// Does what a menu item asked for, to the object the list was built for
+        /// Does what a menu item asked for, to the object the list was built for, as one undo step ("Add Transform")
         pub fn Run(self: *const Self, engine_context: *EngineContext, action: Action) !void {
             inline for (components, 0..) |component_type, i| {
                 switch (action) {
-                    .Add => |index| if (index == i) try AddFromPanel(component_type, engine_context, self.mObject),
-                    .Delete => |index| if (index == i) try self.mObject.RemoveComponent(engine_context, component_type),
+                    .Add => |index| if (index == i) {
+                        const name = "Add " ++ comptime Inspector.ShortNameOf(component_type);
+                        try Histories.Record(engine_context, self.mObject, name, Change(component_type).Add, .{ engine_context, self.mObject });
+                    },
+                    .Delete => |index| if (index == i) {
+                        const name = "Remove " ++ comptime Inspector.ShortNameOf(component_type);
+                        try Histories.Record(engine_context, self.mObject, name, Change(component_type).Remove, .{ engine_context, self.mObject });
+                    },
                 }
             }
+        }
+
+        // adding and taking off one type, as functions with no comptime parameter for Histories.Record
+        fn Change(comptime component_type: type) type {
+            return struct {
+                fn Add(engine_context: *EngineContext, object: ObjectType) !void {
+                    try AddFromPanel(component_type, engine_context, object);
+                }
+
+                fn Remove(engine_context: *EngineContext, object: ObjectType) !void {
+                    try object.RemoveComponent(engine_context, component_type);
+                }
+            };
         }
 
         fn AddItem(self: *Self, engine_context: *EngineContext, menu: Entity, text: []const u8, action: Action) !void {

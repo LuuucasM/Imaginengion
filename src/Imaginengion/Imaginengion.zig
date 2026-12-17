@@ -115,6 +115,13 @@ test {
     _ = @import("Tests/Programs/GameExportTests.zig");
     _ = @import("Tests/AudioManager/BusSaveTests.zig");
     _ = @import("Tests/AudioManager/VoiceSourceTests.zig");
+    _ = @import("Tests/Undo/HistoryTests.zig");
+    _ = @import("Tests/Undo/RecordTests.zig");
+    _ = @import("Tests/Undo/ApplyTests.zig");
+    _ = @import("Tests/Undo/EditTests.zig");
+    _ = @import("Tests/Undo/LinkScriptTests.zig");
+    _ = @import("Tests/Undo/TmplTests.zig");
+    _ = @import("Tests/Undo/ModifiedTests.zig");
 }
 
 //Core Stuff -----------------------------------

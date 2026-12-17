@@ -25,6 +25,7 @@ const HierarchyPanel = @import("HierarchyPanel.zig").HierarchyPanel;
 const ComponentsPanel = @import("ComponentsPanel.zig");
 const ScriptsPanel = @import("ScriptsPanel.zig");
 const TmplPreview = @import("TmplPreview.zig");
+const Histories = @import("../Undo/Histories.zig");
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
 const LayoutItemComponent = EntityComponents.LayoutItemComponent;
@@ -81,7 +82,8 @@ pub fn Open(engine_context: *EngineContext, tmpl: AssetHandle, camera_scene: Sce
     var self: TmplEditPanel = .{ .mTmpl = tmpl, .mRoot = undefined };
     switch (kind) {
         .Entity => {
-            const entity_scene = try engine_context.mTmplEditWorld.NewScene(engine_context, .GameLayer, Scene.BlankConfig);
+            //with a UUID, which undo finds the scene again by to bring a deleted entity back into
+            const entity_scene = try engine_context.mTmplEditWorld.NewScene(engine_context, .GameLayer, .{ .bAddSceneName = false, .bAddSceneUUID = true });
             errdefer entity_scene.Delete(engine_context) catch {};
             self.mRoot = .{ .entity = try Load(Entity, engine_context, tmpl, entity_scene) };
             self.mEntityScene = entity_scene;
@@ -200,6 +202,17 @@ pub fn RenderPreview(self: *TmplEditPanel, engine_context: *EngineContext, ui_vi
 /// Whether `entity` is the window's Save button. The editor saves it, so it can say whether the save worked
 pub fn IsSaveButton(self: TmplEditPanel, entity: Entity) bool {
     return entity.mID == self.mSave.mID and entity.mManager == self.mSave.mManager;
+}
+
+/// Which undo history is this window's (Histories.TmplRoot): an entity template's by its own scene
+pub fn HistoryRoot(self: TmplEditPanel) Histories.TmplRoot {
+    if (self.mEntityScene) |entity_scene| return .{ .mKind = .Scene, .mID = entity_scene.mID };
+    return switch (self.mRoot) {
+        .entity => unreachable,
+        .scene_layer => |scene| .{ .mKind = .Scene, .mID = scene.mID },
+        .player => |player| .{ .mKind = .Player, .mID = player.mID },
+        .gamecontext => |gamecontext| .{ .mKind = .GameContext, .mID = gamecontext.mID },
+    };
 }
 
 /// The name of the object the template is

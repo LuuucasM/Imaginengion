@@ -16,6 +16,7 @@ const Vec3 = MathTypes.Vec3;
 const UIManager = @import("UIManager.zig");
 const WidgetActions = @import("WidgetActions.zig");
 const Inspector = @import("Inspector.zig");
+const Histories = @import("../Undo/Histories.zig");
 
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const AttribComponent = EntityComponents.AttribComponent;
@@ -114,14 +115,11 @@ pub const OnPointerEvent = struct {
     }
 };
 
-/// Writes a value into a binding's field, then what has to happen after an edit
+/// Writes a value into a binding's field, then what has to happen after an edit, as one undo step ("Edit Transform
+/// Player"). A number field being dragged writes every frame, and the frames of one drag merge into one step
 fn Write(self: *BindingSystem, engine_context: *EngineContext, binding: FieldBindingComponent, value: Inspector.Value) !void {
-    const component = binding.mResolve(binding.mObject) orelse return;
-    const field: *anyopaque = @ptrFromInt(@intFromPtr(component) + binding.mOffset);
-    try binding.mAccess.Write(engine_context, binding.mKeepOf(binding.mObject), field, value);
-
-    if (binding.mOnChange) |on_change| on_change(component);
-    const reshaped = try binding.mAfterEdit(engine_context, binding.mObject);
+    const name = StepName(engine_context, binding);
+    const reshaped = try Histories.RecordDrag(engine_context, binding.mObject, name, WriteField, .{ engine_context, binding, value });
     if (binding.mRebuilds or reshaped) {
         const root = binding.mRoot;
         for (self.mRebuild.items) |asked| {
@@ -129,6 +127,28 @@ fn Write(self: *BindingSystem, engine_context: *EngineContext, binding: FieldBin
         }
         try self.mRebuild.append(engine_context.Keep(), root);
     }
+}
+
+// the write itself, and what the field and its component need after it. True when that changed what the inspector shows
+fn WriteField(engine_context: *EngineContext, binding: FieldBindingComponent, value: Inspector.Value) !bool {
+    const component = binding.mResolve(binding.mObject) orelse return false;
+    const field: *anyopaque = @ptrFromInt(@intFromPtr(component) + binding.mOffset);
+    try binding.mAccess.Write(engine_context, binding.mKeepOf(binding.mObject), field, value);
+    if (binding.mOnChange) |on_change| on_change(component);
+    return try binding.mAfterEdit(engine_context, binding.mObject);
+}
+
+// "Edit Transform Player": the binding's step name, then the name of the object it edits, if it has one
+fn StepName(engine_context: *EngineContext, binding: FieldBindingComponent) []const u8 {
+    const object_name: []const u8 = switch (binding.mObject) {
+        .Entity => |object| if (object.IsActive()) object.GetName() else "",
+        .Scene => |object| if (object.IsActive()) object.GetName() else "",
+        .Player => |object| if (object.IsActive()) object.GetName() else "",
+        .GameContext => |object| if (object.IsActive()) object.GetName() else "",
+        else => "",
+    };
+    if (object_name.len == 0) return binding.mStepName;
+    return std.fmt.allocPrint(engine_context.Scratch(), "{s} {s}", .{ binding.mStepName, object_name }) catch binding.mStepName;
 }
 
 /// Puts a readout's text on the clipboard, as it is right now

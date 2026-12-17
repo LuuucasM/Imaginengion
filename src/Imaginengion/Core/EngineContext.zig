@@ -31,6 +31,7 @@ pub const WindowEventCallback = WindowEventManager.EventCallback;
 const EditorEventData = @import("../Events/EditorEventData.zig");
 const EditorEventManager = @import("../Events/EventManager.zig").EventManager(EditorEventData);
 pub const EditorEventCallback = EditorEventManager.EventCallback;
+const Histories = @import("../Undo/Histories.zig");
 
 const UIManager = @import("../UI/UIManager.zig");
 pub const UIEventCallback = UIManager.EventManagerT.EventCallback;
@@ -164,6 +165,9 @@ mTmplEditWorld: WorldManager = .{},
 
 /// What the editor's panels ask the editor to do (Events/EditorEventData.zig)
 mEditorEventManager: EditorEventManager = .empty,
+/// The editor's undo histories, which its actions are recorded into (Undo/Histories.zig). Null outside the editor, where
+/// nothing is recorded
+mHistories: ?*Histories = null,
 
 mSerializer: Serializer = .empty,
 

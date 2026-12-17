@@ -40,6 +40,24 @@ pub inline fn MakeIoVTable(comptime io_type: IoType) type {
 
             return try inner_io.vtable.dirStatFile(inner_io.userdata, dir, sub_path, options);
         }
+        fn DirDeleteFile(context: ?*anyopaque, dir: std.Io.Dir, sub_path: []const u8) std.Io.Dir.DeleteFileError!void {
+            const engine_context: *EngineContext = @ptrCast(@alignCast(context.?));
+            const inner_io = switch (io_type) {
+                .Job, .Aria => engine_context._Internal.ThreadPool.io(),
+                .Evented => @compileError("evented not implemented for this Io yet\n"),
+            };
+            engine_context.mTransactions.MarkIrrevocable("a file was deleted") catch return error.Canceled;
+            return try inner_io.vtable.dirDeleteFile(inner_io.userdata, dir, sub_path);
+        }
+        fn DirRename(context: ?*anyopaque, old_dir: std.Io.Dir, old_sub_path: []const u8, new_dir: std.Io.Dir, new_sub_path: []const u8) std.Io.Dir.RenameError!void {
+            const engine_context: *EngineContext = @ptrCast(@alignCast(context.?));
+            const inner_io = switch (io_type) {
+                .Job, .Aria => engine_context._Internal.ThreadPool.io(),
+                .Evented => @compileError("evented not implemented for this Io yet\n"),
+            };
+            engine_context.mTransactions.MarkIrrevocable("a file was moved") catch return error.Canceled;
+            return try inner_io.vtable.dirRename(inner_io.userdata, old_dir, old_sub_path, new_dir, new_sub_path);
+        }
         fn Now(context: ?*anyopaque, clock: std.Io.Clock) std.Io.Timestamp {
             const engine_context: *EngineContext = @ptrCast(@alignCast(context.?));
             const inner_io = switch (io_type) {
@@ -207,9 +225,9 @@ pub inline fn MakeIoVTable(comptime io_type: IoType) type {
             .dirRead = fns.DirRead,
             .dirRealPath = std.Io.failingDirRealPath,
             .dirRealPathFile = fns.DirRealPathFile,
-            .dirDeleteFile = std.Io.failingDirDeleteFile,
+            .dirDeleteFile = fns.DirDeleteFile,
             .dirDeleteDir = std.Io.failingDirDeleteDir,
-            .dirRename = std.Io.failingDirRename,
+            .dirRename = fns.DirRename,
             .dirRenamePreserve = std.Io.failingDirRenamePreserve,
             .dirSymLink = std.Io.failingDirSymLink,
             .dirReadLink = std.Io.failingDirReadLink,

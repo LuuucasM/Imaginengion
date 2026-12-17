@@ -48,11 +48,17 @@ pub const Action = union(enum) {
     NewGameScene,
     NewOverlayScene,
     OpenScene,
+    /// take back the newest change made in the editor (Undo/Apply.zig)
+    Undo,
+    /// make the newest change taken back again
+    Redo,
     /// save the file the selected object is kept in over itself (asking for one the first time): a selected entity's
     /// scene, or the selected scene, player or game context
     Save,
     /// save the file the selected object is kept in, as Save does, to a file picked now
     SaveAs,
+    /// save every scene, player and game context with changes not saved yet, each as Save does
+    SaveAll,
     /// write the selected entity on its own, to an entity file picked now, leaving its scene as it is
     ExportEntity,
     NewProject,
@@ -115,8 +121,13 @@ pub const State = struct {
     ProjectSettingsShown: bool = false,
     /// whether a game export is running: Export Game starts one only when none is
     Exporting: bool = false,
+    /// the name of the step Undo would take back, and of the one Redo would make again: null greys the item out
+    ToUndo: ?[]const u8 = null,
+    ToRedo: ?[]const u8 = null,
     /// the kind of the selected object: Save and Save As... need one, Export Entity... an entity
     Selected: ?ObjectKind,
+    /// whether a scene, player or game context has changes not saved yet: Save All needs one
+    AnyModified: bool = false,
     /// whether Play/Stop can be used: stopping always, starting with a run player that can be drawn
     CanPlayStop: bool,
     /// whether a game is being played, so it can be paused
@@ -149,7 +160,10 @@ mPanelItems: std.EnumArray(Panel, Entity) = .initFill(.uninit),
 mSaveProjectSettings: Entity = .uninit,
 mSave: Entity = .uninit,
 mSaveAs: Entity = .uninit,
+mSaveAll: Entity = .uninit,
 mExportEntity: Entity = .uninit,
+mUndo: Entity = .uninit,
+mRedo: Entity = .uninit,
 mProjectSettings: Entity = .uninit,
 mCollisionLayers: Entity = .uninit,
 mLightChannels: Entity = .uninit,
@@ -183,6 +197,7 @@ pub fn Build(engine_context: *EngineContext, bar: Entity) !EditorMenuBar {
     _ = try self.Add(engine_context, file, "Open Scene", item_options, .OpenScene);
     self.mSave = try self.Add(engine_context, file, "Save", .{ .Shortcut = EditorShortcuts.Text(.Save) }, .Save);
     self.mSaveAs = try self.Add(engine_context, file, "Save As...", .{ .Shortcut = EditorShortcuts.Text(.SaveAs) }, .SaveAs);
+    self.mSaveAll = try self.Add(engine_context, file, "Save All", item_options, .SaveAll);
     self.mExportEntity = try self.Add(engine_context, file, "Export Entity...", item_options, .ExportEntity);
     _ = try Widgets.Separator(engine_context, .{ .Entity = file });
     _ = try self.Add(engine_context, file, "New Project", item_options, .NewProject);
@@ -190,6 +205,10 @@ pub fn Build(engine_context: *EngineContext, bar: Entity) !EditorMenuBar {
     self.mSaveProjectSettings = try self.Add(engine_context, file, "Save Project Settings", .{ .Shortcut = EditorShortcuts.Text(.SaveProjectSettings) }, .SaveProjectSettings);
     _ = try Widgets.Separator(engine_context, .{ .Entity = file });
     _ = try self.Add(engine_context, file, "Exit", item_options, .Exit);
+
+    const edit = try Widgets.Menu(engine_context, bar, "Edit");
+    self.mUndo = try self.Add(engine_context, edit, "Undo", .{ .Shortcut = EditorShortcuts.Text(.Undo) }, .Undo);
+    self.mRedo = try self.Add(engine_context, edit, "Redo", .{ .Shortcut = EditorShortcuts.Text(.Redo) }, .Redo);
 
     const project = try Widgets.Menu(engine_context, bar, "Project");
     self.mProjectSettings = try self.Add(engine_context, project, "Project Settings", check_options, .ToggleProjectSettings);
@@ -272,9 +291,12 @@ pub fn Update(self: *EditorMenuBar, engine_context: *EngineContext, state: State
     try WidgetActions.SetDisabled(engine_context, self.mExportGame, !state.ProjectOpen or state.Exporting);
     try WidgetActions.SetDisabled(engine_context, self.mSave, state.Selected == null);
     try WidgetActions.SetDisabled(engine_context, self.mSaveAs, state.Selected == null);
+    try WidgetActions.SetDisabled(engine_context, self.mSaveAll, !state.AnyModified);
     try WidgetActions.SetDisabled(engine_context, self.mExportEntity, state.Selected != .Entity);
     try WidgetActions.SetDisabled(engine_context, self.mSaveProjectSettings, !state.ProjectOpen);
     try WidgetActions.SetDisabled(engine_context, self.mPlayStop, !state.CanPlayStop);
+    try ShowStep(engine_context, self.mUndo, "Undo", state.ToUndo);
+    try ShowStep(engine_context, self.mRedo, "Redo", state.ToRedo);
     try WidgetActions.SetDisabled(engine_context, self.mPause, !state.Playing);
     try WidgetActions.SetChecked(engine_context, self.mPause, state.Playing and state.Paused);
 
@@ -283,6 +305,15 @@ pub fn Update(self: *EditorMenuBar, engine_context: *EngineContext, state: State
         const following = if (state.Following) |player| player.mID == entry.Action.FollowPlayer.mID else false;
         try WidgetActions.SetChecked(engine_context, entry.Item, following);
     }
+}
+
+/// An Undo or Redo item says the step it would undo or redo ("Undo Rename Player"), and is greyed out with none
+fn ShowStep(engine_context: *EngineContext, item: Entity, comptime verb: []const u8, step: ?[]const u8) !void {
+    try WidgetActions.SetDisabled(engine_context, item, step == null);
+    var children = item.GetIterator(.Child);
+    const label = children.next() orelse return;
+    const text = if (step) |name| try std.fmt.allocPrint(engine_context.ProgramScratch(), verb ++ " {s}", .{name}) else verb;
+    try label.SetText(engine_context, text);
 }
 
 /// The Player Camera items, made again whenever the players change

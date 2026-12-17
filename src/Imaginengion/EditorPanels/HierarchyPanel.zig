@@ -29,6 +29,7 @@ const WidgetActions = @import("../UI/WidgetActions.zig");
 const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 const EntityTagComponent = @import("../ECS/Components.zig").EntityTagComponent;
 const SelectedObject = @import("../Programs/EditorProgram.zig").SelectedObject;
+const Histories = @import("../Undo/Histories.zig");
 const Serializer = @import("../Serializer/Serializer.zig");
 const AssetHandle = @import("../ECSObjects/AssetHandle.zig");
 const PointerDroppedEvent = @import("../Events/PointerEventData.zig").PointerDroppedEvent;
@@ -300,8 +301,17 @@ pub fn HierarchyPanel(comptime T: type) type {
             if (self.mBuiltWorld != world or !std.mem.eql(u64, shape, self.mBuiltShape.items) or self.mTree == null) {
                 try self.Rebuild(engine_context, world, objects, shape);
             }
-            for (self.mRows.items) |row| try WidgetActions.SetText(engine_context, row.Label, NameOf(row.Object));
+            for (self.mRows.items) |row| try WidgetActions.SetText(engine_context, row.Label, self.LabelOf(engine_context, row));
             try self.ShowSelected(engine_context, selected);
+        }
+
+        // a row's name, with " *" after it for an object saved in a file of its own with changes not saved yet: a
+        // scene, or a player or game context at the top
+        fn LabelOf(self: *const Self, engine_context: *EngineContext, row: Row) []const u8 {
+            const name = NameOf(row.Object);
+            if (T == Entity or self.mMode != .World or row.Depth != 0) return name;
+            if (!Histories.IsModified(engine_context, row.Object)) return name;
+            return std.fmt.allocPrint(engine_context.ProgramScratch(), "{s} *", .{name}) catch name;
         }
 
         /// What a left click on `entity` does, `target` being what is deepest under the pointer: a row selects its
@@ -341,12 +351,64 @@ pub fn HierarchyPanel(comptime T: type) type {
             }
         }
 
-        /// Does what a click asked for, in `world`. Select changes the editor's selection, and so does Duplicate, to the copy
+        /// Does what a click asked for, in `world`. Select changes the editor's selection, and so does Duplicate, to the copy. One that changes objects is one undo step ("Delete Player"), in the history of the
+        /// object it is for, or of `world` for a new top level object
         pub fn Run(self: *const Self, engine_context: *EngineContext, action: Action, world: *WorldManager, selected: *?SelectedObject) !void {
-            const keep_allocator = engine_context.Keep();
             switch (action) {
                 .Select => |object| selected.* = ToSelected(object),
                 .SelectScene => |scene| selected.* = .{ .scene_layer = scene },
+                //the editor makes it at the end of the frame, and records it there with the file it writes
+                .MakeTemplate => try self.Do(engine_context, action, world, selected),
+                else => {
+                    const step = self.StepOf(engine_context, action, world, selected.*) orelse return;
+                    try Histories.RecordAt(engine_context, step.Target, step.Name, Do, .{ self, engine_context, action, world, selected });
+                },
+            }
+        }
+
+        /// The undo step an action that changes objects is: its name, and the history it goes in (null for none)
+        const StepInfo = struct { Target: ?Histories.Target, Name: []const u8 };
+
+        // null for an action that does nothing: a menu whose object has gone, or nothing selected to make it in
+        fn StepOf(self: *const Self, engine_context: *EngineContext, action: Action, world: *WorldManager, selected: ?SelectedObject) ?StepInfo {
+            const selected_scene: ?Scene = if (selected) |object| (if (object == .scene_layer) object.scene_layer else null) else null;
+            switch (action) {
+                .Select, .SelectScene, .MakeTemplate => unreachable,
+                .New => {
+                    if (T == Entity) {
+                        const scene = selected_scene orelse return null;
+                        return .{ .Target = Histories.TargetFor(engine_context, scene), .Name = "New Entity" };
+                    }
+                    return .{ .Target = Histories.TargetFor(engine_context, world), .Name = StepName(engine_context, "New", TypeName()) };
+                },
+                .NewOverlay => return .{ .Target = Histories.TargetFor(engine_context, world), .Name = "New Overlay Scene" },
+                .NewUI => |kind| {
+                    const scene = selected_scene orelse return null;
+                    return .{ .Target = Histories.TargetFor(engine_context, scene), .Name = StepName(engine_context, "New", kind.Name()) };
+                },
+                .NewChild, .NewEntity, .Duplicate, .Delete, .NewUIChild, .NewAction, .NewControl => {
+                    const object = self.mMenuObject orelse return null;
+                    if (!object.IsActive()) return null;
+                    const name = switch (action) {
+                        .NewChild => StepName(engine_context, "New Child of", NameOf(object)),
+                        .NewEntity => StepName(engine_context, "New Entity in", NameOf(object)),
+                        .Duplicate => StepName(engine_context, "Duplicate", NameOf(object)),
+                        .Delete => StepName(engine_context, "Delete", NameOf(object)),
+                        .NewUIChild => |kind| StepName(engine_context, "New", kind.Name()),
+                        .NewAction => StepName(engine_context, "New Action on", NameOf(object)),
+                        .NewControl => StepName(engine_context, "New Control on", NameOf(object)),
+                        else => unreachable,
+                    };
+                    return .{ .Target = Histories.TargetFor(engine_context, object), .Name = name };
+                },
+            }
+        }
+
+        // what Run does for an action
+        fn Do(self: *const Self, engine_context: *EngineContext, action: Action, world: *WorldManager, selected: *?SelectedObject) !void {
+            const keep_allocator = engine_context.Keep();
+            switch (action) {
+                .Select, .SelectScene => unreachable,
                 .New => switch (T) {
                     Entity => if (selected.*) |object| {
                         if (object == .scene_layer) _ = try object.scene_layer.CreateEntity(engine_context, Entity.DefaultConfig);
@@ -406,7 +468,11 @@ pub fn HierarchyPanel(comptime T: type) type {
                     if (dropped.mSource.HasComponent(HoveredTag)) return;
                     break :parent null;
                 } else self.RowObjectOf(on) orelse return;
-                moved.SetParent(engine_context, new_parent) catch |err| {
+                const name = if (new_parent) |parent|
+                    std.fmt.allocPrint(engine_context.ProgramScratch(), "Move {s} under {s}", .{ NameOf(moved), NameOf(parent) }) catch "Move"
+                else
+                    StepName(engine_context, "Move to the Top", NameOf(moved));
+                Histories.Record(engine_context, moved, name, T.SetParent, .{ moved, engine_context, new_parent }) catch |err| {
                     if (!IsRefusedMove(err)) return err;
                     std.log.warn("{s} can't be moved there: {s}", .{ NameOf(moved), @errorName(err) });
                 };
@@ -650,6 +716,11 @@ pub fn HierarchyPanel(comptime T: type) type {
                 GameContext => "Game Context",
                 else => unreachable,
             };
+        }
+
+        // "Delete Player": what the action does and what to, in the program's Scratch (the history copies it)
+        fn StepName(engine_context: *EngineContext, verb: []const u8, what: []const u8) []const u8 {
+            return std.fmt.allocPrint(engine_context.ProgramScratch(), "{s} {s}", .{ verb, what }) catch verb;
         }
 
         fn NameOf(object: T) []const u8 {

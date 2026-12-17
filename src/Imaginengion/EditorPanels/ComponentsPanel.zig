@@ -16,6 +16,7 @@ const UIManager = @import("../UI/UIManager.zig");
 const Widgets = @import("../UI/Widgets.zig");
 const WidgetActions = @import("../UI/WidgetActions.zig");
 const Inspector = @import("../UI/Inspector.zig");
+const Histories = @import("../Undo/Histories.zig");
 const EntityUIEvent = @import("../Events/UIEventData.zig").EntityEvent;
 const SelectedObject = @import("../Programs/EditorProgram.zig").SelectedObject;
 const ComponentList = @import("ComponentList.zig").ComponentList;
@@ -228,8 +229,16 @@ pub fn OnUIEvent(self: *const ComponentsPanel, engine_context: *EngineContext, e
     const built = self.mBuiltFor orelse return;
     if (built != .entity) return;
     const index = WidgetActions.ChosenIndex(dropdown) orelse return;
+    const entity = built.entity;
     inline for (Entity.BodyTypeTags, 0..) |tag_type, i| {
-        if (i == index) try built.entity.SetBodyType(engine_context, tag_type);
+        if (i == index) {
+            const Set = struct {
+                fn Run(context: *EngineContext, on: Entity) !void {
+                    try on.SetBodyType(context, tag_type);
+                }
+            };
+            try Histories.Record(engine_context, entity, Histories.StepName(engine_context, "Edit Body Type", entity), Set.Run, .{ engine_context, entity });
+        }
     }
 }
 

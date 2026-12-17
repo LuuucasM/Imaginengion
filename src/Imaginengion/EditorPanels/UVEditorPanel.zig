@@ -20,6 +20,7 @@ const Inspector = @import("../UI/Inspector.zig");
 const RectPicker = @import("../UI/RectPicker.zig");
 const Region = RectPicker.Region;
 const BindingSystem = @import("../UI/BindingSystem.zig");
+const Histories = @import("../Undo/Histories.zig");
 const UIEntityEvent = @import("../Events/UIEventData.zig").EntityEvent;
 const Texture2D = @import("../ECSComponents/AComponents.zig").Texture2D;
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
@@ -156,8 +157,8 @@ pub fn Show(self: *UVEditorPanel, engine_context: *EngineContext, texture: Asset
 
 /// One of the frame's UI events: what the picker picks, or a pixel number typed or dragged (both rows read together), is
 /// written to the surface as UVs, turned over the way the surface already is, so a texture shown turned over stays
-/// turned over
-pub fn OnUIEvent(self: *UVEditorPanel, event: UIEntityEvent) void {
+/// turned over. One undo step, a drag on the picker or a number merging into one
+pub fn OnUIEvent(self: *UVEditorPanel, engine_context: *EngineContext, event: UIEntityEvent) !void {
     const zone = Tracy.ZoneInit("UVEditorPanel::OnUIEvent", @src());
     defer zone.Deinit();
     const shown = self.mShown orelse return;
@@ -171,8 +172,13 @@ pub fn OnUIEvent(self: *UVEditorPanel, event: UIEntityEvent) void {
         break :blk RectPicker.PixelRect{ .X = corner.x, .Y = corner.y, .W = size.x, .H = size.y };
     } else return;
     if (!shown.Entity.IsActive()) return;
-    const surface = shown.Entity.GetComponentMut(SurfaceComponent) orelse return;
-    const region = Region.FromPixels(rect, shown.TextureSize).FlippedLike(.Of(surface.mTexOptions));
+    Histories.RecordDrag(engine_context, shown.Entity, Histories.StepName(engine_context, "Edit UVs of", shown.Entity), SetRegion, .{ shown.Entity, rect, shown.TextureSize });
+}
+
+// the surface shows `rect` of its texture
+fn SetRegion(entity: Entity, rect: RectPicker.PixelRect, texture_size: Vec2(f32)) void {
+    const surface = entity.GetComponentMut(SurfaceComponent) orelse return;
+    const region = Region.FromPixels(rect, texture_size).FlippedLike(.Of(surface.mTexOptions));
     surface.mTexOptions.mTextureUV0 = region.UV0;
     surface.mTexOptions.mTextureUV1 = region.UV1;
 }

@@ -127,12 +127,31 @@ pub fn ReturnOf(comptime func: anytype) type {
 /// when it is the outermost run (a failure landing them is logged). Inside a transaction already, `func` is part of that
 /// one, and what it changed goes or stays with it.
 pub fn RunTransaction(self: *Transactions, engine_context: *EngineContext, comptime func: anytype, args: anytype, comptime keep: anytype) ReturnOf(func) {
-    return self._Transact(engine_context, func, args, keep, true);
+    return self._Transact(engine_context, func, args, keep, true, {});
+}
+
+/// RunTransaction, and once `func` has returned and what it changed is going to be kept, `on_keep.Kept(engine_context,
+/// transaction)` is called just before it is: the ECSs are still as they were and the transaction is closed, so a read
+/// sees the old values, and Peek reads through it for the new ones. For undo, which copies both. Not called for a
+/// transaction that is dropped, nor inside a transaction already (then `func` is part of that one, as for
+/// RunTransaction)
+pub fn RunTransactionKept(self: *Transactions, engine_context: *EngineContext, comptime func: anytype, args: anytype, comptime keep: anytype, on_keep: anytype) ReturnOf(func) {
+    return self._Transact(engine_context, func, args, keep, true, on_keep);
+}
+
+/// Calls `func` with `args` with `transaction` open, reading what it holds the way code inside it does: for an on_keep
+/// (RunTransactionKept) reading what is about to be kept. For reading only: a change made meanwhile goes into the
+/// transaction as it ends. Only while no transaction is open
+pub fn Peek(self: *Transactions, transaction: *Transaction, comptime func: anytype, args: anytype) ReturnOf(func) {
+    std.debug.assert(self.Current() == null);
+    self.mOpenTransaction = transaction;
+    defer self.mOpenTransaction = null;
+    return @call(.auto, func, args);
 }
 
 // RunTransaction. `reported`: whether the conflict report checks it, which a batch's hooks run again on their own aren't:
-// the batch counts them itself
-fn _Transact(self: *Transactions, engine_context: *EngineContext, comptime func: anytype, args: anytype, comptime keep: anytype, reported: bool) ReturnOf(func) {
+// the batch counts them itself. `on_keep`: RunTransactionKept's, {} for none
+fn _Transact(self: *Transactions, engine_context: *EngineContext, comptime func: anytype, args: anytype, comptime keep: anytype, reported: bool, on_keep: anytype) ReturnOf(func) {
     if (self.Current() != null) return @call(.auto, func, args);
 
     engine_context.mSystems.EnterRun(engine_context);
@@ -144,6 +163,8 @@ fn _Transact(self: *Transactions, engine_context: *EngineContext, comptime func:
     // still inside the run: what keeping or dropping sets off waits like anything else in it. Code that said it failed
     // (MarkFailed) isn't kept whatever it handed back
     const kept = keep(result) and !self.mTransaction.mFailed;
+    // an irrevocable one is kept either way (_End)
+    if (@TypeOf(on_keep) != void and (kept or self.mTransaction.mIrrevocable != null)) on_keep.Kept(engine_context, &self.mTransaction);
     if (self.mTransaction.mMeasuring) self.mConflicts.Check(engine_context.Keep(), &self.mTransaction, kept or self.mTransaction.mIrrevocable != null);
     _End(engine_context, &self.mTransaction, kept);
 
@@ -323,7 +344,7 @@ pub fn RunTasks(self: *Transactions, engine_context: *EngineContext, tasks: []co
     zone.Value(round);
 
     for (serial.items) |index| {
-        _ = self._Transact(engine_context, JobGroup.Task.Run, .{tasks[index]}, _KeepUnlessFailed, false);
+        _ = self._Transact(engine_context, JobGroup.Task.Run, .{tasks[index]}, _KeepUnlessFailed, false, {});
         self.mConflicts.CountBatchHook(keep_allocator, .Done, "");
     }
 }

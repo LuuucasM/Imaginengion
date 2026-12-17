@@ -108,6 +108,7 @@ const OverlayComponent = PlayerComponents.OverlayComponent;
 
 const EditorShell = @import("EditorShell.zig");
 const EditorMenuBar = @import("EditorMenuBar.zig");
+const Histories = @import("../Undo/Histories.zig");
 const GameExport = @import("GameExport.zig");
 const AssetHandlesPanel = @import("../EditorPanels/AssetHandlesPanel.zig");
 const GameMemory = @import("../Core/GameMemory.zig");
@@ -317,6 +318,12 @@ mEditorUIRoot: Entity = .uninit,
 mShell: EditorShell = .{},
 /// The menus along the top, and which item does what (see EditorMenuBar.zig)
 mMenuBar: EditorMenuBar = .{},
+/// The undo histories: the main editor's, for the scenes being edited (the game world), and one per template window
+/// (.claude/notes/undo-plan.md). engine_context.mHistories points here
+mHistories: Histories = .{},
+/// The template window Ctrl+Z and the Edit menu work on, by its window: the one last pressed in. Null for the main
+/// editor's history, pressing anywhere outside the template windows
+mUndoWindow: ?Entity = null,
 /// One viewport quad per view the main viewport shows, in mViewportArea, in the order of the views
 mViewportQuads: std.ArrayList(Entity) = .empty,
 /// The play preview's viewport quads, one per view it shows
@@ -345,6 +352,9 @@ mActiveWorldType: EngineContext.WorldType = .Game,
 pub fn Init(self: *EditorProgram, engine_context: *EngineContext, _: std.process.Args) !void {
     const zone = Tracy.ZoneInit("EditorProgram::Init", @src());
     defer zone.Deinit();
+    //first, so the Deinit of an Init that fails part way finds it whole
+    try self.mHistories.Init(engine_context, engine_context.ProgramKeep());
+    engine_context.mHistories = &self.mHistories;
     engine_context.mAppWindow.SetIcon(@embedFile("../EngineAssets/textures/Cloud.png")) catch |err| {
         std.log.err("could not set the editor window icon: {s}", .{@errorName(err)});
     };
@@ -430,6 +440,7 @@ pub fn Init(self: *EditorProgram, engine_context: *EngineContext, _: std.process
     self.mActiveWorld = &engine_context.mGameWorld;
     self.mActiveWorldType = .Game;
 
+
     //from the first pass of the loop on, for the Profiler window, and the GPU's work from the first frame on
     try Profiler.gMain.Start(engine_context.ProgramKeep(), engine_context.Io());
     try Profiler.gGPU.Start(engine_context.ProgramKeep(), engine_context.Io());
@@ -462,6 +473,8 @@ pub fn Deinit(self: *EditorProgram, engine_context: *EngineContext) void {
     self.mEntityPanel.Deinit(engine_context.ProgramKeep());
     self.mPlayerPanel.Deinit(engine_context.ProgramKeep());
     self.mGameContextPanel.Deinit(engine_context.ProgramKeep());
+    engine_context.mHistories = null;
+    self.mHistories.Deinit(engine_context);
 }
 
 //Note other systems to consider in the on update loop
@@ -896,6 +909,11 @@ pub fn OnEvent(self: *EditorProgram, engine_context: *EngineContext, event: anyt
 pub fn OnSystemEvent(editor_program: *anyopaque, engine_context: *EngineContext, event: *const WindowEvent) anyerror!EventResult {
     const self: *EditorProgram = @ptrCast(@alignCast(editor_program));
     switch (event.*) {
+        //a step after a press is never part of a drag before it
+        .KeyboardPressed, .MousePressed => self.mHistories.NewPress(),
+        else => {},
+    }
+    switch (event.*) {
         .WindowClose => _ = self.OnWindowClose(engine_context),
         .PresentMode => |e| _ = engine_context.mRenderer.SetPresentMode(engine_context, e._Mode),
         .KeyboardPressed => |e| _ = try self.OnKeyboardPressedEvent(engine_context, e),
@@ -910,7 +928,10 @@ pub fn OnSystemEvent(editor_program: *anyopaque, engine_context: *EngineContext,
                     self.TakeBackKeys(engine_context);
                 }
             }
-            if (e._ButtonCode == .BUTTON_LEFT) try self.OnHandlePress(engine_context);
+            if (e._ButtonCode == .BUTTON_LEFT) {
+                self.mUndoWindow = self.TmplWindowUnderPointer(engine_context);
+                try self.OnHandlePress(engine_context);
+            }
             //an Alt + left drag over the editor camera's view orbits around what the press was on
             const camera_state = &engine_context.mInputManager.mEditorCamera;
             if (e._ButtonCode == .BUTTON_LEFT and camera_state.Hovered and !camera_state.Off and IsAltHeld(engine_context)) {
@@ -1017,7 +1038,7 @@ pub fn OnUIEvent(editor_program: *anyopaque, engine_context: *EngineContext, eve
     try self.mLightChannelsPanel.OnUIEvent(engine_context, entity_event);
     try self.mProjectSettingsPanel.OnUIEvent(engine_context, entity_event);
     //pixels typed into the UV editor
-    self.mUVEditorPanel.OnUIEvent(entity_event);
+    try self.mUVEditorPanel.OnUIEvent(engine_context, entity_event);
     for (self.mTmplEditPanels.items) |panel| try panel.OnUIEvent(engine_context, entity_event);
     try self.mEventScripts.OnUIEvent(engine_context, entity_event);
     return .Continue;
@@ -1360,6 +1381,10 @@ fn OpenTmpl(self: *EditorProgram, engine_context: *EngineContext, tmpl: AssetHan
         return err;
     };
     try self.mTmplEditPanels.append(engine_context.ProgramKeep(), panel);
+    //without one its edits just aren't recorded
+    self.mHistories.AddTmpl(panel.HistoryRoot()) catch |err| {
+        std.log.err("The template window has no undo history: {s}", .{@errorName(err)});
+    };
 }
 
 /// Saves and takes away the template windows that were closed, then updates the open ones
@@ -1385,19 +1410,33 @@ fn UpdateTmplEditPanels(self: *EditorProgram, engine_context: *EngineContext) !v
             continue;
         };
         try self.mSaveNotice.Show(engine_context, "Saved {s}", .{name});
+        self.mHistories.DropTmpl(engine_context, panel.HistoryRoot());
         _ = self.mTmplEditPanels.orderedRemove(i);
     }
 }
 
 /// Saves the object as a template named after it in the content browser's current folder, overwriting a file with that
-/// name, and deletes the object: the file is the template now (see Core.MakeTmpl)
+/// name, and deletes the object: the file is the template now (see Core.MakeTmpl). Undoable: undo brings the object
+/// back and parks the file in the root's undo folder (TmplFile), with the file it wrote over put back
 fn MakeTmpl(self: *EditorProgram, engine_context: *EngineContext, object: anytype) !void {
-    const extension = std.mem.span(Serializer.FileExtension(@TypeOf(object)));
-    const abs_path = try std.fmt.allocPrint(engine_context.ProgramScratch(), "{s}/{s}{s}", .{ self.mContentBrowserPanel.CurrentPath(), object.GetName(), extension });
+    const T = @TypeOf(object);
+    const scratch = engine_context.ProgramScratch();
+    const extension = std.mem.span(Serializer.FileExtension(T));
+    const abs_path = try std.fmt.allocPrint(scratch, "{s}/{s}{s}", .{ self.mContentBrowserPanel.CurrentPath(), object.GetName(), extension });
     //the content browser shows folders inside the project or the engine's assets
     const path_type = self.mContentBrowserPanel.CurrentPathType();
     const rel_path = engine_context.mAssetManager.GetRelPath(abs_path, path_type);
-    try object.MakeTmpl(engine_context, rel_path, path_type);
+
+    const target = Histories.TargetFor(engine_context, object) orelse return object.MakeTmpl(engine_context, rel_path, path_type);
+    const keep_allocator = target.mBuffer.mKeep;
+    const undo_dir = switch (path_type) {
+        .Prj, .Eng => try engine_context.mAssetManager.GetAbsPath(scratch, Histories.TmplFile.UNDO_FOLDER, path_type),
+        .Abs, .Gen => try std.fs.path.join(scratch, &.{ std.fs.path.dirname(abs_path) orelse ".", Histories.TmplFile.UNDO_FOLDER }),
+    };
+    var file: ?Histories.TmplFile = try Histories.TmplFile.Prepare(engine_context, keep_allocator, abs_path, undo_dir);
+    defer if (file) |*left| left.Abandon(engine_context, keep_allocator);
+    const name = Histories.StepName(engine_context, "Make Template", object);
+    try Histories.RecordTmpl(engine_context, target, name, &file, T.MakeTmpl, .{ object, engine_context, rel_path, path_type });
 }
 
 fn OnWindowClose(_: *EditorProgram, engine_context: *EngineContext) bool {
@@ -1567,6 +1606,8 @@ fn RunShortcut(self: *EditorProgram, engine_context: *EngineContext, command: Ed
         .HandlesMove => self.SetHandleMode(.Move),
         .HandlesRotate => self.SetHandleMode(.Rotate),
         .HandlesScale => self.SetHandleMode(.Scale),
+        .Undo => try self.RunMenuAction(engine_context, .Undo),
+        .Redo => try self.RunMenuAction(engine_context, .Redo),
         .Save => try self.RunMenuAction(engine_context, .Save),
         .SaveAs => try self.RunMenuAction(engine_context, .SaveAs),
         .SaveProjectSettings => try self.RunMenuAction(engine_context, .SaveProjectSettings),
@@ -1586,10 +1627,27 @@ fn RunShortcut(self: *EditorProgram, engine_context: *EngineContext, command: Ed
 }
 
 /// Makes what an Add menu item asks for, for the selected object (or in the scene last worked in, with nothing
-/// selected), as the hierarchy rows' menus do, and selects it
+/// selected), as the hierarchy rows' menus do, and selects it. One undo step ("New Child of Player")
 fn RunAddItem(self: *EditorProgram, engine_context: *EngineContext, item: AddMenu.Item) !void {
     const selected = if (self.mSelectedObj) |object| (if (object.IsActive()) object else null) else null;
-    const made: ?SelectedObject = switch (item) {
+    const on: ?SelectedObject = switch (item) {
+        .NewEntity => if (selected) |object| object else if (self.mWorkingScene) |scene| (if (scene.IsActive()) SelectedObject{ .scene_layer = scene } else null) else null,
+        else => selected,
+    };
+    const verb = switch (item) {
+        .NewChild => "New Child of",
+        .NewEntity => "New Entity in",
+        .NewAction => "New Action on",
+        .NewControl => "New Control on",
+    };
+    const name = if (on) |object| Histories.StepName(engine_context, verb, object) else verb;
+    const made = try Histories.Record(engine_context, on, name, MakeAddItem, .{ self, engine_context, item, selected });
+    if (made) |object| self.mSelectedObj = object;
+}
+
+// what RunAddItem makes, null for nothing
+fn MakeAddItem(self: *EditorProgram, engine_context: *EngineContext, item: AddMenu.Item, selected: ?SelectedObject) !?SelectedObject {
+    return switch (item) {
         .NewChild => if (selected) |object| switch (object) {
             .entity => |entity| .{ .entity = try entity.CreateChild(engine_context, .Entity, Entity.DefaultConfig) },
             else => null,
@@ -1610,7 +1668,6 @@ fn RunAddItem(self: *EditorProgram, engine_context: *EngineContext, item: AddMen
             else => null,
         } else null,
     };
-    if (made) |object| self.mSelectedObj = object;
 }
 
 /// Keeps the scene the selection is in, or is, as the scene last worked in
@@ -1632,23 +1689,43 @@ fn IsPointerOverEditing(self: *const EditorProgram, engine_context: *EngineConte
     return false;
 }
 
-/// Deletes the selected object, as its hierarchy row's Delete does, and selects nothing
+/// The history Ctrl+Z and the Edit menu work on: the template window last pressed in, or else the main editor's. None
+/// while playing, when what is changed is the copy being played, which no history knows
+fn UndoTarget(self: *EditorProgram, engine_context: *EngineContext) ?Histories.Target {
+    if (self.mEditorState != .Stop) return null;
+    if (self.mUndoWindow) |window| {
+        for (self.mTmplEditPanels.items) |panel| {
+            if (panel.mWindow.Eq(window)) return self.mHistories.Tmpl(engine_context, panel.HistoryRoot()) orelse break;
+        }
+    }
+    return self.mHistories.Main(engine_context);
+}
+
+/// The window of the template window the pointer is over, null when it is over none
+fn TmplWindowUnderPointer(self: *const EditorProgram, engine_context: *EngineContext) ?Entity {
+    for (self.mTmplEditPanels.items) |panel| {
+        if (panel.IsOpen() and self.IsPointerOver(engine_context, panel.mWindow)) return panel.mWindow;
+    }
+    return null;
+}
+
+/// Deletes the selected object, as its hierarchy row's Delete does, and selects nothing. One undo step
 fn DeleteSelected(self: *EditorProgram, engine_context: *EngineContext) !void {
     const selected = self.mSelectedObj orelse return;
     self.mSelectedObj = null;
     if (!selected.IsActive()) return;
     switch (selected) {
-        inline else => |object| try object.Delete(engine_context),
+        inline else => |object| try Histories.Record(engine_context, object, Histories.StepName(engine_context, "Delete", object), @TypeOf(object).Delete, .{ object, engine_context }),
     }
 }
 
 /// A copy of the selected object next to it, under the same parent, as its hierarchy row's Duplicate makes, which is
-/// selected in its place
+/// selected in its place. One undo step
 fn DuplicateSelected(self: *EditorProgram, engine_context: *EngineContext) !void {
     const selected = self.mSelectedObj orelse return;
     if (!selected.IsActive()) return;
     self.mSelectedObj = switch (selected) {
-        inline else => |object, tag| @unionInit(SelectedObject, @tagName(tag), try object.Duplicate(engine_context)),
+        inline else => |object, tag| @unionInit(SelectedObject, @tagName(tag), try Histories.Record(engine_context, object, Histories.StepName(engine_context, "Duplicate", object), @TypeOf(object).Duplicate, .{ object, engine_context })),
     };
 }
 
@@ -1770,6 +1847,10 @@ fn UpdateMenuBar(self: *EditorProgram, engine_context: *EngineContext) !void {
         .ProjectSettingsShown = self.mProjectSettingsPanel.IsOpen(),
         .Exporting = self.mGameExport.IsRunning(),
         .Selected = if (self.mSelectedObj) |selected_object| selected_object.Kind() else null,
+        .AnyModified = try AnyModified(engine_context),
+        //while playing, what is changed is the copy being played, which the history doesn't know
+        .ToUndo = if (self.UndoTarget(engine_context)) |target| (if (target.mBuffer.ToUndo()) |step| step.mName else null) else null,
+        .ToRedo = if (self.UndoTarget(engine_context)) |target| (if (target.mBuffer.ToRedo()) |step| step.mName else null) else null,
         //stopping is always allowed, starting needs a run player that can be drawn
         .CanPlayStop = self.mEditorState == .Play or (if (self.mRunPlayer) |run_player| run_player.GetRenderView() != null else false),
         .Playing = self.mEditorState == .Play,
@@ -1794,6 +1875,39 @@ fn SaveSelected(self: *EditorProgram, engine_context: *EngineContext, as: bool) 
         .entity => |entity| try self.SaveObject(engine_context, entity.GetComponent(EntitySceneComponent).?.mScene, as),
         inline else => |object| try self.SaveObject(engine_context, object, as),
     }
+}
+
+/// Saves every scene, player and game context with changes not saved yet, each as Save does (asking for a file for one
+/// never saved), and says in the save notice how it went
+fn SaveAll(self: *EditorProgram, engine_context: *EngineContext) !void {
+    const scratch = engine_context.ProgramScratch();
+    var saved: usize = 0;
+    var failed: ?[]const u8 = null;
+    inline for (.{ Scene, Player, GameContext }) |obj_t| {
+        for (try Histories.Modified(obj_t, engine_context, scratch)) |object| {
+            const name = try scratch.dupe(u8, object.GetName());
+            if (engine_context.mGameWorld.Save(engine_context, object)) {
+                saved += 1;
+            } else |err| switch (err) {
+                error.SaveCancelled => {},
+                else => {
+                    std.log.err("Failed to save {s}: {s}", .{ name, @errorName(err) });
+                    failed = name;
+                },
+            }
+        }
+    }
+    if (failed) |name| return try self.mSaveNotice.Show(engine_context, "Failed to save {s}", .{name});
+    if (saved == 0) return try self.mSaveNotice.Show(engine_context, "Nothing to save", .{});
+    try self.mSaveNotice.Show(engine_context, "Saved {d} file{s}", .{ saved, if (saved == 1) "" else "s" });
+}
+
+// whether Save All has anything to save
+fn AnyModified(engine_context: *EngineContext) !bool {
+    inline for (.{ Scene, Player, GameContext }) |obj_t| {
+        if ((try Histories.Modified(obj_t, engine_context, engine_context.ProgramScratch())).len > 0) return true;
+    }
+    return false;
 }
 
 fn SaveObject(self: *EditorProgram, engine_context: *EngineContext, object: anytype, as: bool) !void {
@@ -1885,8 +1999,15 @@ fn RunMenuAction(self: *EditorProgram, engine_context: *EngineContext, action: E
                 _ = try engine_context.mGameWorld.Load(Scene, engine_context, source.rel_path, source.path_type);
             }
         },
+        .Undo => if (self.UndoTarget(engine_context)) |target| {
+            _ = try Histories.Undo(engine_context, target);
+        },
+        .Redo => if (self.UndoTarget(engine_context)) |target| {
+            _ = try Histories.Redo(engine_context, target);
+        },
         .Save => try self.SaveSelected(engine_context, false),
         .SaveAs => try self.SaveSelected(engine_context, true),
+        .SaveAll => try self.SaveAll(engine_context),
         .ExportEntity => if (self.mSelectedObj) |selected_object| switch (selected_object) {
             .entity => |entity| {
                 const saved = engine_context.mGameWorld.SaveAs(engine_context, entity);
@@ -1898,6 +2019,8 @@ fn RunMenuAction(self: *EditorProgram, engine_context: *EngineContext, action: E
             const abs_path = try engine_context.mFileDialogs.OpenFolder(engine_context.ProgramScratch(), null);
             if (abs_path.len > 0) {
                 try engine_context.mProject.New(engine_context, abs_path);
+                //what the steps were about belongs to the project left
+                self.mHistories.ClearMain(engine_context);
                 WriteProjectBuildFiles(engine_context);
                 try self.mContentBrowserPanel.SetRoot(engine_context, engine_context.mProject.GetPath());
             }
@@ -1906,6 +2029,7 @@ fn RunMenuAction(self: *EditorProgram, engine_context: *EngineContext, action: E
             const abs_path = try engine_context.mFileDialogs.OpenFile(engine_context.ProgramScratch(), ".imprj");
             if (abs_path.len > 0) {
                 try engine_context.mProject.Open(engine_context, abs_path);
+                self.mHistories.ClearMain(engine_context);
                 WriteProjectBuildFiles(engine_context);
                 try self.mContentBrowserPanel.SetRoot(engine_context, engine_context.mProject.GetPath());
             }
@@ -2396,17 +2520,17 @@ fn UpdateTransformHandles(self: *EditorProgram, engine_context: *EngineContext) 
                 //an overlay entity's place, and its parents', are in canvas units
                 const move = if (move_drag.Canvas) |canvas| TransformGizmo.CanvasMove(canvas, world_move) else world_move;
                 const local = move_drag.StartLocal.AddVec(entity.WorldMoveToLocal(move));
-                if (!std.meta.eql(transform.GetTranslation(), local)) try entity.SetTranslation(engine_context, local);
+                if (!std.meta.eql(transform.GetTranslation(), local)) try Histories.RecordDrag(engine_context, entity, Histories.StepName(engine_context, "Move", entity), Entity.SetTranslation, .{ entity, engine_context, local });
             },
             .Scale => |*scale_drag| {
                 scale_drag.Factor = scale_drag.Drag.Factor(ray) orelse return;
                 const scale = scale_drag.Drag.Scaled(scale_drag.StartScale, scale_drag.Factor);
-                if (!std.meta.eql(transform.GetScale(), scale)) try entity.SetScale(engine_context, scale);
+                if (!std.meta.eql(transform.GetScale(), scale)) try Histories.RecordDrag(engine_context, entity, Histories.StepName(engine_context, "Scale", entity), Entity.SetScale, .{ entity, engine_context, scale });
             },
             .Rotate => |rotate_drag| {
                 const angle = rotate_drag.Drag.Angle(ray) orelse return;
                 const rotation = rotate_drag.Drag.Rotated(rotate_drag.StartRotation, angle);
-                if (!std.meta.eql(transform.GetRotation(), rotation)) try entity.SetRotation(engine_context, rotation);
+                if (!std.meta.eql(transform.GetRotation(), rotation)) try Histories.RecordDrag(engine_context, entity, Histories.StepName(engine_context, "Rotate", entity), Entity.SetRotation, .{ entity, engine_context, rotation });
             },
         }
         return;

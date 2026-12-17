@@ -30,6 +30,7 @@ const GameEvents = @import("../Scripts/GameEvents.zig");
 const ScriptsProcessor = @import("../Scripts/ScriptsProcessor.zig");
 const ScriptResult = @import("../Scripts/ScriptABI.zig").ScriptResult;
 const PathType = @import("../ECSManagers/AManager.zig").PathType;
+const Histories = @import("../Undo/Histories.zig");
 
 const EManager = @import("../ECSManagers/EManager.zig");
 const GCManager = @import("../ECSManagers/GCManager.zig");
@@ -485,12 +486,18 @@ pub fn Load(self: *WorldManager, comptime obj_t: type, engine_context: *EngineCo
     zone.Text(rel_path);
     if (obj_t == Scene) {
         const scene = try self.mSManager.LoadScene(engine_context, rel_path, path_type);
+        //as just opened, it has nothing to save, whatever the editor's history says about a scene with its UUID
+        Histories.MarkSaved(engine_context, scene);
         try self.SceneLoaded(engine_context, scene);
         return scene;
     } else if (obj_t == Player) {
-        return try self.mPManager.LoadPlayer(engine_context, rel_path, path_type);
+        const player = try self.mPManager.LoadPlayer(engine_context, rel_path, path_type);
+        Histories.MarkSaved(engine_context, player);
+        return player;
     } else if (obj_t == GameContext) {
-        return try self.mGCManager.LoadGameContext(engine_context, rel_path, path_type);
+        const game_context = try self.mGCManager.LoadGameContext(engine_context, rel_path, path_type);
+        Histories.MarkSaved(engine_context, game_context);
+        return game_context;
     } else if (obj_t == Entity) {
         @compileError("an entity has to belong to a scene, load it with Scene.LoadEntity");
     } else {
@@ -522,6 +529,7 @@ pub fn Save(self: *WorldManager, engine_context: *EngineContext, object: anytype
     const zone = Tracy.ZoneInit("WorldManager::Save", @src());
     defer zone.Deinit();
     try self.GetManager(@TypeOf(object)).SaveObject(engine_context, object);
+    Histories.MarkSaved(engine_context, object);
 }
 
 /// Asks for a file (a .imen, .imsc, .impl or .imgc, going by the object's type) and writes `object` to it.
@@ -530,6 +538,7 @@ pub fn SaveAs(self: *WorldManager, engine_context: *EngineContext, object: anyty
     const zone = Tracy.ZoneInit("WorldManager::SaveAs", @src());
     defer zone.Deinit();
     try self.GetManager(@TypeOf(object)).SaveObjectAs(engine_context, object);
+    Histories.MarkSaved(engine_context, object);
 }
 
 //===============================Scenes==============================================
