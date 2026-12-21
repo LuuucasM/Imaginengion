@@ -6,7 +6,7 @@ const EngineFiles = @import("src/Imaginengion/GameBuild/EngineFiles.zig");
 const ProjectWalk = @import("src/Imaginengion/GameBuild/ProjectWalk.zig");
 const PlatformBudgets = @import("src/Imaginengion/GameBuild/PlatformBudgets.zig");
 
-/// `zig build script -Dscript_path=<file> -Dscript_name=<name> [-Dproject_path=<folder>]`: builds one script into
+/// `zig build script -Dscript_path=<file> -Dscript_name=<name> [-Dproject_path=<folder>] [-Dscript_kind=data]`: builds one script into
 /// zig-out/bin/<name>.dll. The script file is only its variables, hooks and event handlers; the DLL's root is generated
 /// around it, exporting what the engine loads it by (ScriptExport.Exports, made from the script's struct at compile time).
 /// With a project, the script imports the project's files by their names (@import("ScoreEvent")), wherever they are in
@@ -16,6 +16,7 @@ pub fn BuildScript(b: *std.Build, module: *std.Build.Module, target: std.Build.R
     const script_path = b.option([]const u8, "script_path", "path to the script file");
     const script_name = b.option([]const u8, "script_name", "the name of the script");
     const project_path = b.option([]const u8, "project_path", "the folder of the project the script is in, if it is in one");
+    const script_kind = b.option(enum { script, data }, "script_kind", "build the file as a script (the default) or a data file") orelse .script;
 
     const script_step = b.step("script", "Build a script DLL");
 
@@ -70,12 +71,23 @@ pub fn BuildScript(b: *std.Build, module: *std.Build.Module, target: std.Build.R
         \\const IM = @import("IM");
         \\const dependencies = [_][*:0]const u8{{
         \\{s}}};
-        \\const Exports = IM.ScriptExport.Exports(@import("script"), "{s}", &dependencies);
+        \\const Exports = IM.ScriptExport.{s}(@import("script"), "{s}", &dependencies);
         \\export fn IM_GetScriptInfo() callconv(.c) *const IM.ScriptABI.ScriptInfo {{
         \\    return &Exports.info;
         \\}}
         \\
-    , .{ dependency_list.items, std.fs.path.stem(name) });
+    , .{
+        dependency_list.items,
+        switch (script_kind) {
+            .script => "Exports",
+            .data => "DataExports",
+        },
+        //a data file's struct is found by the file's own name (DataOf), whatever its DLL is called
+        switch (script_kind) {
+            .script => std.fs.path.stem(name),
+            .data => std.fs.path.stem(path),
+        },
+    });
     const root_file = b.addWriteFiles().add("script_root.zig", root_source);
 
     const script_dll = b.addLibrary(.{

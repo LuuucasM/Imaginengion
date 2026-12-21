@@ -4,6 +4,7 @@ pub const AttribComponent = @import("Shared/AttribComponent.zig");
 pub const TimerComponent = @import("Shared/TimerComponent.zig");
 pub const ActionComponent = @import("Shared/ActionComponent.zig");
 pub const EnumComponent = @import("Shared/EnumComponent.zig");
+pub const DataComponent = @import("Shared/DataComponent.zig");
 pub const AudioComponent = @import("Shared/AudioComponent.zig");
 pub const UUIDComponent = @import("Shared/UUIDComponent.zig");
 pub const NameComponent = @import("Shared/NameComponent.zig");
@@ -33,6 +34,7 @@ pub const ComponentsList = [_]type{
     TimerComponent,
     ActionComponent,
     EnumComponent,
+    DataComponent,
     AudioComponent,
     UUIDComponent,
     NameComponent,
@@ -63,6 +65,7 @@ pub const ComponentsPanelList = [_]type{
     TimerComponent,
     ActionComponent,
     EnumComponent,
+    DataComponent,
     SceneComponent,
     PhysicsComponent,
     AudioComponent,
@@ -78,6 +81,7 @@ pub const SerializeList = [_]type{
     TimerComponent,
     ActionComponent,
     EnumComponent,
+    DataComponent,
     AudioComponent,
     PhysicsComponent,
     SceneComponent,
@@ -100,6 +104,7 @@ pub const EComponents = enum(u16) {
     TimerComponent = ListInd(&ComponentsList, TimerComponent),
     ActionComponent = ListInd(&ComponentsList, ActionComponent),
     EnumComponent = ListInd(&ComponentsList, EnumComponent),
+    DataComponent = ListInd(&ComponentsList, DataComponent),
     AudioComponent = ListInd(&ComponentsList, AudioComponent),
     UUIDComponent = ListInd(&ComponentsList, UUIDComponent),
     NameComponent = ListInd(&ComponentsList, NameComponent),

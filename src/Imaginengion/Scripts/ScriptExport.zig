@@ -48,9 +48,7 @@ pub fn Exports(comptime Script: type, comptime script_name: []const u8, comptime
     const code_timer_fn_names = comptime CodeTimerFns.NamesOf(Script, Owner);
 
     return struct {
-        /// the instances, by the ids the engine hands out (u20 for the index, as the ECS does). Each is allocated on its
-        /// own so it never moves: a hook can make another instance (spawn a copy of its object) while its self is in use
-        var gInstances: SparseSet(u32, u20, *Script, false) = .empty;
+        const instances = Instances(Script, .Script);
 
         pub const info: ScriptInfo = .{
             .mOwner = owner_kind,
@@ -58,10 +56,10 @@ pub fn Exports(comptime Script: type, comptime script_name: []const u8, comptime
             .mFields = &fields,
             .mFieldCount = fields.len,
             .mDataSize = @sizeOf(Script),
-            .mNewInstance = &NewInstance,
-            .mFreeInstance = &FreeInstance,
-            .mGetInstance = &GetInstance,
-            .mDeinit = &Deinit,
+            .mNewInstance = &instances.NewInstance,
+            .mFreeInstance = &instances.FreeInstance,
+            .mGetInstance = &instances.GetInstance,
+            .mDeinit = &instances.Deinit,
             .mHandlers = &handlers,
             .mHandlerCount = handlers.len,
             .mTimerLinks = &timer_link_table,
@@ -141,37 +139,6 @@ pub fn Exports(comptime Script: type, comptime script_name: []const u8, comptime
             }.Run;
         }
 
-        //the instance is its script child's, so its world's; the list of them is the script asset's, so the engine's
-        fn NewInstance(engine_context: *EngineContext, keep_allocator: *const std.mem.Allocator, id: u32, copy_from: ?*const anyopaque) callconv(.c) bool {
-            const instance = keep_allocator.create(Script) catch return false;
-            instance.* = if (copy_from) |from| @as(*const Script, @ptrCast(@alignCast(from))).* else .{};
-            _ = gInstances.AddValue(engine_context.Keep(), id, instance) catch {
-                keep_allocator.destroy(instance);
-                return false;
-            };
-            return true;
-        }
-
-        fn FreeInstance(_: *EngineContext, keep_allocator: *const std.mem.Allocator, id: u32) callconv(.c) void {
-            if (!gInstances.HasSparse(id)) return;
-            keep_allocator.destroy(gInstances.GetValueBySparse(id).*);
-            gInstances.Remove(id);
-        }
-
-        fn GetInstance(id: u32) callconv(.c) ?*anyopaque {
-            if (!gInstances.HasSparse(id)) return null;
-            return @ptrCast(gInstances.GetValueBySparse(id).*);
-        }
-
-        //every instance has been freed through FreeInstance by now (ScriptAsset.Reload, ScriptComponent.Deinit), each in
-        //the Keep it was made in, which only the engine knows
-        fn Deinit(engine_context: *EngineContext) callconv(.c) void {
-            //one still here was never given back, and is left for the leak check to report
-            if (gInstances.mValues.items.len > 0) std.log.err("{d} instance(s) of a script's variables were never freed", .{gInstances.mValues.items.len});
-            gInstances.Deinit(engine_context.Keep());
-            gInstances = .empty;
-        }
-
         fn Hooks() [ScriptABI.HOOK_COUNT]?*const anyopaque {
             @setEvalBranchQuota(100_000);
             var hooks: [ScriptABI.HOOK_COUNT]?*const anyopaque = @splat(null);
@@ -226,6 +193,119 @@ pub fn Exports(comptime Script: type, comptime script_name: []const u8, comptime
             return Finish(script_name, name, @call(.auto, @field(Script, name), .{ self, engine_context, owner } ++ args));
         }
     };
+}
+
+/// Where a script's or a data file's variables are kept in its DLL: one instance per script child or DataComponent, by
+/// the instance id the engine hands out. `kind` keeps a script's apart from a data file's of the same struct, which only
+/// a test builds both of into one exe
+fn Instances(comptime T: type, comptime kind: enum { Script, Data }) type {
+    _ = kind;
+    return struct {
+        /// the instances, by the ids the engine hands out (u20 for the index, as the ECS does). Each is allocated on its
+        /// own so it never moves: a hook can make another instance (spawn a copy of its object) while its self is in use
+        var gInstances: SparseSet(u32, u20, *T, false) = .empty;
+
+        //the instance is its script child's (or DataComponent's object's), so its world's; the list of them is the
+        //asset's, so the engine's
+        pub fn NewInstance(engine_context: *EngineContext, keep_allocator: *const std.mem.Allocator, id: u32, copy_from: ?*const anyopaque) callconv(.c) bool {
+            const instance = keep_allocator.create(T) catch return false;
+            instance.* = if (copy_from) |from| @as(*const T, @ptrCast(@alignCast(from))).* else .{};
+            _ = gInstances.AddValue(engine_context.Keep(), id, instance) catch {
+                keep_allocator.destroy(instance);
+                return false;
+            };
+            return true;
+        }
+
+        pub fn FreeInstance(_: *EngineContext, keep_allocator: *const std.mem.Allocator, id: u32) callconv(.c) void {
+            if (!gInstances.HasSparse(id)) return;
+            keep_allocator.destroy(gInstances.GetValueBySparse(id).*);
+            gInstances.Remove(id);
+        }
+
+        pub fn GetInstance(id: u32) callconv(.c) ?*anyopaque {
+            if (!gInstances.HasSparse(id)) return null;
+            return @ptrCast(gInstances.GetValueBySparse(id).*);
+        }
+
+        //every instance has been freed through FreeInstance by now (ScriptAsset.Reload, ScriptComponent.Deinit), each in
+        //the Keep it was made in, which only the engine knows
+        pub fn Deinit(engine_context: *EngineContext) callconv(.c) void {
+            //one still here was never given back, and is left for the leak check to report
+            if (gInstances.mValues.items.len > 0) std.log.err("{d} instance(s) of a script's variables were never freed", .{gInstances.mValues.items.len});
+            gInstances.Deinit(engine_context.Keep());
+            gInstances = .empty;
+        }
+    };
+}
+
+/// The struct a data file holds: the one named after the file (`pub const ItemLooks = struct {...}` in ItemLooks.zig), or
+/// the whole file when it has none, the way a script is. `data_name` is the file's name without .zig
+pub fn DataOf(comptime File: type, comptime data_name: []const u8) type {
+    if (@hasDecl(File, data_name) and @TypeOf(@field(File, data_name)) == type and @typeInfo(@field(File, data_name)) == .@"struct") {
+        return @field(File, data_name);
+    }
+    return File;
+}
+
+/// Everything the DLL of a data file exports (`zig build script -Dscript_kind=data`): a ScriptInfo with its struct's
+/// fields (DataOf) and nothing that runs, since a data file is only values a DataComponent holds. Its functions are
+/// helpers for whoever reads it, and none is a hook, a game event handler or a timer or action link's: those are a compile
+/// error, as is a variable that only a running script can use. mOwner means nothing for it. `data_name` is the file's
+/// name without .zig. `dependencies` are the absolute paths of the project files it imports
+pub fn DataExports(comptime File: type, comptime data_name: []const u8, comptime dependencies: []const [*:0]const u8) type {
+    const Data = DataOf(File, data_name);
+    comptime CheckData(Data, data_name);
+    const fields = comptime FieldsOf(Data, data_name);
+
+    return struct {
+        const instances = Instances(Data, .Data);
+        const no_handlers = [0]ScriptABI.EventHandler{};
+        const no_links = [0]ScriptABI.LinkDesc{};
+        const no_code_timer_fns = [0]ScriptABI.CodeTimerFn{};
+
+        pub const info: ScriptInfo = .{
+            .mOwner = .Entity,
+            .mHooks = @splat(null),
+            .mFields = &fields,
+            .mFieldCount = fields.len,
+            .mDataSize = @sizeOf(Data),
+            .mNewInstance = &instances.NewInstance,
+            .mFreeInstance = &instances.FreeInstance,
+            .mGetInstance = &instances.GetInstance,
+            .mDeinit = &instances.Deinit,
+            .mHandlers = &no_handlers,
+            .mHandlerCount = 0,
+            .mTimerLinks = &no_links,
+            .mTimerLinkCount = 0,
+            .mActionLinks = &no_links,
+            .mActionLinkCount = 0,
+            .mCodeTimerFns = &no_code_timer_fns,
+            .mCodeTimerFnCount = 0,
+            .mDependencies = dependencies.ptr,
+            .mDependencyCount = dependencies.len,
+        };
+    };
+}
+
+/// A compile error for a data struct with anything that runs code, or a variable only a running script can use
+fn CheckData(comptime Data: type, comptime data_name: []const u8) void {
+    @setEvalBranchQuota(100_000);
+    if (@typeInfo(Data) != .@"struct") @compileError(data_name ++ ": a data file is a struct: its fields, and any helper functions");
+    for (std.enums.values(Hook)) |hook| {
+        if (@hasDecl(Data, @tagName(hook))) @compileError(data_name ++ ": has " ++ @tagName(hook) ++ ", but a data file runs no code. Add it as a script instead, or rename the function");
+    }
+    for (HandlerNames(Data, data_name)) |name| {
+        @compileError(data_name ++ ": " ++ name ++ " handles a game event, but a data file runs no code. Add it as a script instead");
+    }
+    const struct_info = @typeInfo(Data).@"struct";
+    for (struct_info.field_names, struct_info.field_types) |name, T| {
+        const kind = FieldKind.Of(T) orelse continue;
+        switch (kind) {
+            .CodeTimer, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => @compileError(data_name ++ ": " ++ name ++ " runs a script's function, but a data file has none to run. Keep it in a script"),
+            else => {},
+        }
+    }
 }
 
 /// Whether a file's struct is a script: it has a hook, a game event handler, or a timer or action link. A project's other

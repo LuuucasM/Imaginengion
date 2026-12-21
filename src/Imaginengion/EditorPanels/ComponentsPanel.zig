@@ -27,6 +27,7 @@ const SurfaceComponent = EntityComponents.SurfaceComponent;
 const RigidBodyComponent = EntityComponents.RigidBodyComponent;
 const AudioComponent = EntityComponents.AudioComponent;
 const EnumComponent = EntityComponents.EnumComponent;
+const DataComponent = EntityComponents.DataComponent;
 const ActionComponent = EntityComponents.ActionComponent;
 const ControlComponent = @import("../ECSComponents/PComponents.zig").ControlComponent;
 const PlayerNameComponent = @import("../ECSComponents/PComponents.zig").NameComponent;
@@ -81,6 +82,8 @@ mBuiltFor: ?SelectedObject = null,
 mBuiltPresent: u64 = 0,
 /// The collision layer names it was built with (CollisionLayers.mVersion): a collider's checkboxes show them
 mBuiltLayerNames: u64 = 0,
+/// The build of the data file its DataComponent's rows were made for (DataVersion): a new build can move the fields
+mBuiltData: u64 = 0,
 /// The buttons it added under components, and the rigid body type dropdown, if there is one
 mButtons: std.ArrayList(ButtonAction) = .empty,
 mBodyType: ?Entity = null,
@@ -138,7 +141,7 @@ pub fn Update(self: *ComponentsPanel, engine_context: *EngineContext, selected: 
 
     const present = PresentOf(object);
     const layer_names = NamesVersion(engine_context);
-    const stale = if (self.mBuiltFor) |built| !built.Eq(object) or present != self.mBuiltPresent or layer_names != self.mBuiltLayerNames or EnumFileChanged(engine_context, object) or self.TakeRebuild(engine_context) else true;
+    const stale = if (self.mBuiltFor) |built| !built.Eq(object) or present != self.mBuiltPresent or layer_names != self.mBuiltLayerNames or DataVersion(object) != self.mBuiltData or EnumFileChanged(engine_context, object) or self.TakeRebuild(engine_context) else true;
     if (stale) try self.Rebuild(engine_context, object, present);
     try WidgetActions.ShowLine(engine_context, self.mTitle, object.Name());
     try WidgetActions.ShowLine(engine_context, self.mMessage, if (present == 0) "No components yet. Right click to add one" else "");
@@ -322,6 +325,7 @@ fn Rebuild(self: *ComponentsPanel, engine_context: *EngineContext, object: Selec
     self.mBuiltFor = object;
     self.mBuiltPresent = present;
     self.mBuiltLayerNames = NamesVersion(engine_context);
+    self.mBuiltData = DataVersion(object);
     switch (object) {
         .entity => |entity| try self.mEntityList.Build(engine_context, self.mArea, self.mArea, entity, self),
         .scene_layer => |scene| try self.mSceneList.Build(engine_context, self.mArea, self.mArea, scene, self),
@@ -404,6 +408,18 @@ fn ToListAction(comptime List: type, action: Action) List.Action {
 
 /// Both name sets the inspector shows on checkboxes, the collision layers' and the light channels', as one number that
 /// changes when either is renamed, so the components are built again with the new names
+/// Which build of which data file the selected object's DataComponent values are in, 0 for none: changes when a file is
+/// dropped on it, its file is built again (DataAsset.Generation), or it gets values for the first time
+fn DataVersion(object: SelectedObject) u64 {
+    return switch (object) {
+        inline else => |typed| blk: {
+            const data = typed.GetComponent(DataComponent) orelse break :blk 0;
+            const asset = data.AssetOf() orelse break :blk 0;
+            break :blk (@as(u64, data.mValuesFile.mID) << 32) | asset.Generation();
+        },
+    };
+}
+
 fn NamesVersion(engine_context: *const EngineContext) u64 {
     return @as(u64, engine_context.mCollisionLayers.mVersion) << 32 | engine_context.mLightChannels.mVersion;
 }

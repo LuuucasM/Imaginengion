@@ -6,7 +6,10 @@
 //! the object's UUID. A timer or action link (TimerLink, ActionLink) is one too: its table entry is its object handle's. It keeps to ObjectLink, with what it wants kept on its script child (ScriptComponent.mLinks). A file
 //! variable holds a reference on its file's asset that follows the variable around: a template (IM.Tmpl) is only the
 //! file, an object's file (IM.ObjectFile) adds the object loaded from it, and an asset (IM.Texture, IM.Audio, see
-//! AssetVar) is only the file too
+//! AssetVar) is only the file too.
+//! A data file's fields (a DataComponent's, see DataAsset) are the same kind of table and instance, held by the object
+//! itself rather than a script child: the functions that find them take which component holds them (`Holder`,
+//! ScriptComponent or DataComponent), and the ones named for scripts are those with ScriptComponent
 const std = @import("std");
 const ScriptABI = @import("ScriptABI.zig");
 const ObjectFile = @import("ObjectFile.zig");
@@ -26,6 +29,7 @@ const Inspector = @import("../UI/Inspector.zig");
 const Widgets = @import("../UI/Widgets.zig");
 const MathTypes = @import("../Math/MathTypes.zig");
 const ScriptComponent = @import("../ECSComponents/Shared/ScriptComponent.zig");
+const DataComponent = @import("../ECSComponents/Shared/DataComponent.zig");
 const ScriptAsset = @import("../ECSComponents/Asset/ScriptAsset.zig");
 const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 const Tracy = @import("../Core/Tracy.zig");
@@ -50,8 +54,9 @@ pub fn AssetOf(component: *const ScriptComponent) ?*ScriptAsset {
     return handle.mManager.GetLoadedAsset(ScriptAsset, handle.mID);
 }
 
-/// A script child's variables, null for one with none yet (its script never loaded)
-pub fn InstanceOf(component: *const ScriptComponent) ?Instance {
+/// A script child's variables (or a DataComponent's fields), null for one with none yet (its file never loaded)
+pub fn InstanceOf(component: anytype) ?Instance {
+    if (@TypeOf(component.*) == DataComponent) return component.Values();
     const id = component.mInstance orelse return null;
     const asset = AssetOf(component) orelse return null;
     return .{ .mInfo = asset.GetInfo(), .mData = asset.GetInstance(id) orelse return null };
@@ -125,7 +130,7 @@ fn At(comptime T: type, data: *anyopaque, field: FieldDesc) *T {
 /// Writes the variables of `component`'s `instance` as a JSON object, by name. An object variable is written as its
 /// object's UUID, or the one it is waiting for, and left out when it is empty (or points at something with no UUID, which
 /// could not be found again). A hidden variable (FieldDesc.IsHidden) is never written
-pub fn Write(component: *const ScriptComponent, instance: Instance, jw: anytype) !void {
+pub fn Write(component: anytype, instance: Instance, jw: anytype) !void {
     const info = instance.mInfo;
     const data = instance.mData;
     try jw.beginObject();
@@ -187,7 +192,13 @@ fn WriteField(jw: anytype, field: FieldDesc, value: anytype) !void {
 /// made. A variable that isn't in it, or is of another kind there (the script was changed since), keeps what it has.
 /// An object variable waits for its object, see Relink. An object file's object is set once it is loaded, see ResolveObjectFile
 pub fn Read(engine_context: *EngineContext, script: anytype, values: std.json.Value) !void {
-    const component = script.GetComponentMut(ScriptComponent) orelse return;
+    try ReadInto(ScriptComponent, engine_context, script, values);
+}
+
+/// Read for the variables `Holder` (ScriptComponent or DataComponent) of `script` holds: a script child's, or an
+/// object's data fields
+pub fn ReadInto(comptime Holder: type, engine_context: *EngineContext, script: anytype, values: std.json.Value) !void {
+    const component = script.GetComponentMut(Holder) orelse return;
     const instance = InstanceOf(component) orelse return;
     if (values != .object) return;
     for (instance.mInfo.Fields(), 0..) |field, index| {
@@ -233,7 +244,7 @@ pub fn Read(engine_context: *EngineContext, script: anytype, values: std.json.Va
             },
             inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| {
                 const uuid = UUIDOf(value) orelse continue;
-                try component.SetLink(script.KeepFor(ScriptComponent), field.Name(), uuid);
+                try component.SetLink(script.KeepFor(Holder), field.Name(), uuid);
                 At(kind.ObjectType(), data, field).* = ObjectLink.Waiting(kind.ObjectType(), script.mManager);
             },
             inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile, .Texture, .Audio => |kind| {
@@ -245,7 +256,7 @@ pub fn Read(engine_context: *EngineContext, script: anytype, values: std.json.Va
                 try engine_context.mSerializer.AddResolveReq(engine_context.Keep(), .{
                     .Requester = Serializer.Requester.Init(script),
                     .UUID = uuid,
-                    .Resolve = ResolveObjectFile,
+                    .Resolve = ResolveObjectFileFor(Holder),
                     .Field = @intCast(index),
                 });
             },
@@ -260,19 +271,23 @@ pub fn Relink(_: *EngineContext, world: *WorldManager) !void {
     defer zone.Deinit();
 
     inline for (.{ Entity, Scene, Player, GameContext }) |ObjectType| {
-        const manager = world.GetManager(ObjectType);
-        const script_ids = try manager.GetGroup(world.Scratch(), GroupQuery{ .Component = ScriptComponent });
-        for (script_ids.items) |script_id| {
-            const component = manager.GetComponent(ScriptComponent, script_id) orelse continue;
-            if (component.mLinks.items.len == 0) continue;
-            const instance = InstanceOf(component) orelse continue;
-            for (instance.mInfo.Fields()) |field| {
-                switch (field.mKind) {
-                    inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| {
-                        ObjectLink.Relink(At(kind.ObjectType(), instance.mData, field), component.GetLink(field.Name()));
-                    },
-                    else => {},
-                }
+        inline for (.{ ScriptComponent, DataComponent }) |Holder| try RelinkHeld(Holder, world, ObjectType);
+    }
+}
+
+fn RelinkHeld(comptime Holder: type, world: *WorldManager, comptime ObjectType: type) !void {
+    const manager = world.GetManager(ObjectType);
+    const script_ids = try manager.GetGroup(world.Scratch(), GroupQuery{ .Component = Holder });
+    for (script_ids.items) |script_id| {
+        const component = manager.GetComponent(Holder, script_id) orelse continue;
+        if (component.mLinks.items.len == 0) continue;
+        const instance = InstanceOf(component) orelse continue;
+        for (instance.mInfo.Fields()) |field| {
+            switch (field.mKind) {
+                inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| {
+                    ObjectLink.Relink(At(kind.ObjectType(), instance.mData, field), component.GetLink(field.Name()));
+                },
+                else => {},
             }
         }
     }
@@ -280,14 +295,19 @@ pub fn Relink(_: *EngineContext, world: *WorldManager) !void {
 
 /// Makes what `script`'s object variables want match what they point at, after one is edited, see ObjectLink.WantedNow
 pub fn SyncLinks(script: anytype) !void {
-    const component = script.GetComponentMut(ScriptComponent) orelse return;
+    try SyncLinksIn(ScriptComponent, script);
+}
+
+/// SyncLinks for the variables `Holder` (ScriptComponent or DataComponent) of `script` holds
+pub fn SyncLinksIn(comptime Holder: type, script: anytype) !void {
+    const component = script.GetComponentMut(Holder) orelse return;
     const instance = InstanceOf(component) orelse return;
     for (instance.mInfo.Fields()) |field| {
         switch (field.mKind) {
             inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| {
                 const object = At(kind.ObjectType(), instance.mData, field).*;
                 if (ObjectLink.WantedNow(object, component.GetLink(field.Name()))) |uuid| {
-                    try component.SetLink(script.KeepFor(ScriptComponent), field.Name(), uuid);
+                    try component.SetLink(script.KeepFor(Holder), field.Name(), uuid);
                 } else {
                     component.RemoveLink(field.Name());
                 }
@@ -297,14 +317,22 @@ pub fn SyncLinks(script: anytype) !void {
     }
 }
 
-/// Points object file variable number `field_index` of `requester`'s script at the object with UUID `uuid` in its world, false if
-/// that isn't loaded yet
-fn ResolveObjectFile(requester: Serializer.Requester, uuid: u64, field_index: u32) bool {
+/// Points object file variable number `field_index` of `requester`'s script (or data fields, for a DataComponent) at the
+/// object with UUID `uuid` in its world, false if that isn't loaded yet
+fn ResolveObjectFileFor(comptime Holder: type) *const fn (Serializer.Requester, u64, u32) bool {
+    return &struct {
+        fn Resolve(requester: Serializer.Requester, uuid: u64, field_index: u32) bool {
+            return ResolveObjectFile(Holder, requester, uuid, field_index);
+        }
+    }.Resolve;
+}
+
+fn ResolveObjectFile(comptime Holder: type, requester: Serializer.Requester, uuid: u64, field_index: u32) bool {
     switch (requester) {
         .Bus => return true,
         inline else => |script| {
             //the script may have been removed or broken since the request was made, nothing left to resolve
-            const component = script.GetComponent(ScriptComponent) orelse return true;
+            const component = script.GetComponent(Holder) orelse return true;
             const instance = InstanceOf(component) orelse return true;
             if (field_index >= instance.mInfo.mFieldCount) return true;
             const field = instance.mInfo.mFields[field_index];
@@ -469,7 +497,12 @@ pub fn ReleaseDropped(old_info: *const ScriptInfo, old_data: *anyopaque, new_inf
 /// what is built again when a field that rebuilds is edited (see Inspector.Builder). Nothing for a script with no
 /// variables, or that never loaded, and nothing for a hidden variable (FieldDesc.IsHidden)
 pub fn BuildFields(engine_context: *EngineContext, parent: Entity, root: Entity, script: anytype) !void {
-    const component = script.GetComponent(ScriptComponent) orelse return;
+    try BuildFieldsFor(ScriptComponent, engine_context, parent, root, script);
+}
+
+/// BuildFields for the variables `Holder` (ScriptComponent or DataComponent) of `script` holds
+pub fn BuildFieldsFor(comptime Holder: type, engine_context: *EngineContext, parent: Entity, root: Entity, script: anytype) !void {
+    const component = script.GetComponent(Holder) orelse return;
     const instance = InstanceOf(component) orelse return;
     const info = instance.mInfo;
     if (info.mFieldCount == 0) return;
@@ -486,9 +519,9 @@ pub fn BuildFields(engine_context: *EngineContext, parent: Entity, root: Entity,
         .mRoot = root,
         .mObject = Inspector.ObjectRef.Of(script),
         .mBase = @intFromPtr(copy.ptr),
-        .mResolve = ResolveFor(@TypeOf(script)),
-        .mKeepOf = Inspector.KeepOfFor(@TypeOf(script), ScriptComponent),
-        .mAfterEdit = AfterEditFor(@TypeOf(script)),
+        .mResolve = ResolveFor(Holder, @TypeOf(script)),
+        .mKeepOf = Inspector.KeepOfFor(@TypeOf(script), Holder),
+        .mAfterEdit = AfterEditFor(Holder, @TypeOf(script)),
     };
     for (info.Fields()) |field| {
         if (field.IsHidden()) continue;
@@ -534,12 +567,18 @@ fn Label(name: []const u8) []const u8 {
 
 /// Finds a script child's variables again, for the rows that edit them: null once it, its script or its instance has gone.
 /// Inside a transaction (an edit being recorded for undo) what they are now is written down first, as GetComponentMut
-/// copies a component before it is changed (Transaction.NoteScriptValues)
-fn ResolveFor(comptime object_type: type) *const fn (Inspector.ObjectRef) ?*anyopaque {
+/// copies a component before it is changed (Transaction.NoteScriptValues). A DataComponent's fields need nothing written
+/// down: GetComponentMut copies the component, and its Clone copies the fields into an instance of their own, which the
+/// edit goes into
+fn ResolveFor(comptime Holder: type, comptime object_type: type) *const fn (Inspector.ObjectRef) ?*anyopaque {
     return &struct {
         fn Resolve(object: Inspector.ObjectRef) ?*anyopaque {
             const script = @field(object, @tagName(ScriptABI.OwnerKind.Of(object_type)));
             if (!script.IsActive()) return null;
+            if (Holder == DataComponent) {
+                const component = script.GetComponentMut(DataComponent) orelse return null;
+                return (InstanceOf(component) orelse return null).mData;
+            }
             const instance = ForEdit(script) orelse return null;
             return instance.mData;
         }
@@ -592,10 +631,10 @@ pub fn Restore(engine_context: *EngineContext, script: anytype, values: std.json
 }
 
 /// A script's variables only matter to the script, all that has to catch up when one is edited is what it wants
-fn AfterEditFor(comptime object_type: type) *const fn (*EngineContext, Inspector.ObjectRef) anyerror!bool {
+fn AfterEditFor(comptime Holder: type, comptime object_type: type) *const fn (*EngineContext, Inspector.ObjectRef) anyerror!bool {
     return &struct {
         fn AfterEdit(_: *EngineContext, object: Inspector.ObjectRef) anyerror!bool {
-            try SyncLinks(@field(object, @tagName(ScriptABI.OwnerKind.Of(object_type))));
+            try SyncLinksIn(Holder, @field(object, @tagName(ScriptABI.OwnerKind.Of(object_type))));
             return false;
         }
     }.AfterEdit;

@@ -22,6 +22,7 @@ const PComponents = @import("../ECSComponents/PComponents.zig");
 const SComponents = @import("../ECSComponents/SComponents.zig");
 
 const ScriptComponent = @import("../ECSComponents/Shared/ScriptComponent.zig");
+const DataComponent = @import("../ECSComponents/Shared/DataComponent.zig");
 const ChildComponent = @import("../ECS/Components.zig").ChildComponent;
 const EntitySceneComponent = EComponents.EntitySceneComponent;
 const StackPosComponent = SComponents.StackPosComponent;
@@ -983,6 +984,39 @@ pub fn SyncScripts(engine_context: *EngineContext, worlds: []const *WorldManager
                     }
                 }
                 try SetUpScript(ObjectType, .{ .mID = script_id, .mManager = world_manager }, engine_context);
+            }
+        }
+    }
+    try SyncData(engine_context, worlds);
+}
+
+/// SyncScripts for data files (DataComponent): each whose file or a project file it imports changed is built again and
+/// swapped in, every DataComponent keeping its values by field name (DataAsset.Reload). One that never built gets values
+/// now if it does
+fn SyncData(engine_context: *EngineContext, worlds: []const *WorldManager) !void {
+    const asset_manager = &engine_context.mAssetManager;
+    const scratch_allocator = engine_context.Scratch();
+    var reloaded: std.AutoHashMapUnmanaged(AssetHandle.Type, void) = .empty;
+    for (worlds) |world_manager| {
+        inline for (.{ Entity, Scene, Player, GameContext }) |ObjectType| {
+            const manager = world_manager.GetManager(ObjectType);
+            const ids = try manager.GetGroup(scratch_allocator, GroupQuery{ .Component = DataComponent });
+            for (ids.items) |id| {
+                const object: ObjectType = .{ .mID = id, .mManager = world_manager };
+                const data = object.GetComponentMut(DataComponent).?;
+                const loaded = data.AssetOf();
+                if (loaded) |data_asset| {
+                    const handle = data.mValuesFile;
+                    const import_changed = data_asset.DependencyChanged(engine_context);
+                    if (!asset_manager.FileChanged(handle.mID) and !import_changed) continue;
+                    if (reloaded.contains(handle.mID)) continue;
+                    try reloaded.put(scratch_allocator, handle.mID, {});
+                    const file_data = handle.GetFileMetaData();
+                    const abs_path = try asset_manager.GetAbsPath(scratch_allocator, file_data.mRelPath.items, file_data.mPathType);
+                    _ = try data_asset.Reload(engine_context, abs_path, file_data.mRelPath.items, import_changed);
+                } else if (data.mFile.IsIDValid() and asset_manager.FileChanged(data.mFile.mID)) {
+                    _ = try data.Follow(engine_context, object.KeepFor(DataComponent));
+                }
             }
         }
     }

@@ -1,5 +1,5 @@
-//! Building and loading a script's DLL on Windows, for ScriptAsset. A build goes to zig-out/bin/<file name>.dll, and what
-//! is loaded is a numbered copy of it (<file name>.<generation>.dll): Windows won't let a loaded DLL be written over, and
+//! Building and loading a script's DLL on Windows, for ScriptAsset. A build goes to zig-out/bin/<file name>.dll (a data
+//! file's to <file name>.data.dll, so one file can be both), and what is loaded is a numbered copy of it (<file name>.<generation>.dll): Windows won't let a loaded DLL be written over, and
 //! the old build has to stay loaded while the next one is built, to keep running if that one doesn't
 const std = @import("std");
 const builtin = @import("builtin");
@@ -14,12 +14,21 @@ mLib: ?std.os.windows.HMODULE = null,
 /// the copy that is loaded, deleted once it is unloaded
 mLoadedPath: std.ArrayList(u8) = .empty,
 
-/// Builds the script at abs_path into zig-out/bin/<file name>.dll with the engine's own build (zig build script)
-pub fn Build(engine_context: *EngineContext, abs_path: []const u8, rel_path: []const u8) !void {
+/// What the DLL of the file at abs_path is called, built as `kind`
+fn DllName(scratch_allocator: std.mem.Allocator, abs_path: []const u8, kind: ScriptAsset.Kind) ![]const u8 {
+    const name = std.fs.path.basename(abs_path);
+    return switch (kind) {
+        .Script => name,
+        .Data => try std.fmt.allocPrint(scratch_allocator, "{s}.data", .{name}),
+    };
+}
+
+/// Builds the file at abs_path as `kind` into zig-out/bin/<DllName>.dll with the engine's own build (zig build script)
+pub fn Build(engine_context: *EngineContext, abs_path: []const u8, rel_path: []const u8, kind: ScriptAsset.Kind) !void {
     const zone = Tracy.ZoneInit("WindowsScriptAsset::Build", @src());
     defer zone.Deinit();
 
-    const name = std.fs.path.basename(abs_path);
+    const name = try DllName(engine_context.Scratch(), abs_path, kind);
     const path_arg = try std.fmt.allocPrint(engine_context.Scratch(), "-Dscript_path={s}", .{abs_path});
     const name_arg = try std.fmt.allocPrint(engine_context.Scratch(), "-Dscript_name={s}", .{name});
     const environ_map = try engine_context.mEnviron.createMap(engine_context.Scratch());
@@ -35,6 +44,7 @@ pub fn Build(engine_context: *EngineContext, abs_path: []const u8, rel_path: []c
         //layout can differ between modes, so a script built in another one reads their fields from the wrong place
         "-Doptimize=" ++ @tagName(builtin.mode),
     });
+    if (kind == .Data) try argv.append(engine_context.Scratch(), "-Dscript_kind=data");
     //a project's script can import the project's files by their names (see build_script.zig)
     const project = &engine_context.mProject;
     if (project.IsOpen() and std.mem.startsWith(u8, abs_path, project.mPath.items)) {
@@ -51,7 +61,7 @@ pub fn Build(engine_context: *EngineContext, abs_path: []const u8, rel_path: []c
     });
     const result = try child.wait(engine_context.Io());
     if (result != .exited) {
-        std.log.err("Unable to correctly compile script {s} it terminated by {s}!", .{ rel_path, @tagName(result) });
+        std.log.err("Unable to correctly compile {s} it terminated by {s}!", .{ rel_path, @tagName(result) });
         return error.AssetInitFailed;
     }
     if (result.exited != 0) {
@@ -61,10 +71,10 @@ pub fn Build(engine_context: *EngineContext, abs_path: []const u8, rel_path: []c
     std.log.info("script {s} compile success!\n", .{rel_path});
 }
 
-/// Loads the last build of the script at abs_path, as copy number `generation`, and hands back what it exports
-pub fn Open(self: *WindowsScriptAsset, engine_context: *EngineContext, abs_path: []const u8, _: []const u8, generation: u32) !*const ScriptABI.ScriptInfo {
+/// Loads the last build as `kind` of the file at abs_path, as copy number `generation`, and hands back what it exports
+pub fn Open(self: *WindowsScriptAsset, engine_context: *EngineContext, abs_path: []const u8, _: []const u8, generation: u32, kind: ScriptAsset.Kind) !*const ScriptABI.ScriptInfo {
     const scratch_allocator = engine_context.Scratch();
-    const name = std.fs.path.basename(abs_path);
+    const name = try DllName(scratch_allocator, abs_path, kind);
     const built_path = try std.fmt.allocPrint(scratch_allocator, "zig-out/bin/{s}.dll", .{name});
 
     const load_path = try std.fmt.allocPrint(scratch_allocator, "zig-out/bin/{s}.{d}.dll", .{ name, generation });

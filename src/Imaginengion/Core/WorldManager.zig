@@ -20,6 +20,7 @@ const Player = @import("../ECSObjects/Player.zig");
 const Scene = @import("../ECSObjects/Scene.zig");
 const AssetHandle = @import("../ECSObjects/AssetHandle.zig");
 const ScriptComponent = @import("../ECSComponents/Shared/ScriptComponent.zig");
+const DataComponent = @import("../ECSComponents/Shared/DataComponent.zig");
 const ScriptValues = @import("../Scripts/ScriptValues.zig");
 const SpawnPossComponent = @import("../ECSComponents/SComponents.zig").SpawnPossComponent;
 const OverlayComponent = @import("../ECSComponents/PComponents.zig").OverlayComponent;
@@ -384,9 +385,13 @@ fn RetargetHandles(self: *WorldManager) void {
     self.RetargetECSHandles(&self.mSManager.mECSManager);
 }
 
-/// RetargetHandles for every script's object variables, which live in the script's DLL rather than in a component
+/// RetargetHandles for every script's object variables and data file's object fields, which live in their DLL rather
+/// than in a component
 fn RetargetScriptHandles(self: *WorldManager, ecs_manager: anytype) void {
     for (ecs_manager.GetComponentSlice(ScriptComponent)) |*component| {
+        if (ScriptValues.InstanceOf(component)) |instance| ScriptValues.Retarget(instance, self);
+    }
+    for (ecs_manager.GetComponentSlice(DataComponent)) |*component| {
         if (ScriptValues.InstanceOf(component)) |instance| ScriptValues.Retarget(instance, self);
     }
 }

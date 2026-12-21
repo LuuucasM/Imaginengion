@@ -64,6 +64,8 @@ test {
     _ = @import("Tests/Scripts/ActionLinkTests.zig");
     _ = @import("Tests/Scripts/FileVariableTests.zig");
     _ = @import("Tests/Scripts/AssetVariableTests.zig");
+    _ = @import("Tests/Scripts/DataExportTests.zig");
+    _ = @import("Tests/ECSComponents/DataComponentTests.zig");
     _ = @import("Tests/Scripts/ScriptRunTests.zig");
     _ = @import("Tests/Scripts/GameEventsTests.zig");
     _ = @import("Tests/UI/WidgetsTests.zig");

@@ -4,7 +4,7 @@
 #
 # The look: a folder is a folder shape, a file a page with its corner folded. The colour says what the file is, one big
 # white symbol and no text says which: textures green (a mountain), object files purple, scripts blue with the symbol in
-# { } braces, enums grey (a list), audio orange (a note), fonts teal (Aa), themes pink (a palette), animations red (a
+# { } braces, enums grey (a list), data files olive (a table of named slots), audio orange (a note), fonts teal (Aa), themes pink (a palette), animations red (a
 # film strip). The four object types have one symbol each, for their files and their scripts alike: an entity a cube, a
 # scene stacked layers, a player a person, a game context a globe. A game event is a lightning bolt in braces.
 # Windows only: it draws with System.Drawing.
@@ -43,6 +43,7 @@ $TextureColor = C 64 168 104
 $ObjectColor = C 150 96 210
 $ScriptColor = C 60 120 220
 $EnumColor = C 112 122 142
+$DataColor = C 128 140 52
 $AudioColor = C 232 120 56
 $FontColor = C 40 160 170
 $ThemeColor = C 220 80 140
@@ -153,6 +154,16 @@ $icons['Enum'] = {
         $y = 84 + $k * 40
         $g.FillEllipse((Brush $White), 72, $y + 8, 18, 18)
         $g.FillPath((Brush $White), (RoundRect 102 ($y + 9) 82 16 8))
+    }
+}
+$icons['Data'] = {
+    param($g)
+    Page $g $DataColor
+    $slot = RoundPen $White 8
+    for ($k = 0; $k -lt 3; $k++) {
+        $y = 84 + $k * 40
+        $g.FillPath((Brush $White), (RoundRect 66 ($y + 9) 44 16 8))
+        $g.DrawPath($slot, (RoundRect 122 ($y + 3) 68 28 8))
     }
 }
 $icons['Audio'] = {

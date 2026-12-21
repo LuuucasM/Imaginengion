@@ -30,6 +30,7 @@ const UIComponents = @import("../ECSComponents/UIComponents.zig");
 const UUIDComponent = @import("../ECSComponents/Shared/UUIDComponent.zig");
 const NameComponent = @import("../ECSComponents/Shared/NameComponent.zig");
 const ScriptComponent = @import("../ECSComponents/Shared/ScriptComponent.zig");
+const DataComponent = @import("../ECSComponents/Shared/DataComponent.zig");
 const TmplRefComponent = @import("../ECSComponents/Shared/TmplRefComponent.zig");
 const AudioComponent = @import("../ECSComponents/Shared/AudioComponent.zig");
 const EntitySceneComponent = EComponents.EntitySceneComponent;
@@ -777,6 +778,14 @@ pub fn Core(comptime Self: type) type {
                 }
             }
 
+            //a data file's object fields, which live in its DLL rather than in the component
+            inline for (comptime _SerializeList(), 0..) |component_type, i| {
+                if (component_type == DataComponent and !skip.isSet(i)) {
+                    if (GetComponent(target, DataComponent)) |component| {
+                        if (ScriptValues.InstanceOf(component)) |instance| ScriptValues.RemapRefs(instance, ref_map, target.mManager);
+                    }
+                }
+            }
             if (@hasDecl(Self, "AddScript")) {
                 var script_iter = target.GetIterator(.Script);
                 while (script_iter.next()) |script| {

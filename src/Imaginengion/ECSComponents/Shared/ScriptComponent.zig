@@ -37,41 +37,53 @@ pub fn Deinit(self: *ScriptComponent, engine_context: *EngineContext, keep_alloc
     self.mLinks.deinit(keep_allocator);
 }
 
-/// The UUID the variable called `name` wants, null if it wants none
-pub fn GetLink(self: *const ScriptComponent, name: []const u8) ?u64 {
-    const hash = std.hash.Fnv1a_64.hash(name);
-    for (self.mLinks.items) |link| {
-        if (link.mNameHash == hash) return link.mUUID;
-    }
-    return null;
-}
+const link_fns = LinkFns(ScriptComponent);
+pub const GetLink = link_fns.GetLink;
+pub const SetLink = link_fns.SetLink;
+pub const RemoveLink = link_fns.RemoveLink;
+pub const CopyLinks = link_fns.CopyLinks;
 
-/// `keep_allocator` is the Keep of the script it is on (Entity.Keep and the like), which frees the links
-pub fn SetLink(self: *ScriptComponent, keep_allocator: std.mem.Allocator, name: []const u8, uuid: u64) !void {
-    const hash = std.hash.Fnv1a_64.hash(name);
-    for (self.mLinks.items) |*link| {
-        if (link.mNameHash == hash) {
-            link.mUUID = uuid;
-            return;
+/// What a component holding variables (ScriptComponent, DataComponent) does with its mLinks, a list of Link: the
+/// object each object variable wants, by its name's hash
+pub fn LinkFns(comptime Holder: type) type {
+    return struct {
+        /// The UUID the variable called `name` wants, null if it wants none
+        pub fn GetLink(self: *const Holder, name: []const u8) ?u64 {
+            const hash = std.hash.Fnv1a_64.hash(name);
+            for (self.mLinks.items) |link| {
+                if (link.mNameHash == hash) return link.mUUID;
+            }
+            return null;
         }
-    }
-    try self.mLinks.append(keep_allocator, .{ .mNameHash = hash, .mUUID = uuid });
-}
 
-pub fn RemoveLink(self: *ScriptComponent, name: []const u8) void {
-    const hash = std.hash.Fnv1a_64.hash(name);
-    for (self.mLinks.items, 0..) |link, index| {
-        if (link.mNameHash == hash) {
-            _ = self.mLinks.swapRemove(index);
-            return;
+        /// `keep_allocator` is the Keep of the component's object (Entity.KeepFor and the like), which frees the links
+        pub fn SetLink(self: *Holder, keep_allocator: std.mem.Allocator, name: []const u8, uuid: u64) !void {
+            const hash = std.hash.Fnv1a_64.hash(name);
+            for (self.mLinks.items) |*link| {
+                if (link.mNameHash == hash) {
+                    link.mUUID = uuid;
+                    return;
+                }
+            }
+            try self.mLinks.append(keep_allocator, .{ .mNameHash = hash, .mUUID = uuid });
         }
-    }
-}
 
-/// Wants what `from` wants, instead of what it wanted
-pub fn CopyLinks(self: *ScriptComponent, keep_allocator: std.mem.Allocator, from: *const ScriptComponent) !void {
-    self.mLinks.clearRetainingCapacity();
-    try self.mLinks.appendSlice(keep_allocator, from.mLinks.items);
+        pub fn RemoveLink(self: *Holder, name: []const u8) void {
+            const hash = std.hash.Fnv1a_64.hash(name);
+            for (self.mLinks.items, 0..) |link, index| {
+                if (link.mNameHash == hash) {
+                    _ = self.mLinks.swapRemove(index);
+                    return;
+                }
+            }
+        }
+
+        /// Wants what `from` wants, instead of what it wanted
+        pub fn CopyLinks(self: *Holder, keep_allocator: std.mem.Allocator, from: *const Holder) !void {
+            self.mLinks.clearRetainingCapacity();
+            try self.mLinks.appendSlice(keep_allocator, from.mLinks.items);
+        }
+    };
 }
 
 pub fn Clone(self: *const ScriptComponent, engine_context: *EngineContext, keep_allocator: std.mem.Allocator) !ScriptComponent {

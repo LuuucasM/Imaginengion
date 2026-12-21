@@ -7,6 +7,8 @@
 //! handles to so the asset manager watches them). If that build fails the script stops (mStopped) rather than keep
 //! running: its old build was made with the old file, and a game event is only understood the same way by every script
 //! when they are all built with the same version of it (see Scripts/GameEvents.zig)
+//! The same file built as a data file (a DataComponent's, see DataAsset) is a ScriptAsset of kind Data: its DLL has only
+//! the variables, kept and reloaded the same way, and nothing to run.
 //! A script compiled into the exe has none of that: its ScriptInfo comes from the exe's table instead
 //! (AManager.mCompiledScripts), and nothing reloads it. The editor's stock scripts are, and every script of a
 //! packaged game
@@ -34,6 +36,10 @@ const Lib = if (game_build_options.packaged_game) struct {} else switch (builtin
 
 pub const Name: []const u8 = "ScriptAsset";
 
+/// What a file is built as: a script, or a data file (ScriptExport.DataExports). One file can be built both ways, as two
+/// assets (ScriptAsset, DataAsset), since how it is used is what it is
+pub const Kind = enum { Script, Data };
+
 /// Whether a script could run `hook` on an object of type ObjectType: a packaged game knows at compile time, since all its
 /// scripts are compiled in. Anywhere else a script can turn up at any time
 pub fn HookIsUsed(comptime ObjectType: type, comptime hook: Hook) bool {
@@ -50,6 +56,8 @@ pub fn HookIsUsed(comptime ObjectType: type, comptime hook: Hook) bool {
 
 _Lib: Lib = .{},
 _Info: ?*const ScriptInfo = null,
+/// set before Init by the asset holding it (DataAsset): it can't be told from the file
+_Kind: Kind = .Script,
 /// it's compiled into the exe (AManager.mCompiledScripts): _Lib is unused, and a change to its file isn't built
 _CompiledIn: bool = false,
 /// which instance ids are in use, so a new one gets a free id and a reload knows which to carry over
@@ -70,17 +78,20 @@ pub fn Init(self: *ScriptAsset, engine_context: *EngineContext, abs_path: []cons
     defer zone.Deinit();
     zone.Text(rel_path);
 
-    if (CompiledIn(engine_context, rel_path)) |info| {
-        self._Info = info;
-        self._CompiledIn = true;
-        return;
+    //only scripts are compiled in so far: a packaged game's data files come later (DataComponent plan, step 5)
+    if (self._Kind == .Script) {
+        if (CompiledIn(engine_context, rel_path)) |info| {
+            self._Info = info;
+            self._CompiledIn = true;
+            return;
+        }
     }
     if (game_build_options.packaged_game) {
         std.log.err("{s} isn't compiled into the game: nothing the build could find uses it", .{rel_path});
         return error.AssetInitFailed;
     } else {
-        try Lib.Build(engine_context, abs_path, rel_path);
-        self._Info = try self._Lib.Open(engine_context, abs_path, rel_path, 0);
+        try Lib.Build(engine_context, abs_path, rel_path, self._Kind);
+        self._Info = try self._Lib.Open(engine_context, abs_path, rel_path, 0, self._Kind);
         try self.WatchDependencies(engine_context);
     }
 }
@@ -121,12 +132,12 @@ pub fn Reload(self: *ScriptAsset, engine_context: *EngineContext, abs_path: []co
     }
     if (game_build_options.packaged_game) return false;
 
-    Lib.Build(engine_context, abs_path, rel_path) catch |err| switch (err) {
+    Lib.Build(engine_context, abs_path, rel_path, self._Kind) catch |err| switch (err) {
         error.AssetInitFailed => return self.Failed(rel_path, "build", for_import),
         else => return err,
     };
     var new_lib: Lib = .{};
-    const new_info = new_lib.Open(engine_context, abs_path, rel_path, self.mGeneration + 1) catch |err| switch (err) {
+    const new_info = new_lib.Open(engine_context, abs_path, rel_path, self.mGeneration + 1, self._Kind) catch |err| switch (err) {
         error.AssetInitFailed => return self.Failed(rel_path, "load", for_import),
         else => return err,
     };

@@ -105,6 +105,9 @@ test "a .zig file's icon is read off what the engine's templates write in it" {
         try std.testing.expectEqual(icon, ZigIcon(template.Text, "Mover"));
     }
     try std.testing.expectEqual(ContentBrowserPanel.Icon.Enum, ZigIcon("const IM = @import(\"IM\");\npub const Color = enum {\n    Red,\n};\n", "Color"));
+    //a data file written as a struct named after the file; the whole file as the struct reads as a plain script
+    try std.testing.expectEqual(ContentBrowserPanel.Icon.Data, ZigIcon("const IM = @import(\"IM\");\npub const ItemLooks = struct {\n    Damage: f32 = 5,\n};\n", "ItemLooks"));
+    try std.testing.expectEqual(ContentBrowserPanel.Icon.Script, ZigIcon("Damage: f32 = 5,\n", "ItemLooks"));
 
     //an enum named after another file is not this file's enum, and comments don't count
     try std.testing.expectEqual(ContentBrowserPanel.Icon.Script, ZigIcon("pub const Other = enum { A };\n", "Color"));

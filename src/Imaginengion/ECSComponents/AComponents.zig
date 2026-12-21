@@ -6,6 +6,7 @@ pub const LoadFailedTag = @import("Asset/LoadFailedTag.zig");
 pub const FileChangedTag = @import("Asset/FileChangedTag.zig");
 pub const GenMetaData = @import("Asset/GenMetaData.zig");
 pub const ScriptAsset = @import("Asset/ScriptAsset.zig");
+pub const DataAsset = @import("Asset/DataAsset.zig");
 pub const Texture2D = @import("Asset/Texture2D.zig");
 pub const TextAsset = @import("Asset/TextAsset.zig");
 pub const AudioAsset = @import("Asset/AudioAsset.zig");
@@ -32,6 +33,7 @@ pub fn ObjectAssetFor(comptime obj_t: type) type {
 pub const ComponentsList = [_]type{
     Texture2D,
     ScriptAsset,
+    DataAsset,
     TextAsset,
     AssetMetaData,
     FileMetaData,
@@ -52,6 +54,7 @@ pub const ComponentsList = [_]type{
 pub const EComponents = enum(16) {
     Texture2D = ListInd(&ComponentsList, Texture2D),
     ScriptAsset = ListInd(&ComponentsList, ScriptAsset),
+    DataAsset = ListInd(&ComponentsList, DataAsset),
     TextAsset = ListInd(&ComponentsList, TextAsset),
     AssetMetaData = ListInd(&ComponentsList, AssetMetaData),
     FileMetaData = ListInd(&ComponentsList, FileMetaData),
@@ -69,8 +72,9 @@ pub const EComponents = enum(16) {
     GCAsset = ListInd(&ComponentsList, GCAsset),
 };
 
-/// The assets that are unloaded when their file changes, and loaded again the next time they are asked for. A script is
-/// not one of them: it is swapped for its new build in place, keeping its instances (see ScriptAsset.Reload)
+/// The assets that are unloaded when their file changes, and loaded again the next time they are asked for. A script (or
+/// a data file, DataAsset) is not one of them: it is swapped for its new build in place, keeping its instances (see
+/// ScriptAsset.Reload)
 pub const FileUpdateList = [_]type{
     Texture2D,
     TextAsset,

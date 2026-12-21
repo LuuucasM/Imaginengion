@@ -94,6 +94,9 @@ pub const Icon = enum {
     GameContextScript,
     GameEvent,
     Enum,
+    /// a data file written as a struct named after the file (a DataComponent's). One written as the whole file can't be
+    /// told from a script by its text, so it gets Script
+    Data,
     Audio,
     Font,
     Theme,
@@ -552,7 +555,8 @@ fn IconOf(kind: Kind, name: []const u8) ?Icon {
 }
 
 /// What a .zig file is, by what the engine's templates write in each (Scripts/Templates/), outside comments: an enum
-/// file holds `pub const <its file's name> = enum` (as EnumAsset reads it), a game event a `Phase: IM.GamePhase`, and a
+/// file holds `pub const <its file's name> = enum` (as EnumAsset reads it), a data file written that way `pub const <its
+/// file's name> = struct` (as ScriptExport.DataOf finds it), a game event a `Phase: IM.GamePhase`, and a
 /// script hooks whose owner is the object type it goes on (`owner: IM.Entity`, IM.SceneLayer, IM.Player,
 /// IM.GameContext, or the type's name alone). Read off the text, not compiled, so a file written some other way is
 /// shown as a plain script. `stem` is the file's name without its type
@@ -563,7 +567,11 @@ pub fn ZigIcon(source: []const u8, stem: []const u8) Icon {
         if (std.mem.startsWith(u8, line, "//")) continue;
         if (std.mem.startsWith(u8, line, "pub const ") and std.mem.startsWith(u8, line["pub const ".len..], stem)) {
             const after = std.mem.trimStart(u8, line["pub const ".len + stem.len ..], " ");
-            if (std.mem.startsWith(u8, after, "=") and std.mem.startsWith(u8, std.mem.trimStart(u8, after[1..], " "), "enum")) return .Enum;
+            if (std.mem.startsWith(u8, after, "=")) {
+                const value = std.mem.trimStart(u8, after[1..], " ");
+                if (std.mem.startsWith(u8, value, "enum")) return .Enum;
+                if (std.mem.startsWith(u8, value, "struct")) return .Data;
+            }
         }
         if (std.mem.indexOf(u8, line, "GamePhase") != null) return .GameEvent;
         if (std.mem.indexOf(u8, line, "owner: ")) |at| {

@@ -38,6 +38,8 @@ const UIElementComponent = EntityComponents.UIElementComponent;
 const NameComponent = EntityComponents.NameComponent;
 const DropTargetComponent = EntityComponents.DropTargetComponent;
 const ObjectRefComponent = EntityComponents.ObjectRefComponent;
+const DataComponent = EntityComponents.DataComponent;
+const ScriptValues = @import("../Scripts/ScriptValues.zig");
 const UIComponents = @import("../ECSComponents/UIComponents.zig");
 const FieldBindingComponent = UIComponents.FieldBindingComponent;
 const NumberFieldComponent = UIComponents.NumberFieldComponent;
@@ -633,6 +635,15 @@ fn ResolveFor(comptime object_type: type, comptime component_type: type) *const 
 pub fn AfterEditFor(comptime object_type: type, comptime component_type: type) *const fn (*EngineContext, ObjectRef) anyerror!bool {
     return &struct {
         fn AfterEdit(engine_context: *EngineContext, object: ObjectRef) anyerror!bool {
+            //a data file dropped on it: values for that file's fields, and what its object fields want kept in step
+            if (component_type == DataComponent) {
+                const owner = @field(object, ObjectTag(object_type));
+                if (!owner.IsActive()) return false;
+                const data = owner.GetComponentMut(DataComponent) orelse return false;
+                const changed = try data.Follow(engine_context, owner.KeepFor(DataComponent));
+                try ScriptValues.SyncLinksIn(DataComponent, owner);
+                return changed;
+            }
             //a scroll or popup setting changes how the element's entity is laid out, a style name how it looks
             if (object_type == UIElement) {
                 const element = object.UIElement;
