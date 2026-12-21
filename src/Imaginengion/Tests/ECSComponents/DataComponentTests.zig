@@ -274,3 +274,69 @@ test "an edit of its values is undone and redone with its step" {
     const redone = engine_context.mGameWorld.GetObjectByUUID(Entity, uuid).?;
     try std.testing.expectEqual(@as(f32, 12), LooksOf(redone).Damage);
 }
+
+/// ItemLooks after an edit made since a script was built: the same name, the fields changed
+const ItemLooksEditedFile = struct {
+    pub const ItemLooks = struct {
+        Damage: f32 = 5,
+        Weight: u32 = 2,
+    };
+};
+const EditedInfo = ScriptExport.DataExports(ItemLooksEditedFile, "ItemLooks", &.{}).info;
+
+test "GetData hands back the values as the file's struct, and null for no DataComponent, another file's or a stale build" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+
+    var looks_file = try world.DataFile("ItemLooks.zig", &LooksInfo);
+    defer looks_file.ReleaseAsset();
+    var stats_file = try world.DataFile("Stats.zig", &StatsInfo);
+    defer stats_file.ReleaseAsset();
+    var edited_file = try world.DataFile("Edited.zig", &EditedInfo);
+    defer edited_file.ReleaseAsset();
+
+    const sword = try world.EntityWithData(looks_file);
+    try std.testing.expectEqual(@as(f32, 5), sword.GetData(ItemLooks).?.Damage);
+    sword.GetDataMut(ItemLooks).?.Damage = 7;
+    try std.testing.expectEqual(@as(f32, 7), LooksOf(sword).Damage);
+    //a struct written as the whole file is asked for as the file
+    const hero = try world.EntityWithData(stats_file);
+    try std.testing.expectEqual(@as(i32, 10), hero.GetData(Stats).?.Health);
+
+    const plain = try world.mLevel.CreateEntity(engine_context, Entity.DefaultConfig);
+    try std.testing.expect(plain.GetData(ItemLooks) == null);
+    try std.testing.expect(hero.GetData(ItemLooks) == null);
+    //the file changed since this struct was compiled: its build has other fields
+    const stale = try world.EntityWithData(edited_file);
+    try std.testing.expect(stale.GetData(ItemLooks) == null);
+    try std.testing.expect(stale.GetData(ItemLooksEditedFile.ItemLooks) != null);
+
+    //the layout is what is checked, not the name: the same fields in the same places agree
+    try std.testing.expectEqual(ScriptExport.LayoutHash(ItemLooks), LooksInfo.mLayoutHash);
+    try std.testing.expect(ScriptExport.LayoutHash(ItemLooks) != ScriptExport.LayoutHash(ItemLooksEditedFile.ItemLooks));
+}
+
+fn HitFor(entity: Entity, damage: f32, keep: bool) bool {
+    entity.GetDataMut(ItemLooks).?.Damage = damage;
+    return keep;
+}
+
+fn Keep(result: bool) bool {
+    return result;
+}
+
+test "a change through GetDataMut in a transaction is kept with it, or dropped with it" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+
+    var file = try world.DataFile("ItemLooks.zig", &LooksInfo);
+    defer file.ReleaseAsset();
+    const sword = try world.EntityWithData(file);
+
+    _ = engine_context.mTransactions.RunTransaction(engine_context, HitFor, .{ sword, 1, false }, Keep);
+    try std.testing.expectEqual(@as(f32, 5), sword.GetData(ItemLooks).?.Damage);
+    _ = engine_context.mTransactions.RunTransaction(engine_context, HitFor, .{ sword, 3, true }, Keep);
+    try std.testing.expectEqual(@as(f32, 3), sword.GetData(ItemLooks).?.Damage);
+}

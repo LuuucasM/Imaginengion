@@ -31,6 +31,7 @@ const UUIDComponent = @import("../ECSComponents/Shared/UUIDComponent.zig");
 const NameComponent = @import("../ECSComponents/Shared/NameComponent.zig");
 const ScriptComponent = @import("../ECSComponents/Shared/ScriptComponent.zig");
 const DataComponent = @import("../ECSComponents/Shared/DataComponent.zig");
+const ScriptExport = @import("../Scripts/ScriptExport.zig");
 const TmplRefComponent = @import("../ECSComponents/Shared/TmplRefComponent.zig");
 const AudioComponent = @import("../ECSComponents/Shared/AudioComponent.zig");
 const EntitySceneComponent = EComponents.EntitySceneComponent;
@@ -194,6 +195,28 @@ pub fn Core(comptime Self: type) type {
         /// GetComponent for changing it
         pub fn GetComponentMut(self: Self, comptime component_type: type) ?*component_type {
             return _GetComponent(self, component_type, true);
+        }
+
+        /// The values of the object's DataComponent as T, the struct of its data file (e.g.
+        /// @import("ItemLooks").ItemLooks, or @import("Stats") for one written as the whole file):
+        ///     const looks = item.GetData(ItemLooks) orelse return .Failed;
+        ///     try looks.InHand.Spawn(engine_context, scene);
+        /// Null when it has no DataComponent, its file didn't build, or it is another file's (or a build of the file from
+        /// before or after this script's, until both are built again): T's layout is checked against the file's build
+        pub fn GetData(self: Self, comptime T: type) ?*const T {
+            return _DataAs(T, GetComponent(self, DataComponent) orelse return null);
+        }
+
+        /// GetData for changing the values. Inside a hook the change is kept with the rest of what the hook did, and
+        /// dropped with it if the hook fails (the component is copied, values and all, by the hook's transaction)
+        pub fn GetDataMut(self: Self, comptime T: type) ?*T {
+            return @constCast(_DataAs(T, GetComponentMut(self, DataComponent) orelse return null));
+        }
+
+        fn _DataAs(comptime T: type, component: *const DataComponent) ?*const T {
+            const values = component.Values() orelse return null;
+            if (values.mInfo.mLayoutHash != comptime ScriptExport.LayoutHash(T)) return null;
+            return @ptrCast(@alignCast(values.mData));
         }
 
         fn _GetComponent(self: Self, comptime component_type: type, comptime write: bool) if (write) ?*component_type else ?*const component_type {

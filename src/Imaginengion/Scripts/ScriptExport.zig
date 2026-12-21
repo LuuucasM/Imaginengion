@@ -284,7 +284,32 @@ pub fn DataExports(comptime File: type, comptime data_name: []const u8, comptime
             .mCodeTimerFnCount = 0,
             .mDependencies = dependencies.ptr,
             .mDependencyCount = dependencies.len,
+            .mLayoutHash = LayoutHash(Data),
         };
+    };
+}
+
+/// A fingerprint of a data struct's layout as its fields' table has it: each field's name, kind, place and size, an
+/// enum's or enum set's value names, and the struct's size. The data file's DLL and a script's compile the struct
+/// separately (each from the file), so this is how GetData knows they agree: the same file built by the same compiler
+/// gives the same layout, and any change to the fields shows up here. Not its name, which each build sees differently
+pub fn LayoutHash(comptime Data: type) u64 {
+    return comptime blk: {
+        @setEvalBranchQuota(100_000);
+        const fields = FieldsOf(Data, @typeName(Data));
+        var hasher = std.hash.Fnv1a_64.init();
+        hasher.update(std.mem.asBytes(&@as(u64, @sizeOf(Data))));
+        for (fields) |field| {
+            hasher.update(std.mem.span(field.mName));
+            hasher.update(&.{@intFromEnum(field.mKind)});
+            hasher.update(std.mem.asBytes(&field.mOffset));
+            hasher.update(std.mem.asBytes(&field.mSize));
+            hasher.update(std.mem.asBytes(&field.mCount));
+            if (field.mNames) |names| {
+                for (0..field.mCount) |i| hasher.update(std.mem.span(names[i]));
+            }
+        }
+        break :blk hasher.final();
     };
 }
 

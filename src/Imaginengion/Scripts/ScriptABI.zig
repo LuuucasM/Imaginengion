@@ -356,6 +356,9 @@ pub const ScriptInfo = extern struct {
     /// when one changes. Not the script's own file
     mDependencies: [*]const [*:0]const u8,
     mDependencyCount: u32,
+    /// A data file's layout (ScriptExport.LayoutHash of its struct), which GetData checks the struct a script asks for
+    /// against: a script built before the file changed gets null rather than the wrong bytes. 0 for a script
+    mLayoutHash: u64 = 0,
 
     pub fn Fields(self: *const ScriptInfo) []const FieldDesc {
         return self.mFields[0..self.mFieldCount];

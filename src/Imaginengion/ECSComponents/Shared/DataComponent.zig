@@ -101,6 +101,9 @@ pub fn Follow(self: *DataComponent, engine_context: *EngineContext, keep_allocat
 }
 
 pub fn Clone(self: *const DataComponent, engine_context: *EngineContext, keep_allocator: std.mem.Allocator) !DataComponent {
+    //new values are a new instance in the data file's build, which a hook speculating in a batch on another thread
+    //mustn't make: GetDataMut there runs the hook again on its own
+    if (engine_context.mTransactions.RefuseSpeculative()) |err| return err;
     var new_component = self.*;
     new_component._LoadValues = null;
 

@@ -77,6 +77,9 @@ pub const RemoveComponentSync = Core.RemoveComponentSync;
 
 pub const GetComponent = Core.GetComponent;
 pub const GetComponentMut = Core.GetComponentMut;
+/// Its DataComponent's values as the data file's struct, null if it has none of that struct (see Core.GetData)
+pub const GetData = Core.GetData;
+pub const GetDataMut = Core.GetDataMut;
 
 pub const HasComponent = Core.HasComponent;
 pub const KeepFor = Core.KeepFor;
