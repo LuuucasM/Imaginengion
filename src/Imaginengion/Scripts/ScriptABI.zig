@@ -460,4 +460,10 @@ pub const GetInfoFn = *const fn () callconv(.c) *const ScriptInfo;
 pub const CompiledScript = struct {
     mPath: []const u8,
     mInfo: *const ScriptInfo,
+    /// what the file is compiled as: a file used both ways has a row for each
+    mKind: BuildKind = .Script,
 };
+
+/// What a .zig file is built as: a script, or a data file (ScriptExport.DataExports). One file can be built both ways,
+/// as two assets (ScriptAsset, DataAsset), since how it is used is what it is
+pub const BuildKind = enum { Script, Data };

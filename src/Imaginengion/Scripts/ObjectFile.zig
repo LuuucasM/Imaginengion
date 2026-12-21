@@ -39,7 +39,8 @@ pub fn IsObjectFile(comptime T: type) bool {
 
 /// The extensions an object type's files have: what a file variable of that type takes
 pub fn Extensions(comptime obj_t: type) []const []const u8 {
-    return &.{std.mem.span(Serializer.FileExtension(obj_t))};
+    //made at compile time, so the list lives in the exe: a list made at run time would be gone once this returns
+    return comptime &.{std.mem.span(Serializer.FileExtension(obj_t))};
 }
 
 /// The file in `value`, a saved file variable ({"File": {"Path", "PathType"}, ...}), with a reference of its own. Null

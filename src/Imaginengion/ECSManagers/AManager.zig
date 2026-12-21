@@ -351,8 +351,8 @@ pub fn GetAsset(self: *AManager, engine_context: *EngineContext, comptime asset_
 
             const abs_path = try self.GetAbsPath(engine_context.Scratch(), file_data.mRelPath.items, file_data.mPathType);
 
-            //a packaged game's script is compiled in and has no file, and ScriptAsset doesn't read one
-            const compiled_in = game_build_options.packaged_game and asset_type == AssetComponents.ScriptAsset;
+            //a packaged game's scripts and data files are compiled in and have no file, and neither asset reads one
+            const compiled_in = game_build_options.packaged_game and (asset_type == AssetComponents.ScriptAsset or asset_type == AssetComponents.DataAsset);
             const asset_file: std.Io.File = if (compiled_in) undefined else try self.OpenFile(engine_context, file_data.mRelPath.items, file_data.mPathType);
             defer if (!compiled_in) self.CloseFile(engine_context.Io(), asset_file);
 

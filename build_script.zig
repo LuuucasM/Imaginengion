@@ -112,6 +112,8 @@ pub fn BuildScript(b: *std.Build, module: *std.Build.Module, target: std.Build.R
 pub const CompiledScript = struct {
     mPath: []const u8,
     mModule: *std.Build.Module,
+    /// a data file is compiled as its fields only (ScriptExport.DataExports)
+    mData: bool = false,
 };
 
 /// Gives `engine_module` "compiled_scripts", a table of `scripts` compiled into the exe instead of each built into a DLL
@@ -132,10 +134,12 @@ pub fn AddScriptTable(b: *std.Build, engine_module: *std.Build.Module, roots: *s
         //by number: a project's script can have the same name as a stock one
         const import_name = b.fmt("script_{d}", .{imports.items.len});
         imports.append(b.allocator, .{ .name = import_name, .module = script.mModule }) catch @panic("OOM");
-        source.print(b.allocator, "    .{{ .mPath = \"{f}\", .mInfo = &IM.ScriptExport.Exports(@import(\"{s}\"), \"{f}\", &.{{}}).info }},\n", .{
+        source.print(b.allocator, "    .{{ .mPath = \"{f}\", .mInfo = &IM.ScriptExport.{s}(@import(\"{s}\"), \"{f}\", &.{{}}).info, .mKind = .{s} }},\n", .{
             std.zig.fmtString(script.mPath),
+            if (script.mData) "DataExports" else "Exports",
             import_name,
             std.zig.fmtString(std.fs.path.stem(script.mPath)),
+            if (script.mData) "Data" else "Script",
         }) catch @panic("OOM");
     }
     source.appendSlice(b.allocator, "};\n") catch @panic("OOM");
@@ -418,15 +422,19 @@ const GameBuild = struct {
             for (modules.items) |other| other.addImport(file.key_ptr.*, modules.items[index]);
         }
 
-        //one the walk found no file for is left out: it's reported as missing
+        //one the walk found no file for is left out: it's reported as missing. A data file is a row of its own, which a
+        //file used as a script too has as well
         var scripts: std.ArrayList(CompiledScript) = .empty;
-        for (std.enums.values(ProjectWalk.FileRoot)) |root| {
-            for (self.mWalk.mLoadedScripts.getPtrConst(root).keys()) |path| {
-                const module = switch (root) {
-                    .Prj => by_path.get(path) orelse continue,
-                    .Eng => if (self.mWalk.mCode.getPtrConst(.Eng).contains(path)) self.ScriptModule(engine_module, engine.path(path)) else continue,
-                };
-                scripts.append(b.allocator, .{ .mPath = path, .mModule = module }) catch @panic("OOM");
+        for ([_]bool{ false, true }) |data| {
+            for (std.enums.values(ProjectWalk.FileRoot)) |root| {
+                const loaded = if (data) &self.mWalk.mLoadedData else &self.mWalk.mLoadedScripts;
+                for (loaded.getPtrConst(root).keys()) |path| {
+                    const module = switch (root) {
+                        .Prj => by_path.get(path) orelse continue,
+                        .Eng => if (self.mWalk.mCode.getPtrConst(.Eng).contains(path)) self.ScriptModule(engine_module, engine.path(path)) else continue,
+                    };
+                    scripts.append(b.allocator, .{ .mPath = path, .mModule = module, .mData = data }) catch @panic("OOM");
+                }
             }
         }
         AddScriptTable(b, engine_module, self.mRoots, self.mTarget, self.mOptimize, scripts.items);

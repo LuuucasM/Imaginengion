@@ -36,9 +36,8 @@ const Lib = if (game_build_options.packaged_game) struct {} else switch (builtin
 
 pub const Name: []const u8 = "ScriptAsset";
 
-/// What a file is built as: a script, or a data file (ScriptExport.DataExports). One file can be built both ways, as two
-/// assets (ScriptAsset, DataAsset), since how it is used is what it is
-pub const Kind = enum { Script, Data };
+/// What a file is built as (ScriptABI.BuildKind)
+pub const Kind = ScriptABI.BuildKind;
 
 /// Whether a script could run `hook` on an object of type ObjectType: a packaged game knows at compile time, since all its
 /// scripts are compiled in. Anywhere else a script can turn up at any time
@@ -46,7 +45,7 @@ pub fn HookIsUsed(comptime ObjectType: type, comptime hook: Hook) bool {
     if (game_build_options.packaged_game) {
         const owner = ScriptABI.OwnerKind.Of(ObjectType);
         for (@import("compiled_scripts").scripts) |script| {
-            if (script.mInfo.mOwner == owner and script.mInfo.HasHook(hook)) return true;
+            if (script.mKind == .Script and script.mInfo.mOwner == owner and script.mInfo.HasHook(hook)) return true;
         }
         return false;
     } else {
@@ -78,13 +77,10 @@ pub fn Init(self: *ScriptAsset, engine_context: *EngineContext, abs_path: []cons
     defer zone.Deinit();
     zone.Text(rel_path);
 
-    //only scripts are compiled in so far: a packaged game's data files come later (DataComponent plan, step 5)
-    if (self._Kind == .Script) {
-        if (CompiledIn(engine_context, rel_path)) |info| {
-            self._Info = info;
-            self._CompiledIn = true;
-            return;
-        }
+    if (CompiledIn(engine_context, rel_path, self._Kind)) |info| {
+        self._Info = info;
+        self._CompiledIn = true;
+        return;
     }
     if (game_build_options.packaged_game) {
         std.log.err("{s} isn't compiled into the game: nothing the build could find uses it", .{rel_path});
@@ -96,11 +92,11 @@ pub fn Init(self: *ScriptAsset, engine_context: *EngineContext, abs_path: []cons
     }
 }
 
-/// The ScriptInfo of the script at rel_path if it's compiled into the exe, null if it's built into a DLL. Either slash
-/// counts as a separator: the table's paths have `/`
-fn CompiledIn(engine_context: *EngineContext, rel_path: []const u8) ?*const ScriptInfo {
+/// The ScriptInfo of the file at rel_path built as `kind` if it's compiled into the exe, null if it's built into a DLL.
+/// Either slash counts as a separator: the table's paths have `/`
+fn CompiledIn(engine_context: *EngineContext, rel_path: []const u8, kind: Kind) ?*const ScriptInfo {
     for (engine_context.mAssetManager.mCompiledScripts) |script| {
-        if (script.mPath.len != rel_path.len) continue;
+        if (script.mKind != kind or script.mPath.len != rel_path.len) continue;
         for (script.mPath, rel_path) |a, b| {
             if (a != b and !(IsSeparator(a) and IsSeparator(b))) break;
         } else return script.mInfo;

@@ -160,6 +160,8 @@ pub const Result = struct {
     mScriptFiles: std.EnumArray(FileRoot, ScriptFiles) = .initFill(.empty),
     /// the scripts the game loads, so compiles into its exe. What a script only imports comes along with it
     mLoadedScripts: std.EnumArray(FileRoot, FileSet) = .initFill(.empty),
+    /// the data files the game loads (a DataComponent's file), so compiles into its exe as data files
+    mLoadedData: std.EnumArray(FileRoot, FileSet) = .initFill(.empty),
     /// the fonts named that the game gets as their atlas instead of the font itself, sorted. One whose atlas isn't all
     /// there isn't one: it's in mMissing
     mFonts: std.EnumArray(FileRoot, FileSet) = .initFill(.empty),
@@ -469,6 +471,7 @@ const Walker = struct {
             } else if (std.mem.eql(u8, key, "Entities")) {
                 try self.AddChildren(file, &object, value, .Entity);
             } else if (!std.mem.eql(u8, key, "NameComponent") and !std.mem.eql(u8, key, "UUIDComponent")) {
+                if (std.mem.eql(u8, key, "DataComponent")) try self.AddData(value);
                 try object.mComponents.put(self.mArena, key, value);
                 try self.ScanValue(value, file, null, try std.fmt.allocPrint(self.mArena, "{s} on \"{s}\"", .{ ShortComponentName(key), object.mName }));
             }
@@ -505,6 +508,16 @@ const Walker = struct {
             }
             try object.mScripts.append(self.mArena, use);
         }
+    }
+
+    /// A DataComponent's file, as one the game loads as a data file. The component's other files, its file among them, are
+    /// added with every component's (ScanValue)
+    fn AddData(self: *Walker, saved: std.json.Value) !void {
+        if (saved != .object) return;
+        const ref = saved.object.get("File") orelse return;
+        if (ref != .object) return;
+        const data_file = FileRefOf(ref.object, null) orelse return;
+        try self.mResult.mLoadedData.getPtr(data_file.mRoot).put(self.mArena, try Normalize(self.mArena, data_file.mPath), {});
     }
 
     fn AddChildren(self: *Walker, file: FileId, object: *ObjectNode, saved: std.json.Value, kind: ObjectKind) !void {

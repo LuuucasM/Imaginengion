@@ -744,6 +744,29 @@ test "only scripts on objects are compiled in, and using Widgets brings in every
     try ExpectPaths(&.{}, (try game.FindNotNeeded(&result)).mEngine.items);
 }
 
+test "a DataComponent's file is compiled in as a data file, its values' files are needed, and a file used both ways is in both" {
+    var game = try TestGame.Init();
+    defer game.Deinit();
+    try game.WriteEntries();
+    try game.Write("scenes/Main.imsc",
+        \\{"Entities": [{"DataComponent": {"File": {"Path": "data/ItemLooks.zig", "PathType": "Prj"},
+        \\  "Values": {"Icon": {"File": {"Path": "art/sword.png", "PathType": "Prj"}}, "Damage": 5}}},
+        \\ {"DataComponent": {"File": {"Path": "scripts/Both.zig", "PathType": "Prj"}},
+        \\  "Scripts": [{"Script": {"Path": "scripts/Both.zig", "PathType": "Prj"}}]}]}
+    );
+    try game.Write("data/ItemLooks.zig", "const Stats = @import(\"Stats\");\npub const ItemLooks = struct { Damage: f32 = 5 };");
+    try game.Write("data/Stats.zig", "Health: i32 = 10,");
+    try game.Write("scripts/Both.zig", "Health: i32 = 10,");
+    try game.Write("art/sword.png", "");
+
+    const result = try game.Walk();
+    try ExpectPaths(&.{ "data/ItemLooks.zig", "scripts/Both.zig" }, result.mLoadedData.getPtrConst(.Prj).keys());
+    try ExpectPaths(&.{"scripts/Both.zig"}, result.mLoadedScripts.getPtrConst(.Prj).keys());
+    //what a data file imports comes along with it, as a script's does
+    try std.testing.expect(result.mCode.getPtrConst(.Prj).contains("data/Stats.zig"));
+    try std.testing.expect(result.mProject.contains("art/sword.png"));
+}
+
 test "a game built with -Dstats compiles in every stock script, for its stats window, though none of its own uses Widgets" {
     var game = try TestGame.Init();
     defer game.Deinit();
