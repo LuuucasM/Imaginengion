@@ -63,6 +63,7 @@ test {
     _ = @import("Tests/Scripts/OnSpawnTests.zig");
     _ = @import("Tests/Scripts/ActionLinkTests.zig");
     _ = @import("Tests/Scripts/FileVariableTests.zig");
+    _ = @import("Tests/Scripts/AssetVariableTests.zig");
     _ = @import("Tests/Scripts/ScriptRunTests.zig");
     _ = @import("Tests/Scripts/GameEventsTests.zig");
     _ = @import("Tests/UI/WidgetsTests.zig");
@@ -165,6 +166,10 @@ pub const Tmpl = @import("Scripts/Tmpl.zig").Tmpl;
 //a variable naming one specific object's file, which Get loads once and keeps: IM.ObjectFile(SceneLayer) (see
 //Scripts/ObjectFile.zig)
 pub const ObjectFile = @import("Scripts/ObjectFile.zig").ObjectFile;
+//variables naming an asset's file used as it is, which PutIn hands to a component's asset field: IM.Texture, IM.Audio
+//(see Scripts/AssetVar.zig)
+pub const Texture = @import("Scripts/AssetVar.zig").Texture;
+pub const Audio = @import("Scripts/AssetVar.zig").Audio;
 
 //Time Stuff ------------------------------------------------
 //a world's clocks (world.mClocks) and timers that go by them (see Core/WorldClocks.zig, Core/Timer.zig)

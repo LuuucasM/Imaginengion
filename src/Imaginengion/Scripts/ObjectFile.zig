@@ -45,15 +45,24 @@ pub fn Extensions(comptime obj_t: type) []const []const u8 {
 /// The file in `value`, a saved file variable ({"File": {"Path", "PathType"}, ...}), with a reference of its own. Null
 /// if it has none, or one that can't be found or isn't `obj_t`'s kind of file (the script was changed since)
 pub fn FileIn(comptime obj_t: type, engine_context: *EngineContext, value: std.json.Value) ?AssetHandle {
-    const extension = Extensions(obj_t)[0];
+    return FileWithExtension(engine_context, value, Extensions(obj_t));
+}
+
+/// The file in `value`, a saved file variable ({"File": {"Path", "PathType"}, ...}), with a reference of its own. Null
+/// if it has none, or one that can't be found or has none of `extensions` (the script was changed since)
+pub fn FileWithExtension(engine_context: *EngineContext, value: std.json.Value, extensions: []const []const u8) ?AssetHandle {
     const file = value.object.get("File") orelse return null;
     if (file != .object) return null;
     const path = file.object.get("Path") orelse return null;
     const path_type_name = file.object.get("PathType") orelse return null;
     if (path != .string or path_type_name != .string) return null;
     const path_type = std.meta.stringToEnum(PathType, path_type_name.string) orelse return null;
-    if (!std.ascii.eqlIgnoreCase(std.fs.path.extension(path.string), extension)) {
-        std.log.warn("{s} can't go in a variable that takes {s} files", .{ path.string, extension });
+    const extension = std.fs.path.extension(path.string);
+    const takes = for (extensions) |wanted| {
+        if (std.ascii.eqlIgnoreCase(extension, wanted)) break true;
+    } else false;
+    if (!takes) {
+        std.log.warn("{s} can't go in a variable that takes {s} files", .{ path.string, extensions[0] });
         return null;
     }
 

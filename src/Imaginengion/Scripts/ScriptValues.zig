@@ -5,7 +5,8 @@
 //! An object variable (Entity, SceneLayer, Player, GameContext) is a handle into the same world as the script, saved as
 //! the object's UUID. A timer or action link (TimerLink, ActionLink) is one too: its table entry is its object handle's. It keeps to ObjectLink, with what it wants kept on its script child (ScriptComponent.mLinks). A file
 //! variable holds a reference on its file's asset that follows the variable around: a template (IM.Tmpl) is only the
-//! file, an object's file (IM.ObjectFile) adds the object loaded from it
+//! file, an object's file (IM.ObjectFile) adds the object loaded from it, and an asset (IM.Texture, IM.Audio, see
+//! AssetVar) is only the file too
 const std = @import("std");
 const ScriptABI = @import("ScriptABI.zig");
 const ObjectFile = @import("ObjectFile.zig");
@@ -88,7 +89,7 @@ pub fn Set(script: anytype, name: []const u8, value: anytype) !void {
                 keys = value.iterator();
                 while (keys.next()) |key| SetBit(field, data, ValueIndex(field, @tagName(key)).?, true);
             },
-            .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => {
+            .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile, .Texture, .Audio => {
                 const file_ref = At(T, data, field);
                 value.Retain();
                 file_ref.Release();
@@ -166,7 +167,7 @@ pub fn Write(component: *const ScriptComponent, instance: Instance, jw: anytype)
                 const object = At(kind.ObjectType(), data, field).*;
                 if (ObjectLink.WantedNow(object, component.GetLink(field.Name()))) |uuid| try WriteField(jw, field, uuid);
             },
-            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| {
+            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile, .Texture, .Audio => |kind| {
                 const file_ref = At(kind.FileVarType(), data, field).*;
                 if (file_ref.IsSet()) try WriteField(jw, field, file_ref);
             },
@@ -235,7 +236,7 @@ pub fn Read(engine_context: *EngineContext, script: anytype, values: std.json.Va
                 try component.SetLink(script.KeepFor(ScriptComponent), field.Name(), uuid);
                 At(kind.ObjectType(), data, field).* = ObjectLink.Waiting(kind.ObjectType(), script.mManager);
             },
-            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| {
+            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile, .Texture, .Audio => |kind| {
                 if (value != .object) continue;
                 try At(kind.FileVarType(), data, field).ReadFile(engine_context, value);
                 //a template holds no object of its own
@@ -352,7 +353,7 @@ const SavedValues = struct {
         const data: [*]u8 = @ptrCast(self.mInstance.mData);
         for (self.mInstance.mInfo.Fields()) |field| {
             switch (field.mKind) {
-                .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => continue,
+                .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile, .Texture, .Audio => continue,
                 else => {},
             }
             @memcpy(data[field.mOffset..][0..field.mSize], self.mBytes[field.mOffset..][0..field.mSize]);
@@ -364,7 +365,7 @@ const SavedValues = struct {
 pub fn RetainRefs(instance: Instance) void {
     for (instance.mInfo.Fields()) |field| {
         switch (field.mKind) {
-            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| At(kind.FileVarType(), instance.mData, field).Retain(),
+            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile, .Texture, .Audio => |kind| At(kind.FileVarType(), instance.mData, field).Retain(),
             else => {},
         }
     }
@@ -374,7 +375,7 @@ pub fn RetainRefs(instance: Instance) void {
 pub fn ReleaseRefs(instance: Instance) void {
     for (instance.mInfo.Fields()) |field| {
         switch (field.mKind) {
-            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| At(kind.FileVarType(), instance.mData, field).Release(),
+            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile, .Texture, .Audio => |kind| At(kind.FileVarType(), instance.mData, field).Release(),
             else => {},
         }
     }
@@ -385,7 +386,7 @@ pub fn Retarget(instance: Instance, world: *WorldManager) void {
     for (instance.mInfo.Fields()) |field| {
         switch (field.mKind) {
             inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| At(kind.ObjectType(), instance.mData, field).mManager = world,
-            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| At(kind.FileVarType(), instance.mData, field).Retarget(world),
+            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile, .Texture, .Audio => |kind| At(kind.FileVarType(), instance.mData, field).Retarget(world),
             //the copy starts with no timers from code (WorldManager.Copy)
             .CodeTimer => At(CodeTimer, instance.mData, field).Invalidate(),
             else => {},
@@ -400,7 +401,7 @@ pub fn RemapRefs(instance: Instance, ref_map: *const RefMap, world: *WorldManage
     for (instance.mInfo.Fields()) |field| {
         switch (field.mKind) {
             inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| RemapObject(At(kind.ObjectType(), instance.mData, field), ref_map, world),
-            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| At(kind.FileVarType(), instance.mData, field).RemapRefs(ref_map, world),
+            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile, .Texture, .Audio => |kind| At(kind.FileVarType(), instance.mData, field).RemapRefs(ref_map, world),
             //the timer is the original's: a copy hasn't started one
             .CodeTimer => At(CodeTimer, instance.mData, field).Invalidate(),
             else => {},
@@ -452,7 +453,7 @@ pub fn CarryOver(old_info: *const ScriptInfo, old_data: *anyopaque, new_info: *c
 pub fn ReleaseDropped(old_info: *const ScriptInfo, old_data: *anyopaque, new_info: *const ScriptInfo) void {
     for (old_info.Fields()) |old_field| {
         switch (old_field.mKind) {
-            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| {
+            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile, .Texture, .Audio => |kind| {
                 const carried = for (new_info.Fields()) |new_field| {
                     if (!std.mem.eql(u8, old_field.Name(), new_field.Name())) continue;
                     break new_field.mKind == old_field.mKind and new_field.mSize == old_field.mSize;
@@ -519,7 +520,7 @@ pub fn BuildFields(engine_context: *EngineContext, parent: Entity, root: Entity,
             .Vec3 => try builder.Vec3Field(At(Vec3, data, field), label, .{}),
             .Vec4 => try builder.Vec4Field(At(Vec4, data, field), label, .{}),
             inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| _ = try builder.Ref(At(kind.ObjectType(), data, field), label, .{}),
-            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| try builder.Struct(At(kind.FileVarType(), data, field), label),
+            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile, .Texture, .Audio => |kind| try builder.Struct(At(kind.FileVarType(), data, field), label),
             .CodeTimer => {},
         }
     }
@@ -579,7 +580,7 @@ pub fn Restore(engine_context: *EngineContext, script: anytype, values: std.json
                 At(T, data, field).* = .{ .mID = T.NullObject, .mManager = script.mManager };
                 component.RemoveLink(field.Name());
             },
-            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| {
+            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile, .Texture, .Audio => |kind| {
                 const file_ref = At(kind.FileVarType(), data, field);
                 file_ref.Release();
                 file_ref.* = .{};

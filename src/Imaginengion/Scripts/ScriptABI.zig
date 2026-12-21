@@ -17,6 +17,7 @@ const CollisionInfo = @import("../Physics/Collisions.zig").CollisionInfo;
 const PreSolveInfo = @import("../Physics/Collisions.zig").PreSolveInfo;
 const ObjectFile = @import("ObjectFile.zig");
 const Tmpl = @import("Tmpl.zig");
+const AssetVar = @import("AssetVar.zig");
 const TimerLink = @import("TimerLink.zig");
 const ActionLink = @import("ActionLink.zig");
 const CodeTimer = @import("../ECSObjects/CodeTimer.zig");
@@ -180,6 +181,9 @@ pub const FieldKind = enum(u8) {
     SceneFile,
     PlayerFile,
     GameContextFile,
+    /// an asset's file used as it is: a picture (IM.Texture) or a sound (IM.Audio), see AssetVar
+    Texture,
+    Audio,
     /// a link to an object's timer, and the script's function run when it ends (TimerLink). Its offset and size are its
     /// object handle's, so it is kept, saved and edited like an object variable
     EntityTimerLink,
@@ -236,7 +240,7 @@ pub const FieldKind = enum(u8) {
                 Player => .PlayerFile,
                 GameContext => .GameContextFile,
                 else => null,
-            } else if (IsStaticBitSet(T)) .Bits else if (IsEnumSet(T)) .EnumSet else if (@typeInfo(T) == .@"enum" and switch (@sizeOf(T)) {
+            } else if (T == AssetVar.Texture) .Texture else if (T == AssetVar.Audio) .Audio else if (IsStaticBitSet(T)) .Bits else if (IsEnumSet(T)) .EnumSet else if (@typeInfo(T) == .@"enum" and switch (@sizeOf(T)) {
                 1, 2, 4 => true,
                 else => false,
             }) .Enum else null,
@@ -269,7 +273,7 @@ pub const FieldKind = enum(u8) {
         };
     }
 
-    /// The type of a variable holding a file: a template (Tmpl) or an object's file (ObjectFile)
+    /// The type of a variable holding a file: a template (Tmpl), an object's file (ObjectFile) or an asset (AssetVar)
     pub fn FileVarType(comptime self: FieldKind) type {
         return switch (self) {
             .EntityTmpl => Tmpl.Tmpl(Entity),
@@ -280,6 +284,8 @@ pub const FieldKind = enum(u8) {
             .SceneFile => ObjectFile.ObjectFile(Scene),
             .PlayerFile => ObjectFile.ObjectFile(Player),
             .GameContextFile => ObjectFile.ObjectFile(GameContext),
+            .Texture => AssetVar.Texture,
+            .Audio => AssetVar.Audio,
             else => @compileError(@tagName(self) ++ " is not a file variable"),
         };
     }
