@@ -14,7 +14,6 @@ const Vec2 = @import("../Math/MathTypes.zig").Vec2;
 
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 
 const SaveNotice = @This();
@@ -38,8 +37,9 @@ pub fn Build(engine_context: *EngineContext, scene: Scene) !SaveNotice {
     const box = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
     try box.SetTranslation(engine_context, .{ .x = 0, .y = 0, .z = Widgets.POPUP_DEPTH + 1 });
     try Widgets.AddQuad(engine_context, box, .{}, .{});
-    _ = try box.AddComponent(engine_context, LayoutComponent{ .mDirection = .Row, .mPadding = .All(Widgets.PADDING * 2) });
-    _ = try box.AddComponent(engine_context, LayoutItemComponent{
+    _ = try box.AddComponent(engine_context, LayoutComponent{
+        .mArrange = .Row,
+        .mPadding = .All(Widgets.PADDING * 2),
         .mPlacement = .{ .Anchored = .{ .Anchor = BOTTOM_RIGHT, .Pivot = BOTTOM_RIGHT, .Offset = .{ .x = -MARGIN, .y = MARGIN } } },
         .mCollapsed = true,
     });
@@ -68,7 +68,7 @@ pub fn Update(self: *SaveNotice, engine_context: *EngineContext) !void {
 }
 
 fn SetShown(self: SaveNotice, engine_context: *EngineContext, shown: bool) !void {
-    const item = self.mBox.GetComponentMut(LayoutItemComponent).?;
+    const item = self.mBox.GetComponentMut(LayoutComponent).?;
     if (item.mCollapsed != shown) return;
     item.mCollapsed = !shown;
     try self.mBox.MarkLayoutDirty(engine_context);

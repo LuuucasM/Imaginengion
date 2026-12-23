@@ -31,7 +31,6 @@ const ShapeComponent = EntityComponents.ShapeComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const TextComponent = EntityComponents.TextComponent;
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const AttribComponent = EntityComponents.AttribComponent;
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
 const UIComponents = @import("../ECSComponents/UIComponents.zig");
@@ -174,12 +173,12 @@ pub const MenuItemOptions = struct {
 /// The room around a row's content: PADDING at its sides, half that above and below. Fields, buttons in a row, menu rows
 const ROW_PADDING = Layout.Padding{ .Left = PADDING, .Right = PADDING, .Top = PADDING / 2, .Bottom = PADDING / 2 };
 /// As wide as what it is in, and as tall as what it holds
-const FILL_WIDTH = LayoutItemComponent{ .mWidth = .{ .Fill = 1 } };
+const FILL_WIDTH = LayoutComponent{ .mWidth = .{ .Fill = 1 } };
 /// As big as what it is in both ways
-const FILL = LayoutItemComponent{ .mWidth = .{ .Fill = 1 }, .mHeight = .{ .Fill = 1 } };
+const FILL = LayoutComponent{ .mWidth = .{ .Fill = 1 }, .mHeight = .{ .Fill = 1 } };
 
 /// Exactly `width` by `height`
-fn FixedSize(width: f32, height: f32) LayoutItemComponent {
+fn FixedSize(width: f32, height: f32) LayoutComponent {
     return .{ .mWidth = .{ .Fixed = width }, .mHeight = .{ .Fixed = height } };
 }
 
@@ -187,9 +186,7 @@ fn FixedSize(width: f32, height: f32) LayoutItemComponent {
 const Parts = struct {
     /// a quad shape painted with this surface: a background, a box, a bar. Null for none
     Quad: ?SurfaceComponent = null,
-    /// what makes it a container
-    Layout: ?LayoutComponent = null,
-    Item: LayoutItemComponent = .{},
+    Layout: LayoutComponent = .{},
     /// its style's name, null for none
     Style: ?[]const u8 = null,
 };
@@ -198,8 +195,7 @@ const Parts = struct {
 fn Box(engine_context: *EngineContext, parent: Parent, parts: Parts) !Entity {
     const entity = try NewEntity(engine_context, parent);
     if (parts.Quad) |surface| try AddQuad(engine_context, entity, .{}, surface);
-    if (parts.Layout) |layout| _ = try entity.AddComponent(engine_context, layout);
-    _ = try entity.AddComponent(engine_context, parts.Item);
+    _ = try entity.AddComponent(engine_context, parts.Layout);
     if (parts.Style) |style| try UIManager.Style(engine_context, entity, style);
     return entity;
 }
@@ -227,7 +223,7 @@ pub fn Label(engine_context: *EngineContext, parent: Parent, text: []const u8) !
     try text_component.SetText(entity.KeepFor(TextComponent), text);
     _ = try entity.AddComponent(engine_context, text_component);
     _ = try entity.AddComponent(engine_context, SurfaceComponent{});
-    _ = try entity.AddComponent(engine_context, LayoutItemComponent{});
+    _ = try entity.AddComponent(engine_context, LayoutComponent{});
     try UIManager.Style(engine_context, entity, "Text");
     return entity;
 }
@@ -236,7 +232,7 @@ pub fn Label(engine_context: *EngineContext, parent: Parent, text: []const u8) !
 /// the bottom, cut off by a mask the shape of the area: a panel's or a window's content. The mask's shape has no
 /// surface, so it isn't drawn, and layout keeps it the area's size
 pub fn ScrollArea(engine_context: *EngineContext, parent: Parent) !Entity {
-    const area = try Box(engine_context, parent, .{ .Layout = .{ .mDirection = .Column, .mPadding = .All(PADDING) }, .Item = FILL });
+    const area = try Box(engine_context, parent, .{ .Layout = .{ .mWidth = .{ .Fill = 1 }, .mHeight = .{ .Fill = 1 }, .mArrange = .Column, .mPadding = .All(PADDING) } });
     _ = try area.AddComponent(engine_context, ShapeComponent{});
     _ = try area.AddComponent(engine_context, EntityComponents.MaskComponent{});
     _ = try area.AddComponent(engine_context, UIElementComponent{});
@@ -250,8 +246,7 @@ pub fn ScrollArea(engine_context: *EngineContext, parent: Parent) !Entity {
 pub fn DropBox(engine_context: *EngineContext, parent: Parent, text: []const u8, drop_target: EntityComponents.DropTargetComponent) !Entity {
     const box = try Box(engine_context, parent, .{
         .Quad = .{},
-        .Layout = .{ .mDirection = .Row, .mPadding = ROW_PADDING, .mCrossAlign = .Center },
-        .Item = FILL_WIDTH,
+        .Layout = .{ .mWidth = .{ .Fill = 1 }, .mArrange = .Row, .mPadding = ROW_PADDING, .mCrossAlign = .Center },
         .Style = "Field",
     });
     _ = try box.AddComponent(engine_context, drop_target);
@@ -265,8 +260,7 @@ pub fn DropBox(engine_context: *EngineContext, parent: Parent, text: []const u8,
 pub fn InputBox(engine_context: *EngineContext, parent: Parent, text: []const u8) !Entity {
     const box = try Box(engine_context, parent, .{
         .Quad = .{},
-        .Layout = .{ .mDirection = .Row, .mPadding = ROW_PADDING, .mCrossAlign = .Center },
-        .Item = FILL_WIDTH,
+        .Layout = .{ .mWidth = .{ .Fill = 1 }, .mArrange = .Row, .mPadding = ROW_PADDING, .mCrossAlign = .Center },
         .Style = "Field",
     });
     _ = try UIManager.ElementOf(box).?.AddComponent(engine_context, UIComponents.InputCaptureComponent{});
@@ -277,7 +271,7 @@ pub fn InputBox(engine_context: *EngineContext, parent: Parent, text: []const u8
 /// A quad filling what it is in that shows `player`'s view, its render target (DisplayComponent), instead of a texture:
 /// a camera's view in a panel. Whoever renders the player sizes its view to the quad (Viewports.FitPlayerToQuad)
 pub fn Viewport(engine_context: *EngineContext, parent: Parent, player: Player) !Entity {
-    const quad = try Box(engine_context, parent, .{ .Quad = .{}, .Item = FILL });
+    const quad = try Box(engine_context, parent, .{ .Quad = .{}, .Layout = FILL });
     _ = try quad.AddComponent(engine_context, EntityComponents.DisplayComponent{ .mPlayer = player });
     return quad;
 }
@@ -285,7 +279,7 @@ pub fn Viewport(engine_context: *EngineContext, parent: Parent, player: Player) 
 /// A grid as wide as what it is in, putting as many of its children side by side as fit and wrapping onto new rows,
 /// with `gap` between them both ways: e.g. Tiles
 pub fn Grid(engine_context: *EngineContext, parent: Parent, gap: f32) !Entity {
-    return try Box(engine_context, parent, .{ .Layout = .{ .mDirection = .Grid, .mGap = gap, .mColumns = .Auto }, .Item = FILL_WIDTH });
+    return try Box(engine_context, parent, .{ .Layout = .{ .mWidth = .{ .Fill = 1 }, .mArrange = .Grid, .mGap = gap, .mColumns = .Auto } });
 }
 
 /// A square image with a line of text under it, in a box `width` wide that lights up when hovered (style "Header"):
@@ -293,8 +287,7 @@ pub fn Grid(engine_context: *EngineContext, parent: Parent, gap: f32) !Entity {
 pub fn Tile(engine_context: *EngineContext, parent: Parent, texture: AssetHandle, text: []const u8, width: f32) !Entity {
     const tile = try Box(engine_context, parent, .{
         .Quad = .{},
-        .Layout = .{ .mDirection = .Column, .mPadding = .All(PADDING / 2), .mGap = PADDING / 2, .mCrossAlign = .Center },
-        .Item = .{ .mWidth = .{ .Fixed = width } },
+        .Layout = .{ .mWidth = .{ .Fixed = width }, .mArrange = .Column, .mPadding = .All(PADDING / 2), .mGap = PADDING / 2, .mCrossAlign = .Center },
         .Style = "Header",
     });
     const image_size = width - PADDING;
@@ -305,12 +298,12 @@ pub fn Tile(engine_context: *EngineContext, parent: Parent, texture: AssetHandle
 
 /// A row to put things in side by side, e.g. buttons, with a gap between them. As big as what is in it
 pub fn Row(engine_context: *EngineContext, parent: Parent) !Entity {
-    return try Box(engine_context, parent, .{ .Layout = .{ .mDirection = .Row, .mGap = PADDING, .mCrossAlign = .Center } });
+    return try Box(engine_context, parent, .{ .Layout = .{ .mArrange = .Row, .mGap = PADDING, .mCrossAlign = .Center } });
 }
 
 /// A column to put things in one under the other, as wide as what it is in and as tall as what is in it
 pub fn Column(engine_context: *EngineContext, parent: Parent) !Entity {
-    return try Box(engine_context, parent, .{ .Layout = .{ .mDirection = .Column }, .Item = FILL_WIDTH });
+    return try Box(engine_context, parent, .{ .Layout = .{ .mWidth = .{ .Fill = 1 }, .mArrange = .Column } });
 }
 
 /// A box with a background, `size` big, to put other widgets in one under the other with a gap between them: a menu
@@ -318,8 +311,7 @@ pub fn Column(engine_context: *EngineContext, parent: Parent) !Entity {
 pub fn Panel(engine_context: *EngineContext, parent: Parent, size: Vec2(f32)) !Entity {
     return try Box(engine_context, parent, .{
         .Quad = .{},
-        .Layout = .{ .mDirection = .Column, .mGap = PADDING, .mPadding = .All(PADDING) },
-        .Item = FixedSize(size.x, size.y),
+        .Layout = .{ .mWidth = .{ .Fixed = size.x }, .mHeight = .{ .Fixed = size.y }, .mArrange = .Column, .mGap = PADDING, .mPadding = .All(PADDING) },
         .Style = "Window",
     });
 }
@@ -346,13 +338,13 @@ pub fn SyncLines(engine_context: *EngineContext, column: Entity, lines: []const 
 
 /// A thin line across whatever it is in. Style "Separator"
 pub fn Separator(engine_context: *EngineContext, parent: Parent) !Entity {
-    return try Box(engine_context, parent, .{ .Quad = .{}, .Item = .{ .mWidth = .{ .Fill = 1 }, .mHeight = .{ .Fixed = 1 } }, .Style = "Separator" });
+    return try Box(engine_context, parent, .{ .Quad = .{}, .Layout = .{ .mWidth = .{ .Fill = 1 }, .mHeight = .{ .Fixed = 1 } }, .Style = "Separator" });
 }
 
 /// A texture shown at `size`. The image takes its own reference to the texture
 pub fn Image(engine_context: *EngineContext, parent: Parent, texture: AssetHandle, size: Vec2(f32)) !Entity {
     texture.RetainAsset();
-    return try Box(engine_context, parent, .{ .Quad = .{ .mTexture = texture }, .Item = FixedSize(size.x, size.y) });
+    return try Box(engine_context, parent, .{ .Quad = .{ .mTexture = texture }, .Layout = FixedSize(size.x, size.y) });
 }
 
 /// `texture`, `texture_size` pixels, drawn as big as fits in `room` keeping its shape, which a left drag on picks a
@@ -387,7 +379,7 @@ pub fn ImageButton(engine_context: *EngineContext, parent: Parent, texture: Asse
 /// everything it is inside a ValueChanged
 pub fn Checkbox(engine_context: *EngineContext, parent: Parent, text: []const u8) !Entity {
     const row = try Row(engine_context, parent);
-    const box = try Box(engine_context, .{ .Entity = row }, .{ .Quad = .{}, .Item = FixedSize(CHECKBOX_SIZE, CHECKBOX_SIZE), .Style = "Checkbox" });
+    const box = try Box(engine_context, .{ .Entity = row }, .{ .Quad = .{}, .Layout = FixedSize(CHECKBOX_SIZE, CHECKBOX_SIZE), .Style = "Checkbox" });
     try AddStockScript(engine_context, box, .Toggle);
     _ = try Label(engine_context, .{ .Entity = row }, text);
     return row;
@@ -416,8 +408,7 @@ pub fn PlainRow(engine_context: *EngineContext, parent: Parent, text: []const u8
 fn SelectableRowWith(engine_context: *EngineContext, parent: Parent, text: []const u8, script: ?StockScript) !Entity {
     const row = try Box(engine_context, parent, .{
         .Quad = .{},
-        .Layout = .{ .mDirection = .Row, .mPadding = ROW_PADDING, .mCrossAlign = .Center },
-        .Item = FILL_WIDTH,
+        .Layout = .{ .mWidth = .{ .Fill = 1 }, .mArrange = .Row, .mPadding = ROW_PADDING, .mCrossAlign = .Center },
         .Style = "Header",
     });
     if (script) |stock| try AddStockScript(engine_context, row, stock);
@@ -432,8 +423,7 @@ fn SelectableRowWith(engine_context: *EngineContext, parent: Parent, text: []con
 pub fn NumberField(engine_context: *EngineContext, parent: Parent, value: AttribComponent.ValueTypes, settings: NumberFieldComponent) !Entity {
     const field = try Box(engine_context, parent, .{
         .Quad = .{},
-        .Layout = .{ .mDirection = .Row, .mPadding = ROW_PADDING, .mMainAlign = .Center, .mCrossAlign = .Center },
-        .Item = FILL_WIDTH,
+        .Layout = .{ .mWidth = .{ .Fill = 1 }, .mArrange = .Row, .mPadding = ROW_PADDING, .mMainAlign = .Center, .mCrossAlign = .Center },
         .Style = "Field",
     });
     _ = try field.AddComponent(engine_context, AttribComponent{ .mData = value });
@@ -452,8 +442,7 @@ pub fn NumberField(engine_context: *EngineContext, parent: Parent, value: Attrib
 pub fn TextField(engine_context: *EngineContext, parent: Parent, text: []const u8) !Entity {
     const field = try Box(engine_context, parent, .{
         .Quad = .{},
-        .Layout = .{ .mDirection = .Row, .mPadding = ROW_PADDING, .mCrossAlign = .Center },
-        .Item = FILL_WIDTH,
+        .Layout = .{ .mWidth = .{ .Fill = 1 }, .mArrange = .Row, .mPadding = ROW_PADDING, .mCrossAlign = .Center },
         .Style = "Field",
     });
     const shown = try Label(engine_context, .{ .Entity = field }, text);
@@ -473,13 +462,13 @@ pub fn NumberRow(engine_context: *EngineContext, parent: Parent, values: []const
 pub fn NumberRowNamed(engine_context: *EngineContext, parent: Parent, values: []const f32, names: []const []const u8, settings: NumberFieldComponent) !Entity {
     std.debug.assert(values.len >= 2 and values.len <= 4);
     std.debug.assert(names.len >= values.len);
-    const row = try Box(engine_context, parent, .{ .Layout = .{ .mDirection = .Row, .mGap = PADDING / 2, .mCrossAlign = .Center }, .Item = FILL_WIDTH });
+    const row = try Box(engine_context, parent, .{ .Layout = .{ .mWidth = .{ .Fill = 1 }, .mArrange = .Row, .mGap = PADDING / 2, .mCrossAlign = .Center } });
 
     const styles = [_][]const u8{ "AxisX", "AxisY", "AxisZ", "AxisW" };
     for (values, 0..) |value, i| {
         const axis = try Box(engine_context, .{ .Entity = row }, .{
             .Quad = .{},
-            .Layout = .{ .mDirection = .Row, .mPadding = ROW_PADDING, .mCrossAlign = .Center },
+            .Layout = .{ .mArrange = .Row, .mPadding = ROW_PADDING, .mCrossAlign = .Center },
             .Style = styles[i],
         });
         const letter = try Label(engine_context, .{ .Entity = axis }, names[i]);
@@ -510,16 +499,16 @@ pub fn Dropdown(engine_context: *EngineContext, parent: Parent, choices: []const
     const button = try Box(engine_context, parent, .{
         .Quad = .{},
         .Layout = .{
-            .mDirection = .Row,
+            .mWidth = .{ .Fill = 1 },
+            .mArrange = .Row,
             .mGap = PADDING,
             .mPadding = .{ .Left = PADDING, .Right = PADDING / 2, .Top = PADDING / 2, .Bottom = PADDING / 2 },
             .mCrossAlign = .Center,
         },
-        .Item = FILL_WIDTH,
         .Style = "Field",
     });
     const shown = try Label(engine_context, .{ .Entity = button }, if (chosen) |i| choices[i] else "");
-    shown.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fill = 1 };
+    shown.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fill = 1 };
     //a letter for now: the font has no arrow glyph
     const arrow = try ButtonFrame(engine_context, .{ .Entity = button });
     arrow.GetComponentMut(LayoutComponent).?.mPadding = .{ .Left = PADDING / 2, .Right = PADDING / 2, .Top = 0, .Bottom = 0 };
@@ -535,14 +524,14 @@ pub fn Dropdown(engine_context: *EngineContext, parent: Parent, choices: []const
 /// ValueChanged. Read the color with WidgetActions.ColorOf, set it with WidgetActions.SetColor. The swatch has style
 /// "Swatch", which leaves its color alone
 pub fn ColorField(engine_context: *EngineContext, parent: Parent, color: Vec4(f32)) !Entity {
-    const row = try Box(engine_context, parent, .{ .Layout = .{ .mDirection = .Row, .mGap = PADDING / 2, .mCrossAlign = .Center }, .Item = FILL_WIDTH });
+    const row = try Box(engine_context, parent, .{ .Layout = .{ .mWidth = .{ .Fill = 1 }, .mArrange = .Row, .mGap = PADDING / 2, .mCrossAlign = .Center } });
 
     const channel_settings = NumberFieldComponent{ .mSpeed = 0.005, .mMin = 0, .mMax = 1, .mDecimals = 3 };
     for ([_]f32{ color.x, color.y, color.z, color.w }) |channel| {
         _ = try NumberField(engine_context, .{ .Entity = row }, .{ .float32 = std.math.clamp(channel, 0, 1) }, channel_settings);
     }
 
-    _ = try Box(engine_context, .{ .Entity = row }, .{ .Quad = .{}, .Item = FixedSize(SWATCH_SIZE, SWATCH_SIZE), .Style = "Swatch" });
+    _ = try Box(engine_context, .{ .Entity = row }, .{ .Quad = .{}, .Layout = FixedSize(SWATCH_SIZE, SWATCH_SIZE), .Style = "Swatch" });
     WidgetActions.UpdateSwatch(row);
 
     try AddStockScript(engine_context, row, .ColorField);
@@ -590,8 +579,7 @@ pub fn CollapsingHeader(engine_context: *EngineContext, parent: Parent, text: []
 pub fn MenuBar(engine_context: *EngineContext, parent: Parent) !Entity {
     return try Box(engine_context, parent, .{
         .Quad = .{},
-        .Layout = .{ .mDirection = .Row, .mPadding = .All(PADDING / 2) },
-        .Item = FILL_WIDTH,
+        .Layout = .{ .mWidth = .{ .Fill = 1 }, .mArrange = .Row, .mPadding = .All(PADDING / 2) },
         .Style = "MenuBar",
     });
 }
@@ -602,7 +590,7 @@ pub fn MenuBar(engine_context: *EngineContext, parent: Parent) !Entity {
 pub fn Menu(engine_context: *EngineContext, bar: Entity, text: []const u8) !Entity {
     const button = try Box(engine_context, .{ .Entity = bar }, .{
         .Quad = .{},
-        .Layout = .{ .mDirection = .Row, .mPadding = ROW_PADDING, .mCrossAlign = .Center },
+        .Layout = .{ .mArrange = .Row, .mPadding = ROW_PADDING, .mCrossAlign = .Center },
         .Style = "Header",
     });
     _ = try Label(engine_context, .{ .Entity = button }, text);
@@ -623,7 +611,7 @@ pub fn MenuItem(engine_context: *EngineContext, menu: Entity, text: []const u8, 
         try UIManager.Style(engine_context, shown, "TextDim");
     }
     if (options.Checkable) {
-        _ = try Box(engine_context, .{ .Entity = item }, .{ .Quad = .{}, .Item = FixedSize(MENU_CHECK_SIZE, MENU_CHECK_SIZE), .Style = "MenuCheck" });
+        _ = try Box(engine_context, .{ .Entity = item }, .{ .Quad = .{}, .Layout = FixedSize(MENU_CHECK_SIZE, MENU_CHECK_SIZE), .Style = "MenuCheck" });
     }
     try AddStockScript(engine_context, item, .MenuItem);
     return item;
@@ -657,7 +645,7 @@ pub fn ContextMenu(engine_context: *EngineContext, target: Entity) !Entity {
 /// background. For a list too long to show whole
 pub fn ScrollingMenu(engine_context: *EngineContext, menu: Entity, rows: usize) !void {
     const half = PADDING / 2;
-    menu.GetComponentMut(LayoutItemComponent).?.mHeight = .{ .Fixed = @as(f32, @floatFromInt(rows)) * MENU_ROW_HEIGHT + 2 * half };
+    menu.GetComponentMut(LayoutComponent).?.mHeight = .{ .Fixed = @as(f32, @floatFromInt(rows)) * MENU_ROW_HEIGHT + 2 * half };
     menu.GetComponentMut(LayoutComponent).?.mPadding.Right = half + ScrollSystem.THUMB_THICKNESS;
     if (!menu.HasComponent(EntityComponents.MaskComponent)) _ = try menu.AddComponent(engine_context, EntityComponents.MaskComponent{});
     _ = try UIManager.ElementOf(menu).?.AddComponent(engine_context, UIComponents.ScrollComponent{ .mScroll = .Vertical });
@@ -718,7 +706,7 @@ pub fn ShareContextMenu(engine_context: *EngineContext, target: Entity, menu: En
 /// fills what it is in
 pub fn Split(engine_context: *EngineContext, parent: Parent, direction: Layout.Direction, fixed: FixedPane, size: f32) !SplitParts {
     std.debug.assert(direction != .Grid);
-    const root = try Box(engine_context, parent, .{ .Layout = .{ .mDirection = direction }, .Item = FILL });
+    const root = try Box(engine_context, parent, .{ .Layout = .{ .mWidth = .{ .Fill = 1 }, .mHeight = .{ .Fill = 1 }, .mArrange = .Of(direction) } });
 
     const fixed_size: Layout.Sizing = .{ .Fixed = @max(size, WidgetActions.MIN_PANE_SIZE) };
     const fill: Layout.Sizing = .{ .Fill = 1 };
@@ -727,7 +715,7 @@ pub fn Split(engine_context: *EngineContext, parent: Parent, direction: Layout.D
     const thin: Layout.Sizing = .{ .Fixed = DIVIDER_SIZE };
     const divider = try Box(engine_context, .{ .Entity = root }, .{
         .Quad = .{},
-        .Item = if (direction == .Row) .{ .mWidth = thin, .mHeight = fill } else .{ .mWidth = fill, .mHeight = thin },
+        .Layout = if (direction == .Row) .{ .mWidth = thin, .mHeight = fill } else .{ .mWidth = fill, .mHeight = thin },
         .Style = "Divider",
     });
     try AddStockScript(engine_context, divider, .Divider);
@@ -739,15 +727,14 @@ pub fn Split(engine_context: *EngineContext, parent: Parent, direction: Layout.D
 /// A bar of tabs above the pages they show, one at a time. Add the tabs with AddTab. Fills what it is in. The bar has
 /// style "TabBar"
 pub fn Tabs(engine_context: *EngineContext, parent: Parent) !Entity {
-    const tabs = try Box(engine_context, parent, .{ .Layout = .{ .mDirection = .Column }, .Item = FILL });
+    const tabs = try Box(engine_context, parent, .{ .Layout = .{ .mWidth = .{ .Fill = 1 }, .mHeight = .{ .Fill = 1 }, .mArrange = .Column } });
     _ = try Box(engine_context, .{ .Entity = tabs }, .{
         .Quad = .{},
-        .Layout = .{ .mDirection = .Row, .mGap = PADDING / 2, .mPadding = .{ .Left = PADDING / 2, .Right = PADDING / 2, .Top = PADDING / 2, .Bottom = 0 } },
-        .Item = FILL_WIDTH,
+        .Layout = .{ .mWidth = .{ .Fill = 1 }, .mArrange = .Row, .mGap = PADDING / 2, .mPadding = .{ .Left = PADDING / 2, .Right = PADDING / 2, .Top = PADDING / 2, .Bottom = 0 } },
         .Style = "TabBar",
     });
     //the pages
-    _ = try Box(engine_context, .{ .Entity = tabs }, .{ .Layout = .{ .mDirection = .Column }, .Item = FILL });
+    _ = try Box(engine_context, .{ .Entity = tabs }, .{ .Layout = .{ .mWidth = .{ .Fill = 1 }, .mHeight = .{ .Fill = 1 }, .mArrange = .Column } });
     return tabs;
 }
 
@@ -763,15 +750,16 @@ pub fn AddTab(engine_context: *EngineContext, tabs: Entity, title: []const u8) !
 
     const tab = try Box(engine_context, .{ .Entity = bar }, .{
         .Quad = .{},
-        .Layout = .{ .mDirection = .Row, .mPadding = ROW_PADDING },
+        .Layout = .{ .mArrange = .Row, .mPadding = ROW_PADDING },
         .Style = "Tab",
     });
     _ = try Label(engine_context, .{ .Entity = tab }, title);
     if (first) _ = try tab.AddComponent(engine_context, EntityComponents.SelectedTag{});
 
-    var page_item = FILL;
-    page_item.mCollapsed = !first;
-    const page = try Box(engine_context, .{ .Entity = pages }, .{ .Layout = .{ .mDirection = .Column }, .Item = page_item });
+    var page_layout = FILL;
+    page_layout.mArrange = .Column;
+    page_layout.mCollapsed = !first;
+    const page = try Box(engine_context, .{ .Entity = pages }, .{ .Layout = page_layout });
     try AddStockScriptWith(engine_context, tab, .Tab, .{ .mPage = page });
     return page;
 }
@@ -783,21 +771,21 @@ pub fn AddTab(engine_context: *EngineContext, tabs: Entity, title: []const u8) !
 /// script), and it starts in front of them. `size` is the whole window's, `at` where its center is from the scene's
 /// center. Style "Window"
 pub fn FloatingWindow(engine_context: *EngineContext, scene: Scene, title: []const u8, size: Vec2(f32), at: Vec2(f32)) !WindowParts {
-    var window_item = FixedSize(size.x, size.y);
-    window_item.mPlacement = .{ .Anchored = .{ .Offset = at } };
-    const window = try Box(engine_context, .{ .Scene = scene }, .{ .Quad = .{}, .Layout = .{ .mDirection = .Column }, .Item = window_item, .Style = "Window" });
+    var window_layout = FixedSize(size.x, size.y);
+    window_layout.mArrange = .Column;
+    window_layout.mPlacement = .{ .Anchored = .{ .Offset = at } };
+    const window = try Box(engine_context, .{ .Scene = scene }, .{ .Quad = .{}, .Layout = window_layout, .Style = "Window" });
     _ = try UIManager.ElementOf(window).?.AddComponent(engine_context, FloatingWindowComponent{});
     try AddStockScript(engine_context, window, .Window);
 
     const title_bar = try Box(engine_context, .{ .Entity = window }, .{
         .Quad = .{},
-        .Layout = .{ .mDirection = .Row, .mPadding = .{ .Left = PADDING, .Right = 2, .Top = 2, .Bottom = 2 }, .mCrossAlign = .Center },
-        .Item = .{ .mWidth = .{ .Fill = 1 }, .mHeight = .{ .Fixed = TITLE_SIZE } },
+        .Layout = .{ .mWidth = .{ .Fill = 1 }, .mHeight = .{ .Fixed = TITLE_SIZE }, .mArrange = .Row, .mPadding = .{ .Left = PADDING, .Right = 2, .Top = 2, .Bottom = 2 }, .mCrossAlign = .Center },
         .Style = "Title",
     });
     try AddStockScriptWith(engine_context, title_bar, .WindowTitle, .{ .mWindow = window });
     const shown_title = try Label(engine_context, .{ .Entity = title_bar }, title);
-    shown_title.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fill = 1 };
+    shown_title.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fill = 1 };
     const close = try ButtonFrame(engine_context, .{ .Entity = title_bar });
     close.GetComponentMut(LayoutComponent).?.mPadding = .{ .Left = PADDING / 2, .Right = PADDING / 2, .Top = 0, .Bottom = 0 };
     _ = try Label(engine_context, .{ .Entity = close }, "x");
@@ -805,10 +793,10 @@ pub fn FloatingWindow(engine_context: *EngineContext, scene: Scene, title: []con
 
     const content = try ScrollArea(engine_context, .{ .Entity = window });
 
-    var grip_item = FixedSize(GRIP_SIZE, GRIP_SIZE);
+    var grip_layout = FixedSize(GRIP_SIZE, GRIP_SIZE);
     const corner = Layout.Anchoring.PIN_POINTS[8]; //bottom right
-    grip_item.mPlacement = .{ .Anchored = .{ .Anchor = corner, .Pivot = corner } };
-    const grip = try Box(engine_context, .{ .Entity = window }, .{ .Quad = .{}, .Item = grip_item, .Style = "Grip" });
+    grip_layout.mPlacement = .{ .Anchored = .{ .Anchor = corner, .Pivot = corner } };
+    const grip = try Box(engine_context, .{ .Entity = window }, .{ .Quad = .{}, .Layout = grip_layout, .Style = "Grip" });
     try grip.SetTranslation(engine_context, .{ .x = 0, .y = 0, .z = GRIP_DEPTH });
     try AddStockScriptWith(engine_context, grip, .WindowResize, .{ .mWindow = window });
 
@@ -820,11 +808,16 @@ pub fn FloatingWindow(engine_context: *EngineContext, scene: Scene, title: []con
 /// shows a checkbox is checked when nothing colors its box by its state, as a theme does. Style "CheckMark"
 pub fn AddCheckMark(engine_context: *EngineContext, checkbox: Entity) !Entity {
     const box = CheckboxBox(checkbox);
-    _ = try box.AddComponent(engine_context, LayoutComponent{ .mPadding = .All(CHECK_INSET), .mMainAlign = .Center, .mCrossAlign = .Center });
+    const layout = box.GetComponentMut(LayoutComponent).?;
+    layout.mArrange = .Column;
+    layout.mPadding = .All(CHECK_INSET);
+    layout.mMainAlign = .Center;
+    layout.mCrossAlign = .Center;
+    try box.MarkLayoutDirty(engine_context);
     const size = CHECKBOX_SIZE - 2 * CHECK_INSET;
-    var mark_item = FixedSize(size, size);
-    mark_item.mCollapsed = !box.HasComponent(EntityComponents.SelectedTag);
-    const mark = try Box(engine_context, .{ .Entity = box }, .{ .Quad = .{}, .Item = mark_item, .Style = "CheckMark" });
+    var mark_layout = FixedSize(size, size);
+    mark_layout.mCollapsed = !box.HasComponent(EntityComponents.SelectedTag);
+    const mark = try Box(engine_context, .{ .Entity = box }, .{ .Quad = .{}, .Layout = mark_layout, .Style = "CheckMark" });
     if (StockScriptOf(box, .Toggle)) |toggle| try ScriptValues.Set(toggle, "mMark", mark);
     return mark;
 }
@@ -844,12 +837,10 @@ pub fn ScaleSizes(engine_context: *EngineContext, root: Entity, factor: f32) !vo
             .Top = layout.mPadding.Top * factor,
             .Bottom = layout.mPadding.Bottom * factor,
         };
-    }
-    if (root.GetComponentMut(LayoutItemComponent)) |item| {
-        for ([_]*Layout.Sizing{ &item.mWidth, &item.mHeight }) |sizing| {
+        for ([_]*Layout.Sizing{ &layout.mWidth, &layout.mHeight }) |sizing| {
             if (sizing.* == .Fixed) sizing.* = .{ .Fixed = sizing.Fixed * factor };
         }
-        if (item.mPlacement == .Anchored) item.mPlacement.Anchored.Offset = item.mPlacement.Anchored.Offset.MulScalar(factor);
+        if (layout.mPlacement == .Anchored) layout.mPlacement.Anchored.Offset = layout.mPlacement.Anchored.Offset.MulScalar(factor);
     }
     if (root.GetComponentMut(ShapeComponent)) |shape| {
         if (shape.GetQuadMut()) |quad| {
@@ -898,8 +889,7 @@ fn StockScriptOf(entity: Entity, script: StockScript) ?Entity {
 fn PopupList(engine_context: *EngineContext, scene: Scene, placement: PopupComponent) !Entity {
     const list = try Box(engine_context, .{ .Scene = scene }, .{
         .Quad = .{},
-        .Layout = .{ .mDirection = .Column, .mPadding = .All(PADDING / 2) },
-        .Item = .{ .mCollapsed = true },
+        .Layout = .{ .mCollapsed = true, .mArrange = .Column, .mPadding = .All(PADDING / 2) },
         .Style = "Popup",
     });
     _ = try UIManager.ElementOf(list).?.AddComponent(engine_context, placement);
@@ -911,13 +901,12 @@ fn PopupList(engine_context: *EngineContext, scene: Scene, placement: PopupCompo
 fn MenuRow(engine_context: *EngineContext, menu: Entity, text: []const u8) !Entity {
     const row = try Box(engine_context, .{ .Entity = menu }, .{
         .Quad = .{},
-        .Layout = .{ .mDirection = .Row, .mGap = PADDING * 2, .mPadding = ROW_PADDING, .mCrossAlign = .Center },
-        .Item = FILL_WIDTH,
+        .Layout = .{ .mWidth = .{ .Fill = 1 }, .mArrange = .Row, .mGap = PADDING * 2, .mPadding = ROW_PADDING, .mCrossAlign = .Center },
         .Style = "Header",
     });
     const label = try Label(engine_context, .{ .Entity = row }, text);
     //pushes what comes after it to the right
-    label.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fill = 1 };
+    label.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fill = 1 };
     return row;
 }
 
@@ -928,12 +917,12 @@ fn FoldHeader(engine_context: *EngineContext, parent: Parent, text: []const u8, 
     const header = try Box(engine_context, parent, .{
         .Quad = .{},
         .Layout = .{
-            .mDirection = .Row,
+            .mWidth = .{ .Fill = 1 },
+            .mArrange = .Row,
             .mGap = PADDING / 2,
             .mPadding = .{ .Left = PADDING / 2, .Right = PADDING, .Top = PADDING / 4, .Bottom = PADDING / 4 },
             .mCrossAlign = .Center,
         },
-        .Item = FILL_WIDTH,
         .Style = "Header",
     });
 
@@ -943,19 +932,18 @@ fn FoldHeader(engine_context: *EngineContext, parent: Parent, text: []const u8, 
         var surface = SurfaceComponent{};
         surface.mTexOptions.mColor = color;
         StyleSystem.FillPlain(&surface.mTexture, &surface.mTexOptions, engine_context.mUIManager.PlainTexture(engine_context));
-        stripe_bar = try Box(engine_context, .{ .Entity = header }, .{ .Quad = surface, .Item = FixedSize(STRIPE_WIDTH, ARROW_SIZE) });
+        stripe_bar = try Box(engine_context, .{ .Entity = header }, .{ .Quad = surface, .Layout = FixedSize(STRIPE_WIDTH, ARROW_SIZE) });
     }
     const arrow_size = FixedSize(ARROW_SIZE, ARROW_SIZE);
     const arrow = if (open) |is_open| blk: {
         const box = try Box(engine_context, .{ .Entity = header }, .{
             .Quad = .{},
-            .Layout = .{ .mDirection = .Row, .mMainAlign = .Center, .mCrossAlign = .Center },
-            .Item = arrow_size,
+            .Layout = .{ .mWidth = arrow_size.mWidth, .mHeight = arrow_size.mHeight, .mArrange = .Row, .mMainAlign = .Center, .mCrossAlign = .Center },
             .Style = "Arrow",
         });
         _ = try Label(engine_context, .{ .Entity = box }, if (is_open) WidgetActions.ARROW_OPEN else WidgetActions.ARROW_FOLDED);
         break :blk box;
-    } else try Box(engine_context, .{ .Entity = header }, .{ .Item = arrow_size });
+    } else try Box(engine_context, .{ .Entity = header }, .{ .Layout = arrow_size });
     _ = try Label(engine_context, .{ .Entity = header }, text);
     return .{ .Header = header, .Arrow = arrow, .Stripe = stripe_bar };
 }
@@ -963,8 +951,7 @@ fn FoldHeader(engine_context: *EngineContext, parent: Parent, text: []const u8, 
 /// What a folding header folds: a column, indented by `indent`, shown if `open`
 fn FoldContent(engine_context: *EngineContext, parent: Parent, open: bool, indent: f32) !Entity {
     return try Box(engine_context, parent, .{
-        .Layout = .{ .mDirection = .Column, .mPadding = .{ .Left = indent } },
-        .Item = .{ .mWidth = .{ .Fill = 1 }, .mCollapsed = !open },
+        .Layout = .{ .mWidth = .{ .Fill = 1 }, .mCollapsed = !open, .mArrange = .Column, .mPadding = .{ .Left = indent } },
     });
 }
 
@@ -980,8 +967,11 @@ fn SceneOf(parent: Parent) Scene {
 fn Pane(engine_context: *EngineContext, split: Entity, direction: Layout.Direction, along: Layout.Sizing) !Entity {
     const across: Layout.Sizing = .{ .Fill = 1 };
     return try Box(engine_context, .{ .Entity = split }, .{
-        .Layout = .{ .mDirection = .Column },
-        .Item = if (direction == .Row) .{ .mWidth = along, .mHeight = across } else .{ .mWidth = across, .mHeight = along },
+        .Layout = .{
+            .mWidth = if (direction == .Row) along else across,
+            .mHeight = if (direction == .Row) across else along,
+            .mArrange = .Column,
+        },
     });
 }
 
@@ -989,7 +979,7 @@ fn Pane(engine_context: *EngineContext, split: Entity, direction: Layout.Directi
 fn ButtonFrame(engine_context: *EngineContext, parent: Parent) !Entity {
     return try Box(engine_context, parent, .{
         .Quad = .{},
-        .Layout = .{ .mDirection = .Row, .mPadding = .All(PADDING), .mMainAlign = .Center, .mCrossAlign = .Center },
+        .Layout = .{ .mArrange = .Row, .mPadding = .All(PADDING), .mMainAlign = .Center, .mCrossAlign = .Center },
         .Style = "Button",
     });
 }

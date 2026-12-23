@@ -1,4 +1,4 @@
-//! LayoutComponent and LayoutItemComponent: what they save, and what they hand the layout algorithm. No window or
+//! LayoutComponent: what it saves, and what it hands the layout algorithm. No window or
 //! renderer needed. Run with `zig build test-engine`.
 const std = @import("std");
 
@@ -10,7 +10,6 @@ const Layout = @import("../../UI/Layout.zig");
 
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 
 const TestWorld = struct {
     mEngineContext: *EngineContext,
@@ -48,18 +47,8 @@ const TestWorld = struct {
     }
 };
 
-/// A container with nothing left at its default
-const CONTAINER = LayoutComponent{
-    .mDirection = .Row,
-    .mPadding = .{ .Left = 1, .Right = 2, .Top = 3, .Bottom = 4 },
-    .mGap = 7.5,
-    .mMainAlign = .Center,
-    .mCrossAlign = .Center,
-    .mColumns = .{ .Count = 4 },
-};
-
-/// An item with nothing left at its default
-const ITEM = LayoutItemComponent{
+/// One with nothing left at its default
+const LAYOUT = LayoutComponent{
     .mWidth = .{ .Percent = 0.25 },
     .mHeight = .{ .Fill = 2 },
     .mPlacement = .{ .Anchored = .{
@@ -68,11 +57,21 @@ const ITEM = LayoutItemComponent{
         .Offset = .{ .x = -8, .y = 12 },
     } },
     .mCollapsed = true,
+    .mArrange = .Row,
+    .mPadding = .{ .Left = 1, .Right = 2, .Top = 3, .Bottom = 4 },
+    .mGap = 7.5,
+    .mMainAlign = .Center,
+    .mCrossAlign = .Center,
+    .mColumns = .{ .Count = 4 },
     .mComputedSize = .{ .x = 123, .y = 456 },
 };
 
-fn ExpectContainer(expected: LayoutComponent, actual: LayoutComponent) !void {
-    try std.testing.expectEqual(expected.mDirection, actual.mDirection);
+fn ExpectSettings(expected: LayoutComponent, actual: LayoutComponent) !void {
+    try std.testing.expectEqual(expected.mWidth, actual.mWidth);
+    try std.testing.expectEqual(expected.mHeight, actual.mHeight);
+    try std.testing.expectEqual(expected.mPlacement, actual.mPlacement);
+    try std.testing.expectEqual(expected.mCollapsed, actual.mCollapsed);
+    try std.testing.expectEqual(expected.mArrange, actual.mArrange);
     try std.testing.expectEqual(expected.mPadding, actual.mPadding);
     try std.testing.expectEqual(expected.mGap, actual.mGap);
     try std.testing.expectEqual(expected.mMainAlign, actual.mMainAlign);
@@ -80,83 +79,76 @@ fn ExpectContainer(expected: LayoutComponent, actual: LayoutComponent) !void {
     try std.testing.expectEqual(expected.mColumns, actual.mColumns);
 }
 
-fn ExpectItemSettings(expected: LayoutItemComponent, actual: LayoutItemComponent) !void {
-    try std.testing.expectEqual(expected.mWidth, actual.mWidth);
-    try std.testing.expectEqual(expected.mHeight, actual.mHeight);
-    try std.testing.expectEqual(expected.mPlacement, actual.mPlacement);
-    try std.testing.expectEqual(expected.mCollapsed, actual.mCollapsed);
-}
-
-test "layout components round trip, all but the computed size" {
+test "a layout component round trips, all but the computed size" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
 
     const scene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
     const panel = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
-    _ = try panel.AddComponent(engine_context, CONTAINER);
-    _ = try panel.AddComponent(engine_context, ITEM);
-    //the other kinds of sizing and placement, on a second item
+    _ = try panel.AddComponent(engine_context, LAYOUT);
+    //the other kinds of sizing and placement, on one that arranges nothing
     const label = try panel.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
-    const other_item = LayoutItemComponent{ .mWidth = .{ .Fixed = 64 }, .mHeight = .Fit };
-    _ = try label.AddComponent(engine_context, other_item);
+    const other = LayoutComponent{ .mWidth = .{ .Fixed = 64 }, .mHeight = .Fit };
+    _ = try label.AddComponent(engine_context, other);
 
     const path = try world.FilePath("panel.imen");
     try TextSerializer.SerializeECSObject(engine_context, panel, path);
     const loaded = try scene.CreateEntity(engine_context, Entity.BlankConfig);
     try TextSerializer.DeserializeECSObj(engine_context, loaded, path);
 
-    try ExpectContainer(CONTAINER, loaded.GetComponent(LayoutComponent).?.*);
-    const loaded_item = loaded.GetComponent(LayoutItemComponent).?.*;
-    try ExpectItemSettings(ITEM, loaded_item);
+    const loaded_layout = loaded.GetComponent(LayoutComponent).?.*;
+    try ExpectSettings(LAYOUT, loaded_layout);
     //worked out again when the tree is laid out, never read from the file
-    try std.testing.expectEqual(@as(f32, 0), loaded_item.mComputedSize.x);
-    try std.testing.expectEqual(@as(f32, 0), loaded_item.mComputedSize.y);
+    try std.testing.expectEqual(@as(f32, 0), loaded_layout.mComputedSize.x);
+    try std.testing.expectEqual(@as(f32, 0), loaded_layout.mComputedSize.y);
 
     var children = loaded.GetIterator(.Child);
     const loaded_label = children.next().?;
-    try ExpectItemSettings(other_item, loaded_label.GetComponent(LayoutItemComponent).?.*);
-    try std.testing.expect(!loaded_label.HasComponent(LayoutComponent));
+    try ExpectSettings(other, loaded_label.GetComponent(LayoutComponent).?.*);
 }
 
-test "a container hands the layout algorithm every one of its settings" {
-    const container = CONTAINER.ToContainer();
+test "a layout component hands the layout algorithm every one of its settings" {
+    const node = LAYOUT.ToNode();
+    try std.testing.expectEqual(LAYOUT.mWidth, node.Width);
+    try std.testing.expectEqual(LAYOUT.mHeight, node.Height);
+    try std.testing.expectEqual(LAYOUT.mPlacement, node.Placement);
+    try std.testing.expect(node.Collapsed);
+    const container = node.Container.?;
     try std.testing.expectEqual(Layout.Direction.Row, container.Direction);
-    try std.testing.expectEqual(CONTAINER.mPadding, container.Padding);
+    try std.testing.expectEqual(LAYOUT.mPadding, container.Padding);
     try std.testing.expectEqual(@as(f32, 7.5), container.Gap);
     try std.testing.expectEqual(Layout.MainAlign.Center, container.MainAlign);
     try std.testing.expectEqual(Layout.CrossAlign.Center, container.CrossAlign);
-}
-
-test "an item hands the layout algorithm its settings" {
-    const node = ITEM.ToNode();
-    try std.testing.expectEqual(ITEM.mWidth, node.Width);
-    try std.testing.expectEqual(ITEM.mHeight, node.Height);
-    try std.testing.expectEqual(ITEM.mPlacement, node.Placement);
-    try std.testing.expect(node.Collapsed);
+    try std.testing.expectEqual(LAYOUT.mColumns, container.Columns);
     //the layout pass fills these in from the entity's other components and its place in the tree
-    try std.testing.expect(node.Container == null);
     try std.testing.expect(node.Content == .None);
     try std.testing.expect(node.FirstChild == null and node.NextSibling == null);
 
-    //and the default item is a fit, flowed one: what a container without an item is laid out as
-    const default_node = (LayoutItemComponent{}).ToNode();
+    //and the default is a fit, flowed one that arranges nothing
+    const default_node = (LayoutComponent{}).ToNode();
     try std.testing.expectEqual(Layout.Sizing.Fit, default_node.Width);
     try std.testing.expectEqual(Layout.Sizing.Fit, default_node.Height);
     try std.testing.expect(default_node.Placement == .Flow);
+    try std.testing.expect(default_node.Container == null);
 }
 
-test "a duplicated entity keeps its layout components" {
+test "every direction is a way to arrange, and None is no direction" {
+    for (std.enums.values(Layout.Direction)) |direction| {
+        try std.testing.expectEqual(direction, Layout.Arrange.Of(direction).Direction().?);
+    }
+    try std.testing.expect(Layout.Arrange.Direction(.None) == null);
+}
+
+test "a duplicated entity keeps its layout component" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
 
     const scene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
     const panel = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
-    _ = try panel.AddComponent(engine_context, CONTAINER);
-    _ = try panel.AddComponent(engine_context, ITEM);
+    _ = try panel.AddComponent(engine_context, LAYOUT);
 
     const copy = try panel.Duplicate(engine_context);
-    try ExpectContainer(CONTAINER, copy.GetComponent(LayoutComponent).?.*);
-    try ExpectItemSettings(ITEM, copy.GetComponent(LayoutItemComponent).?.*);
+    try ExpectSettings(LAYOUT, copy.GetComponent(LayoutComponent).?.*);
 }

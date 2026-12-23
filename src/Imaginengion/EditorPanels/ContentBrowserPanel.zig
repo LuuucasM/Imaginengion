@@ -25,7 +25,7 @@ const TextAsset = @import("../ECSComponents/Asset/TextAsset.zig");
 const Widgets = @import("../UI/Widgets.zig");
 const WidgetActions = @import("../UI/WidgetActions.zig");
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
+const LayoutComponent = EntityComponents.LayoutComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const DragSourceComponent = EntityComponents.DragSourceComponent;
 const FileRefComponent = EntityComponents.FileRefComponent;
@@ -237,7 +237,7 @@ pub fn Deinit(self: *ContentBrowserPanel, keep_allocator: std.mem.Allocator) voi
 
 /// Whether it is shown in its pane (the Window menu's Content Browser)
 pub fn IsOpen(self: ContentBrowserPanel) bool {
-    return !self.mArea.GetComponent(LayoutItemComponent).?.mCollapsed;
+    return !self.mArea.GetComponent(LayoutComponent).?.mCollapsed;
 }
 
 /// Folds the panel away, or out again

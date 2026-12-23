@@ -49,7 +49,10 @@ pub const Quad = struct {
 
     pub fn UIRender(self: *Quad, ui: *Inspector.Builder) !void {
         //a negative size would turn the box inside out
-        try ui.Vec2Field(&self.Size, "Size", .{ .Speed = 0.05, .Min = 0 });
+        switch (ui.mOwned.Size) {
+            .Hand => try ui.Vec2Field(&self.Size, "Size", .{ .Speed = 0.05, .Min = 0 }),
+            else => |from| try ui.SetBy(&self.Size, "Size", from),
+        }
         try Layout.PivotRows(&self.Pivot, ui);
         //the renderer keeps each radius to at most half the quad's smaller side
         try ui.Vec4Field(&self.CornerRadii, "Corner Radii", .{ .Speed = 0.01, .Min = 0 });

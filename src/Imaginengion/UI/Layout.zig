@@ -3,7 +3,7 @@
 //! size, fit what it holds,
 //! fill leftover space, take a share of its parent, or pin itself to a point of its parent. Pure: nodes in,
 //! results out, no ECS, so the rules can be tested on their own. The layout system builds the nodes from
-//! LayoutComponent / LayoutItemComponent and writes the results back as translations and shape sizes.
+//! LayoutComponents and writes the results back as translations and shape sizes.
 //!
 //! Units are whatever the tree is authored in (canvas units for an overlay), y up. An element's position is
 //! its center, relative to its parent's center, which is exactly its local translation.
@@ -18,6 +18,8 @@ const Inspector = @import("Inspector.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
 const std = @import("std");
 const Vec2 = @import("../Math/MathTypes.zig").Vec2;
+
+const Layout = @This();
 
 pub const Index = u32;
 
@@ -59,6 +61,33 @@ pub const Direction = enum {
         return switch (self) {
             .Row, .Grid => .X,
             .Column => .Y,
+        };
+    }
+};
+
+/// Whether an element arranges its children, and how: a container's Direction, or None for one that isn't a container
+/// (LayoutComponent.mArrange)
+pub const Arrange = enum {
+    None,
+    Row,
+    Column,
+    Grid,
+
+    pub fn Of(direction: Layout.Direction) Arrange {
+        return switch (direction) {
+            .Row => .Row,
+            .Column => .Column,
+            .Grid => .Grid,
+        };
+    }
+
+    /// Null for None
+    pub fn Direction(self: Arrange) ?Layout.Direction {
+        return switch (self) {
+            .None => null,
+            .Row => .Row,
+            .Column => .Column,
+            .Grid => .Grid,
         };
     }
 };
@@ -164,7 +193,7 @@ pub const Anchoring = struct {
     }
 
     //pinning a corner of the element to the same corner of its parent is the common case, so each of these sets the
-    //anchor and the pivot to the same point: top left to bottom right, row by row
+    //anchor and the pivot to the same point, with no offset: top left to bottom right, row by row
     pub const PIN_NAMES = [_][]const u8{ "Top Left", "Top", "Top Right", "Left", "Center", "Right", "Bottom Left", "Bottom", "Bottom Right", "Custom" };
     pub const PIN_POINTS = blk: {
         var points: [9]Vec2(f32) = undefined;
@@ -190,8 +219,8 @@ pub const Anchoring = struct {
             fn Write(_: *EngineContext, _: std.mem.Allocator, field: *anyopaque, written: Inspector.Value) anyerror!void {
                 if (written.Choice >= PIN_POINTS.len) return;
                 const anchoring: *Anchoring = @ptrCast(@alignCast(field));
-                anchoring.Anchor = PIN_POINTS[written.Choice];
-                anchoring.Pivot = PIN_POINTS[written.Choice];
+                //right on the new point: an offset into the screen from one corner is off the screen from another
+                anchoring.* = .{ .Anchor = PIN_POINTS[written.Choice], .Pivot = PIN_POINTS[written.Choice] };
             }
         }.Write,
     };

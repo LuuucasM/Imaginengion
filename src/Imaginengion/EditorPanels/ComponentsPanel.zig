@@ -16,13 +16,14 @@ const UIManager = @import("../UI/UIManager.zig");
 const Widgets = @import("../UI/Widgets.zig");
 const WidgetActions = @import("../UI/WidgetActions.zig");
 const Inspector = @import("../UI/Inspector.zig");
+const LayoutSystem = @import("../UI/LayoutSystem.zig");
 const Histories = @import("../Undo/Histories.zig");
 const EntityUIEvent = @import("../Events/UIEventData.zig").EntityEvent;
 const SelectedObject = @import("../Programs/EditorProgram.zig").SelectedObject;
 const ComponentList = @import("ComponentList.zig").ComponentList;
 
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
+const LayoutComponent = EntityComponents.LayoutComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const RigidBodyComponent = EntityComponents.RigidBodyComponent;
 const AudioComponent = EntityComponents.AudioComponent;
@@ -84,6 +85,9 @@ mBuiltPresent: u64 = 0,
 mBuiltLayerNames: u64 = 0,
 /// The build of the data file its DataComponent's rows were made for (DataVersion): a new build can move the fields
 mBuiltData: u64 = 0,
+/// Which of its numbers layout set then, shown without being editable. It can change with no component of its own
+/// changing: its parent becoming a container, or it moving to another
+mBuiltOwned: LayoutSystem.Owned = .{},
 /// The buttons it added under components, and the rigid body type dropdown, if there is one
 mButtons: std.ArrayList(ButtonAction) = .empty,
 mBodyType: ?Entity = null,
@@ -113,7 +117,7 @@ pub fn Deinit(self: *ComponentsPanel, keep_allocator: std.mem.Allocator) void {
 
 /// Whether it is shown in its tab (the Window menu's Components)
 pub fn IsOpen(self: ComponentsPanel) bool {
-    return !self.mArea.GetComponent(LayoutItemComponent).?.mCollapsed;
+    return !self.mArea.GetComponent(LayoutComponent).?.mCollapsed;
 }
 
 /// Folds the panel away, or out again
@@ -141,7 +145,7 @@ pub fn Update(self: *ComponentsPanel, engine_context: *EngineContext, selected: 
 
     const present = PresentOf(object);
     const layer_names = NamesVersion(engine_context);
-    const stale = if (self.mBuiltFor) |built| !built.Eq(object) or present != self.mBuiltPresent or layer_names != self.mBuiltLayerNames or DataVersion(object) != self.mBuiltData or EnumFileChanged(engine_context, object) or self.TakeRebuild(engine_context) else true;
+    const stale = if (self.mBuiltFor) |built| !built.Eq(object) or present != self.mBuiltPresent or layer_names != self.mBuiltLayerNames or DataVersion(object) != self.mBuiltData or !std.meta.eql(OwnedOf(object), self.mBuiltOwned) or EnumFileChanged(engine_context, object) or self.TakeRebuild(engine_context) else true;
     if (stale) try self.Rebuild(engine_context, object, present);
     try WidgetActions.ShowLine(engine_context, self.mTitle, object.Name());
     try WidgetActions.ShowLine(engine_context, self.mMessage, if (present == 0) "No components yet. Right click to add one" else "");
@@ -259,7 +263,7 @@ pub fn After(self: *ComponentsPanel, comptime component_type: type, ui: *Inspect
         }
         const row = try Widgets.Row(ui.mEngineContext, .{ .Entity = ui.mParent });
         const label = try Widgets.Label(ui.mEngineContext, .{ .Entity = row }, "Body Type");
-        label.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = Inspector.LABEL_WIDTH };
+        label.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fixed = Inspector.LABEL_WIDTH };
         self.mBodyType = try Widgets.Dropdown(ui.mEngineContext, .{ .Entity = row }, &names, chosen);
     }
     if (comptime component_type == ControlComponent and Object == Player) {
@@ -326,6 +330,7 @@ fn Rebuild(self: *ComponentsPanel, engine_context: *EngineContext, object: Selec
     self.mBuiltPresent = present;
     self.mBuiltLayerNames = NamesVersion(engine_context);
     self.mBuiltData = DataVersion(object);
+    self.mBuiltOwned = OwnedOf(object);
     switch (object) {
         .entity => |entity| try self.mEntityList.Build(engine_context, self.mArea, self.mArea, entity, self),
         .scene_layer => |scene| try self.mSceneList.Build(engine_context, self.mArea, self.mArea, scene, self),
@@ -417,6 +422,14 @@ fn DataVersion(object: SelectedObject) u64 {
             const asset = data.AssetOf() orelse break :blk 0;
             break :blk (@as(u64, data.mValuesFile.mID) << 32) | asset.Generation();
         },
+    };
+}
+
+/// Which of the selected object's numbers layout sets: none for anything but an entity
+fn OwnedOf(object: SelectedObject) LayoutSystem.Owned {
+    return switch (object) {
+        .entity => |entity| LayoutSystem.OwnedOf(entity),
+        else => .{},
     };
 }
 

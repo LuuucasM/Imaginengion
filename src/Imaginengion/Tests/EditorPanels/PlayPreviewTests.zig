@@ -11,7 +11,6 @@ const Player = @import("../../ECSObjects/Player.zig");
 const EditorProgram = @import("../../Programs/EditorProgram.zig");
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const DisplayComponent = EntityComponents.DisplayComponent;
 
 test "a quad per view placed by its area rect, made and deleted as views come and go, and hidden with the preview" {
@@ -29,9 +28,8 @@ test "a quad per view placed by its area rect, made and deleted as views come an
     }
     const ui_scene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
     const area = try ui_scene.CreateEntity(engine_context, Entity.DefaultConfig);
-    _ = try area.AddComponent(engine_context, LayoutComponent{});
     //as the area was last laid out
-    (try area.AddComponent(engine_context, LayoutItemComponent{})).mComputedSize = .{ .x = 800, .y = 400 };
+    (try area.AddComponent(engine_context, LayoutComponent{ .mArrange = .Column })).mComputedSize = .{ .x = 800, .y = 400 };
     var quads: std.ArrayList(Entity) = .empty;
     defer quads.deinit(engine_context.Keep());
 
@@ -44,7 +42,7 @@ test "a quad per view placed by its area rect, made and deleted as views come an
     }, true, "Play View");
     try std.testing.expectEqual(@as(usize, 2), quads.items.len);
     try std.testing.expectEqual(two.mID, quads.items[1].GetComponent(DisplayComponent).?.mPlayer.mID);
-    const right = quads.items[1].GetComponent(LayoutItemComponent).?;
+    const right = quads.items[1].GetComponent(LayoutComponent).?;
     try std.testing.expectEqual(@as(f32, 400), right.mWidth.Fixed);
     try std.testing.expectEqual(@as(f32, 400), right.mHeight.Fixed);
     try std.testing.expectEqual(@as(f32, 400), right.mPlacement.Anchored.Offset.x);
@@ -54,13 +52,13 @@ test "a quad per view placed by its area rect, made and deleted as views come an
         .{ .Player = one, .Area = .{ .x = 0, .y = 0, .z = 1, .w = 1 } },
     }, true, "Play View");
     try std.testing.expectEqual(@as(usize, 1), quads.items.len);
-    try std.testing.expectEqual(@as(f32, 800), quads.items[0].GetComponent(LayoutItemComponent).?.mWidth.Fixed);
+    try std.testing.expectEqual(@as(f32, 800), quads.items[0].GetComponent(LayoutComponent).?.mWidth.Fixed);
 
     //a game with black bars: the view keeps the game's shape, centered in its part with the panel around it
     try EditorProgram.SyncViewQuads(engine_context, area, &quads, &.{
         .{ .Player = one, .Area = .{ .x = 0, .y = 0, .z = 1, .w = 1 }, .Shape = 1 },
     }, true, "Play View");
-    const square = quads.items[0].GetComponent(LayoutItemComponent).?;
+    const square = quads.items[0].GetComponent(LayoutComponent).?;
     try std.testing.expectEqual(@as(f32, 400), square.mWidth.Fixed);
     try std.testing.expectEqual(@as(f32, 400), square.mHeight.Fixed);
     try std.testing.expectEqual(@as(f32, 200), square.mPlacement.Anchored.Offset.x);
@@ -68,5 +66,5 @@ test "a quad per view placed by its area rect, made and deleted as views come an
     //the preview off: no views, and the area folded away
     try EditorProgram.SyncViewQuads(engine_context, area, &quads, &.{}, false, "Play View");
     try std.testing.expectEqual(@as(usize, 0), quads.items.len);
-    try std.testing.expect(area.GetComponent(LayoutItemComponent).?.mCollapsed);
+    try std.testing.expect(area.GetComponent(LayoutComponent).?.mCollapsed);
 }

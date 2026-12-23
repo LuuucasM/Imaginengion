@@ -8,12 +8,12 @@ const Entity = @import("../../ECSObjects/Entity.zig");
 const Scene = @import("../../ECSObjects/Scene.zig");
 const LayoutSystem = @import("../../UI/LayoutSystem.zig");
 const Layout = @import("../../UI/Layout.zig");
+const Inspector = @import("../../UI/Inspector.zig");
 const PhysicsManager = @import("../../Physics/PhysicsManager.zig");
 const TransformSystem = @import("../../Physics/TransformSystem.zig");
 
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const LayoutDirtyTag = EntityComponents.LayoutDirtyTag;
 const ShapeComponent = EntityComponents.ShapeComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
@@ -139,16 +139,34 @@ fn New(engine_context: *EngineContext, scene: Scene, parent: ?Entity) !Entity {
     return try scene.CreateEntity(engine_context, Entity.DefaultConfig);
 }
 
+/// How an Element arranges its children: a column unless it says otherwise
+const Container = struct {
+    mDirection: Layout.Direction = .Column,
+    mPadding: Layout.Padding = .{},
+    mGap: f32 = 0,
+    mMainAlign: Layout.MainAlign = .Start,
+    mCrossAlign: Layout.CrossAlign = .Start,
+    mColumns: Layout.Columns = .Auto,
+};
+
 /// A layout element with a quad for a background
-fn Element(engine_context: *EngineContext, scene: Scene, parent: ?Entity, item: LayoutItemComponent, container: ?LayoutComponent) !Entity {
+fn Element(engine_context: *EngineContext, scene: Scene, parent: ?Entity, item: LayoutComponent, container: ?Container) !Entity {
     const entity = try New(engine_context, scene, parent);
-    _ = try entity.AddComponent(engine_context, item);
-    if (container) |layout| _ = try entity.AddComponent(engine_context, layout);
+    var layout = item;
+    if (container) |settings| {
+        layout.mArrange = .Of(settings.mDirection);
+        layout.mPadding = settings.mPadding;
+        layout.mGap = settings.mGap;
+        layout.mMainAlign = settings.mMainAlign;
+        layout.mCrossAlign = settings.mCrossAlign;
+        layout.mColumns = settings.mColumns;
+    }
+    _ = try entity.AddComponent(engine_context, layout);
     _ = try entity.AddComponent(engine_context, ShapeComponent{});
     return entity;
 }
 
-fn Fixed(x: f32, y: f32) LayoutItemComponent {
+fn Fixed(x: f32, y: f32) LayoutComponent {
     return .{ .mWidth = .{ .Fixed = x }, .mHeight = .{ .Fixed = y } };
 }
 
@@ -180,8 +198,8 @@ const PongMenu = struct {
             .mGap = 20,
             .mCrossAlign = .Center,
         });
-        const button_item = LayoutItemComponent{ .mWidth = .{ .Fixed = 300 } };
-        const button_layout = LayoutComponent{ .mDirection = .Row, .mPadding = .All(12), .mMainAlign = .Center, .mCrossAlign = .Center };
+        const button_item = LayoutComponent{ .mWidth = .{ .Fixed = 300 } };
+        const button_layout = Container{ .mDirection = .Row, .mPadding = .All(12), .mMainAlign = .Center, .mCrossAlign = .Center };
 
         const title = try Element(engine_context, scene, menu, Fixed(200, 80), null);
         const play = try Element(engine_context, scene, menu, button_item, button_layout);
@@ -217,7 +235,7 @@ test "a dirty tree is laid out: positions, backgrounds and computed sizes, from 
     try ExpectQuad(380, 312, ui.mMenu);
     try ExpectQuad(300, 56, ui.mPlay);
     try ExpectQuad(60, 32, ui.mPlayLabel);
-    try std.testing.expectEqual(@as(f32, 380), ui.mMenu.GetComponent(LayoutItemComponent).?.mComputedSize.x);
+    try std.testing.expectEqual(@as(f32, 380), ui.mMenu.GetComponent(LayoutComponent).?.mComputedSize.x);
 
     //the sparkle has no layout components, so it stays where it was put, at the size it was given
     const sparkle_translation = ui.mSparkle.GetComponent(TransformComponent).?.GetTranslation();
@@ -316,15 +334,15 @@ test "a panel in the world is sized by layout but stays where it was put" {
     try ExpectXY(-165, 130, child);
 }
 
-test "a container without an item fits its children, and one under a hand-placed entity is a tree of its own" {
+test "a container at its defaults fits its children, and one under a hand-placed entity is a tree of its own" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
     const scene = try world.DrawnOverlay();
 
-    //a column with no LayoutItemComponent, and a hand-placed entity in it
+    //a column with only its gap set, and a hand-placed entity in it
     const column = try New(engine_context, scene, null);
-    _ = try column.AddComponent(engine_context, LayoutComponent{ .mGap = 10 });
+    _ = try column.AddComponent(engine_context, LayoutComponent{ .mArrange = .Column, .mGap = 10 });
     _ = try column.AddComponent(engine_context, ShapeComponent{});
     _ = try Element(engine_context, scene, column, Fixed(40, 20), null);
     const holder = try New(engine_context, scene, column);
@@ -590,7 +608,7 @@ test "removing an element's item closes its gap in the same frame's layout pass"
     const stack = try Stack.Build(world, try world.DrawnOverlay());
 
     //it comes off right away, and asks for the column to be laid out without it
-    try stack.mB.RemoveComponent(engine_context, LayoutItemComponent);
+    try stack.mB.RemoveComponent(engine_context, LayoutComponent);
     try std.testing.expect(stack.mColumn.HasComponent(LayoutDirtyTag));
     try world.Update();
     try ExpectQuad(10, 30, stack.mColumn);
@@ -618,8 +636,9 @@ test "a container that stops being one leaves its children as trees of their own
     const engine_context = world.mEngineContext;
     const stack = try Stack.Build(world, try world.DrawnOverlay());
 
-    try stack.mColumn.RemoveComponent(engine_context, LayoutComponent);
-    try world.EndFrame();
+    //by its setting, the way the Components panel edits it
+    stack.mColumn.GetComponentMut(LayoutComponent).?.mArrange = .None;
+    _ = try Inspector.AfterEditFor(Entity, LayoutComponent)(engine_context, Inspector.ObjectRef.Of(stack.mColumn));
     for ([_]Entity{ stack.mA, stack.mB, stack.mC }) |child| {
         try std.testing.expect(child.HasComponent(LayoutDirtyTag));
     }
@@ -628,6 +647,16 @@ test "a container that stops being one leaves its children as trees of their own
     try world.Update();
     try ExpectXY(0, 20, stack.mA);
     try std.testing.expectEqual(@as(usize, 0), engine_context.mEditorWorld.NumEntitiesWith(LayoutDirtyTag));
+
+    //or by its component going
+    const other = try Stack.Build(world, stack.mColumn.GetComponent(EntityComponents.EntitySceneComponent).?.mScene);
+    try other.mColumn.RemoveComponent(engine_context, LayoutComponent);
+    try world.EndFrame();
+    for ([_]Entity{ other.mA, other.mB, other.mC }) |child| {
+        try std.testing.expect(child.HasComponent(LayoutDirtyTag));
+    }
+    try world.Update();
+    try ExpectXY(0, 20, other.mA);
 }
 
 test "a translation set by hand on something layout places is put back, keeping its depth" {
@@ -644,6 +673,52 @@ test "a translation set by hand on something layout places is put back, keeping 
     try std.testing.expectEqual(@as(f32, 0.7), stack.mB.GetComponent(TransformComponent).?.GetTranslation().z);
     //and putting it back isn't taken for another hand-set translation
     try std.testing.expectEqual(@as(usize, 0), engine_context.mEditorWorld.NumEntitiesWith(LayoutDirtyTag));
+}
+
+test "moving something pinned moves it from its pin, by the amount moved, and it keeps that when the screen changes" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const scene = try world.DrawnOverlay();
+
+    var item = Fixed(100, 50);
+    item.mPlacement = .{ .Anchored = .{ .Anchor = .{ .x = 1, .y = 1 }, .Pivot = .{ .x = 1, .y = 1 } } };
+    const score = try Element(engine_context, scene, null, item, null);
+    try world.Update();
+    try ExpectXY(960 - 50, 540 - 25, score);
+
+    try std.testing.expectEqual(Vec2(f32){ .x = 0, .y = 0 }, LayoutSystem.PinOffset(score).?);
+    try LayoutSystem.MovePinned(score, engine_context, .{ .x = -30, .y = -20 }, 0.7);
+    try world.Update();
+    try ExpectXY(960 - 50 - 30, 540 - 25 - 20, score);
+    try std.testing.expectEqual(@as(f32, 0.7), score.GetComponent(TransformComponent).?.GetTranslation().z);
+
+    //as far from its corner on another screen
+    scene.GetComponentMut(SceneComponent).?.mLayoutArea = .{ .x = 1000, .y = 1080 };
+    try LayoutSystem.MarkSceneDirty(scene, engine_context);
+    try world.Update();
+    try ExpectXY(500 - 50 - 30, 540 - 25 - 20, score);
+}
+
+test "only what layout pins has an offset to move: not a stacked child, a root nothing pins, or one with no layout" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const scene = try world.DrawnOverlay();
+    const stack = try Stack.Build(world, scene);
+    const pinned_child = try Element(engine_context, scene, stack.mColumn, .{ .mPlacement = .{ .Anchored = .{} } }, null);
+    const free_root = try Element(engine_context, scene, null, Fixed(10, 10), .{});
+    const plain = try New(engine_context, scene, null);
+
+    try std.testing.expect(LayoutSystem.PinOffset(pinned_child) != null);
+    try std.testing.expect(LayoutSystem.PinOffset(stack.mA) == null);
+    try std.testing.expect(LayoutSystem.PinOffset(free_root) == null);
+    try std.testing.expect(LayoutSystem.PinOffset(plain) == null);
+
+    //a panel in the world is placed by its own transform, pinned or not
+    const game = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const in_world = try Element(engine_context, game, null, .{ .mPlacement = .{ .Anchored = .{} } }, null);
+    try std.testing.expect(LayoutSystem.PinOffset(in_world) == null);
 }
 
 test "a translation set by hand on something layout doesn't place stays" {
@@ -684,7 +759,7 @@ test "a collapsed element and everything under it are hidden, and shown again wh
     }
 
     //expanding the outer one shows it, but the inner one is still collapsed itself
-    node.GetComponentMut(LayoutItemComponent).?.mCollapsed = false;
+    node.GetComponentMut(LayoutComponent).?.mCollapsed = false;
     try node.MarkLayoutDirty(engine_context);
     try world.Update();
     try std.testing.expect(!node.HasComponent(LayoutHiddenTag));
@@ -699,11 +774,11 @@ test "a collapsed element and everything under it are hidden, and shown again wh
 const UNTOUCHED = Vec2(f32){ .x = -7, .y = -7 };
 
 fn Untouched(entity: Entity) void {
-    entity.GetComponentMut(LayoutItemComponent).?.mComputedSize = UNTOUCHED;
+    entity.GetComponentMut(LayoutComponent).?.mComputedSize = UNTOUCHED;
 }
 
 fn ExpectUntouched(entity: Entity, untouched: bool) !void {
-    const size = entity.GetComponent(LayoutItemComponent).?.mComputedSize;
+    const size = entity.GetComponent(LayoutComponent).?.mComputedSize;
     try std.testing.expectEqual(untouched, size.x == UNTOUCHED.x and size.y == UNTOUCHED.y);
 }
 
@@ -721,7 +796,7 @@ test "a change under something collapsed lays nothing out, and what is added the
     Untouched(column);
     Untouched(shown);
 
-    folded.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = 30 };
+    folded.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fixed = 30 };
     try folded.MarkLayoutDirty(engine_context);
     const added = try Element(engine_context, scene, node, Fixed(20, 20), .{});
     const added_child = try Element(engine_context, scene, added, Fixed(5, 5), null);
@@ -734,7 +809,7 @@ test "a change under something collapsed lays nothing out, and what is added the
     }
 
     //unfolding lays it all out, with the change made while it was folded
-    node.GetComponentMut(LayoutItemComponent).?.mCollapsed = false;
+    node.GetComponentMut(LayoutComponent).?.mCollapsed = false;
     try node.MarkLayoutDirty(engine_context);
     try world.Update();
     try ExpectUntouched(column, false);
@@ -747,7 +822,7 @@ test "a change under something collapsed lays nothing out, and what is added the
 fn UnderCollapsed(entity: Entity) bool {
     var current: ?Entity = entity;
     while (current) |e| {
-        if (e.GetComponent(LayoutItemComponent)) |item| {
+        if (e.GetComponent(LayoutComponent)) |item| {
             if (item.mCollapsed) return true;
         }
         const child_component = e.GetComponent(EntityChildComponent) orelse break;
@@ -762,7 +837,7 @@ fn Snap(entity: Entity) Snapshot {
     return .{
         .Translation = entity.GetComponent(TransformComponent).?.GetTranslation(),
         .Quad = entity.GetComponent(ShapeComponent).?.GetQuad().?.Size,
-        .Computed = entity.GetComponent(LayoutItemComponent).?.mComputedSize,
+        .Computed = entity.GetComponent(LayoutComponent).?.mComputedSize,
     };
 }
 
@@ -777,10 +852,10 @@ fn RandomSizing(random: std.Random) Layout.Sizing {
 
 /// A random element under `parent`, and at random a subtree under it while `depth` lasts
 fn RandomElement(random: std.Random, engine_context: *EngineContext, scene: Scene, parent: Entity, depth: u32, all: *std.ArrayList(Entity)) !void {
-    var item = LayoutItemComponent{ .mWidth = RandomSizing(random), .mHeight = RandomSizing(random) };
+    var item = LayoutComponent{ .mWidth = RandomSizing(random), .mHeight = RandomSizing(random) };
     if (random.uintLessThan(u8, 7) == 0) item.mPlacement = .{ .Anchored = .{ .Anchor = .{ .x = 1, .y = -1 }, .Pivot = .{ .x = 1, .y = -1 } } };
     if (random.uintLessThan(u8, 6) == 0) item.mCollapsed = true;
-    const container: ?LayoutComponent = if (depth > 0 and random.boolean()) .{
+    const container: ?Container = if (depth > 0 and random.boolean()) .{
         .mDirection = random.enumValue(Layout.Direction),
         .mPadding = .All(@floatFromInt(random.uintLessThan(u8, 6))),
         .mGap = @floatFromInt(random.uintLessThan(u8, 5)),
@@ -816,14 +891,14 @@ test "changes laid out as they come, folded ones left for later, end where layin
         for (0..8) |_| {
             for (0..random.intRangeAtMost(u8, 1, 4)) |_| {
                 const entity = all.items[random.uintLessThan(usize, all.items.len)];
-                const item = entity.GetComponentMut(LayoutItemComponent).?;
+                const item = entity.GetComponentMut(LayoutComponent).?;
                 switch (random.uintLessThan(u8, 4)) {
                     0 => item.mWidth = RandomSizing(random),
                     1 => item.mHeight = .{ .Fixed = @floatFromInt(random.intRangeAtMost(u8, 5, 60)) },
                     2 => item.mCollapsed = !item.mCollapsed,
                     else => {
                         //a new element, if this is a container
-                        if (entity.HasComponent(LayoutComponent)) try RandomElement(random, engine_context, scene, entity, 1, &all);
+                        if (LayoutSystem.IsContainer(entity)) try RandomElement(random, engine_context, scene, entity, 1, &all);
                         continue;
                     },
                 }
@@ -908,17 +983,17 @@ test "text under something collapsed isn't measured, and a change made while fol
     const node = try Element(engine_context, scene, column, .{ .mCollapsed = true }, .{});
     const label = try Label(world, scene, node, "ab");
     try world.Update();
-    try std.testing.expect(label.GetComponent(LayoutItemComponent).?.mMeasuredText == null);
+    try std.testing.expect(label.GetComponent(LayoutComponent).?.mMeasuredText == null);
 
     //unfolded: measured
-    node.GetComponentMut(LayoutItemComponent).?.mCollapsed = false;
+    node.GetComponentMut(LayoutComponent).?.mCollapsed = false;
     try node.MarkLayoutDirty(engine_context);
     try world.Update();
     const short_width = QuadWidth(label);
     try std.testing.expect(short_width > 0);
 
     //folded again, and its text changed while folded: the pass clears its tag without measuring it
-    node.GetComponentMut(LayoutItemComponent).?.mCollapsed = true;
+    node.GetComponentMut(LayoutComponent).?.mCollapsed = true;
     try node.MarkLayoutDirty(engine_context);
     try world.Update();
     try label.GetComponentMut(TextComponent).?.SetText(label.KeepFor(TextComponent), "abcd");
@@ -927,10 +1002,128 @@ test "text under something collapsed isn't measured, and a change made while fol
     try std.testing.expect(!label.HasComponent(LayoutDirtyTag));
 
     //unfolding tags only the node, and the label still fits its new text
-    node.GetComponentMut(LayoutItemComponent).?.mCollapsed = false;
+    node.GetComponentMut(LayoutComponent).?.mCollapsed = false;
     try node.MarkLayoutDirty(engine_context);
     try world.Update();
     try std.testing.expect(QuadWidth(label) > short_width);
+}
+
+//------------------------------text sized by its box------------------------------
+
+//the stand-in font's letters are 0.6 wide, and a line is 1.1 tall from ascender to descender, both at font size 1
+const LETTER_WIDTH: f32 = 0.6;
+const LINE_HEIGHT: f32 = 1.1;
+
+/// A Label of `text` whose letters take their size from its box, sized by `item`
+fn FitLabel(world: *TestWorld, scene: Scene, parent: ?Entity, text: []const u8, item: LayoutComponent) !Entity {
+    const label = try Label(world, scene, parent, text);
+    label.GetComponentMut(TextComponent).?.mSizeBy = .FitHeight;
+    label.GetComponentMut(LayoutComponent).?.* = item;
+    return label;
+}
+
+fn ExpectFontSize(expected: f32, entity: Entity) !void {
+    try std.testing.expectApproxEqAbs(expected, entity.GetComponent(TextComponent).?.mFontSize, eps);
+}
+
+test "a text sized by its box's height is as tall as its share of the screen, and follows the screen" {
+    const world = try TestWorld.InitWithFont();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const scene = try world.DrawnOverlay();
+
+    const score = try FitLabel(world, scene, null, "10", .{ .mHeight = .{ .Percent = 0.1 }, .mPlacement = .{ .Anchored = .{} } });
+    try world.Update();
+    try ExpectFontSize(108 / LINE_HEIGHT, score);
+    //the width fits the letters at that size
+    try ExpectQuad(2 * LETTER_WIDTH * 108 / LINE_HEIGHT, 108, score);
+
+    //more letters: wider, never smaller
+    try score.GetComponentMut(TextComponent).?.SetText(score.KeepFor(TextComponent), "1000");
+    try score.MarkLayoutDirty(engine_context);
+    try world.Update();
+    try ExpectFontSize(108 / LINE_HEIGHT, score);
+    try ExpectQuad(4 * LETTER_WIDTH * 108 / LINE_HEIGHT, 108, score);
+
+    //two lines share the height
+    try score.GetComponentMut(TextComponent).?.SetText(score.KeepFor(TextComponent), "1\n2");
+    try score.MarkLayoutDirty(engine_context);
+    try world.Update();
+    try ExpectFontSize(108 / (LINE_HEIGHT + 1.2), score);
+
+    //a screen half as tall
+    scene.GetComponentMut(SceneComponent).?.mLayoutArea = .{ .x = 960, .y = 540 };
+    try LayoutSystem.MarkSceneDirty(scene, engine_context);
+    try world.Update();
+    try ExpectFontSize(54 / (LINE_HEIGHT + 1.2), score);
+}
+
+test "a text sized by its box's height runs past the sides of a narrow box instead of wrapping" {
+    const world = try TestWorld.InitWithFont();
+    defer world.Deinit();
+    const scene = try world.DrawnOverlay();
+
+    const label = try FitLabel(world, scene, null, "abcdef", Fixed(20, 110));
+    try world.Update();
+    try ExpectFontSize(100, label);
+    try ExpectQuad(20, 110, label);
+    const bounds = label.GetComponent(TextComponent).?.mBounds;
+    try std.testing.expectApproxEqAbs(6 * LETTER_WIDTH * 100, bounds.x + bounds.y, eps);
+}
+
+test "a text sized by its box's height pushes what comes after it along by its width" {
+    const world = try TestWorld.InitWithFont();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const scene = try world.DrawnOverlay();
+
+    const row = try Element(engine_context, scene, null, Fixed(1000, 110), .{ .mDirection = .Row });
+    const label = try FitLabel(world, scene, row, "ab", .{ .mHeight = .{ .Fill = 1 } });
+    const icon = try Element(engine_context, scene, row, Fixed(10, 10), null);
+    try world.Update();
+    try ExpectFontSize(100, label);
+    try ExpectXY(-500 + 120 + 5, 50, icon);
+
+    //laid out again for something else: nothing moves
+    try row.MarkLayoutDirty(engine_context);
+    try world.Update();
+    try ExpectFontSize(100, label);
+    try ExpectXY(-500 + 120 + 5, 50, icon);
+}
+
+test "a text sized by its box's height keeps its font size when it has no box to fill" {
+    const world = try TestWorld.InitWithFont();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+
+    //a height that fits the text
+    const overlay = try world.DrawnOverlay();
+    const fits = try FitLabel(world, overlay, null, "ab", .{});
+    //a share of nothing: a root in the world
+    const game = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const in_world = try FitLabel(world, game, null, "ab", .{ .mHeight = .{ .Percent = 0.1 } });
+    try world.Update();
+    try ExpectFontSize(10, fits);
+    try ExpectQuad(12, 11, fits);
+    try ExpectFontSize(10, in_world);
+}
+
+test "picking Fit Height for a text in a box that fits it keeps the box's height, and the text its size" {
+    const world = try TestWorld.InitWithFont();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const scene = try world.DrawnOverlay();
+
+    const label = try Label(world, scene, null, "ab");
+    try world.Update();
+    const after_edit = Inspector.AfterEditFor(Entity, TextComponent);
+    try std.testing.expect(!try after_edit(engine_context, Inspector.ObjectRef.Of(label)));
+    label.GetComponentMut(TextComponent).?.mSizeBy = .FitHeight;
+    try std.testing.expect(try after_edit(engine_context, Inspector.ObjectRef.Of(label)));
+    try std.testing.expect(label.GetComponent(LayoutComponent).?.mHeight == .Fixed);
+    try world.Update();
+    try ExpectFontSize(10, label);
+    try ExpectQuad(12, 11, label);
 }
 
 //------------------------------adding layout in the editor------------------------------
@@ -943,27 +1136,17 @@ test "adding layout from the panel keeps a quad the size it is" {
     const engine_context = world.mEngineContext;
     const scene = try world.DrawnOverlay();
 
-    //an item on a quad starts fixed at the quad's size, where fitting would shrink it to nothing
+    //on a quad it starts fixed at the quad's size, where fitting would shrink it to nothing
     const panel = try New(engine_context, scene, null);
     _ = try panel.AddComponent(engine_context, ShapeComponent.MakeQuad(.{ .Size = .{ .x = 30, .y = 20 } }));
-    try ComponentList.AddFromPanel(LayoutItemComponent, engine_context, panel);
+    try ComponentList.AddFromPanel(LayoutComponent, engine_context, panel);
     try world.Update();
     try ExpectQuad(30, 20, panel);
-
-    //a container on a quad comes with an item like that
-    const box = try New(engine_context, scene, null);
-    _ = try box.AddComponent(engine_context, ShapeComponent.MakeQuad(.{ .Size = .{ .x = 8, .y = 6 } }));
-    try ComponentList.AddFromPanel(LayoutComponent, engine_context, box);
-    try std.testing.expect(box.HasComponent(LayoutItemComponent));
-    try world.Update();
-    try ExpectQuad(8, 6, box);
 
     //with no quad there's nothing to keep, so the defaults it has always had
     const bare = try New(engine_context, scene, null);
     try ComponentList.AddFromPanel(LayoutComponent, engine_context, bare);
-    try std.testing.expect(!bare.HasComponent(LayoutItemComponent));
-    try ComponentList.AddFromPanel(LayoutItemComponent, engine_context, bare);
-    try std.testing.expectEqual(Layout.Sizing.Fit, bare.GetComponent(LayoutItemComponent).?.mWidth);
+    try std.testing.expectEqual(Layout.Sizing.Fit, bare.GetComponent(LayoutComponent).?.mWidth);
 }
 
 test "a shape or text added from a panel comes with a surface, so it shows up, and keeps the one it has" {
@@ -989,10 +1172,9 @@ test "a child laid out in a panel in the world is gathered for drawing where lay
 
     const scene = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
     const panel = try New(engine_context, scene, null);
-    _ = try panel.AddComponent(engine_context, LayoutComponent{});
-    _ = try panel.AddComponent(engine_context, Fixed(200, 200));
+    _ = try panel.AddComponent(engine_context, LayoutComponent{ .mWidth = .{ .Fixed = 200 }, .mHeight = .{ .Fixed = 200 }, .mArrange = .Column });
     const child = try New(engine_context, scene, panel);
-    _ = try child.AddComponent(engine_context, LayoutItemComponent{ .mWidth = .{ .Fill = 1 }, .mHeight = .{ .Fill = 1 } });
+    _ = try child.AddComponent(engine_context, LayoutComponent{ .mWidth = .{ .Fill = 1 }, .mHeight = .{ .Fill = 1 } });
     _ = try child.AddComponent(engine_context, ShapeComponent{});
     _ = try child.AddComponent(engine_context, SurfaceComponent{});
 

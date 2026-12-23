@@ -17,7 +17,7 @@ const WidgetActions = @import("../UI/WidgetActions.zig");
 const PopupSystem = @import("../UI/PopupSystem.zig");
 const ScanCodes = @import("../Inputs/InputEnums.zig").ScanCodes;
 const SelectedObject = @import("../Programs/EditorProgram.zig").SelectedObject;
-const LayoutItemComponent = @import("../ECSComponents/EComponents.zig").LayoutItemComponent;
+const LayoutComponent = @import("../ECSComponents/EComponents.zig").LayoutComponent;
 
 const AddMenu = @This();
 
@@ -78,7 +78,7 @@ pub fn Open(self: *AddMenu, engine_context: *EngineContext, selected: ?SelectedO
         } else item == .NewEntity;
         const usable = shown and (object != null or (working_scene != null and working_scene.?.IsActive()));
         const entity = self.mItems.get(item);
-        const layout_item = entity.GetComponentMut(LayoutItemComponent).?;
+        const layout_item = entity.GetComponentMut(LayoutComponent).?;
         if (layout_item.mCollapsed == shown) {
             layout_item.mCollapsed = !shown;
             try entity.MarkLayoutDirty(engine_context);

@@ -19,7 +19,7 @@ const SelectedObject = @import("../../Programs/EditorProgram.zig").SelectedObjec
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const TextComponent = EntityComponents.TextComponent;
 const AttribComponent = EntityComponents.AttribComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
+const LayoutComponent = EntityComponents.LayoutComponent;
 const MaskComponent = EntityComponents.MaskComponent;
 const ShapeComponent = EntityComponents.ShapeComponent;
 const UIElementComponent = EntityComponents.UIElementComponent;
@@ -132,12 +132,12 @@ test "the line says why there is nothing to list, and folds away when there is" 
     const entity, const element = try test_panel.ElementEntity();
     try test_panel.Update(entity);
     try std.testing.expectEqualStrings("No UI components yet. Right click to add one", test_panel.Message());
-    try std.testing.expect(!panel.mMessage.GetComponent(LayoutItemComponent).?.mCollapsed);
+    try std.testing.expect(!panel.mMessage.GetComponent(LayoutComponent).?.mCollapsed);
 
     _ = try element.AddComponent(engine_context, UIComponents.StyleComponent{});
     try test_panel.Update(entity);
     try std.testing.expectEqualStrings("", test_panel.Message());
-    try std.testing.expect(panel.mMessage.GetComponent(LayoutItemComponent).?.mCollapsed);
+    try std.testing.expect(panel.mMessage.GetComponent(LayoutComponent).?.mCollapsed);
 }
 
 test "a header per component, rows from UIRender, and the add and delete menus" {

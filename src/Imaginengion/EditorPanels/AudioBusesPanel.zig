@@ -18,7 +18,7 @@ const VComponents = @import("../ECSComponents/VComponents.zig");
 const BusComponent = VComponents.BusComponent;
 const VolumeComponent = VComponents.VolumeComponent;
 const NameComponent = VComponents.NameComponent;
-const LayoutItemComponent = @import("../ECSComponents/EComponents.zig").LayoutItemComponent;
+const LayoutComponent = @import("../ECSComponents/EComponents.zig").LayoutComponent;
 const MathTypes = @import("../Math/MathTypes.zig");
 const Vec2 = MathTypes.Vec2;
 
@@ -129,7 +129,7 @@ fn Rebuild(self: *AudioBusesPanel, engine_context: *EngineContext) !void {
     defer zone.Deinit();
     if (self.mTree) |old| {
         //deleting only happens at the end of the frame, so it is hidden until then
-        old.GetComponentMut(LayoutItemComponent).?.mCollapsed = true;
+        old.GetComponentMut(LayoutComponent).?.mCollapsed = true;
         try old.Delete(engine_context);
     }
     self.mBuilt.clearRetainingCapacity();

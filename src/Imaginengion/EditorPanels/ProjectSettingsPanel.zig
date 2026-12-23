@@ -32,7 +32,7 @@ const InputCaptureComponent = @import("../ECSComponents/UIComponents.zig").Input
 const PointerDroppedEvent = @import("../Events/PointerEventData.zig").PointerDroppedEvent;
 const EntityUIEvent = @import("../Events/UIEventData.zig").EntityEvent;
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
+const LayoutComponent = EntityComponents.LayoutComponent;
 const TextComponent = EntityComponents.TextComponent;
 const FileRefComponent = EntityComponents.FileRefComponent;
 const MathTypes = @import("../Math/MathTypes.zig");
@@ -144,10 +144,10 @@ pub fn Build(engine_context: *EngineContext, scene: Scene) !ProjectSettingsPanel
     _ = try Widgets.Label(engine_context, .{ .Entity = content }, "Screen: everything inside the game's screen shape always shows, whatever shape the player's window is");
     const shape_row = try NamedRow(engine_context, content, "Screen Shape");
     const shape_width = try Widgets.TextField(engine_context, .{ .Entity = shape_row }, "");
-    shape_width.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = SHAPE_WIDTH };
+    shape_width.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fixed = SHAPE_WIDTH };
     _ = try Widgets.Label(engine_context, .{ .Entity = shape_row }, ":");
     const shape_height = try Widgets.TextField(engine_context, .{ .Entity = shape_row }, "");
-    shape_height.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = SHAPE_WIDTH };
+    shape_height.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fixed = SHAPE_WIDTH };
     self.mShapeWidth = UIManager.LabelOf(shape_width).?;
     self.mShapeHeight = UIManager.LabelOf(shape_height).?;
     const extra_row = try NamedRow(engine_context, content, "Extra Space");
@@ -172,25 +172,25 @@ pub fn Build(engine_context: *EngineContext, scene: Scene) !ProjectSettingsPanel
 /// A row as wide as `parent` starting with a setting's name
 fn NamedRow(engine_context: *EngineContext, parent: Entity, name: []const u8) !Entity {
     const row = try Widgets.Row(engine_context, .{ .Entity = parent });
-    row.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fill = 1 };
+    row.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fill = 1 };
     const label = try Widgets.Label(engine_context, .{ .Entity = row }, name);
-    label.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = NAME_WIDTH };
+    label.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fixed = NAME_WIDTH };
     return row;
 }
 
 /// A platform's row: its target button, its name, its budgets, its Remove
 fn PlatformRowOf(engine_context: *EngineContext, parent: Entity) !PlatformRow {
     const row = try Widgets.Row(engine_context, .{ .Entity = parent });
-    row.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fill = 1 };
+    row.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fill = 1 };
     const target = try Widgets.Button(engine_context, .{ .Entity = row }, "");
-    target.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = TARGET_WIDTH };
+    target.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fixed = TARGET_WIDTH };
     const name = try Widgets.TextField(engine_context, .{ .Entity = row }, "");
     const cpu = try Widgets.TextField(engine_context, .{ .Entity = row }, "");
-    cpu.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = BUDGET_WIDTH };
+    cpu.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fixed = BUDGET_WIDTH };
     const video = try Widgets.TextField(engine_context, .{ .Entity = row }, "");
-    video.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = BUDGET_WIDTH };
+    video.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fixed = BUDGET_WIDTH };
     const scratch = try Widgets.TextField(engine_context, .{ .Entity = row }, "");
-    scratch.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = BUDGET_WIDTH };
+    scratch.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fixed = BUDGET_WIDTH };
     return .{
         .Row = row,
         .Target = target,
@@ -292,7 +292,7 @@ fn ShowTakeBack(self: *ProjectSettingsPanel, engine_context: *EngineContext) !vo
 
 /// Shows or hides a row, through its layout item
 fn SetShown(engine_context: *EngineContext, entity: Entity, shown: bool) !void {
-    const item = entity.GetComponentMut(LayoutItemComponent) orelse return;
+    const item = entity.GetComponentMut(LayoutComponent) orelse return;
     if (item.mCollapsed == !shown) return;
     item.mCollapsed = !shown;
     try entity.MarkLayoutDirty(engine_context);

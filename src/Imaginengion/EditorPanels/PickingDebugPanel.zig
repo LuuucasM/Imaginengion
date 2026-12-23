@@ -19,7 +19,7 @@ const EntityUIEvent = @import("../Events/UIEventData.zig").EntityEvent;
 const EntityPointerEvent = @import("../Events/PointerEventData.zig").EntityEvent;
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const EntityNameComponent = EntityComponents.NameComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
+const LayoutComponent = EntityComponents.LayoutComponent;
 const PlayerNameComponent = @import("../ECSComponents/PComponents.zig").NameComponent;
 const SceneNameComponent = @import("../ECSComponents/SComponents.zig").NameComponent;
 const MathTypes = @import("../Math/MathTypes.zig");
@@ -37,7 +37,7 @@ pub const Section = struct {
     Lines: Entity,
 
     fn IsOpen(self: Section) bool {
-        return !self.Content.GetComponent(LayoutItemComponent).?.mCollapsed;
+        return !self.Content.GetComponent(LayoutComponent).?.mCollapsed;
     }
 };
 

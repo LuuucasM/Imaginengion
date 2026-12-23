@@ -20,7 +20,7 @@ const Vec4 = MathTypes.Vec4;
 
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const ShapeComponent = EntityComponents.ShapeComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
+const LayoutComponent = EntityComponents.LayoutComponent;
 const Layout = @import("../../UI/Layout.zig");
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const TextComponent = EntityComponents.TextComponent;
@@ -239,29 +239,22 @@ test "a binding finds its field after the component has moved, and an edit sets 
     try std.testing.expect(world.mObject.HasComponent(TransformDirtyTag));
 }
 
-test "typing a size into a quad layout sizes keeps it: that side of its layout item becomes Fixed" {
+test "a field let go of after a drag builds the inspector again, not while it is still dragged" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    //a button's box: layout fitted it to 40 x 20
-    _ = try world.mObject.AddComponent(engine_context, ShapeComponent.MakeQuad(.{ .Size = .{ .x = 40, .y = 20 } }));
-    _ = try world.mObject.AddComponent(engine_context, LayoutItemComponent{ .mComputedSize = .{ .x = 40, .y = 20 } });
-    const quad = world.mObject.GetComponentMut(ShapeComponent).?.GetQuadMut().?;
-    var ui = world.Builder(ShapeComponent);
-    try ui.Vec2Field(&quad.Size, "Size", .{});
+    //a text made to fit its box's height while the box fits the text: its height is made Fixed, which other rows show
+    _ = try world.mObject.AddComponent(engine_context, EntityComponents.TextComponent{ .mSizeBy = .FitHeight });
+    _ = try world.mObject.AddComponent(engine_context, LayoutComponent{ .mComputedSize = .{ .x = 40, .y = 20 } });
+    var ui = world.Builder(EntityComponents.TextComponent);
+    try ui.Float(&world.mObject.GetComponentMut(EntityComponents.TextComponent).?.mFontSize, "Font Size", .{});
     try world.ShowFields();
-    var numbers = world.Widget(0).GetIterator(.Child);
-    _ = numbers.next(); //the X box
-    const x = numbers.next().?;
+    const number = world.Widget(0);
 
-    //only the width was typed: it is kept, the height still fits, and the inspector is built again to show it
-    try EditNumber(world, x, 100);
-    const item = world.mObject.GetComponent(LayoutItemComponent).?;
-    try std.testing.expectEqual(Layout.Sizing{ .Fixed = 100 }, item.mWidth);
-    try std.testing.expect(item.mHeight == .Fit);
-    //not while the field is still being dragged, which building again would end: once the drag is let go
+    try EditNumber(world, number, 12);
+    try std.testing.expectEqual(Layout.Sizing{ .Fixed = 20 }, world.mObject.GetComponent(LayoutComponent).?.mHeight);
     const ui_manager = &engine_context.mUIManager;
-    ui_manager.mNumberFieldSystem.mDragged = x;
+    ui_manager.mNumberFieldSystem.mDragged = number;
     try std.testing.expect(!ui_manager.TakeRebuild(world.mPanel));
     ui_manager.mNumberFieldSystem.mDragged = null;
     try std.testing.expect(ui_manager.TakeRebuild(world.mPanel));

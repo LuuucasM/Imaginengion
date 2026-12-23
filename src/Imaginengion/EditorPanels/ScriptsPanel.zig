@@ -13,7 +13,7 @@ const Widgets = @import("../UI/Widgets.zig");
 const WidgetActions = @import("../UI/WidgetActions.zig");
 const UIManager = @import("../UI/UIManager.zig");
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
+const LayoutComponent = EntityComponents.LayoutComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const DropTargetComponent = EntityComponents.DropTargetComponent;
 const FileRefComponent = EntityComponents.FileRefComponent;
@@ -75,7 +75,7 @@ pub fn Deinit(self: *ScriptsPanel, keep_allocator: std.mem.Allocator) void {
 
 /// Whether it is shown in its tab (the Window menu's Scripts)
 pub fn IsOpen(self: ScriptsPanel) bool {
-    return !self.mArea.GetComponent(LayoutItemComponent).?.mCollapsed;
+    return !self.mArea.GetComponent(LayoutComponent).?.mCollapsed;
 }
 
 /// Folds the panel away, or out again

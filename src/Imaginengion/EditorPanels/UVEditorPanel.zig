@@ -27,7 +27,7 @@ const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const NameComponent = EntityComponents.NameComponent;
 const AttribComponent = EntityComponents.AttribComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
+const LayoutComponent = EntityComponents.LayoutComponent;
 const NumberFieldComponent = @import("../ECSComponents/UIComponents.zig").NumberFieldComponent;
 const MathTypes = @import("../Math/MathTypes.zig");
 const Vec2 = MathTypes.Vec2;
@@ -198,9 +198,9 @@ fn ShowRegion(self: *UVEditorPanel, engine_context: *EngineContext) !void {
 /// A row as wide as the window with `label` and two number fields named `names`, with `settings`
 fn PixelRow(engine_context: *EngineContext, parent: Entity, label: []const u8, names: []const []const u8, settings: NumberFieldComponent) !Entity {
     const row = try Widgets.Row(engine_context, .{ .Entity = parent });
-    row.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fill = 1 };
+    row.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fill = 1 };
     const shown_label = try Widgets.Label(engine_context, .{ .Entity = row }, label);
-    shown_label.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = Inspector.LABEL_WIDTH };
+    shown_label.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fixed = Inspector.LABEL_WIDTH };
     return try Widgets.NumberRowNamed(engine_context, .{ .Entity = row }, &.{ 0, 0 }, names, settings);
 }
 

@@ -82,7 +82,14 @@ pub fn _SetWorldScale(self: *TransformComponent, new_scale: Vec3(f32)) void {
 }
 
 pub fn UIRender(self: *TransformComponent, ui: *Inspector.Builder) !void {
-    try ui.Vec3Field(&self._Translation, "Translation", .{ .Speed = 0.075 });
+    switch (ui.mOwned.Position) {
+        .Hand => try ui.Vec3Field(&self._Translation, "Translation", .{ .Speed = 0.075 }),
+        //its depth is still its own
+        else => |from| {
+            try ui.SetBy(@ptrCast(&self._Translation), "Translation", from);
+            try ui.Float(&self._Translation.z, "Depth", .{ .Speed = 0.075 });
+        },
+    }
     try ui.Rotation(&self._Rotation, "Rotation", .{ .Speed = 0.25, .Decimals = 1 });
     try ui.Vec3Field(&self._Scale, "Scale", .{ .Speed = 0.075 });
 }

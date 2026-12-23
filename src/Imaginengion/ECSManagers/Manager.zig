@@ -34,7 +34,6 @@ const EntityTransformComponent = EntityComponents.TransformComponent;
 const TransformDirtyTag = EntityComponents.TransformDirtyTag;
 const RigidBodyComponent = EntityComponents.RigidBodyComponent;
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const TextComponent = EntityComponents.TextComponent;
 const UIElementComponent = EntityComponents.UIElementComponent;
 const StyleSystem = @import("../UI/StyleSystem.zig");
@@ -258,7 +257,6 @@ pub fn Core(comptime Self: type) type {
                 //what a layout tree is laid out from: the settings, and the text a leaf fits to. On an entity that
                 //isn't in any layout the tag is just cleared by the next layout pass
                 if (component_ind == ECSManagerT.ComponentInd(LayoutComponent) or
-                    component_ind == ECSManagerT.ComponentInd(LayoutItemComponent) or
                     component_ind == ECSManagerT.ComponentInd(TextComponent))
                 {
                     try entity.MarkLayoutDirty(engine_context);

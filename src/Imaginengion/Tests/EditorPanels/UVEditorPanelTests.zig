@@ -285,7 +285,7 @@ test "Edit UVs is under every entity's surface, with no texture too, and sends t
     defer world.Deinit();
     const engine_context = world.mEngineContext;
     const page = try world.mUIScene.CreateEntity(engine_context, Entity.DefaultConfig);
-    _ = try page.AddComponent(engine_context, LayoutComponent{ .mDirection = .Column });
+    _ = try page.AddComponent(engine_context, LayoutComponent{ .mArrange = .Column });
     var panel = try ComponentsPanel.Build(engine_context, page);
     defer panel.Deinit(engine_context.ProgramKeep());
 

@@ -22,7 +22,6 @@ const UIComponents = @import("../../ECSComponents/UIComponents.zig");
 const ScrollComponent = UIComponents.ScrollComponent;
 const ScrollStateComponent = UIComponents.ScrollStateComponent;
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const ShapeComponent = EntityComponents.ShapeComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const TransformComponent = EntityComponents.TransformComponent;
@@ -60,15 +59,14 @@ const TestWorld = struct {
         try Region(engine_context, self.mList, 100, 50, .Column, .{ .mScroll = .Vertical, .mWheelStep = 15 });
         for (&self.mRows) |*row| {
             row.* = try self.mList.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
-            _ = try row.AddComponent(engine_context, LayoutItemComponent{ .mWidth = .{ .Fixed = 100 }, .mHeight = .{ .Fixed = 30 } });
+            _ = try row.AddComponent(engine_context, LayoutComponent{ .mWidth = .{ .Fixed = 100 }, .mHeight = .{ .Fixed = 30 } });
         }
         return self;
     }
 
     /// A scrolling region: a sized layout container with a mask, whose UI element scrolls the way `scroll` says
     fn Region(engine_context: *EngineContext, entity: Entity, width: f32, height: f32, direction: @import("../../UI/Layout.zig").Direction, scroll: ScrollComponent) !void {
-        _ = try entity.AddComponent(engine_context, LayoutItemComponent{ .mWidth = .{ .Fixed = width }, .mHeight = .{ .Fixed = height } });
-        _ = try entity.AddComponent(engine_context, LayoutComponent{ .mDirection = direction });
+        _ = try entity.AddComponent(engine_context, LayoutComponent{ .mWidth = .{ .Fixed = width }, .mHeight = .{ .Fixed = height }, .mArrange = .Of(direction) });
         _ = try entity.AddComponent(engine_context, MaskComponent{});
         _ = try entity.AddComponent(engine_context, UIElementComponent{});
         _ = try UIManager.ElementOf(entity).?.AddComponent(engine_context, scroll);
@@ -213,7 +211,7 @@ test "a region that no longer overflows loses its thumb" {
     try world.Frame();
     const thumb = Clip(world.mList).mThumbY.?;
 
-    world.mList.GetComponentMut(LayoutItemComponent).?.mHeight = .{ .Fixed = 100 };
+    world.mList.GetComponentMut(LayoutComponent).?.mHeight = .{ .Fixed = 100 };
     try world.mList.MarkLayoutDirty(engine_context);
     try world.Frame();
     try std.testing.expect(Clip(world.mList).mThumbY == null);

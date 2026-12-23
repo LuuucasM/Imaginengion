@@ -28,7 +28,7 @@ const TmplPreview = @import("TmplPreview.zig");
 const Histories = @import("../Undo/Histories.zig");
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
+const LayoutComponent = EntityComponents.LayoutComponent;
 const EntityChildComponent = @import("../ECS/Components.zig").ChildComponent(Entity.Type);
 const MathTypes = @import("../Math/MathTypes.zig");
 const Vec2 = MathTypes.Vec2;
@@ -108,7 +108,7 @@ fn BuildWindow(self: *TmplEditPanel, engine_context: *EngineContext, camera_scen
 
     //the window's content scrolls, so the panes get a height of their own rather than filling it
     const split = try Widgets.Split(engine_context, .{ .Entity = window.Content }, .Row, .First, TREE_WIDTH);
-    split.Root.GetComponentMut(LayoutItemComponent).?.mHeight = .{ .Fixed = SIZE.y - ABOVE_PANES };
+    split.Root.GetComponentMut(LayoutComponent).?.mHeight = .{ .Fixed = SIZE.y - ABOVE_PANES };
     const tree_pane = split.First;
 
     const components_pane = if (self.PreviewScene() != null) blk: {

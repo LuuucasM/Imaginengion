@@ -16,7 +16,7 @@ const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const SelectedTag = EntityComponents.SelectedTag;
 const TextComponent = EntityComponents.TextComponent;
 const TransformComponent = EntityComponents.TransformComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
+const LayoutComponent = EntityComponents.LayoutComponent;
 const StyleComponent = @import("../../ECSComponents/UIComponents.zig").StyleComponent;
 
 
@@ -49,8 +49,8 @@ const TestWorld = struct {
     }
 };
 
-fn Item(entity: Entity) *LayoutItemComponent {
-    return entity.GetComponentMut(LayoutItemComponent).?;
+fn Item(entity: Entity) *LayoutComponent {
+    return entity.GetComponentMut(LayoutComponent).?;
 }
 
 fn Depth(entity: Entity) f32 {

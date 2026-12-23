@@ -14,7 +14,7 @@ const MathTypes = @import("../../Math/MathTypes.zig");
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const SelectedTag = EntityComponents.SelectedTag;
 const TextComponent = EntityComponents.TextComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
+const LayoutComponent = EntityComponents.LayoutComponent;
 const UIComponents = @import("../../ECSComponents/UIComponents.zig");
 const StyleComponent = UIComponents.StyleComponent;
 const PopupComponent = UIComponents.PopupComponent;
@@ -127,12 +127,12 @@ test "a tree node's arrow folds its content and turns, and a leaf has no arrow a
     try std.testing.expectEqualStrings("Player", TextOf(Child(node.Header, 1)));
     //starts folded
     try std.testing.expectEqualStrings(WidgetActions.ARROW_FOLDED, ArrowOf(node.Header));
-    try std.testing.expect(node.Content.?.GetComponent(LayoutItemComponent).?.mCollapsed);
+    try std.testing.expect(node.Content.?.GetComponent(LayoutComponent).?.mCollapsed);
     try std.testing.expectEqual(Widgets.INDENT, node.Content.?.GetComponent(EntityComponents.LayoutComponent).?.mPadding.Left);
 
     const arrow = Child(node.Header, 0);
     try WidgetActions.Fold(engine_context, node.Content.?, arrow);
-    try std.testing.expect(!node.Content.?.GetComponent(LayoutItemComponent).?.mCollapsed);
+    try std.testing.expect(!node.Content.?.GetComponent(LayoutComponent).?.mCollapsed);
     try std.testing.expectEqualStrings(WidgetActions.ARROW_OPEN, ArrowOf(node.Header));
     try WidgetActions.Fold(engine_context, node.Content.?, arrow);
     try std.testing.expectEqualStrings(WidgetActions.ARROW_FOLDED, ArrowOf(node.Header));
@@ -156,7 +156,7 @@ test "a tree node's stripe comes before its arrow in its own color, with no styl
     const tree = try Widgets.Tree(engine_context, .{ .Entity = world.mPanel });
     const node = try Widgets.TreeNode(engine_context, .{ .Entity = tree }, "Player", .{ .Stripe = color });
     const stripe = Child(node.Header, 0);
-    try std.testing.expectEqual(Widgets.STRIPE_WIDTH, stripe.GetComponent(LayoutItemComponent).?.mWidth.Fixed);
+    try std.testing.expectEqual(Widgets.STRIPE_WIDTH, stripe.GetComponent(LayoutComponent).?.mWidth.Fixed);
     const surface = stripe.GetComponent(EntityComponents.SurfaceComponent).?;
     try std.testing.expectEqual(color, surface.mTexOptions.mColor);
     //on the white texture styled shapes fill with, not the engine's default one
@@ -167,7 +167,7 @@ test "a tree node's stripe comes before its arrow in its own color, with no styl
 
     try std.testing.expectEqualStrings(WidgetActions.ARROW_FOLDED, TextOf(Child(node.Header, 1)));
     try WidgetActions.Fold(engine_context, node.Content.?, Child(node.Header, 1));
-    try std.testing.expect(!node.Content.?.GetComponent(LayoutItemComponent).?.mCollapsed);
+    try std.testing.expect(!node.Content.?.GetComponent(LayoutComponent).?.mCollapsed);
     try std.testing.expectEqualStrings(WidgetActions.ARROW_OPEN, TextOf(Child(node.Header, 1)));
 }
 
@@ -179,11 +179,11 @@ test "a collapsing header's content folds and its arrow turns, and folding with 
     const section = try Widgets.CollapsingHeader(engine_context, .{ .Entity = world.mPanel }, "Transform", true);
     try std.testing.expectEqualStrings(WidgetActions.ARROW_OPEN, ArrowOf(section.Header));
     try WidgetActions.Fold(engine_context, section.Content.?, Child(section.Header, 0));
-    try std.testing.expect(section.Content.?.GetComponent(LayoutItemComponent).?.mCollapsed);
+    try std.testing.expect(section.Content.?.GetComponent(LayoutComponent).?.mCollapsed);
     try std.testing.expectEqualStrings(WidgetActions.ARROW_FOLDED, ArrowOf(section.Header));
 
     try WidgetActions.Fold(engine_context, section.Content.?, .uninit);
-    try std.testing.expect(!section.Content.?.GetComponent(LayoutItemComponent).?.mCollapsed);
+    try std.testing.expect(!section.Content.?.GetComponent(LayoutComponent).?.mCollapsed);
     try std.testing.expectEqualStrings(WidgetActions.ARROW_FOLDED, ArrowOf(section.Header));
 }
 
@@ -227,7 +227,7 @@ test "a menu bar's menus are popups its buttons open, and its items have their t
     try std.testing.expectEqual(menus.File.mID, WidgetActions.PopupOf(file_button).?.mID);
     try std.testing.expect(UIManager.HasUIComponent(menus.File, PopupComponent));
     //closed until opened, and in front of the rest of the scene
-    try std.testing.expect(menus.File.GetComponent(LayoutItemComponent).?.mCollapsed);
+    try std.testing.expect(menus.File.GetComponent(LayoutComponent).?.mCollapsed);
 
     try std.testing.expectEqualStrings("Ctrl+S", TextOf(Child(menus.Save, 1)));
     try std.testing.expectEqualStrings("TextDim", StyleOf(Child(menus.Save, 1)));

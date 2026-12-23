@@ -19,7 +19,6 @@ const EntityPointerEvent = @import("../../Events/PointerEventData.zig").EntityEv
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const TextComponent = EntityComponents.TextComponent;
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const SelectedTag = EntityComponents.SelectedTag;
 const DisabledTag = EntityComponents.DisabledTag;
 const PointerSystem = @import("../../Pointer/PointerSystem.zig");
@@ -61,7 +60,7 @@ const TestWorld = struct {
         const ui_scene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
         //the shell's tab page
         self.mPage = try ui_scene.CreateEntity(engine_context, Entity.DefaultConfig);
-        _ = try self.mPage.AddComponent(engine_context, LayoutComponent{ .mDirection = .Column });
+        _ = try self.mPage.AddComponent(engine_context, LayoutComponent{ .mArrange = .Column });
         return self;
     }
 
@@ -148,13 +147,13 @@ test "a new object builds the tree again with open nodes still open, and rows ca
     try entities.Update(engine_context, game_world, null);
 
     //Hero's node opened, then another entity made
-    entities.mRows.items[0].Content.?.GetComponentMut(LayoutItemComponent).?.mCollapsed = false;
+    entities.mRows.items[0].Content.?.GetComponentMut(LayoutComponent).?.mCollapsed = false;
     const tree = entities.mTree.?;
     _ = try level.CreateEntity(engine_context, Entity.DefaultConfig);
     try entities.Update(engine_context, game_world, null);
     try std.testing.expect(entities.mTree.?.mID != tree.mID);
     try std.testing.expectEqual(@as(usize, 3), entities.mRows.items.len);
-    try std.testing.expect(!entities.mRows.items[0].Content.?.GetComponent(LayoutItemComponent).?.mCollapsed);
+    try std.testing.expect(!entities.mRows.items[0].Content.?.GetComponent(LayoutComponent).?.mCollapsed);
 
     const header = entities.mRows.items[0].Header;
     try std.testing.expect(header.HasComponent(DragSourceComponent));
@@ -374,7 +373,7 @@ test "the UI menus make ready-made UI entities: in the selected scene, under an 
         if (row.Depth == 0 and row.Object.mID != hero.mID) break row.Object;
     } else unreachable;
     try std.testing.expectEqualStrings("Text Field", field.GetComponent(NameComponent).?.mName.items);
-    try std.testing.expect(field.GetComponent(LayoutItemComponent).?.mWidth == .Fixed);
+    try std.testing.expect(field.GetComponent(LayoutComponent).?.mWidth == .Fixed);
 
     //a button under Hero, from its row's menu: a child with its label under it
     for (entities.mRows.items) |row| {
@@ -490,11 +489,11 @@ test "a ready-made checkbox shows a check mark only while it is checked" {
     const mark = marks.next().?;
     try std.testing.expectEqualStrings("Check", mark.GetComponent(NameComponent).?.mName.items);
 
-    try std.testing.expect(mark.GetComponent(LayoutItemComponent).?.mCollapsed);
+    try std.testing.expect(mark.GetComponent(LayoutComponent).?.mCollapsed);
     try WidgetActions.Toggle(engine_context, box, mark);
-    try std.testing.expect(!mark.GetComponent(LayoutItemComponent).?.mCollapsed);
+    try std.testing.expect(!mark.GetComponent(LayoutComponent).?.mCollapsed);
     try WidgetActions.Toggle(engine_context, box, mark);
-    try std.testing.expect(mark.GetComponent(LayoutItemComponent).?.mCollapsed);
+    try std.testing.expect(mark.GetComponent(LayoutComponent).?.mCollapsed);
 }
 
 test "a file dropped on the panel: another type's file not taken, an entity file needs a scene selected" {

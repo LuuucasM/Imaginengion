@@ -19,7 +19,7 @@ const Vec2 = MathTypes.Vec2;
 const Vec3 = MathTypes.Vec3;
 
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
+const LayoutComponent = EntityComponents.LayoutComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const ShapeGeometry = @import("../Renderer/ShapeGeometry.zig");
 const Widgets = @import("Widgets.zig");
@@ -193,7 +193,7 @@ fn NearestScrolling(chain: []const Entity, axis: Layout.Axis) ?Entity {
 
 /// The region's size in its own units: what layout gave it, or its quad's
 fn RegionSize(region: Entity) ?Vec2(f32) {
-    if (region.GetComponent(LayoutItemComponent)) |item| return item.mComputedSize;
+    if (region.GetComponent(LayoutComponent)) |item| return item.mComputedSize;
     if (ShapeGeometry.QuadOf(region)) |quad| return quad.Size;
     return null;
 }

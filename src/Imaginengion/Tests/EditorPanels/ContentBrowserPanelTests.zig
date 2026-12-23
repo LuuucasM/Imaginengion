@@ -17,7 +17,6 @@ const PointerSystem = @import("../../Pointer/PointerSystem.zig");
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const TextComponent = EntityComponents.TextComponent;
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const DragSourceComponent = EntityComponents.DragSourceComponent;
 const FileRefComponent = EntityComponents.FileRefComponent;
 const LoadFailedTag = @import("../../ECSComponents/AComponents.zig").LoadFailedTag;
@@ -40,7 +39,7 @@ const TestBrowser = struct {
         self.mScene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
         //the shell's pane
         const page = try self.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
-        _ = try page.AddComponent(engine_context, LayoutComponent{ .mDirection = .Column });
+        _ = try page.AddComponent(engine_context, LayoutComponent{ .mArrange = .Column });
         self.mPanel = try ContentBrowserPanel.Build(engine_context, page, .{});
         return self;
     }
@@ -238,7 +237,7 @@ test "a tile per folder and shown file, folders first, each by name, others left
     try std.testing.expectEqualStrings("PHOTO.JPG", names[5]);
     try std.testing.expectEqualStrings("hero.png", names[6]);
     try std.testing.expectEqualStrings("sky.jpg", names[7]);
-    try std.testing.expect(browser.mPanel.mMessage.GetComponent(LayoutItemComponent).?.mCollapsed);
+    try std.testing.expect(browser.mPanel.mMessage.GetComponent(LayoutComponent).?.mCollapsed);
 
     //a file's tile carries its path when dragged, a folder's isn't dragged at all
     try std.testing.expect(!browser.Tile(0).HasComponent(DragSourceComponent));
@@ -377,7 +376,7 @@ test "the Scripts panel takes each kind of script onto its kind of object, and n
     defer browser.Deinit();
     const engine_context = browser.mEngineContext;
     const page = try browser.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
-    _ = try page.AddComponent(engine_context, LayoutComponent{ .mDirection = .Column });
+    _ = try page.AddComponent(engine_context, LayoutComponent{ .mArrange = .Column });
     var scripts = try ScriptsPanel.Build(engine_context, page);
     defer scripts.Deinit(engine_context.ProgramKeep());
     const texture = try browser.mScene.CreateEntity(engine_context, Entity.DefaultConfig);

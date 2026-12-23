@@ -31,7 +31,7 @@ const TestWorld = struct {
         try engine_context.mTmplEditWorld.Init(engine_context);
         self.mUIScene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
         self.mPage = try self.mUIScene.CreateEntity(engine_context, Entity.DefaultConfig);
-        _ = try self.mPage.AddComponent(engine_context, LayoutComponent{ .mDirection = .Column });
+        _ = try self.mPage.AddComponent(engine_context, LayoutComponent{ .mArrange = .Column });
         return self;
     }
 

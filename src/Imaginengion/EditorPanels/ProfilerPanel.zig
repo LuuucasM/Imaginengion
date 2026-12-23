@@ -34,7 +34,7 @@ const Scene = @import("../ECSObjects/Scene.zig");
 const Widgets = @import("../UI/Widgets.zig");
 const WidgetActions = @import("../UI/WidgetActions.zig");
 const UIManager = @import("../UI/UIManager.zig");
-const LayoutItemComponent = @import("../ECSComponents/EComponents.zig").LayoutItemComponent;
+const LayoutComponent = @import("../ECSComponents/EComponents.zig").LayoutComponent;
 const Vec2 = @import("../Math/MathTypes.zig").Vec2;
 const MemoryNode = @import("../Core/Allocators.zig").MemoryNode;
 const GPUCounts = @import("../Core/GPUCounts.zig");
@@ -880,7 +880,7 @@ fn Title(engine_context: *EngineContext, profiler: *const Profiler, node: Profil
 
 fn IsFolded(fold: Widgets.Fold) bool {
     const content = fold.Content orelse return true;
-    const item = content.GetComponent(LayoutItemComponent) orelse return false;
+    const item = content.GetComponent(LayoutComponent) orelse return false;
     return item.mCollapsed;
 }
 

@@ -15,7 +15,6 @@ const Vec3 = MathTypes.Vec3;
 
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const TransformComponent = EntityComponents.TransformComponent;
 
 const EditorShell = @This();
@@ -87,8 +86,7 @@ fn ViewArea(engine_context: *EngineContext, page: Entity, name: []const u8) !Ent
     try area.SetName(engine_context, name);
     //in front of the pane it is in, like everything a widget builder makes
     try area.SetTranslation(engine_context, Vec3(f32){ .x = 0, .y = 0, .z = Widgets.DEPTH_STEP });
-    _ = try area.AddComponent(engine_context, LayoutComponent{});
-    _ = try area.AddComponent(engine_context, LayoutItemComponent{ .mWidth = .{ .Fill = 1 }, .mHeight = .{ .Fill = 1 } });
+    _ = try area.AddComponent(engine_context, LayoutComponent{ .mArrange = .Column, .mWidth = .{ .Fill = 1 }, .mHeight = .{ .Fill = 1 } });
     return area;
 }
 
@@ -128,7 +126,7 @@ pub fn ShowPage(engine_context: *EngineContext, page: Entity) !void {
 /// Shows or hides the play preview under the viewport, and the divider above it
 pub fn ShowPlayPreview(self: EditorShell, engine_context: *EngineContext, shown: bool) !void {
     for ([_]Entity{ self.mCenter.Divider, self.mCenter.Second }) |entity| {
-        const item = entity.GetComponentMut(LayoutItemComponent).?;
+        const item = entity.GetComponentMut(LayoutComponent).?;
         if (item.mCollapsed == !shown) continue;
         item.mCollapsed = !shown;
         try entity.MarkLayoutDirty(engine_context);
@@ -139,7 +137,7 @@ pub fn ShowPlayPreview(self: EditorShell, engine_context: *EngineContext, shown:
 pub fn IsShown(entity: Entity) bool {
     var current = entity;
     while (true) {
-        if (current.GetComponent(LayoutItemComponent)) |item| {
+        if (current.GetComponent(LayoutComponent)) |item| {
             if (item.mCollapsed) return false;
         }
         current = current.GetParent() orelse return true;

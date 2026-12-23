@@ -10,6 +10,8 @@ const Scene = @import("../../ECSObjects/Scene.zig");
 const Player = @import("../../ECSObjects/Player.zig");
 const GameContext = @import("../../ECSObjects/GameContext.zig");
 const Histories = @import("../../Undo/Histories.zig");
+const LayoutSystem = @import("../../UI/LayoutSystem.zig");
+const Vec2 = @import("../../Math/MathTypes.zig").Vec2;
 
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const TransformComponent = EntityComponents.TransformComponent;
@@ -152,6 +154,31 @@ test "a drag's frames in one press are one step, from where it started to where 
     try std.testing.expectEqual(@as(f32, 0), player.GetComponent(TransformComponent).?.GetTranslation().x);
     _ = try fixture.Redo();
     try std.testing.expectEqual(@as(f32, 3), player.GetComponent(TransformComponent).?.GetTranslation().x);
+}
+
+test "dragging something layout pins is one step, and undo and redo put its offset back and have it laid out again" {
+    const fixture = try TestEdits.Init();
+    defer fixture.Deinit();
+    const engine_context = fixture.mEngineContext;
+    const panel = try fixture.NewEntity(fixture.mScene, "Panel");
+    _ = try panel.AddComponent(engine_context, EntityComponents.LayoutComponent{ .mArrange = .Column });
+    const badge = try panel.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
+    _ = try badge.AddComponent(engine_context, EntityComponents.LayoutComponent{ .mPlacement = .{ .Anchored = .{} } });
+
+    fixture.mHistories.NewPress();
+    for ([_]f32{ 5, 10, 15 }) |x| try Histories.RecordDrag(engine_context, badge, "Move Badge", LayoutSystem.MovePinned, .{ badge, engine_context, Vec2(f32){ .x = x, .y = -x }, @as(f32, 0) });
+    try std.testing.expectEqual(@as(usize, 1), fixture.MainSteps());
+
+    try badge.ClearLayoutDirty(engine_context);
+    _ = try fixture.Undo();
+    try std.testing.expectEqual(@as(f32, 0), LayoutSystem.PinOffset(badge).?.x);
+    try std.testing.expect(badge.HasComponent(EntityComponents.LayoutDirtyTag));
+
+    try badge.ClearLayoutDirty(engine_context);
+    _ = try fixture.Redo();
+    try std.testing.expectEqual(@as(f32, 15), LayoutSystem.PinOffset(badge).?.x);
+    try std.testing.expectEqual(@as(f32, -15), LayoutSystem.PinOffset(badge).?.y);
+    try std.testing.expect(badge.HasComponent(EntityComponents.LayoutDirtyTag));
 }
 
 test "a new player and game context are taken away by undo and come back by redo" {

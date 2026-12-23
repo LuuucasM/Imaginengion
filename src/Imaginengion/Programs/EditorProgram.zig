@@ -48,7 +48,6 @@ const WidgetActions = @import("../UI/WidgetActions.zig");
 const OverlayCanvas = @import("../Math/OverlayCanvas.zig");
 const Layout = @import("../UI/Layout.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const ViewComponent = EntityComponents.ViewComponent;
 const Aabb = @import("../Math/Aabb.zig");
 
@@ -196,6 +195,9 @@ const HandleDrag = struct {
         Move: struct {
             Drag: TransformGizmo.Drag,
             StartLocal: Vec3(f32),
+            /// for an entity layout pins, its offset from there when grabbed, which the drag changes instead of its x
+            /// and y (LayoutSystem.MovePinned)
+            StartOffset: ?Vec2(f32),
             /// for an overlay entity, the canvas it was on when grabbed, which turns the drag's world moves into its units
             Canvas: ?OverlayCanvas.CanvasTransform,
         },
@@ -335,7 +337,7 @@ mShowViewport: bool = true,
 mScreenFrame: ?Entity = null,
 /// Whether mScreenFrame is drawn (Editor > Show Game Screen). The editor camera's HUD is laid out for the game's
 /// screen whether or not it is
-mShowGameScreen: bool = true,
+mShowGameScreen: bool = false,
 /// F7 was pressed: the editor UI's next render dumps its BVH (Renderer.mDumpOverlayBVH)
 mDumpBVH: bool = false,
 
@@ -388,8 +390,8 @@ pub fn Init(self: *EditorProgram, engine_context: *EngineContext, _: std.process
     self.mEditorUIRoot = try self.mEditorUIScene.CreateEntity(engine_context, Entity.DefaultConfig);
     try self.mEditorUIRoot.SetName(engine_context, "Editor UI Root");
     try Widgets.AddQuad(engine_context, self.mEditorUIRoot, .{}, .{});
-    _ = try self.mEditorUIRoot.AddComponent(engine_context, LayoutComponent{ .mDirection = .Column });
-    _ = try self.mEditorUIRoot.AddComponent(engine_context, LayoutItemComponent{
+    _ = try self.mEditorUIRoot.AddComponent(engine_context, LayoutComponent{
+        .mArrange = .Column,
         .mWidth = .{ .Percent = 1 },
         .mHeight = .{ .Percent = 1 },
         .mPlacement = .{ .Anchored = .{} },
@@ -2196,7 +2198,7 @@ fn SyncScreenFrame(self: *EditorProgram, engine_context: *EngineContext, shape: 
         var surface = SurfaceComponent{ .mBorderWidth = SCREEN_FRAME_WIDTH, .mBorderColor = SCREEN_FRAME_COLOR };
         surface.mTexOptions.mColor.w = 0;
         try Widgets.AddQuad(engine_context, frame, .{}, surface);
-        _ = try frame.AddComponent(engine_context, LayoutItemComponent{});
+        _ = try frame.AddComponent(engine_context, LayoutComponent{});
         //in front of the viewport quads, which are at its depth
         try frame.SetTranslation(engine_context, .{ .x = 0, .y = 0, .z = Widgets.DEPTH_STEP });
         self.mScreenFrame = frame;
@@ -2206,7 +2208,7 @@ fn SyncScreenFrame(self: *EditorProgram, engine_context: *EngineContext, shape: 
     if (!shown) return;
 
     //where SyncViewQuads just put the quad
-    const item = quad.?.GetComponent(LayoutItemComponent).?;
+    const item = quad.?.GetComponent(LayoutComponent).?;
     const width = switch (item.mWidth) {
         .Fixed => |w| w,
         else => return,
@@ -2220,7 +2222,7 @@ fn SyncScreenFrame(self: *EditorProgram, engine_context: *EngineContext, shape: 
         .Flow => return,
     };
     const placed = ScreenFit.Place(shape, 1, width, height);
-    try SetLayoutItem(engine_context, frame, .{
+    try SetLayout(engine_context, frame, .{
         .mWidth = .{ .Fixed = shape * placed.Scale },
         .mHeight = .{ .Fixed = placed.Scale },
         .mPlacement = .{ .Anchored = TopLeftAt(corner.x + placed.X, -corner.y + placed.Y) },
@@ -2250,7 +2252,7 @@ pub const PlacedView = struct {
 /// the area it was last laid out at that its area rect asks for, or the view's shape centered in it: split screen views
 /// side by side
 pub fn SyncViewQuads(engine_context: *EngineContext, area: Entity, quads: *std.ArrayList(Entity), views: []const PlacedView, shown: bool, name: []const u8) !void {
-    const area_item = area.GetComponentMut(LayoutItemComponent).?;
+    const area_item = area.GetComponentMut(LayoutComponent).?;
     if (area_item.mCollapsed == shown) {
         area_item.mCollapsed = !shown;
         try area.MarkLayoutDirty(engine_context);
@@ -2263,7 +2265,7 @@ pub fn SyncViewQuads(engine_context: *EngineContext, area: Entity, quads: *std.A
         try quad.SetName(engine_context, name);
         try Widgets.AddQuad(engine_context, quad, .{}, .{});
         _ = try quad.AddComponent(engine_context, DisplayComponent{});
-        _ = try quad.AddComponent(engine_context, LayoutItemComponent{});
+        _ = try quad.AddComponent(engine_context, LayoutComponent{});
         try quads.append(engine_context.ProgramKeep(), quad);
     }
     while (quads.items.len > views.len) {
@@ -2283,7 +2285,7 @@ pub fn SyncViewQuads(engine_context: *EngineContext, area: Entity, quads: *std.A
             width = shape * placed.Scale;
             height = placed.Scale;
         }
-        try SetLayoutItem(engine_context, quad, .{
+        try SetLayout(engine_context, quad, .{
             .mWidth = .{ .Fixed = width },
             .mHeight = .{ .Fixed = height },
             .mPlacement = .{ .Anchored = TopLeftAt(x, y) },
@@ -2297,8 +2299,8 @@ fn TopLeftAt(right: f32, down: f32) Layout.Anchoring {
 }
 
 /// Sets an entity's size, placement and whether it is collapsed, and asks for layout only if that changed it
-fn SetLayoutItem(engine_context: *EngineContext, entity: Entity, wanted: struct { mWidth: Layout.Sizing, mHeight: Layout.Sizing, mPlacement: Layout.Placement, mCollapsed: bool = false }) !void {
-    const item = entity.GetComponentMut(LayoutItemComponent).?;
+fn SetLayout(engine_context: *EngineContext, entity: Entity, wanted: struct { mWidth: Layout.Sizing, mHeight: Layout.Sizing, mPlacement: Layout.Placement, mCollapsed: bool = false }) !void {
+    const item = entity.GetComponentMut(LayoutComponent).?;
     var updated = item.*;
     updated.mWidth = wanted.mWidth;
     updated.mHeight = wanted.mHeight;
@@ -2430,7 +2432,8 @@ fn HandlesFrame(self: *const EditorProgram, engine_context: *EngineContext, enti
 }
 
 /// The handles over `entity` (HandlesEntity) in the editor camera's view as it is now: the one dragged or under the
-/// mouse lightened, and only the z arrow for one layout places, which puts its x and y back. Layout leaves the scale and
+/// mouse lightened, and only the z arrow for one layout stacks, which puts its x and y back. One it pins has them all, as
+/// they move it from where it's pinned (LayoutSystem.MovePinned). Layout leaves the scale and
 /// rotation alone, so the scale handles and rings are all there
 fn HandlesOf(self: *const EditorProgram, engine_context: *EngineContext, entity: Entity) ?TransformGizmo.Handles {
     const mode = self.mHandleMode orelse return null;
@@ -2443,8 +2446,8 @@ fn HandlesOf(self: *const EditorProgram, engine_context: *EngineContext, entity:
         .Move, .Rotate => {},
     };
     if (entity.GetLayer() == .OverlayLayer) options.Axes = TransformGizmo.OverlayAxes(mode);
-    //so one layout places in an overlay has no arrows
-    if (mode == .Move and LayoutSystem.IsPlacedByLayout(entity)) options.Axes = options.Axes.intersectWith(.initOne(.Z));
+    //so one layout stacks in an overlay has no arrows
+    if (mode == .Move and LayoutSystem.IsPlacedByLayout(entity) and LayoutSystem.PinOffset(entity) == null) options.Axes = options.Axes.intersectWith(.initOne(.Z));
     return TransformGizmo.HandlesFor(self.HandlesFrame(engine_context, entity).Frame, self.HandlesView(engine_context), options);
 }
 
@@ -2480,7 +2483,7 @@ fn OnHandlePress(self: *EditorProgram, engine_context: *EngineContext) !void {
     switch (self.mHandleMode orelse return) {
         .Move => {
             const drag = TransformGizmo.Drag.Start(part.AxisOf() orelse return, frame.Frame, ray) orelse return;
-            self.mHandleDrag = .{ .Entity = entity, .Kind = .{ .Move = .{ .Drag = drag, .StartLocal = transform.GetTranslation(), .Canvas = frame.Canvas } } };
+            self.mHandleDrag = .{ .Entity = entity, .Kind = .{ .Move = .{ .Drag = drag, .StartLocal = transform.GetTranslation(), .StartOffset = LayoutSystem.PinOffset(entity), .Canvas = frame.Canvas } } };
         },
         .Scale => {
             const drag = TransformGizmo.ScaleDrag.Start(part, frame.Frame, self.HandlesView(engine_context), ray) orelse return;
@@ -2494,7 +2497,7 @@ fn OnHandlePress(self: *EditorProgram, engine_context: *EngineContext) !void {
 }
 
 /// Once a frame, after the input events: the arrow being dragged moves its entity along its axis to follow the mouse,
-/// turned into the entity's own translation (Entity.WorldMoveToLocal), the scale handle being dragged scales it
+/// turned into the entity's own translation (Entity.WorldMoveToLocal), or its offset if layout pins it, the scale handle being dragged scales it
 /// (TransformGizmo.ScaleDrag), and the ring being dragged turns it (TransformGizmo.RotateDrag). Otherwise the handle
 /// under the mouse is found, to draw it lightened
 fn UpdateTransformHandles(self: *EditorProgram, engine_context: *EngineContext) !void {
@@ -2519,7 +2522,16 @@ fn UpdateTransformHandles(self: *EditorProgram, engine_context: *EngineContext) 
                 const world_move = move_drag.Drag.WorldMove(ray) orelse return;
                 //an overlay entity's place, and its parents', are in canvas units
                 const move = if (move_drag.Canvas) |canvas| TransformGizmo.CanvasMove(canvas, world_move) else world_move;
-                const local = move_drag.StartLocal.AddVec(entity.WorldMoveToLocal(move));
+                const local_move = entity.WorldMoveToLocal(move);
+                const local = move_drag.StartLocal.AddVec(local_move);
+                if (move_drag.StartOffset) |start_offset| {
+                    //not pinned any more: there is no offset left to drag
+                    const current = LayoutSystem.PinOffset(entity) orelse return;
+                    const offset = start_offset.AddVec(.{ .x = local_move.x, .y = local_move.y });
+                    if (std.meta.eql(current, offset) and transform.GetTranslation().z == local.z) return;
+                    try Histories.RecordDrag(engine_context, entity, Histories.StepName(engine_context, "Move", entity), LayoutSystem.MovePinned, .{ entity, engine_context, offset, local.z });
+                    return;
+                }
                 if (!std.meta.eql(transform.GetTranslation(), local)) try Histories.RecordDrag(engine_context, entity, Histories.StepName(engine_context, "Move", entity), Entity.SetTranslation, .{ entity, engine_context, local });
             },
             .Scale => |*scale_drag| {

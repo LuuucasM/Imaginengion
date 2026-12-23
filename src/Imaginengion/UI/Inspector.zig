@@ -29,7 +29,6 @@ const Quat = MathTypes.Quat;
 
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const ShapeComponent = EntityComponents.ShapeComponent;
 const TextComponent = EntityComponents.TextComponent;
 const TransformComponent = EntityComponents.TransformComponent;
@@ -171,6 +170,7 @@ const BindOptions = struct {
     WritesDrops: bool = false,
     Clear: ?Value = null,
     Copies: bool = false,
+    Folds: bool = false,
 };
 
 pub const FieldOptions = struct {
@@ -203,6 +203,8 @@ pub const Builder = struct {
     mAfterEdit: *const fn (*EngineContext, ObjectRef) anyerror!bool,
     /// What an edit of one of its fields is called in the undo history ("Edit Transform", StepNameOf)
     mStepName: []const u8 = "Edit",
+    /// Which of the object's numbers layout sets, which are shown with SetBy instead of a field to edit
+    mOwned: LayoutSystem.Owned = .{},
 
     pub fn Float(self: *Builder, field: *f32, label: []const u8, options: NumberOptions) !void {
         try self.Number(f32, field, label, options);
@@ -317,6 +319,12 @@ pub const Builder = struct {
         const menu = try Widgets.ContextMenu(self.mEngineContext, shown);
         const item = try Widgets.MenuItem(self.mEngineContext, menu, "Copy", .{});
         try self.Bind(item, field, access, .{ .Copies = true });
+    }
+
+    /// Two numbers layout sets, `from` where: shown and not edited, with a note of where they come from
+    pub fn SetBy(self: *Builder, field: *Vec2(f32), label: []const u8, from: LayoutSystem.Owned.From) !void {
+        try self.Readout(field, label, ShowVec2);
+        if (from.Note()) |note| try self.Note(note);
     }
 
     /// A set of bits (a std.StaticBitSet): a checkbox for each, as many to a row as fit, each named by Names or else
@@ -472,6 +480,15 @@ pub const Builder = struct {
         _ = try Widgets.Label(self.mEngineContext, .{ .Entity = self.mParent }, text);
     }
 
+    /// A note that comes and goes with the component's values, with no need to build the rows again: `show` is handed the
+    /// `component` every frame, and gives the note, or "" while there is none, which takes no room
+    pub fn LiveNote(self: *Builder, component: anytype, comptime show: fn (*const @typeInfo(@TypeOf(component)).pointer.child) []const u8) !void {
+        const text = show(component);
+        const line = try Widgets.Label(self.mEngineContext, .{ .Entity = self.mParent }, text);
+        line.GetComponentMut(LayoutComponent).?.mCollapsed = text.len == 0;
+        try self.Bind(line, component, NoteAccess(@typeInfo(@TypeOf(component)).pointer.child, show), .{ .Folds = true });
+    }
+
     pub fn Separator(self: *Builder) !void {
         _ = try Widgets.Separator(self.mEngineContext, .{ .Entity = self.mParent });
     }
@@ -513,9 +530,9 @@ pub const Builder = struct {
     /// A row as wide as the inspector with the field's label, for the field's widget to go after
     fn Row(self: *Builder, label: []const u8) !Entity {
         const row = try Widgets.Row(self.mEngineContext, .{ .Entity = self.mParent });
-        row.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fill = 1 };
+        row.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fill = 1 };
         const shown_label = try Widgets.Label(self.mEngineContext, .{ .Entity = row }, label);
-        shown_label.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = LABEL_WIDTH };
+        shown_label.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fixed = LABEL_WIDTH };
         return row;
     }
 
@@ -538,6 +555,7 @@ pub const Builder = struct {
             .mWritesDrops = options.WritesDrops,
             .mClear = options.Clear,
             .mCopies = options.Copies,
+            .mFolds = options.Folds,
         });
     }
 };
@@ -590,6 +608,7 @@ pub fn ForComponent(engine_context: *EngineContext, parent: Entity, root: Entity
         .mKeepOf = KeepOfFor(@TypeOf(object), component_type),
         .mAfterEdit = AfterEditFor(@TypeOf(object), component_type),
         .mStepName = StepNameOf(component_type),
+        .mOwned = if (comptime @TypeOf(object) == Entity) LayoutSystem.OwnedOf(object) else .{},
     };
 }
 
@@ -629,8 +648,9 @@ fn ResolveFor(comptime object_type: type, comptime component_type: type) *const 
 }
 
 /// What has to happen after a component of one type is edited, the edits going straight into its fields: a transform's
-/// world transform worked out again, a layout setting laid out again, a rigid body kept in step with its mass, a typed
-/// quad size kept (KeepQuadSize). True when that changed what the inspector shows. Undo runs it too, after it puts a
+/// world transform worked out again, a layout setting laid out again, a rigid body kept in step with its mass, a text
+/// sized by its box's height given one (KeepTextHeight). True when that changed what the inspector shows. Undo runs it
+/// too, after it puts a
 /// component's old value back (Undo/Apply.zig)
 pub fn AfterEditFor(comptime object_type: type, comptime component_type: type) *const fn (*EngineContext, ObjectRef) anyerror!bool {
     return &struct {
@@ -665,34 +685,33 @@ pub fn AfterEditFor(comptime object_type: type, comptime component_type: type) *
                 //x and y of something layout places snap back, z stays editable
                 if (LayoutSystem.IsPlacedByLayout(entity)) try entity.MarkLayoutDirty(engine_context);
             }
-            if (component_type == LayoutComponent or component_type == LayoutItemComponent or component_type == TextComponent) {
-                try entity.MarkLayoutDirty(engine_context);
-            }
+            if (component_type == TextComponent) try entity.MarkLayoutDirty(engine_context);
+            if (component_type == LayoutComponent) try LayoutSystem.OnLayoutEdited(engine_context, entity);
+            if (component_type == TextComponent) return KeepTextHeight(entity);
             if (component_type == RigidBodyComponent) try entity.SyncRigidBody(engine_context);
-            if (component_type == ShapeComponent) return try KeepQuadSize(engine_context, entity);
+            //a shape undo puts back has the size layout gave it then
+            if (component_type == ShapeComponent and LayoutSystem.IsInLayout(entity)) try entity.MarkLayoutDirty(engine_context);
             return false;
         }
     }.AfterEdit;
 }
 
-/// A quad that layout sizes had its size typed in: each side typed keeps that size from now on, its LayoutItemComponent
-/// Width or Height made Fixed, rather than layout putting the size back the next time it lays the entity out (when its
-/// text changes, or its scene is opened). The side typed is the one that is no longer the size layout last gave it.
-/// True when that made a side Fixed, which changes the fields the LayoutItemComponent shows
-fn KeepQuadSize(engine_context: *EngineContext, entity: Entity) !bool {
-    const item = entity.GetComponentMut(LayoutItemComponent) orelse return false;
-    const quad = (entity.GetComponent(ShapeComponent) orelse return false).GetQuad() orelse return false;
-    var made_fixed = false;
-    if (quad.Size.x != item.mComputedSize.x) {
-        made_fixed = made_fixed or item.mWidth != .Fixed;
-        item.mWidth = .{ .Fixed = quad.Size.x };
-    }
-    if (quad.Size.y != item.mComputedSize.y) {
-        made_fixed = made_fixed or item.mHeight != .Fixed;
-        item.mHeight = .{ .Fixed = quad.Size.y };
-    }
-    try entity.MarkLayoutDirty(engine_context);
-    return made_fixed;
+/// A text was made to take its size from its box's height (TextComponent.SizeBy.FitHeight) while the box takes its height
+/// from the text: neither would decide it, so the box keeps the height it has from now on, its LayoutComponent's
+/// Height made Fixed. The letters stay the size they were, and the height is there to change. True when it did that,
+/// which changes the fields the LayoutComponent shows
+fn KeepTextHeight(entity: Entity) bool {
+    const text = entity.GetComponent(TextComponent) orelse return false;
+    if (text.mSizeBy != .FitHeight) return false;
+    const item = entity.GetComponentMut(LayoutComponent) orelse return false;
+    //not laid out yet, so it has no height to keep
+    if (item.mHeight != .Fit or item.mComputedSize.y <= 0) return false;
+    item.mHeight = .{ .Fixed = item.mComputedSize.y };
+    return true;
+}
+
+fn ShowVec2(value: Vec2(f32), buffer: []u8) []const u8 {
+    return std.fmt.bufPrint(buffer, "{d:.2}, {d:.2}", .{ value.x, value.y }) catch "?";
 }
 
 fn ObjectTag(comptime object_type: type) []const u8 {
@@ -861,6 +880,19 @@ fn ReadoutAccess(comptime T: type, comptime show: anytype) *const Access {
         fn Read(field: *anyopaque) Value {
             const value: *T = @ptrCast(@alignCast(field));
             return .{ .Text = show(value.*, &buffer) };
+        }
+
+        fn Write(_: *EngineContext, _: std.mem.Allocator, _: *anyopaque, _: Value) anyerror!void {}
+    }.access;
+}
+
+/// How a LiveNote is read, from the whole component
+fn NoteAccess(comptime T: type, comptime show: fn (*const T) []const u8) *const Access {
+    return &struct {
+        const access = Access{ .Read = Read, .Write = Write };
+
+        fn Read(component: *anyopaque) Value {
+            return .{ .Text = show(@as(*const T, @ptrCast(@alignCast(component)))) };
         }
 
         fn Write(_: *EngineContext, _: std.mem.Allocator, _: *anyopaque, _: Value) anyerror!void {}

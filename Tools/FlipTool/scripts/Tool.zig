@@ -19,12 +19,11 @@ const RectPicker = IM.RectPicker;
 const SpriteAnimAsset = IM.SpriteAnimAsset;
 const EntityComponents = IM.EntityComponents;
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const AttribComponent = EntityComponents.AttribComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const TextComponent = EntityComponents.TextComponent;
 const NumberFieldComponent = IM.UIComponents.NumberFieldComponent;
-const LayoutSizing = @FieldType(LayoutItemComponent, "mWidth");
+const LayoutSizing = @FieldType(LayoutComponent, "mWidth");
 const Vec2 = IM.Vec2;
 const Script = @This();
 
@@ -192,12 +191,13 @@ fn Done(result: anyerror!void) !IM.ScriptResult {
 fn Build(self: *Script, engine_context: *IM.EngineContext, owner: Entity) !void {
     //the whole window, whatever its size
     self.Root = try Widgets.Column(engine_context, .{ .Entity = owner });
-    self.Root.GetComponentMut(LayoutComponent).?.mPadding = .All(MARGIN);
-    self.Root.GetComponentMut(LayoutComponent).?.mGap = MARGIN;
-    self.Root.GetComponentMut(LayoutItemComponent).?.* = .{
+    self.Root.GetComponentMut(LayoutComponent).?.* = .{
         .mWidth = .{ .Percent = 1 },
         .mHeight = .{ .Percent = 1 },
         .mPlacement = .{ .Anchored = .{} },
+        .mArrange = .Column,
+        .mPadding = .All(MARGIN),
+        .mGap = MARGIN,
     };
 
     const top = try Widgets.Row(engine_context, .{ .Entity = self.Root });
@@ -212,16 +212,19 @@ fn Build(self: *Script, engine_context: *IM.EngineContext, owner: Entity) !void 
     const body = try Widgets.Row(engine_context, .{ .Entity = self.Root });
     body.GetComponentMut(LayoutComponent).?.mGap = MARGIN;
     body.GetComponentMut(LayoutComponent).?.mCrossAlign = .Start;
-    body.GetComponentMut(LayoutItemComponent).?.* = .{ .mWidth = .{ .Fill = 1 }, .mHeight = .{ .Fill = 1 } };
+    body.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fill = 1 };
+    body.GetComponentMut(LayoutComponent).?.mHeight = .{ .Fill = 1 };
 
     self.Area = try Widgets.Column(engine_context, .{ .Entity = body });
     self.Area.GetComponentMut(LayoutComponent).?.mMainAlign = .Center;
     self.Area.GetComponentMut(LayoutComponent).?.mCrossAlign = .Center;
-    self.Area.GetComponentMut(LayoutItemComponent).?.* = .{ .mWidth = .{ .Fill = 1 }, .mHeight = .{ .Fill = 1 } };
+    self.Area.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fill = 1 };
+    self.Area.GetComponentMut(LayoutComponent).?.mHeight = .{ .Fill = 1 };
 
     const side = try Widgets.Column(engine_context, .{ .Entity = body });
     side.GetComponentMut(LayoutComponent).?.mGap = MARGIN / 2;
-    side.GetComponentMut(LayoutItemComponent).?.* = .{ .mWidth = .{ .Percent = LIST_SHARE }, .mHeight = .{ .Fill = 1 } };
+    side.GetComponentMut(LayoutComponent).?.mWidth = .{ .Percent = LIST_SHARE };
+    side.GetComponentMut(LayoutComponent).?.mHeight = .{ .Fill = 1 };
     const preview_bar = try Widgets.Row(engine_context, .{ .Entity = side });
     _ = try Widgets.Label(engine_context, .{ .Entity = preview_bar }, "Preview: the current animation, looping");
     self.PauseButton = try Widgets.Button(engine_context, .{ .Entity = preview_bar }, "Pause");
@@ -229,7 +232,7 @@ fn Build(self: *Script, engine_context: *IM.EngineContext, owner: Entity) !void 
     self.PreviewBox = try Widgets.Column(engine_context, .{ .Entity = side });
     self.PreviewBox.GetComponentMut(LayoutComponent).?.mMainAlign = .Center;
     self.PreviewBox.GetComponentMut(LayoutComponent).?.mCrossAlign = .Center;
-    self.PreviewBox.GetComponentMut(LayoutItemComponent).?.mHeight = .{ .Fixed = PREVIEW_ROOM.y };
+    self.PreviewBox.GetComponentMut(LayoutComponent).?.mHeight = .{ .Fixed = PREVIEW_ROOM.y };
     _ = try Widgets.Label(engine_context, .{ .Entity = side }, "Each frame: corner and size in pixels from the top left, then milliseconds shown");
     self.List = try Widgets.ScrollArea(engine_context, .{ .Entity = side });
     self.List.GetComponentMut(LayoutComponent).?.mGap = MARGIN;
@@ -237,7 +240,7 @@ fn Build(self: *Script, engine_context: *IM.EngineContext, owner: Entity) !void 
 
 /// The room the area has for the picker, inside its edges
 fn Room(self: *Script) Vec2(f32) {
-    const size = self.Area.GetComponent(LayoutItemComponent).?.mComputedSize;
+    const size = self.Area.GetComponent(LayoutComponent).?.mComputedSize;
     return .{ .x = size.x - MARGIN, .y = size.y - MARGIN };
 }
 
@@ -401,7 +404,7 @@ fn NewAnimation(self: *Script, engine_context: *IM.EngineContext, given_name: ?[
     const section = try Widgets.Column(engine_context, .{ .Entity = self.List });
     section.GetComponentMut(LayoutComponent).?.mGap = MARGIN / 3;
     const header = try Widgets.Row(engine_context, .{ .Entity = section });
-    header.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fill = 1 };
+    header.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fill = 1 };
     _ = try Widgets.TextField(engine_context, .{ .Entity = header }, name);
     _ = try Widgets.Button(engine_context, .{ .Entity = header }, "Delete animation");
     try self.List.MarkLayoutDirty(engine_context);
@@ -514,7 +517,7 @@ fn PlayPreview(self: *Script, engine_context: *IM.EngineContext) !void {
     surface.mTexOptions.mTextureUV1 = region.UV1;
     //a frame of another shape changes the preview's
     const size = RectPicker.FitSize(.{ .x = @max(1, rect.W), .y = @max(1, rect.H) }, PREVIEW_ROOM);
-    const item = self.Preview.GetComponentMut(LayoutItemComponent).?;
+    const item = self.Preview.GetComponentMut(LayoutComponent).?;
     if (!std.meta.eql(item.mWidth, LayoutSizing{ .Fixed = size.x }) or !std.meta.eql(item.mHeight, LayoutSizing{ .Fixed = size.y })) {
         item.mWidth = .{ .Fixed = size.x };
         item.mHeight = .{ .Fixed = size.y };
@@ -546,7 +549,7 @@ fn AddRow(self: *Script, engine_context: *IM.EngineContext, section: Entity, rec
     if (given_ms) |time| ms = time;
 
     const row = try Widgets.Row(engine_context, .{ .Entity = section });
-    row.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fill = 1 };
+    row.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fill = 1 };
     _ = try Widgets.Label(engine_context, .{ .Entity = row }, "");
     _ = try Widgets.NumberRow(engine_context, .{ .Entity = row }, &.{ rect.X, rect.Y }, PIXEL_FIELD);
     _ = try Widgets.NumberRowNamed(engine_context, .{ .Entity = row }, &.{ rect.W, rect.H }, &.{ "W", "H" }, SIZE_FIELD);
@@ -641,7 +644,7 @@ fn RowRect(row: Entity) RectPicker.PixelRect {
 /// How long a frame row's frame shows, in milliseconds: at least 1
 fn RowMs(row: Entity) u32 {
     const attrib = Part(row, ROW_MS).GetComponent(AttribComponent) orelse return FIRST_FRAME_MS;
-    return @max(1, @as(u32, @intFromFloat(@max(0, attrib.mData.AsFloat()))));
+    return @max(1, @as(u32, @intFromFloat(@max(0, attrib.mData.AsFloat(f64)))));
 }
 
 /// The `index`th child of `parent`
@@ -661,7 +664,7 @@ fn RowValues(numbers: Entity) Vec2(f32) {
     var fields = numbers.GetIterator(.Child);
     while (fields.next()) |field| {
         const attrib = field.GetComponent(AttribComponent) orelse continue;
-        if (index < 2) values[index] = @floatCast(attrib.mData.AsFloat());
+        if (index < 2) values[index] = @floatCast(attrib.mData.AsFloat(f64));
         index += 1;
     }
     return .{ .x = values[0], .y = values[1] };
@@ -674,7 +677,7 @@ fn SetRow(numbers: Entity, values: Vec2(f32)) void {
     while (fields.next()) |field| {
         const attrib = field.GetComponentMut(AttribComponent) orelse continue;
         const value: f64 = if (index == 0) values.x else values.y;
-        if (attrib.mData.AsFloat() != value) attrib.mData.SetFromFloat(value);
+        if (attrib.mData.AsFloat(f64) != value) attrib.mData.SetFromFloat(value);
         index += 1;
     }
 }

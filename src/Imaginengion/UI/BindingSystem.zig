@@ -64,7 +64,12 @@ pub const Update = struct {
             if (binding.mClear != null or binding.mCopies) continue;
             if (IsBeingEdited(engine_context, widget)) continue;
             const field = FieldOf(binding) orelse continue;
-            try Show(engine_context, widget, Shown(binding, binding.mAccess.Read(field)));
+            const value = Shown(binding, binding.mAccess.Read(field));
+            if (binding.mFolds) {
+                try WidgetActions.ShowLine(engine_context, widget, value.Text);
+            } else {
+                try Show(engine_context, widget, value);
+            }
         }
     }
 };

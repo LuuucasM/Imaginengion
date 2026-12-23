@@ -17,7 +17,6 @@ const SelectedObject = @import("../../Programs/EditorProgram.zig").SelectedObjec
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const TextComponent = EntityComponents.TextComponent;
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const RigidBodyComponent = EntityComponents.RigidBodyComponent;
 const DynamicBodyTag = EntityComponents.DynamicBodyTag;
 const AudioComponent = EntityComponents.AudioComponent;
@@ -50,7 +49,7 @@ const TestPanel = struct {
         self.mGameScene = try engine_context.mGameWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
         //the shell's tab page
         const page = try self.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
-        _ = try page.AddComponent(engine_context, LayoutComponent{ .mDirection = .Column });
+        _ = try page.AddComponent(engine_context, LayoutComponent{ .mArrange = .Column });
         self.mPanel = try ComponentsPanel.Build(engine_context, page);
         return self;
     }
@@ -134,7 +133,7 @@ test "the lines say what is selected, and each kind of object gets a header per 
     try entity.SetName(engine_context, "Hero");
     try test_panel.Update(.{ .entity = entity });
     try std.testing.expectEqualStrings("Hero", TextOf(panel.mTitle));
-    try std.testing.expect(panel.mMessage.GetComponent(LayoutItemComponent).?.mCollapsed);
+    try std.testing.expect(panel.mMessage.GetComponent(LayoutComponent).?.mCollapsed);
     try std.testing.expect(test_panel.Contains("TransformComponent"));
     try std.testing.expect(test_panel.Contains("NameComponent"));
 
@@ -194,13 +193,13 @@ test "a long Add menu is a few rows tall and scrolls, a short one fits what is i
     const long_menu = panel.mEntityList.mAddMenu.?;
     try std.testing.expect(UIManager.GetUIComponent(long_menu, UIComponents.ScrollComponent) != null);
     try std.testing.expect(long_menu.HasComponent(EntityComponents.MaskComponent));
-    try std.testing.expect(long_menu.GetComponent(LayoutItemComponent).?.mHeight == .Fixed);
+    try std.testing.expect(long_menu.GetComponent(LayoutComponent).?.mHeight == .Fixed);
 
     //a scene only a few
     try test_panel.Update(.{ .scene_layer = test_panel.mGameScene });
     const short_menu = panel.mSceneList.mAddMenu.?;
     try std.testing.expect(UIManager.GetUIComponent(short_menu, UIComponents.ScrollComponent) == null);
-    try std.testing.expect(short_menu.GetComponent(LayoutItemComponent).?.mHeight == .Fit);
+    try std.testing.expect(short_menu.GetComponent(LayoutComponent).?.mHeight == .Fit);
 }
 
 /// Whether the entity list's header for `component_type` is open, null if the entity hasn't it
@@ -212,7 +211,7 @@ fn IsOpen(panel: *ComponentsPanel, comptime component_type: type) ?bool {
         unreachable;
     };
     const content = panel.mEntityList.mSections[index] orelse return null;
-    return !content.GetComponent(LayoutItemComponent).?.mCollapsed;
+    return !content.GetComponent(LayoutComponent).?.mCollapsed;
 }
 
 test "headers start folded, and one opened stays open while the same object is built again" {
@@ -234,7 +233,7 @@ test "headers start folded, and one opened stays open while the same object is b
         }
         unreachable;
     };
-    panel.mEntityList.mSections[transform_index].?.GetComponentMut(LayoutItemComponent).?.mCollapsed = false;
+    panel.mEntityList.mSections[transform_index].?.GetComponentMut(LayoutComponent).?.mCollapsed = false;
     try std.testing.expect(IsOpen(panel, EntityComponents.TransformComponent).?);
     _ = try entity.AddComponent(engine_context, EntityComponents.ColliderComponent{});
     const root = test_panel.Root();
@@ -248,6 +247,23 @@ test "headers start folded, and one opened stays open while the same object is b
     try std.testing.expectEqual(false, IsOpen(panel, EntityComponents.TransformComponent).?);
     try test_panel.Update(.{ .entity = entity });
     try std.testing.expectEqual(false, IsOpen(panel, EntityComponents.TransformComponent).?);
+}
+
+test "an entity is built again when its parent becomes a container, which then places it" {
+    const world = try TestPanel.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const parent = try world.mGameScene.CreateEntity(engine_context, Entity.DefaultConfig);
+    const child = try parent.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
+    _ = try child.AddComponent(engine_context, LayoutComponent{});
+    try world.Update(.{ .entity = child });
+    const built = world.Root();
+    try world.Update(.{ .entity = child });
+    try std.testing.expect(world.Root().Eq(built));
+
+    _ = try parent.AddComponent(engine_context, LayoutComponent{ .mArrange = .Column });
+    try world.Update(.{ .entity = child });
+    try std.testing.expect(!world.Root().Eq(built));
 }
 
 test "a rigid body's type is picked under it, a scene shows its layer, and audio has Preview and Stop" {

@@ -18,7 +18,6 @@ const Histories = @import("../Undo/Histories.zig");
 
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const ShapeGeometry = @import("../Renderer/ShapeGeometry.zig");
 const MaskComponent = EntityComponents.MaskComponent;
 const ShapeComponent = EntityComponents.ShapeComponent;
@@ -141,7 +140,7 @@ pub fn ComponentList(comptime ObjectType: type, comptime components: []const typ
             for (self.mSections, 0..) |maybe_content, i| {
                 const content = maybe_content orelse continue;
                 if (!content.IsActive()) continue;
-                const item = content.GetComponent(LayoutItemComponent) orelse continue;
+                const item = content.GetComponent(LayoutComponent) orelse continue;
                 if (!item.mCollapsed) open.set(i);
             }
             return open;
@@ -202,21 +201,14 @@ fn IsAddable(comptime component_type: type) bool {
 }
 
 /// Adds a component the way picking it from a panel's menu does: at its defaults, except that adding layout to
-/// something with a quad keeps the quad the size it is. A layout item starts at the quad's size, fixed, and a
-/// container with no item gets one like that. Fitting would shrink the quad to nothing, since layout only ever sizes
+/// something with a quad keeps the quad the size it is: it starts at the quad's size, fixed. Fitting would shrink the quad to nothing, since layout only ever sizes
 /// a quad (it's the element's background), and never fits to one. A shape or text comes with a surface if the entity
 /// has none, so it shows up. Code, files and templates add exactly what they're given instead: a saved Fit is a real
 /// choice, and can't be told apart from a default one
 pub fn AddFromPanel(comptime component_type: type, engine_context: *EngineContext, object: anytype) !void {
-    if (comptime @TypeOf(object) == Entity and (component_type == LayoutItemComponent or component_type == LayoutComponent)) {
+    if (comptime @TypeOf(object) == Entity and component_type == LayoutComponent) {
         if (ShapeGeometry.QuadOf(object)) |quad| {
-            const keeps_size = LayoutItemComponent{ .mWidth = .{ .Fixed = quad.Size.x }, .mHeight = .{ .Fixed = quad.Size.y } };
-            if (component_type == LayoutItemComponent) {
-                _ = try object.AddComponent(engine_context, keeps_size);
-                return;
-            }
-            _ = try object.AddComponent(engine_context, LayoutComponent{});
-            if (!object.HasComponent(LayoutItemComponent)) _ = try object.AddComponent(engine_context, keeps_size);
+            _ = try object.AddComponent(engine_context, LayoutComponent{ .mWidth = .{ .Fixed = quad.Size.x }, .mHeight = .{ .Fixed = quad.Size.y } });
             return;
         }
     }
@@ -236,7 +228,7 @@ pub fn AddFromPanel(comptime component_type: type, engine_context: *EngineContex
         const owner = object.GetOwner();
         if (owner.IsActive()) {
             if (comptime component_type == UIComponents.PopupComponent) {
-                if (!owner.HasComponent(LayoutItemComponent)) try AddFromPanel(LayoutItemComponent, engine_context, owner);
+                if (!owner.HasComponent(LayoutComponent)) try AddFromPanel(LayoutComponent, engine_context, owner);
             }
             if (comptime component_type == UIComponents.ScrollComponent) {
                 if (!owner.HasComponent(MaskComponent)) _ = try owner.AddComponent(engine_context, MaskComponent{});

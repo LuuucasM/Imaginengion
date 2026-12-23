@@ -36,8 +36,8 @@ const PointerDroppedEvent = @import("../Events/PointerEventData.zig").PointerDro
 const MathTypes = @import("../Math/MathTypes.zig");
 
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const LayoutComponent = EntityComponents.LayoutComponent;
+const LayoutSystem = @import("../UI/LayoutSystem.zig");
 const TextComponent = EntityComponents.TextComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const SelectedTag = EntityComponents.SelectedTag;
@@ -257,7 +257,7 @@ pub fn HierarchyPanel(comptime T: type) type {
 
         /// Whether its page is shown: a hierarchy tab's page is folded away while another tab is picked
         pub fn IsOpen(self: Self) bool {
-            const item = self.mPage.GetComponent(LayoutItemComponent) orelse return true;
+            const item = self.mPage.GetComponent(LayoutComponent) orelse return true;
             return !item.mCollapsed;
         }
 
@@ -570,10 +570,10 @@ pub fn HierarchyPanel(comptime T: type) type {
             if (kind == .Checkbox) try (try Widgets.AddCheckMark(engine_context, entity)).SetName(engine_context, "Check");
             const starts_tree = switch (parent) {
                 .Scene => true,
-                .Entity => |parent_entity| !parent_entity.HasComponent(LayoutComponent),
+                .Entity => |parent_entity| !LayoutSystem.IsContainer(parent_entity),
             };
             if (starts_tree) {
-                const item = entity.GetComponentMut(LayoutItemComponent).?;
+                const item = entity.GetComponentMut(LayoutComponent).?;
                 if (item.mWidth == .Fill) item.mWidth = .{ .Fixed = UI_TOP_WIDTH };
             }
             const unit = StyleSystem.ThemeUnit(entity);
@@ -617,7 +617,7 @@ pub fn HierarchyPanel(comptime T: type) type {
             //which nodes were open, from the tree about to go
             for (self.mRows.items) |row| {
                 const content = row.Content orelse continue;
-                if (content.GetComponent(LayoutItemComponent).?.mCollapsed) {
+                if (content.GetComponent(LayoutComponent).?.mCollapsed) {
                     _ = self.mOpen.remove(row.Object.mID);
                 } else {
                     try self.mOpen.put(keep_allocator, row.Object.mID, {});

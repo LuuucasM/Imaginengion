@@ -18,7 +18,18 @@ pub const Name: []const u8 = "TextComponent";
 mText: std.ArrayList(u8) = .empty,
 mTextAssetHandle: AssetHandle = .uninit,
 mFontSize: f32 = 9,
+mSizeBy: SizeBy = .FontSize,
 mBounds: Vec2(f32) = .{ .x = 8, .y = 8 },
+
+/// What decides how big the letters are
+pub const SizeBy = enum {
+    /// mFontSize, as it was set
+    FontSize,
+    /// the height of the box its LayoutComponent gives it: all its lines together fill that height, and it never
+    /// wraps, so a text too long for its box runs past both sides. Layout works mFontSize out. With no box to fill (no
+    /// LayoutComponent, or one whose height fits the text) mFontSize stays as it is
+    FitHeight,
+};
 
 pub fn Deinit(self: *TextComponent, _: *EngineContext, keep_allocator: std.mem.Allocator) void {
     self.mTextAssetHandle.ReleaseAsset();
@@ -48,14 +59,31 @@ pub fn SetText(self: *TextComponent, keep_allocator: std.mem.Allocator, text: []
 pub fn UIRender(self: *TextComponent, ui: *Inspector.Builder) !void {
     try ui.Text(&self.mText, "Text", .{});
     try ui.Asset(&self.mTextAssetHandle, "Font", &.{ ".ttf", ".otf" }, .{});
-    try ui.Float(&self.mFontSize, "Font Size", .{ .Speed = 0.5, .Min = 1 });
-    try ui.Vec2Field(&self.mBounds, "Bounds", .{ .Speed = 0.1 });
+    try ui.Enum(SizeBy, &self.mSizeBy, "Size By", .{ .Rebuilds = true });
+    switch (self.mSizeBy) {
+        .FontSize => try ui.Float(&self.mFontSize, "Font Size", .{ .Speed = 0.5, .Min = 1 }),
+        //layout's to set
+        .FitHeight => try ui.Readout(&self.mFontSize, "Font Size", ShowFontSize),
+    }
+    switch (ui.mOwned.TextBounds) {
+        .Hand => {
+            //the only way it gets a box
+            if (self.mSizeBy == .FitHeight) try ui.Note("add a Layout: its height is what the text fits");
+            try ui.Vec2Field(&self.mBounds, "Bounds", .{ .Speed = 0.1 });
+        },
+        else => |from| try ui.SetBy(&self.mBounds, "Bounds", from),
+    }
+}
+
+fn ShowFontSize(font_size: f32, buffer: []u8) []const u8 {
+    return std.fmt.bufPrint(buffer, "{d:.2}", .{font_size}) catch "?";
 }
 
 const Json = JsonUtils.JsonFields(TextComponent, .{
     .Text = "mText",
     .Font = "mTextAssetHandle",
     .FontSize = "mFontSize",
+    .SizeBy = "mSizeBy",
     .Bounds = "mBounds",
 });
 pub const jsonStringify = Json.jsonStringify;

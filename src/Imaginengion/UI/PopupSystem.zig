@@ -1,5 +1,5 @@
 //! Popups: right-click menus, dropdown lists and the menus of a menu bar. Part of the UIManager. A popup is a layout
-//! tree whose root's UI element has a PopupComponent, built like any other UI. It is hidden while it is closed by its root's LayoutItemComponent being
+//! tree whose root's UI element has a PopupComponent, built like any other UI. It is hidden while it is closed by its root's LayoutComponent being
 //! collapsed, which hides the whole tree and keeps the pointer off it. Opening one expands it and places it against
 //! what opened it (an entity, or a point such as where the pointer was), the way its PopupComponent says.
 //!
@@ -14,7 +14,7 @@
 //! A popup is placed every frame after layout, so it follows what opened it. An overlay popup that would run off the
 //! screen is flipped to the other side of what opened it, then kept inside. It should be its own layout root: at the
 //! top level of its scene (or under something that isn't a container), in the same scene as what opens it. Its
-//! placement is the popup system's: leave its LayoutItemComponent's placement at Flow. Its z is yours, like the rest
+//! placement is the popup system's: leave its LayoutComponent's placement at Flow. Its z is yours, like the rest
 //! of layout: give popups a z in front of the UI they open over.
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
@@ -32,7 +32,7 @@ const Vec3 = MathTypes.Vec3;
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const UIManager = @import("UIManager.zig");
 const PopupComponent = @import("../ECSComponents/UIComponents.zig").PopupComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
+const LayoutComponent = EntityComponents.LayoutComponent;
 const TransformComponent = EntityComponents.TransformComponent;
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
 const SComponents = @import("../ECSComponents/SComponents.zig");
@@ -231,7 +231,7 @@ pub const Update = struct {
 fn Place(engine_context: *EngineContext, open: OpenPopup) !void {
     const popup = open.mPopup;
     const anchoring = (UIManager.GetUIComponent(popup, PopupComponent) orelse return).mPlacement;
-    const size = if (popup.GetComponent(LayoutItemComponent)) |item| item.mComputedSize else Vec2(f32){ .x = 0, .y = 0 };
+    const size = if (popup.GetComponent(LayoutComponent)) |item| item.mComputedSize else Vec2(f32){ .x = 0, .y = 0 };
 
     var opener_center = Vec2(f32){ .x = 0, .y = 0 };
     var opener_size = Vec2(f32){ .x = 0, .y = 0 };
@@ -303,7 +303,7 @@ fn QuadMiddleOffset(entity: Entity, transform: *const TransformComponent) Vec3(f
 /// How big an opener's rectangle is: the size layout gave it, or else its quad's, grown by its scale
 fn RectSize(opener: Entity) Vec2(f32) {
     var size = Vec2(f32){ .x = 0, .y = 0 };
-    if (opener.GetComponent(LayoutItemComponent)) |item| {
+    if (opener.GetComponent(LayoutComponent)) |item| {
         size = item.mComputedSize;
     } else if (ShapeGeometry.QuadOf(opener)) |quad| {
         size = quad.Size;
@@ -351,7 +351,7 @@ fn IndexOf(self: *const PopupSystem, popup: Entity) ?usize {
 
 /// Opens or closes the popup's tree through its layout item, which it is given if it has none
 fn SetCollapsed(engine_context: *EngineContext, popup: Entity, collapsed: bool) !void {
-    const item = popup.GetComponentMut(LayoutItemComponent) orelse try popup.AddComponent(engine_context, LayoutItemComponent{});
+    const item = popup.GetComponentMut(LayoutComponent) orelse try popup.AddComponent(engine_context, LayoutComponent{});
     if (item.mCollapsed == collapsed) return;
     item.mCollapsed = collapsed;
     try popup.MarkLayoutDirty(engine_context);

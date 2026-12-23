@@ -14,7 +14,6 @@ const SelectedObject = @import("../../Programs/EditorProgram.zig").SelectedObjec
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const TextComponent = EntityComponents.TextComponent;
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 
 const TestPanel = struct {
     mEngineContext: *EngineContext,
@@ -32,7 +31,7 @@ const TestPanel = struct {
         self.mScene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
         //the shell's tab page
         const page = try self.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
-        _ = try page.AddComponent(engine_context, LayoutComponent{ .mDirection = .Column });
+        _ = try page.AddComponent(engine_context, LayoutComponent{ .mArrange = .Column });
         self.mPanel = try ScriptsPanel.Build(engine_context, page);
         return self;
     }
@@ -76,7 +75,7 @@ fn TextOf(line: Entity) []const u8 {
 }
 
 fn IsFolded(line: Entity) bool {
-    return line.GetComponent(LayoutItemComponent).?.mCollapsed;
+    return line.GetComponent(LayoutComponent).?.mCollapsed;
 }
 
 test "the lines say what is selected and why there is nothing to list" {

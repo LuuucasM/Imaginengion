@@ -22,7 +22,6 @@ const PopupComponent = UIComponents.PopupComponent;
 const UIElementComponent = EntityComponents.UIElementComponent;
 const UIManager = @import("../../UI/UIManager.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const LayoutHiddenTag = EntityComponents.LayoutHiddenTag;
 const ShapeComponent = EntityComponents.ShapeComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
@@ -70,9 +69,9 @@ const TestWorld = struct {
 
         //80 x 60, hanging below what opens it (the default)
         self.mMenu = try Popup(engine_context, scene, .{}, 80, 60);
-        _ = try self.mMenu.AddComponent(engine_context, LayoutComponent{});
+        self.mMenu.GetComponentMut(LayoutComponent).?.mArrange = .Column;
         self.mNewRow = try self.mMenu.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
-        _ = try self.mNewRow.AddComponent(engine_context, LayoutItemComponent{ .mWidth = .{ .Fixed = 80 }, .mHeight = .{ .Fixed = 20 } });
+        _ = try self.mNewRow.AddComponent(engine_context, LayoutComponent{ .mWidth = .{ .Fixed = 80 }, .mHeight = .{ .Fixed = 20 } });
         self.mField = try self.mMenu.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
         _ = try self.mField.AddComponent(engine_context, TextComponent{});
         _ = try self.mField.AddComponent(engine_context, SurfaceComponent{});
@@ -87,7 +86,7 @@ const TestWorld = struct {
     fn Popup(engine_context: *EngineContext, scene: Scene, popup: PopupComponent, width: f32, height: f32) !Entity {
         const entity = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
         try AddUI(engine_context, entity, popup);
-        _ = try entity.AddComponent(engine_context, LayoutItemComponent{ .mWidth = .{ .Fixed = width }, .mHeight = .{ .Fixed = height } });
+        _ = try entity.AddComponent(engine_context, LayoutComponent{ .mWidth = .{ .Fixed = width }, .mHeight = .{ .Fixed = height } });
         return entity;
     }
 
@@ -171,7 +170,7 @@ fn ExpectOpen(world: *TestWorld, expected: []const Entity) !void {
     for ([_]Entity{ world.mMenu, world.mSubmenu, world.mDropdown }) |popup| {
         var is_open = false;
         for (expected) |entity| is_open = is_open or entity.mID == popup.mID;
-        try std.testing.expectEqual(!is_open, popup.GetComponent(LayoutItemComponent).?.mCollapsed);
+        try std.testing.expectEqual(!is_open, popup.GetComponent(LayoutComponent).?.mCollapsed);
     }
 }
 
@@ -351,7 +350,7 @@ test "a deleted popup is let go of, along with the ones opened from it" {
 
     try world.Frame();
     try std.testing.expectEqual(@as(usize, 0), world.mEngineContext.mUIManager.mPopupSystem.OpenPopups().len);
-    try std.testing.expect(world.mSubmenu.GetComponent(LayoutItemComponent).?.mCollapsed);
+    try std.testing.expect(world.mSubmenu.GetComponent(LayoutComponent).?.mCollapsed);
     try ExpectEvents(try world.TakeEvents(), &.{.{ world.mSubmenu, false }});
 }
 

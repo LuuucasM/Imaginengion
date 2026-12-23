@@ -19,7 +19,6 @@ const ShapeComponent = EntityComponents.ShapeComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const TextComponent = EntityComponents.TextComponent;
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const UIElementComponent = EntityComponents.UIElementComponent;
 const UIComponents = @import("../../ECSComponents/UIComponents.zig");
 const PopupComponent = UIComponents.PopupComponent;
@@ -89,7 +88,7 @@ const TestWorld = struct {
         const popup = try self.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
         _ = try popup.AddComponent(engine_context, UIElementComponent{});
         _ = try UIManager.ElementOf(popup).?.AddComponent(engine_context, PopupComponent{});
-        _ = try popup.AddComponent(engine_context, LayoutItemComponent{});
+        _ = try popup.AddComponent(engine_context, LayoutComponent{});
         const opener = try self.Child();
         _ = try opener.AddComponent(engine_context, UIElementComponent{});
         _ = try UIManager.ElementOf(opener).?.AddComponent(engine_context, PopupRefComponent{ .mPopup = popup });
@@ -169,9 +168,9 @@ test "folding folds content away and out again, giving it a layout item if it ha
     const content = try world.Child();
 
     try WidgetActions.Fold(engine_context, content, .uninit);
-    try std.testing.expect(content.GetComponent(LayoutItemComponent).?.mCollapsed);
+    try std.testing.expect(content.GetComponent(LayoutComponent).?.mCollapsed);
     try WidgetActions.Fold(engine_context, content, .uninit);
-    try std.testing.expect(!content.GetComponent(LayoutItemComponent).?.mCollapsed);
+    try std.testing.expect(!content.GetComponent(LayoutComponent).?.mCollapsed);
 
     try WidgetActions.Fold(engine_context, .uninit, .uninit);
 }
@@ -193,7 +192,7 @@ test "the builders make each widget out of quads, text, layout and styles" {
 
     const button = try Widgets.Button(engine_context, list, "Play");
     try std.testing.expect(button.HasComponent(ShapeComponent));
-    try std.testing.expectEqual(Layout.Direction.Row, button.GetComponent(LayoutComponent).?.mDirection);
+    try std.testing.expectEqual(Layout.Arrange.Row, button.GetComponent(LayoutComponent).?.mArrange);
     try std.testing.expectEqualStrings("Button", StyleOf(button));
     const label = FirstChild(button);
     try std.testing.expectEqualStrings("Play", label.GetComponent(TextComponent).?.mText.items);
@@ -206,15 +205,15 @@ test "the builders make each widget out of quads, text, layout and styles" {
     const checkbox = try Widgets.Checkbox(engine_context, list, "Fullscreen");
     const box = FirstChild(checkbox);
     try std.testing.expectEqualStrings("Checkbox", StyleOf(box));
-    try std.testing.expectEqual(Widgets.CHECKBOX_SIZE, box.GetComponent(LayoutItemComponent).?.mWidth.Fixed);
+    try std.testing.expectEqual(Widgets.CHECKBOX_SIZE, box.GetComponent(LayoutComponent).?.mWidth.Fixed);
 
     const row = try Widgets.SelectableRow(engine_context, list, "Goblin");
     try std.testing.expectEqualStrings("Header", StyleOf(row));
-    try std.testing.expectEqual(@as(f32, 1), row.GetComponent(LayoutItemComponent).?.mWidth.Fill);
+    try std.testing.expectEqual(@as(f32, 1), row.GetComponent(LayoutComponent).?.mWidth.Fill);
 
     const separator = try Widgets.Separator(engine_context, list);
     try std.testing.expectEqualStrings("Separator", StyleOf(separator));
-    try std.testing.expectEqual(@as(f32, 1), separator.GetComponent(LayoutItemComponent).?.mHeight.Fixed);
+    try std.testing.expectEqual(@as(f32, 1), separator.GetComponent(LayoutComponent).?.mHeight.Fixed);
 
     //and at the top of a scene, where it is where the scene's own depth is
     const top = try Widgets.Label(engine_context, .{ .Scene = world.mScene }, "Title");

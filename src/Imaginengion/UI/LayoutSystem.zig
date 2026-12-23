@@ -1,7 +1,7 @@
 //! The layout pass: lays out every layout tree that has been marked dirty (LayoutDirtyTag), and writes the
 //! results into the components that already exist. Nothing under something collapsed is laid out: it takes no room.
-//! A tree is an entity with a LayoutItemComponent or a LayoutComponent, and below it every child that has one of
-//! those too, for as long as each parent is a container (has a LayoutComponent). Entities without either are left
+//! A tree is an entity with a LayoutComponent, and below it every child that has one too, for as long as each parent is
+//! a container (its mArrange isn't None). Entities without one are left
 //! wherever their transform puts them, and anything under one starts a tree of its own.
 //!
 //! Written back for each element:
@@ -9,8 +9,9 @@
 //!     to whoever places them. Only written when it changed, so an unchanged tree doesn't dirty any transforms
 //!   - its own quad shape's size (ShapeComponent), as its background. A quad is only ever written, never read as something to
 //!     fit to: layout reading back its own output would keep elements at the largest size they have ever been
-//!   - its own TextComponent's bounds, for a leaf, whose text is what it fits to
-//!   - LayoutItemComponent.mComputedSize
+//!   - its own TextComponent's bounds, for a leaf, whose text is what it fits to, and its font size if the text is sized
+//!     by its box's height (TextComponent.SizeBy.FitHeight)
+//!   - LayoutComponent.mComputedSize
 //!
 //! Runs before the transform pass each frame, which picks up the translations it set. A system:
 //!
@@ -33,7 +34,6 @@ const UIManager = @import("UIManager.zig");
 const UIComponents = @import("../ECSComponents/UIComponents.zig");
 const ScrollComponent = UIComponents.ScrollComponent;
 const ScrollStateComponent = UIComponents.ScrollStateComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const LayoutDirtyTag = EntityComponents.LayoutDirtyTag;
 const LayoutHiddenTag = EntityComponents.LayoutHiddenTag;
 const ShapeGeometry = @import("../Renderer/ShapeGeometry.zig");
@@ -98,10 +98,7 @@ fn Fold(entity: Entity, engine_context: *EngineContext) !void {
 /// Asks for every layout tree in `scene` to be laid out again, e.g. because the screen it fits into changed. Tagging
 /// each tree's root is enough, one tag lays out its whole tree
 pub fn MarkSceneDirty(scene: Scene, engine_context: *EngineContext) !void {
-    const entity_ids = try scene.GetEntityGroup(scene.mManager.Scratch(), .{ .Or = &.{
-        .{ .Component = LayoutItemComponent },
-        .{ .Component = LayoutComponent },
-    } });
+    const entity_ids = try scene.GetEntityGroup(scene.mManager.Scratch(), .{ .Component = LayoutComponent });
     for (entity_ids.items) |entity_id| {
         const entity = scene.GetEntity(entity_id);
         if (FindRoot(entity).mID == entity.mID) try entity.MarkLayoutDirty(engine_context);
@@ -144,10 +141,15 @@ pub const RecordViewArea = struct {
     }
 };
 
-/// Whether layout sizes and places this entity: it has a LayoutItemComponent, or it is a container, which is laid
-/// out as if it had the default item
+/// Whether layout sizes and places this entity
 pub fn IsInLayout(entity: Entity) bool {
-    return entity.HasComponent(LayoutItemComponent) or entity.HasComponent(LayoutComponent);
+    return entity.HasComponent(LayoutComponent);
+}
+
+/// Whether it arranges its children (LayoutComponent.mArrange)
+pub fn IsContainer(entity: Entity) bool {
+    const layout = entity.GetComponent(LayoutComponent) orelse return false;
+    return layout.IsContainer();
 }
 
 /// The top of the layout tree `entity` is in: up through its parents for as long as each one is a container
@@ -159,7 +161,7 @@ pub fn FindRoot(entity: Entity) Entity {
 fn ContainerAbove(entity: Entity) ?Entity {
     const child_component = entity.GetComponent(EntityChildComponent) orelse return null;
     const parent = Entity{ .mID = child_component.mParent, .mManager = entity.mManager };
-    if (!parent.HasComponent(LayoutComponent)) return null;
+    if (!IsContainer(parent)) return null;
     return parent;
 }
 
@@ -169,15 +171,77 @@ fn ContainerAbove(entity: Entity) ?Entity {
 pub fn IsPlacedByLayout(entity: Entity) bool {
     if (!IsInLayout(entity)) return false;
     if (ParentContainer(entity) != null) return true;
-    const item = entity.GetComponent(LayoutItemComponent) orelse return false;
+    const item = entity.GetComponent(LayoutComponent) orelse return false;
     return item.mPlacement == .Anchored and entity.GetLayer() == .OverlayLayer;
+}
+
+/// Which of an entity's numbers layout works out, so setting one by hand is put back: the Components panel shows them
+/// without letting them be edited, with a note of where they come from
+pub const Owned = struct {
+    /// its quad's size
+    Size: From = .Hand,
+    /// its text's bounds
+    TextBounds: From = .Hand,
+    /// its translation's x and y
+    Position: From = .Hand,
+
+    pub const From = enum {
+        /// not layout: set by hand
+        Hand,
+        /// its LayoutComponent's settings
+        Layout,
+        /// the container that stacks it with its other children
+        Container,
+
+        /// The note under a number that comes from here, null for one set by hand
+        pub fn Note(self: From) ?[]const u8 {
+            return switch (self) {
+                .Hand => null,
+                .Layout => "set by its Layout",
+                .Container => "set by the container it is in",
+            };
+        }
+    };
+};
+
+pub fn OwnedOf(entity: Entity) Owned {
+    if (!IsInLayout(entity)) return .{};
+    return .{
+        .Size = .Layout,
+        //a container's own text is left as it is
+        .TextBounds = if (IsContainer(entity)) .Hand else .Layout,
+        .Position = if (PinOffset(entity) != null) .Layout else if (IsPlacedByLayout(entity)) .Container else .Hand,
+    };
+}
+
+/// How far `entity` is from the point layout pins it to (Layout.Anchoring.Offset), null if layout doesn't pin it. It is in
+/// the units of its translation, so moving one by some amount moves the entity by the same amount
+pub fn PinOffset(entity: Entity) ?Vec2(f32) {
+    if (!IsPlacedByLayout(entity)) return null;
+    const item = entity.GetComponent(LayoutComponent) orelse return null;
+    return switch (item.mPlacement) {
+        .Anchored => |anchoring| anchoring.Offset,
+        .Flow => null,
+    };
+}
+
+/// Moves something layout pins (PinOffset): its x and y are layout's to work out, from the `offset` it gets here, and its
+/// depth is its own translation's `z`. Nothing for something that isn't pinned
+pub fn MovePinned(entity: Entity, engine_context: *EngineContext, offset: Vec2(f32), z: f32) !void {
+    if (PinOffset(entity) == null) return;
+    entity.GetComponentMut(LayoutComponent).?.mPlacement.Anchored.Offset = offset;
+    try entity.MarkLayoutDirty(engine_context);
+
+    const transform = entity.GetComponent(TransformComponent) orelse return;
+    const translation = transform.GetTranslation();
+    if (translation.z != z) try entity.SetTranslation(engine_context, .{ .x = translation.x, .y = translation.y, .z = z });
 }
 
 /// The entity's parent, if it is a container, which makes the entity part of the parent's tree
 fn ParentContainer(entity: Entity) ?Entity {
     const child_component = entity.GetComponent(EntityChildComponent) orelse return null;
     const parent = Entity{ .mID = child_component.mParent, .mManager = entity.mManager };
-    if (!parent.IsActive() or !parent.HasComponent(LayoutComponent)) return null;
+    if (!parent.IsActive() or !IsContainer(parent)) return null;
     return parent;
 }
 
@@ -186,22 +250,29 @@ fn ParentContainer(entity: Entity) ?Entity {
 /// too early: a layout pass before it drains would still see the component, lay the tree out with it and clear the tag.
 /// There is no reparenting yet. When there is, it has to tag the tree the entity leaves and the one it joins.
 pub fn OnComponentRemoved(engine_context: *EngineContext, entity: Entity, component_ind: usize) !void {
-    const removes_container = component_ind == EManager.ECSManagerT.ComponentInd(LayoutComponent);
-    const affects_layout = removes_container or
-        component_ind == EManager.ECSManagerT.ComponentInd(LayoutItemComponent) or
-        component_ind == EManager.ECSManagerT.ComponentInd(TextComponent);
+    const removes_layout = component_ind == EManager.ECSManagerT.ComponentInd(LayoutComponent);
+    const affects_layout = removes_layout or component_ind == EManager.ECSManagerT.ComponentInd(TextComponent);
     if (!affects_layout) return;
 
     //the tree it leaves, or fits differently in without its text
     if (ParentContainer(entity)) |parent| try parent.MarkLayoutDirty(engine_context);
-    //it may still be in a layout through its other component; if not, its tag is just cleared
+    //one whose text went is still in a layout; if it isn't any more, its tag is just cleared
     try entity.MarkLayoutDirty(engine_context);
     //a container's children are left as the roots of trees of their own
-    if (removes_container) {
-        var children = entity.GetIterator(.Child);
-        while (children.next()) |child| {
-            if (IsInLayout(child)) try child.MarkLayoutDirty(engine_context);
-        }
+    if (removes_layout and IsContainer(entity)) try MarkChildrenDirty(entity, engine_context);
+}
+
+/// After `entity`'s LayoutComponent is edited: its tree is laid out again, and so are its children if it doesn't arrange
+/// them, as it may just have stopped (mArrange set to None), which leaves each the root of a tree of its own
+pub fn OnLayoutEdited(engine_context: *EngineContext, entity: Entity) !void {
+    try entity.MarkLayoutDirty(engine_context);
+    if (!IsContainer(entity)) try MarkChildrenDirty(entity, engine_context);
+}
+
+fn MarkChildrenDirty(entity: Entity, engine_context: *EngineContext) !void {
+    var children = entity.GetIterator(.Child);
+    while (children.next()) |child| {
+        if (IsInLayout(child)) try child.MarkLayoutDirty(engine_context);
     }
 }
 
@@ -225,12 +296,14 @@ fn LayoutTree(root: Entity, engine_context: *EngineContext) !void {
         },
     };
 
-    var tree: Tree = .{};
+    var tree: Tree = .{ .mHasArea = root_area != null };
     try tree.Add(root, null, engine_context, scratch_allocator);
 
-    const results = try Layout.Solve(scratch_allocator, tree.mNodes.items, 0, root_area);
-    for (tree.mEntities.items, tree.mTextCenters.items, results) |entity, text_center, result| {
-        try WriteBack(entity, text_center, result, engine_context);
+    var results = try Layout.Solve(scratch_allocator, tree.mNodes.items, 0, root_area);
+    //a text sized by its box's height is as wide as that height makes its letters, which is only known now
+    if (tree.FitTexts(results)) results = try Layout.Solve(scratch_allocator, tree.mNodes.items, 0, root_area);
+    for (tree.mEntities.items, tree.mTexts.items, results) |entity, text, result| {
+        try WriteBack(entity, text, result, engine_context);
         try entity.ClearLayoutDirty(engine_context);
     }
 
@@ -262,7 +335,7 @@ fn ApplyHidden(entity: Entity, hidden: bool, engine_context: *EngineContext) !vo
 }
 
 fn IsCollapsed(entity: Entity) bool {
-    const item = entity.GetComponent(LayoutItemComponent) orelse return false;
+    const item = entity.GetComponent(LayoutComponent) orelse return false;
     return item.mCollapsed;
 }
 
@@ -270,19 +343,20 @@ fn IsCollapsed(entity: Entity) bool {
 const Tree = struct {
     mNodes: std.ArrayList(Layout.Node) = .empty,
     mEntities: std.ArrayList(Entity) = .empty,
-    /// for a leaf fitting its text, the middle of the text's room relative to where the text is placed
-    mTextCenters: std.ArrayList(?Vec2(f32)) = .empty,
+    /// for a leaf with text, the room it takes: at font size 1 if its box's height sizes it (MeasuredText.Unit)
+    mTexts: std.ArrayList(?LayoutComponent.MeasuredText) = .empty,
     mLastChild: std.ArrayList(?Layout.Index) = .empty,
+    /// whether there is an area around the root for it to take a share of
+    mHasArea: bool,
 
     /// Adds `entity` as the last child of `parent`, and then everything under it that is in the tree. Not what is
     /// under a collapsed element: the solver leaves all of it out, so it is neither laid out nor written back to
     fn Add(self: *Tree, entity: Entity, parent: ?Layout.Index, engine_context: *EngineContext, scratch_allocator: std.mem.Allocator) anyerror!void {
-        var node = if (entity.GetComponent(LayoutItemComponent)) |item| item.ToNode() else (LayoutItemComponent{}).ToNode();
+        var node = entity.GetComponent(LayoutComponent).?.ToNode();
         //there is no text to measure in a collapsed element
         const hidden = node.Collapsed;
-        var text_center: ?Vec2(f32) = null;
-        if (entity.GetComponent(LayoutComponent)) |layout| {
-            node.Container = layout.ToContainer();
+        var text: ?LayoutComponent.MeasuredText = null;
+        if (node.Container != null) {
             //a container whose UI element scrolls
             if (UIManager.GetUIComponent(entity, ScrollComponent)) |scroll| {
                 node.Container.?.Scroll = scroll.mScroll;
@@ -291,16 +365,17 @@ const Tree = struct {
         } else if (hidden) {
             //its text may have changed while hidden: this pass clears its tag, so it is measured when it is shown
             if (entity.HasComponent(LayoutDirtyTag)) ForgetMeasuredText(entity);
-        } else if (try LeafText(entity, engine_context)) |measured| {
-            //a leaf fits its text. A container fits its children, and its own text is left as it is
-            node.Content = .{ .Size = measured.Size };
-            text_center = measured.Center;
+        } else if (try LeafText(entity, self.FillsBox(entity, node, parent), engine_context)) |measured| {
+            //a leaf fits its text. A container fits its children, and its own text is left as it is. A text that fills
+            //its box's height asks for no room until that height is known (FitTexts)
+            if (!measured.Unit) node.Content = .{ .Size = measured.Size };
+            text = measured;
         }
 
         const index: Layout.Index = @intCast(self.mNodes.items.len);
         try self.mNodes.append(scratch_allocator, node);
         try self.mEntities.append(scratch_allocator, entity);
-        try self.mTextCenters.append(scratch_allocator, text_center);
+        try self.mTexts.append(scratch_allocator, text);
         try self.mLastChild.append(scratch_allocator, null);
         if (parent) |parent_index| {
             if (self.mLastChild.items[parent_index]) |last| {
@@ -317,39 +392,78 @@ const Tree = struct {
             if (IsInLayout(child)) try self.Add(child, index, engine_context, scratch_allocator);
         }
     }
+
+    /// Whether a leaf's text takes its font size from the height of its box: it asks to, and its box has a height that
+    /// doesn't come from the text. A share of something is only one if there is something around it to share
+    fn FillsBox(self: *const Tree, entity: Entity, node: Layout.Node, parent: ?Layout.Index) bool {
+        const text = entity.GetComponent(TextComponent) orelse return false;
+        if (text.mSizeBy != .FitHeight) return false;
+        return switch (node.Height) {
+            .Fixed => true,
+            .Fit => false,
+            .Fill, .Percent => parent != null or self.mHasArea,
+        };
+    }
+
+    /// Gives each text that fills its box's height the width its letters have at the height it got in `results`. Only
+    /// the width: a height would be room it asks for, which its own height would then grow from. True if there are any,
+    /// so the tree has to be solved again
+    fn FitTexts(self: *Tree, results: []const Layout.Result) bool {
+        var any = false;
+        for (self.mNodes.items, self.mTexts.items, results) |*node, text, result| {
+            const measured = text orelse continue;
+            if (!measured.Unit) continue;
+            node.Content = .{ .Size = .{ .x = measured.Scaled(FontSizeFor(measured, result.Size.y)).Size.x, .y = 0 } };
+            any = true;
+        }
+        return any;
+    }
 };
+
+/// A box with no height would make letters of no size, so they are never smaller than this
+const MIN_FONT_SIZE: f32 = 0.001;
+
+/// The font size at which a text measured at font size 1 is `height` tall, all its lines together
+fn FontSizeFor(unit_text: LayoutComponent.MeasuredText, height: f32) f32 {
+    if (unit_text.Size.y <= 0) return MIN_FONT_SIZE;
+    return @max(height / unit_text.Size.y, MIN_FONT_SIZE);
+}
 
 /// A leaf's text as it was last measured, measured again only when the leaf is dirty itself: whatever changes its text,
 /// font or font size tags the text's own entity (TextComponent.SetText), so a tree laid out again for some other
-/// change doesn't measure every text in it. Null if it has no text to measure
-fn LeafText(entity: Entity, engine_context: *EngineContext) !?LayoutItemComponent.MeasuredText {
+/// change doesn't measure every text in it. Measured at font size 1 if it `fills_box`, as the box then decides the font
+/// size. Null if it has no text to measure
+fn LeafText(entity: Entity, fills_box: bool, engine_context: *EngineContext) !?LayoutComponent.MeasuredText {
     if (!entity.HasComponent(LayoutDirtyTag)) {
-        if (entity.GetComponent(LayoutItemComponent)) |item| {
-            if (item.mMeasuredText) |measured| return measured;
+        if (entity.GetComponent(LayoutComponent)) |item| {
+            if (item.mMeasuredText) |measured| {
+                if (measured.Unit == fills_box) return measured;
+            }
         }
     }
-    const metrics = try MeasureText(entity, engine_context);
-    const measured: ?LayoutItemComponent.MeasuredText = if (metrics) |m| .{ .Size = m.Size(), .Center = m.Center() } else null;
-    if (entity.GetComponentMut(LayoutItemComponent)) |item| item.mMeasuredText = measured;
+    const metrics = try MeasureText(entity, fills_box, engine_context);
+    const measured: ?LayoutComponent.MeasuredText = if (metrics) |m| .{ .Size = m.Size(), .Center = m.Center(), .Unit = fills_box } else null;
+    if (entity.GetComponentMut(LayoutComponent)) |item| item.mMeasuredText = measured;
     return measured;
 }
 
 fn ForgetMeasuredText(entity: Entity) void {
-    const item = entity.GetComponentMut(LayoutItemComponent) orelse return;
+    const item = entity.GetComponentMut(LayoutComponent) orelse return;
     item.mMeasuredText = null;
 }
 
-/// The room the entity's text takes on one line (or several, where it has line breaks) at its own font size, or
-/// null if it has no text to measure. Scale is left out, like everything layout does: it is applied on top
-fn MeasureText(entity: Entity, engine_context: *EngineContext) !?TextLayout.Metrics {
+/// The room the entity's text takes on one line (or several, where it has line breaks) at its own font size, or at font
+/// size 1 if `unit`, or null if it has no text to measure. Scale is left out, like everything layout does: it is
+/// applied on top
+fn MeasureText(entity: Entity, unit: bool, engine_context: *EngineContext) !?TextLayout.Metrics {
     const text = entity.GetComponent(TextComponent) orelse return null;
     if (!text.mTextAssetHandle.IsIDValid()) return null;
     const font = try text.mTextAssetHandle.GetAsset(engine_context, TextAsset);
-    return TextLayout.Measure(TextAsset, text.mText.items, font, text.mFontSize, 0);
+    return TextLayout.Measure(TextAsset, text.mText.items, font, if (unit) 1 else text.mFontSize, 0);
 }
 
-fn WriteBack(entity: Entity, text_center: ?Vec2(f32), result: Layout.Result, engine_context: *EngineContext) !void {
-    if (entity.GetComponentMut(LayoutItemComponent)) |item| item.mComputedSize = result.Size;
+fn WriteBack(entity: Entity, leaf_text: ?LayoutComponent.MeasuredText, result: Layout.Result, engine_context: *EngineContext) !void {
+    if (entity.GetComponentMut(LayoutComponent)) |layout| layout.SetComputedSize(result.Size);
     //how far it scrolled, kept in range, and how far it can
     if (UIManager.GetUIComponentMut(entity, ScrollStateComponent)) |state| {
         state.mOffset = result.ScrollOffset;
@@ -362,9 +476,18 @@ fn WriteBack(entity: Entity, text_center: ?Vec2(f32), result: Layout.Result, eng
     //text runs from its bounds' left edge, so even bounds put its room across the element. Its room is then moved
     //to the element's middle, rather than its first line's baseline
     var text_offset: Vec2(f32) = .{ .x = 0, .y = 0 };
-    if (text_center) |center| {
+    if (leaf_text) |measured| {
         const text = entity.GetComponentMut(TextComponent).?;
-        text.mBounds = .{ .x = result.Size.x / 2, .y = result.Size.x / 2 };
+        var center = measured.Center;
+        var width = result.Size.x;
+        if (measured.Unit) {
+            text.mFontSize = FontSizeFor(measured, result.Size.y);
+            const sized = measured.Scaled(text.mFontSize);
+            center = sized.Center;
+            //wrapping would make it taller than the box it fills, so it runs past both sides instead
+            width = @max(width, sized.Size.x);
+        }
+        text.mBounds = .{ .x = width / 2, .y = width / 2 };
         text_offset.y = center.y;
     }
 

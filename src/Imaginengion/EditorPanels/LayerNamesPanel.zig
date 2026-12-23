@@ -13,7 +13,7 @@ const WidgetActions = @import("../UI/WidgetActions.zig");
 const UIManager = @import("../UI/UIManager.zig");
 const EntityUIEvent = @import("../Events/UIEventData.zig").EntityEvent;
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
+const LayoutComponent = EntityComponents.LayoutComponent;
 const TextComponent = EntityComponents.TextComponent;
 const MathTypes = @import("../Math/MathTypes.zig");
 const Vec2 = MathTypes.Vec2;
@@ -77,10 +77,10 @@ pub fn LayerNamesPanel(comptime config: Config) type {
             const names = NamesOf(engine_context);
             for (&self.mFields, 0..) |*field, layer| {
                 const row = try Widgets.Row(engine_context, .{ .Entity = window.Content });
-                row.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fill = 1 };
+                row.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fill = 1 };
                 var number: [32]u8 = undefined;
                 const shown_number = try Widgets.Label(engine_context, .{ .Entity = row }, try std.fmt.bufPrint(&number, "{s} {d}", .{ config.RowLabel, layer + 1 }));
-                shown_number.GetComponentMut(LayoutItemComponent).?.mWidth = .{ .Fixed = NUMBER_WIDTH };
+                shown_number.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fixed = NUMBER_WIDTH };
                 const text_field = try Widgets.TextField(engine_context, .{ .Entity = row }, names.GetName(layer));
                 field.* = UIManager.LabelOf(text_field).?;
             }

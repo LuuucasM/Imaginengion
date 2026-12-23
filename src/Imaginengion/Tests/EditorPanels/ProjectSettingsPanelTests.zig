@@ -139,7 +139,7 @@ test "each button has its action" {
 }
 
 fn IsShown(entity: Entity) bool {
-    return !entity.GetComponent(EntityComponents.LayoutItemComponent).?.mCollapsed;
+    return !entity.GetComponent(EntityComponents.LayoutComponent).?.mCollapsed;
 }
 
 /// Types `text` into a field and keeps it

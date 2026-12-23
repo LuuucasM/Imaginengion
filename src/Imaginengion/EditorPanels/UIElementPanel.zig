@@ -13,7 +13,7 @@ const UIManager = @import("../UI/UIManager.zig");
 const Widgets = @import("../UI/Widgets.zig");
 const WidgetActions = @import("../UI/WidgetActions.zig");
 const UIComponents = @import("../ECSComponents/UIComponents.zig");
-const LayoutItemComponent = @import("../ECSComponents/EComponents.zig").LayoutItemComponent;
+const LayoutComponent = @import("../ECSComponents/EComponents.zig").LayoutComponent;
 const SelectedObject = @import("../Programs/EditorProgram.zig").SelectedObject;
 const MathTypes = @import("../Math/MathTypes.zig");
 const Vec2 = MathTypes.Vec2;
@@ -129,7 +129,7 @@ fn TargetOf(selected: ?SelectedObject) Target {
 /// Puts `message` on the line, folded away while it says nothing
 fn ShowMessage(self: UIElementPanel, engine_context: *EngineContext, message: []const u8) !void {
     try WidgetActions.SetText(engine_context, self.mMessage, message);
-    const item = self.mMessage.GetComponentMut(LayoutItemComponent).?;
+    const item = self.mMessage.GetComponentMut(LayoutComponent).?;
     const hidden = message.len == 0;
     if (item.mCollapsed == hidden) return;
     item.mCollapsed = hidden;

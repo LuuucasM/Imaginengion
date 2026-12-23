@@ -11,7 +11,6 @@ const PhysicsManager = @import("../../Physics/PhysicsManager.zig");
 
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 
 const TestWorld = struct {
     mEngineContext: *EngineContext,
@@ -27,7 +26,7 @@ const TestWorld = struct {
         try engine_context.mEditorWorld.Init(engine_context);
         const scene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
         self.mRoot = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
-        _ = try self.mRoot.AddComponent(engine_context, LayoutComponent{ .mDirection = .Column });
+        _ = try self.mRoot.AddComponent(engine_context, LayoutComponent{ .mArrange = .Column });
         return self;
     }
 

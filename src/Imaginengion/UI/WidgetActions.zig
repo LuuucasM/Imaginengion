@@ -11,7 +11,6 @@ const PopupSystem = @import("PopupSystem.zig");
 
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const SelectedTag = EntityComponents.SelectedTag;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
 const TextComponent = EntityComponents.TextComponent;
 const ShapeComponent = EntityComponents.ShapeComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
@@ -40,7 +39,7 @@ pub fn Toggle(engine_context: *EngineContext, entity: Entity, mark: Entity) !voi
     //taken off at once, so it is drawn unchecked this frame
     try entity.SetTag(engine_context, SelectedTag, checked);
     if (mark.IsActive()) {
-        if (mark.GetComponentMut(LayoutItemComponent)) |item| {
+        if (mark.GetComponentMut(LayoutComponent)) |item| {
             item.mCollapsed = !checked;
             try mark.MarkLayoutDirty(engine_context);
         }
@@ -166,7 +165,7 @@ pub const ARROW_FOLDED = ">";
 /// collapsing header's. uninit for no arrow. Nothing happens without content
 pub fn Fold(engine_context: *EngineContext, content: Entity, arrow: Entity) !void {
     if (!content.IsActive()) return;
-    const item = content.GetComponentMut(LayoutItemComponent) orelse try content.AddComponent(engine_context, LayoutItemComponent{});
+    const item = content.GetComponentMut(LayoutComponent) orelse try content.AddComponent(engine_context, LayoutComponent{});
     item.mCollapsed = !item.mCollapsed;
     const folded = item.mCollapsed;
     try content.MarkLayoutDirty(engine_context);
@@ -219,7 +218,7 @@ pub fn SetText(engine_context: *EngineContext, entity: Entity, text: []const u8)
 /// Puts `text` on a line (SetText), folded away while it says nothing: a panel's message that is only sometimes there
 pub fn ShowLine(engine_context: *EngineContext, line: Entity, text: []const u8) !void {
     try SetText(engine_context, line, text);
-    const item = line.GetComponentMut(LayoutItemComponent).?;
+    const item = line.GetComponentMut(LayoutComponent).?;
     const hidden = text.len == 0;
     if (item.mCollapsed == hidden) return;
     item.mCollapsed = hidden;
@@ -315,7 +314,7 @@ pub const MIN_PANE_SIZE: f32 = 40;
 /// MIN_PANE_SIZE, as far as their last laid out sizes tell
 pub fn DragDivider(engine_context: *EngineContext, divider: Entity, delta: Vec3(f32)) !void {
     const split = divider.GetParent() orelse return;
-    const direction = (split.GetComponent(LayoutComponent) orelse return).mDirection;
+    const direction = (split.GetComponent(LayoutComponent) orelse return).mArrange.Direction() orelse return;
     var panes = split.GetIterator(.Child);
     const first = panes.next() orelse return;
     _ = panes.next() orelse return; //the divider
@@ -328,8 +327,8 @@ pub fn DragDivider(engine_context: *EngineContext, divider: Entity, delta: Vec3(
         .Grid => return,
     };
     if (moved == 0) return;
-    const first_item = first.GetComponentMut(LayoutItemComponent) orelse return;
-    const second_item = second.GetComponentMut(LayoutItemComponent) orelse return;
+    const first_item = first.GetComponentMut(LayoutComponent) orelse return;
+    const second_item = second.GetComponentMut(LayoutComponent) orelse return;
     const along_first = AlongAxis(first_item, direction);
     const along_second = AlongAxis(second_item, direction);
     const total = SizeAlong(first_item.mComputedSize, direction) + SizeAlong(second_item.mComputedSize, direction);
@@ -351,7 +350,7 @@ pub fn SelectTab(engine_context: *EngineContext, tab: Entity, page: Entity) !voi
         if (page.GetParent()) |pages| {
             var children = pages.GetIterator(.Child);
             while (children.next()) |other| {
-                const item = other.GetComponentMut(LayoutItemComponent) orelse continue;
+                const item = other.GetComponentMut(LayoutComponent) orelse continue;
                 item.mCollapsed = other.mID != page.mID;
             }
             try pages.MarkLayoutDirty(engine_context);
@@ -395,7 +394,7 @@ pub fn RaiseWindow(engine_context: *EngineContext, window: Entity) !void {
 /// Moves a floating window by `delta` (how far its title bar was dragged): its anchored offset
 pub fn MoveWindow(engine_context: *EngineContext, window: Entity, delta: Vec3(f32)) !void {
     if (!window.IsActive()) return;
-    const item = window.GetComponentMut(LayoutItemComponent) orelse return;
+    const item = window.GetComponentMut(LayoutComponent) orelse return;
     switch (item.mPlacement) {
         .Anchored => |*anchoring| anchoring.Offset = .{ .x = anchoring.Offset.x + delta.x, .y = anchoring.Offset.y + delta.y },
         .Flow => return,
@@ -411,7 +410,7 @@ pub const MIN_WINDOW_SIZE = Vec2(f32){ .x = 120, .y = 80 };
 /// half of what it grew
 pub fn ResizeWindow(engine_context: *EngineContext, window: Entity, delta: Vec3(f32)) !void {
     if (!window.IsActive()) return;
-    const item = window.GetComponentMut(LayoutItemComponent) orelse return;
+    const item = window.GetComponentMut(LayoutComponent) orelse return;
     if (item.mWidth != .Fixed or item.mHeight != .Fixed) return;
     const anchoring = switch (item.mPlacement) {
         .Anchored => |*anchoring| anchoring,
@@ -432,7 +431,7 @@ pub fn ResizeWindow(engine_context: *EngineContext, window: Entity, delta: Vec3(
 /// Hides a floating window, through its layout item
 pub fn CloseWindow(engine_context: *EngineContext, window: Entity) !void {
     if (!window.IsActive()) return;
-    const item = window.GetComponentMut(LayoutItemComponent) orelse return;
+    const item = window.GetComponentMut(LayoutComponent) orelse return;
     if (item.mCollapsed) return;
     item.mCollapsed = true;
     try window.MarkLayoutDirty(engine_context);
@@ -440,7 +439,7 @@ pub fn CloseWindow(engine_context: *EngineContext, window: Entity) !void {
 
 /// Shows a floating window again, in front of the others
 pub fn OpenWindow(engine_context: *EngineContext, window: Entity) !void {
-    const item = window.GetComponentMut(LayoutItemComponent) orelse return;
+    const item = window.GetComponentMut(LayoutComponent) orelse return;
     if (item.mCollapsed) {
         item.mCollapsed = false;
         try window.MarkLayoutDirty(engine_context);
@@ -459,7 +458,7 @@ pub fn ToggleWindow(engine_context: *EngineContext, window: Entity) !void {
 
 /// Whether a floating window is shown
 pub fn IsWindowOpen(window: Entity) bool {
-    const item = window.GetComponent(LayoutItemComponent) orelse return true;
+    const item = window.GetComponent(LayoutComponent) orelse return true;
     return !item.mCollapsed;
 }
 
@@ -476,7 +475,7 @@ fn SetDepth(engine_context: *EngineContext, entity: Entity, depth: f32) !void {
 }
 
 /// A pane's size setting along a split's direction
-fn AlongAxis(item: *LayoutItemComponent, direction: @import("Layout.zig").Direction) *@import("Layout.zig").Sizing {
+fn AlongAxis(item: *LayoutComponent, direction: @import("Layout.zig").Direction) *@import("Layout.zig").Sizing {
     return if (direction == .Row) &item.mWidth else &item.mHeight;
 }
 

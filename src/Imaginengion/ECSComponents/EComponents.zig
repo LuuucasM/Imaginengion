@@ -41,7 +41,6 @@ pub const LightComponent = @import("Entity/LightComponent.zig");
 pub const DisplayComponent = @import("Entity/DisplayComponent.zig");
 pub const UIElementComponent = @import("Entity/UIElementComponent.zig");
 pub const LayoutComponent = @import("Entity/LayoutComponent.zig");
-pub const LayoutItemComponent = @import("Entity/LayoutItemComponent.zig");
 pub const EntitySceneComponent = @import("Entity/EntitySceneComponent.zig");
 pub const TransformComponent = @import("Shared/TransformComponent.zig");
 pub const TransformDirtyTag = @import("Shared/TagComponents.zig").TransformDirtyTag;
@@ -111,7 +110,6 @@ pub const ComponentsList = [_]type{
     GameLayerTag,
     OverlayLayerTag,
     LayoutComponent,
-    LayoutItemComponent,
     LayoutDirtyTag,
     LayoutHiddenTag,
     HoveredTag,
@@ -184,7 +182,6 @@ pub const SerializeList = [_]type{
     ViewComponent,
     TmplRefComponent,
     LayoutComponent,
-    LayoutItemComponent,
     MaskComponent,
     UIElementComponent,
     DisabledTag,
@@ -221,7 +218,6 @@ pub const ComponentPanelList = [_]type{
     ViewComponent,
     TmplRefComponent,
     LayoutComponent,
-    LayoutItemComponent,
     MaskComponent,
     UIElementComponent,
     DisabledTag,
@@ -289,7 +285,6 @@ pub const EComponents = enum(u16) {
     GameLayerTag = ListInd(&ComponentsList, GameLayerTag),
     OverlayLayerTag = ListInd(&ComponentsList, OverlayLayerTag),
     LayoutComponent = ListInd(&ComponentsList, LayoutComponent),
-    LayoutItemComponent = ListInd(&ComponentsList, LayoutItemComponent),
     LayoutDirtyTag = ListInd(&ComponentsList, LayoutDirtyTag),
     LayoutHiddenTag = ListInd(&ComponentsList, LayoutHiddenTag),
     HoveredTag = ListInd(&ComponentsList, HoveredTag),

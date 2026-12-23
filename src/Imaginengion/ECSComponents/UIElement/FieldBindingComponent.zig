@@ -43,5 +43,7 @@ mWritesDrops: bool = false,
 mClear: ?Inspector.Value = null,
 /// For a readout's Copy menu item: clicking it puts the field's text on the clipboard. Such a binding is never shown
 mCopies: bool = false,
+/// For a note that is only sometimes there (Inspector.Builder.LiveNote): folded away while its text is empty
+mFolds: bool = false,
 
 pub fn Deinit(_: *FieldBindingComponent, _: *EngineContext, _: std.mem.Allocator) void {}

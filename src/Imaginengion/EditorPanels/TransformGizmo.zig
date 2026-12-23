@@ -171,8 +171,8 @@ pub const View = struct {
 /// Which handles to show, and which to show lightened
 pub const Options = struct {
     Mode: Mode = .Move,
-    /// the axes that get a handle. An entity layout places keeps only its z arrow: layout puts its x and y back
-    /// (LayoutSystem.IsPlacedByLayout). An overlay entity's are OverlayAxes. The scale handles' centre cube is there
+    /// the axes that get a handle. An entity layout stacks keeps only its z arrow: layout puts its x and y back
+    /// (LayoutSystem.IsPlacedByLayout), but one it pins has them all (LayoutSystem.PinOffset). An overlay entity's are OverlayAxes. The scale handles' centre cube is there
     /// whichever are shown
     Axes: std.EnumSet(Axis) = .full,
     /// the one under the mouse, or being dragged

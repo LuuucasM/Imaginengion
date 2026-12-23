@@ -12,7 +12,7 @@ const PickingDebugPanel = @import("../../EditorPanels/PickingDebugPanel.zig");
 const EditorProgram = @import("../../Programs/EditorProgram.zig");
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const TextComponent = EntityComponents.TextComponent;
-const LayoutItemComponent = EntityComponents.LayoutItemComponent;
+const LayoutComponent = EntityComponents.LayoutComponent;
 
 fn LinesOf(section: PickingDebugPanel.Section, out: [][]const u8) usize {
     var count: usize = 0;
@@ -24,7 +24,7 @@ fn LinesOf(section: PickingDebugPanel.Section, out: [][]const u8) usize {
 }
 
 fn Unfold(section: PickingDebugPanel.Section) void {
-    section.Content.GetComponentMut(LayoutItemComponent).?.mCollapsed = false;
+    section.Content.GetComponentMut(LayoutComponent).?.mCollapsed = false;
 }
 
 test "sections start folded and are only filled in while open, and the pointer section shows the last event" {

@@ -10,7 +10,7 @@ const AddMenu = @import("../../EditorPanels/AddMenu.zig");
 
 const EComponents = @import("../../ECSComponents/EComponents.zig");
 const DisabledTag = EComponents.DisabledTag;
-const LayoutItemComponent = EComponents.LayoutItemComponent;
+const LayoutComponent = EComponents.LayoutComponent;
 
 const TestWorld = struct {
     mEngineContext: *EngineContext,
@@ -42,7 +42,7 @@ const TestWorld = struct {
 };
 
 fn IsShown(menu: AddMenu, item: AddMenu.Item) bool {
-    return !menu.mItems.get(item).GetComponent(LayoutItemComponent).?.mCollapsed;
+    return !menu.mItems.get(item).GetComponent(LayoutComponent).?.mCollapsed;
 }
 
 test "an entity gets New Child and New Action, a scene New Entity and New Action, each picked by its letter" {
