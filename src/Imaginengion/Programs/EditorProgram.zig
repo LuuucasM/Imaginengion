@@ -710,6 +710,7 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         try self.PollGameExport(engine_context);
         //after the style pass, which would put its fading colors back to the theme's
         try self.mSaveNotice.Update(engine_context);
+        for (engine_context.Worlds()) |world| try LayoutSystem.MarkFontsLoaded(engine_context, world);
         try engine_context.mSystems.RunSystem(LayoutSystem, engine_context, .{&engine_context.mGameWorld});
         try engine_context.mSystems.RunSystem(LayoutSystem, engine_context, .{&engine_context.mEditorWorld});
         try engine_context.mSystems.RunSystem(LayoutSystem, engine_context, .{&engine_context.mTmplEditWorld});

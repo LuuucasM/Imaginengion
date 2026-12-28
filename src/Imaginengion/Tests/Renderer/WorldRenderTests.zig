@@ -27,6 +27,8 @@ const Vec4 = MathTypes.Vec4;
 const Quat = MathTypes.Quat;
 const TextureCoord = @import("../../Math/SDFFunctions.zig").TextureCoord;
 
+const EngineFiles = @import("../../GameBuild/EngineFiles.zig");
+const Compiling = @import("../Scripts/Compiling.zig");
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const ShapeComponent = EntityComponents.ShapeComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
@@ -473,6 +475,35 @@ test "a surface faded by its color shows what is behind it, not the background, 
     //half faded: half and half of the two quads, none of the background, and as solid as the quad behind
     const half = try FadedOverRed(.{ .x = 0, .y = 0, .z = 1, .w = 0.5 });
     try std.testing.expect(Same(.{ .x = 0.5, .y = 0, .z = 0.5, .w = 1 }, half));
+}
+
+test "a quad isn't drawn while its texture is still loading, and what is behind it is" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    //the one thread is held up, so the texture stays loading
+    var compiling = try Compiling.Begin(engine_context);
+    defer compiling.End();
+    const level = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    for ([_]f32{ -6, -5 }, [_]Vec4(f32){ .{ .x = 1, .y = 0, .z = 0, .w = 1 }, .{ .x = 0, .y = 0, .z = 1, .w = 1 } }, 0..) |z, color, i| {
+        const entity = try level.CreateEntity(engine_context, Entity.DefaultConfig);
+        try entity.SetTranslation(engine_context, .{ .x = 0, .y = 0, .z = z });
+        _ = try entity.AddComponent(engine_context, ShapeComponent.MakeQuad(.{ .Size = .{ .x = 50, .y = 50 } }));
+        var surface = SurfaceComponent{};
+        surface.mTexOptions.mColor = color;
+        //the one in front
+        if (i == 1) surface.mTexture = try engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = EngineFiles.DEFAULT_TEXTURE, .path_type = .Eng } });
+        _ = try entity.AddComponent(engine_context, surface);
+    }
+    try engine_context.mEditorWorld.BuildBVH(engine_context);
+
+    var stats: RenderStats = .{};
+    var renderer: Renderer = .{};
+    defer FreeCPU(&renderer, engine_context.Keep());
+    try engine_context.mSystems.RunSystem(Renderer.Fill, engine_context, .{ &renderer, &engine_context.mEditorWorld, Renderer.ViewScenes{ .Overlays = &.{} }, VIEW, &stats });
+    try std.testing.expectEqual(@as(usize, 1), engine_context.mAssetManager.NumLoading());
+    const color = TracePass(&renderer, &renderer.mR2D.mGameData, ViewPushConstants(), GAME_BACKGROUND, .{ .x = WIDTH / 2, .y = HEIGHT / 2 }, .BVH);
+    try std.testing.expect(Same(.{ .x = 1, .y = 0, .z = 0, .w = 1 }, color));
 }
 
 test "a collider with nothing drawn near it is still drawn while colliders are shown, and not while they aren't" {

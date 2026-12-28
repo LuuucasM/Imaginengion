@@ -47,6 +47,8 @@ mItems: std.ArrayList(ItemAction) = .empty,
 mBuiltFor: ?SelectedObject = null,
 mBuiltScripts: std.ArrayList(SelectedObject) = .empty,
 mBuiltVersions: std.ArrayList(u32) = .empty,
+/// The line under each script's row for what there is to say about it (NoteOn), folded away while there is nothing
+mNotes: std.ArrayList(Entity) = .empty,
 /// The collision layer names the rows were built with (CollisionLayers.mVersion): a CollisionMask variable shows them
 mBuiltLayerNames: u32 = 0,
 
@@ -71,6 +73,7 @@ pub fn Deinit(self: *ScriptsPanel, keep_allocator: std.mem.Allocator) void {
     self.mItems.deinit(keep_allocator);
     self.mBuiltScripts.deinit(keep_allocator);
     self.mBuiltVersions.deinit(keep_allocator);
+    self.mNotes.deinit(keep_allocator);
 }
 
 /// Whether it is shown in its tab (the Window menu's Scripts)
@@ -108,6 +111,7 @@ pub fn Update(self: *ScriptsPanel, engine_context: *EngineContext, selected: ?Se
 
     const layer_names_changed = self.mBuiltLayerNames != engine_context.mCollisionLayers.mVersion;
     if (layer_names_changed or !self.IsBuiltFor(listed, scripts.items)) try self.Rebuild(engine_context, listed, scripts.items);
+    for (self.mNotes.items, self.mBuiltScripts.items) |note, script| try WidgetActions.ShowLine(engine_context, note, try NoteOn(scratch_allocator, script));
     try WidgetActions.ShowLine(engine_context, self.mTitle, title);
     try WidgetActions.ShowLine(engine_context, self.mMessage, message);
 }
@@ -182,36 +186,34 @@ fn IsBuiltFor(self: ScriptsPanel, listed: ?SelectedObject, scripts: []const Sele
     return true;
 }
 
-/// Which build of its script a script child runs, so a new one is noticed: past any build for one with no variables yet,
-/// which has none to show, as its script is still compiling (COMPILING) or never loaded (NO_BUILD)
+/// Which build of its script a script child runs, so a new one is noticed: NO_BUILD for one with no variables yet (its
+/// script is still compiling, or never loaded), which has none to show
 fn Version(script: SelectedObject) u32 {
     const component = switch (script) {
         inline else => |typed| typed.GetComponent(ScriptComponent),
     } orelse return NO_BUILD;
-    if (ScriptValues.InstanceOf(component) != null) return ScriptValues.AssetOf(component).?.mGeneration;
-    const handle = component.mScriptAssetHandle;
-    return if (handle.IsIDValid() and handle.mManager.IsLoading(ScriptAsset, handle.mID)) COMPILING else NO_BUILD;
+    if (ScriptValues.InstanceOf(component) == null) return NO_BUILD;
+    return ScriptValues.AssetOf(component).?.mGeneration;
 }
 const NO_BUILD: u32 = std.math.maxInt(u32);
-const COMPILING: u32 = NO_BUILD - 1;
 
-/// What a script's row says under it when it can't run, null when it can
-fn WhyNot(scratch_allocator: std.mem.Allocator, script: SelectedObject) !?[]const u8 {
+/// What is said under a script's row: why it can't run, or isn't running its file as it is now. "" when it is
+fn NoteOn(scratch_allocator: std.mem.Allocator, script: SelectedObject) ![]const u8 {
+    if (!script.IsActive()) return "";
     const component = switch (script) {
-        inline else => |typed| typed.GetComponent(ScriptComponent) orelse return null,
+        inline else => |typed| typed.GetComponent(ScriptComponent) orelse return "",
     };
     const handle = component.mScriptAssetHandle;
-    switch (Version(script)) {
-        COMPILING => return "compiling...",
-        NO_BUILD => {
-            //or it has no script file yet
-            const failed = handle.IsIDValid() and handle.mManager.HasLoadFailed(ScriptAsset, handle.mID);
-            return if (failed) "doesn't compile, the log says why" else null;
-        },
-        else => {},
+    //one with no script file yet
+    if (!handle.IsIDValid()) return "";
+    const loading = handle.mManager.IsLoading(ScriptAsset, handle.mID);
+    if (Version(script) == NO_BUILD) {
+        if (loading) return "compiling...";
+        return if (handle.mManager.HasLoadFailed(ScriptAsset, handle.mID)) "doesn't compile, the log says why" else "";
     }
-    const owner = ScriptValues.AssetOf(component).?.GetOwner();
-    if (ScriptOwnerOf(owner) == std.meta.activeTag(script)) return null;
+    const asset = ScriptValues.AssetOf(component).?;
+    const owner = asset.GetOwner();
+    if (ScriptOwnerOf(owner) == std.meta.activeTag(script)) return asset.ChangeNote(loading);
     return try std.fmt.allocPrint(scratch_allocator, "is a script for a {s}, so it doesn't run here", .{switch (owner) {
         .Entity => "entity",
         .Scene => "scene",
@@ -232,6 +234,7 @@ fn Rebuild(self: *ScriptsPanel, engine_context: *EngineContext, listed: ?Selecte
     self.mItems.clearRetainingCapacity();
     self.mBuiltScripts.clearRetainingCapacity();
     self.mBuiltVersions.clearRetainingCapacity();
+    self.mNotes.clearRetainingCapacity();
     try self.mBuiltScripts.appendSlice(keep_allocator, scripts);
     for (scripts) |script| try self.mBuiltVersions.append(keep_allocator, Version(script));
     self.mBuiltFor = listed;
@@ -249,9 +252,9 @@ fn Rebuild(self: *ScriptsPanel, engine_context: *EngineContext, listed: ?Selecte
         const item = try Widgets.MenuItem(engine_context, menu, "Delete Script", .{});
         try self.mItems.append(keep_allocator, .{ .Item = item, .Script = script });
 
-        if (try WhyNot(engine_context.ProgramScratch(), script)) |why| _ = try Widgets.Label(engine_context, .{ .Entity = rows }, why);
+        try self.mNotes.append(keep_allocator, try Widgets.Label(engine_context, .{ .Entity = rows }, ""));
         //its variables under it, for one that has some
-        if (Version(script) >= COMPILING) continue;
+        if (Version(script) == NO_BUILD) continue;
         switch (script) {
             inline else => |typed| {
                 if (ScriptValues.InstanceOf(typed.GetComponent(ScriptComponent).?).?.mInfo.mFieldCount == 0) continue;

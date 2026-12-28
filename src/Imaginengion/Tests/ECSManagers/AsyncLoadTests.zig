@@ -10,6 +10,7 @@ const Assets = @import("../../ECSComponents/AComponents.zig");
 const Pretend = @import("PretendAsset.zig");
 const One = Pretend.One;
 const Two = Pretend.Two;
+const Swapped = Pretend.Swapped;
 
 /// An engine with an asset manager and `workers` threads, and a folder of files to load
 const TestContext = struct {
@@ -19,6 +20,7 @@ const TestContext = struct {
     fn Init(workers: usize) !TestContext {
         One.Reset();
         Two.Reset();
+        Swapped.Reset();
         const engine_context = try std.heap.page_allocator.create(EngineContext);
         engine_context.* = .{};
         const limit: std.Io.Limit = if (workers == 0) .nothing else .limited(workers);
@@ -387,6 +389,155 @@ test "waiting for what this frame needs, the pass loads what no thread has start
     try context.Pass();
     try std.testing.expect(asset_manager.IsLoaded(One, first.mID) and asset_manager.IsLoaded(Two, second.mID));
     try std.testing.expectEqual(std.Thread.getCurrentId(), Two.gThread.load(.acquire));
+}
+
+test "an asset loaded again stays in use until the new one takes its place, or if it can't be loaded" {
+    var context = try TestContext.Init(2);
+    defer context.Deinit();
+    const engine_context = context.mEngineContext;
+    const asset_manager = &engine_context.mAssetManager;
+    var handle = try context.File("a.txt", "old");
+    defer handle.ReleaseAsset();
+    _ = try handle.GetAsset(engine_context, Swapped, .Now);
+    try context.Pass();
+    try context.Pass();
+
+    Swapped.gHold.store(true, .release);
+    try context.Write("a.txt", "slow new");
+    try asset_manager.Reload(engine_context, Swapped, handle.mID, false);
+    try WaitFor(&Swapped.gPrepares, 2);
+    try context.Pass();
+    try std.testing.expectEqualStrings("old", (try handle.GetAsset(engine_context, Swapped, .Now)).mText.items);
+    try std.testing.expect(asset_manager.IsLoading(Swapped, handle.mID) and !asset_manager.LoadEnded(handle.mID));
+
+    Swapped.gHold.store(false, .release);
+    try context.PassUntilLoaded();
+    try std.testing.expectEqualStrings("slow new", (try handle.GetAsset(engine_context, Swapped, .Now)).mText.items);
+    try std.testing.expect(asset_manager.LoadEnded(handle.mID));
+
+    try context.Write("a.txt", "broken");
+    try asset_manager.Reload(engine_context, Swapped, handle.mID, false);
+    try context.PassUntilLoaded();
+    const asset = try handle.GetAsset(engine_context, Swapped, .Now);
+    try std.testing.expectEqualStrings("slow new", asset.mText.items);
+    try std.testing.expectEqual(@as(u32, 1), asset.mFailed);
+    try std.testing.expect(!asset_manager.HasLoadFailed(Swapped, handle.mID));
+}
+
+test "everything being loaded again takes its place at once, with the first loads of its kind, and nothing else waits" {
+    var context = try TestContext.Init(4);
+    defer context.Deinit();
+    const engine_context = context.mEngineContext;
+    const asset_manager = &engine_context.mAssetManager;
+    var handles: [4]AssetHandle = undefined;
+    for (&handles, [_][]const u8{ "quick.txt", "slow.txt", "broken.txt", "first.txt" }) |*handle, name| handle.* = try context.File(name, "old");
+    defer for (&handles) |*handle| handle.ReleaseAsset();
+    for (handles[0..3]) |handle| _ = try handle.GetAsset(engine_context, Swapped, .Now);
+
+    Swapped.gHold.store(true, .release);
+    try context.Write("quick.txt", "new");
+    try context.Write("slow.txt", "slow new");
+    try context.Write("broken.txt", "broken");
+    for (handles[0..3]) |handle| try asset_manager.Reload(engine_context, Swapped, handle.mID, false);
+    try std.testing.expectError(error.StillLoading, handles[3].GetAsset(engine_context, Swapped, .WhenReady));
+    try std.testing.expectError(error.StillLoading, handles[3].GetAsset(engine_context, One, .WhenReady));
+
+    //all but the slow one are done long since
+    try WaitFor(&Swapped.gPrepares, 7);
+    for (0..30) |_| {
+        try context.Pass();
+        try std.testing.io.sleep(.fromMilliseconds(2), .awake);
+        for (handles[0..3]) |handle| try std.testing.expectEqualStrings("old", asset_manager.GetLoadedAsset(Swapped, handle.mID).?.mText.items);
+        try std.testing.expect(!asset_manager.IsLoaded(Swapped, handles[3].mID));
+    }
+    try std.testing.expect(asset_manager.IsLoaded(One, handles[3].mID));
+
+    Swapped.gHold.store(false, .release);
+    var passes: usize = 0;
+    while (asset_manager.GetLoadedAsset(Swapped, handles[1].mID).?.mReplaced == 0) : (passes += 1) {
+        try std.testing.expect(passes < 20_000);
+        try std.testing.expectEqual(@as(u32, 0), asset_manager.GetLoadedAsset(Swapped, handles[0].mID).?.mReplaced);
+        try std.testing.expect(!asset_manager.IsLoaded(Swapped, handles[3].mID));
+        try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+        try context.Pass();
+    }
+    //the very pass the last one was done in
+    try std.testing.expectEqualStrings("new", asset_manager.GetLoadedAsset(Swapped, handles[0].mID).?.mText.items);
+    try std.testing.expectEqual(@as(u32, 1), asset_manager.GetLoadedAsset(Swapped, handles[2].mID).?.mFailed);
+    try std.testing.expect(asset_manager.IsLoaded(Swapped, handles[3].mID));
+    try std.testing.expectEqual(@as(usize, 0), asset_manager.NumLoading());
+}
+
+test "a loaded asset whose file changes stays as it was until the new version is there, by itself, and if that can't be loaded" {
+    var context = try TestContext.Init(3);
+    defer context.Deinit();
+    const engine_context = context.mEngineContext;
+    const asset_manager = &engine_context.mAssetManager;
+    var handle = try context.File("a.txt", "old");
+    defer handle.ReleaseAsset();
+    var slow = try context.File("slow.txt", "slow");
+    defer slow.ReleaseAsset();
+    _ = try handle.GetAsset(engine_context, One, .Now);
+    _ = try slow.GetAsset(engine_context, Swapped, .Now);
+
+    One.gHold.store(true, .release);
+    try context.Write("a.txt", "new");
+    try context.Changed(handle);
+    try WaitFor(&One.gPrepares, 2);
+    try context.Pass();
+    try std.testing.expectEqualStrings("read: old", asset_manager.GetLoadedAsset(One, handle.mID).?.mText.items);
+    try std.testing.expect(!asset_manager.IsArriving(One, handle.mID));
+
+    //it doesn't wait for what has to be replaced together
+    Swapped.gHold.store(true, .release);
+    try asset_manager.Reload(engine_context, Swapped, slow.mID, false);
+    One.gHold.store(false, .release);
+    var passes: usize = 0;
+    while (asset_manager.IsLoading(One, handle.mID)) : (passes += 1) {
+        try std.testing.expect(passes < 20_000);
+        try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+        try context.Pass();
+    }
+    try std.testing.expectEqualStrings("read: new", asset_manager.GetLoadedAsset(One, handle.mID).?.mText.items);
+    try std.testing.expect(asset_manager.IsLoading(Swapped, slow.mID));
+    Swapped.gHold.store(false, .release);
+}
+
+test "an asset on its way for the first time is arriving, one of none or already there isn't" {
+    var context = try TestContext.Init(1);
+    defer context.Deinit();
+    const engine_context = context.mEngineContext;
+    const asset_manager = &engine_context.mAssetManager;
+    var handle = try context.File("a.txt", "hello");
+    defer handle.ReleaseAsset();
+    try std.testing.expect(!asset_manager.IsArriving(One, AssetHandle.NullObject));
+    try std.testing.expect(!asset_manager.IsArriving(One, handle.mID));
+    One.gHold.store(true, .release);
+    try std.testing.expectError(error.StillLoading, handle.GetAsset(engine_context, One, .WhenReady));
+    try std.testing.expect(asset_manager.IsArriving(One, handle.mID) and !asset_manager.IsArriving(Two, handle.mID));
+    try std.testing.expect(!asset_manager.IsArriving(One, AssetHandle.NullObject));
+    One.gHold.store(false, .release);
+    try context.PassUntilLoaded();
+    try std.testing.expect(!asset_manager.IsArriving(One, handle.mID));
+}
+
+test "a file it depends on changing while an asset is loaded again has that start over" {
+    var context = try TestContext.Init(2);
+    defer context.Deinit();
+    const engine_context = context.mEngineContext;
+    const asset_manager = &engine_context.mAssetManager;
+    var handle = try context.File("a.txt", "slow");
+    defer handle.ReleaseAsset();
+    _ = try handle.GetAsset(engine_context, Swapped, .Now);
+
+    Swapped.gHold.store(true, .release);
+    try asset_manager.Reload(engine_context, Swapped, handle.mID, true);
+    try WaitFor(&Swapped.gPrepares, 2);
+    try asset_manager.Reload(engine_context, Swapped, handle.mID, true);
+    Swapped.gHold.store(false, .release);
+    try context.PassUntilLoaded();
+    try std.testing.expectEqual(@as(u32, 3), Swapped.gPrepares.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 1), (try handle.GetAsset(engine_context, Swapped, .Now)).mReplaced);
 }
 
 test "with no threads to load on, an asset is loaded when it is asked for" {

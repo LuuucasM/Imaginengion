@@ -1125,6 +1125,28 @@ test "picking Fit Height for a text in a box that fits it keeps the box's height
     try ExpectQuad(12, 11, label);
 }
 
+test "a text is laid out again once its font has loaded, and no other is" {
+    const world = try TestWorld.InitWithFont();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const scene = try world.DrawnOverlay();
+    const label = try New(engine_context, scene, null);
+    world.mFont.?.RetainAsset();
+    _ = try label.AddComponent(engine_context, TextComponent{ .mTextAssetHandle = world.mFont.? });
+    _ = try label.AddComponent(engine_context, LayoutComponent{});
+    const quad = try New(engine_context, scene, null);
+    _ = try quad.AddComponent(engine_context, Fixed(10, 10));
+    try world.Update();
+    try std.testing.expect(!label.HasComponent(LayoutDirtyTag));
+
+    const editor_world = &engine_context.mEditorWorld;
+    try LayoutSystem.MarkFontsLoaded(engine_context, editor_world);
+    try std.testing.expect(!label.HasComponent(LayoutDirtyTag));
+    _ = try engine_context.mAssetManager.mECSManager.AddComponentSync(engine_context, world.mFont.?.mID, @import("../../ECSComponents/AComponents.zig").LoadEndedComponent{});
+    try LayoutSystem.MarkFontsLoaded(engine_context, editor_world);
+    try std.testing.expect(label.HasComponent(LayoutDirtyTag) and !quad.HasComponent(LayoutDirtyTag));
+}
+
 //------------------------------adding layout in the editor------------------------------
 
 const ComponentList = @import("../../EditorPanels/ComponentList.zig");

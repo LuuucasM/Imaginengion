@@ -412,6 +412,7 @@ pub fn DrawQuad(
     if (masks.CutsOff(mask, box)) return;
 
     const texture_asset = try surface.mTexture.GetAsset(engine_context, Texture2D, .WhenReady);
+    if (shown == null and TextureArriving(engine_context, surface)) return;
 
     const lighting = SurfaceLighting.Of(surface);
     const shading_handle = if (shown) |target|
@@ -486,6 +487,14 @@ pub fn DrawMerge(
     plain.mTexture.mManager = &engine_context.mAssetManager;
     const surface = root.GetComponent(SurfaceComponent) orelse &plain;
     const texture_asset = try surface.mTexture.GetAsset(engine_context, Texture2D, .WhenReady);
+    //shown once all of it can be, every texture asked for by then
+    var arriving = TextureArriving(engine_context, surface);
+    for (buffers.mPrograms.mPartSurfaces.items[compiled.Parts.First..][0..compiled.Parts.Count]) |painter| {
+        const painter_surface = (painter orelse continue).GetComponent(SurfaceComponent).?;
+        _ = try painter_surface.mTexture.GetAsset(engine_context, Texture2D, .WhenReady);
+        if (TextureArriving(engine_context, painter_surface)) arriving = true;
+    }
+    if (arriving) return;
     //the whole merge is lit the way its root's surface is, after its parts' colors are blended (SDFRayMarcher.Lit)
     const lighting = SurfaceLighting.Of(surface);
     const shading_handle = try shading_buff.AddSurface(keep_allocator, &surface.mTexOptions, texture_asset, lighting);
@@ -587,6 +596,12 @@ pub const CAMERA_STAND_IN = AreaVisComponent{
     .mFillColor = .{ .x = 0.3, .y = 0.6, .z = 1.0, .w = 0.06 },
     .mEdgeColor = .{ .x = 0.3, .y = 0.6, .z = 1.0, .w = 0.9 },
 };
+
+/// Whether a surface's texture was asked for (GetAsset) and is still loading: nothing is drawn with it until it is there. The
+/// texture standing in for it says a texture is broken, which this one isn't
+pub fn TextureArriving(engine_context: *EngineContext, surface: *const SurfaceComponent) bool {
+    return engine_context.mAssetManager.IsArriving(Texture2D, surface.mTexture.mID);
+}
 
 /// One look's shadings and band width, added once for every area of it a render draws
 pub const AreaShadings = struct {
@@ -769,6 +784,7 @@ pub fn DrawText(
     defer zone.Deinit();
 
     const fill = try TextFill.Of(engine_context, text_component, surface, shading_buff);
+    if (TextureArriving(engine_context, surface)) return;
     //laid out in the text's own space, the same as picking measures it, then stretched by its scale on each axis
     const params = ShapeGeometry.GetTextParams(transform_component, text_component);
     var layout = TextLayout.Iterator(TextAsset).Init(text_component.mText.items, fill.Font, params.FontSize, params.WrapWidth);

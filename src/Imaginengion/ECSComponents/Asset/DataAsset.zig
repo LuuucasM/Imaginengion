@@ -13,6 +13,9 @@ const LoadJob = @import("../../ECSManagers/LoadJob.zig");
 
 pub const Name: []const u8 = "DataAsset";
 
+/// With the scripts that read it, which are built with its struct (ScriptAsset)
+pub const ReplacedTogether = true;
+
 mBuild: ScriptAsset = .{ ._Kind = .Data },
 
 pub fn Prepare(self: *DataAsset, load: *const LoadJob.Context) !void {
@@ -31,9 +34,9 @@ pub fn Deinit(self: *DataAsset, engine_context: *EngineContext, keep_allocator: 
     self.mBuild.Deinit(engine_context, keep_allocator);
 }
 
-/// Builds the file again and swaps the new build in, every instance carried over by field name (ScriptAsset.Reload)
-pub fn Reload(self: *DataAsset, engine_context: *EngineContext, abs_path: []const u8, rel_path: []const u8, for_import: bool) !bool {
-    return self.mBuild.Reload(engine_context, abs_path, rel_path, for_import);
+/// Its new build swapped in, every instance carried over by field name (ScriptAsset.Replace)
+pub fn Replace(self: *DataAsset, engine_context: *EngineContext, load: *const LoadJob.Context, failure: ?anyerror) !void {
+    try self.mBuild.Replace(engine_context, load, failure);
 }
 
 /// Whether a project file it imports changed last frame
@@ -61,7 +64,7 @@ pub fn FreeInstance(self: *DataAsset, engine_context: *EngineContext, id: u32) v
     self.mBuild.FreeInstance(engine_context, id);
 }
 
-/// Where instance `id`'s fields are, until it is freed or a new build is swapped in (Reload)
+/// Where instance `id`'s fields are, until it is freed or a new build is swapped in (Replace)
 pub fn GetInstance(self: *const DataAsset, id: u32) ?*anyopaque {
     return self.mBuild.GetInstance(id);
 }

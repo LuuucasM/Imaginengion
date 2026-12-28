@@ -438,6 +438,15 @@ pub fn IsLoading(self: *AManager, comptime asset_type: type, asset_id: AssetHand
     return self.FindLoad(asset_id, KindOf(asset_type)) != null;
 }
 
+/// Whether the asset is being loaded as an `asset_type` for the first time, so that GetAsset hands back a stand-in for it:
+/// for what would rather show or play nothing until it is there. Once it is loaded it stays so while a change to its file
+/// is loaded. `asset_id` can be of no asset, which isn't
+pub fn IsArriving(self: *AManager, comptime asset_type: type, asset_id: AssetHandle.Type) bool {
+    //almost always: nothing is loading at all
+    if (self.NumLoading() == 0) return false;
+    return self.IsLoading(asset_type, asset_id) and !self.IsLoaded(asset_type, asset_id);
+}
+
 /// How many assets are still loading
 pub fn NumLoading(self: *AManager) usize {
     return self.mECSManager.NumWithComponent(LoadingComponent);
@@ -476,7 +485,9 @@ fn MarkKindFailed(self: *AManager, engine_context: *EngineContext, asset_id: Ass
 /// Once a pass of the loop, after the game logic and before what shows it (layout, rendering, sound): nothing holds a
 /// pointer to an asset then, and what loaded is there for the same frame. Every load whose job is done is finished, and
 /// the ones needed this frame (LoadOption.ThisFrame) are waited for if they aren't. An asset whose load ended says so (LoadEndedComponent)
-/// for the rest of the pass
+/// for the rest of the pass.
+/// Scripts and data files being loaded again while they are in use (Reload) are all replaced at once, when the last of them is
+/// done: ones built with the old version of a file they share and ones built with the new don't understand each other
 pub fn FinishLoads(self: *AManager, engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("AssetManager::FinishLoads", @src());
     defer zone.Deinit();
@@ -505,23 +516,72 @@ pub fn FinishLoads(self: *AManager, engine_context: *EngineContext) !void {
                 if (job.mOption == .ThisFrame and job.IsWaiting()) job.Wait(engine_context);
             }
         }
-        for (loading.items) |asset_id| {
-            //by kind, each looked up again: finishing one can change the list, or take the component away
-            for (self.mLoaders, 0..) |loader, kind| {
-                if (loader == null) continue;
-                //again while it is there: one whose file changed is loaded again, which is waited for too
-                while (self.FindLoad(asset_id, kind)) |job| {
-                    if (!self.IsHeld(asset_id)) {
-                        //thrown away: right now if it hasn't started, else once it has ended
-                        if (!job.IsWaiting() and !job.IsDone()) break;
-                    } else if (job.mOption == .ThisFrame) {
-                        job.Wait(engine_context);
-                    } else if (!job.IsDone()) break;
-                    try self.FinishLoad(engine_context, asset_id, job, .Finishing);
+        const replacing = self.HasReplacing(loading.items, .Any);
+        try self.FinishDone(engine_context, loading.items, replacing);
+        if (replacing and !self.HasReplacing(loading.items, .NotDone)) {
+            for (loading.items) |asset_id| {
+                for (self.mLoaders, 0..) |loader, kind| {
+                    if (loader == null) continue;
+                    const job = self.FindLoad(asset_id, kind) orelse continue;
+                    if (job.mReplaces and job.mLoader.mReplacedTogether) try self.FinishLoad(engine_context, asset_id, job, .Finishing);
                 }
+            }
+            //and the ones that waited to come in with them
+            try self.FinishDone(engine_context, loading.items, false);
+        }
+    }
+}
+
+/// Finishes the loads of `asset_ids` that are done. While some are `replacing` ones in use that have to be replaced together,
+/// neither those nor a first load of a type like theirs, which come in all at once (see FinishLoads)
+fn FinishDone(self: *AManager, engine_context: *EngineContext, asset_ids: []const AssetHandle.Type, replacing: bool) !void {
+    for (asset_ids) |asset_id| {
+        //by kind, each looked up again: finishing one can change the list, or take the component away
+        for (self.mLoaders, 0..) |maybe_loader, kind| {
+            const loader = maybe_loader orelse continue;
+            //again while it is there: one whose file changed is loaded again, which is waited for too
+            while (self.FindLoad(asset_id, kind)) |job| {
+                if (!self.IsHeld(asset_id)) {
+                    //thrown away: right now if it hasn't started, else once it has ended
+                    if (!job.IsWaiting() and !job.IsDone()) break;
+                } else if (job.mOption == .ThisFrame) {
+                    job.Wait(engine_context);
+                } else {
+                    if (!job.IsDone()) break;
+                    if (replacing and loader.mReplacedTogether and !job.mStale) break;
+                }
+                try self.FinishLoad(engine_context, asset_id, job, .Finishing);
             }
         }
     }
+}
+
+/// Whether any of `asset_ids` that is to be replaced together with others is being loaded again, or any that is isn't done yet
+fn HasReplacing(self: *AManager, asset_ids: []const AssetHandle.Type, which: enum { Any, NotDone }) bool {
+    for (asset_ids) |asset_id| {
+        if (!self.mECSManager.IsActiveEntity(asset_id)) continue;
+        const loading = self.mECSManager.GetComponent(LoadingComponent, asset_id) orelse continue;
+        var next = loading.mFirst;
+        while (next) |job| : (next = job.mNext) {
+            if (job.mReplaces and job.mLoader.mReplacedTogether and (which == .Any or !job.IsDone() or job.mStale)) return true;
+        }
+    }
+    return false;
+}
+
+/// Loads an asset that is loaded again, as its file changed, while it stays in use: the new one takes its place in a
+/// FinishLoads. For a type that says so (LoadJob.StaysInUse).
+/// `other_changed` says it is a file it depends on that changed, not its own: a load of it going on already may have read
+/// that as it was, so it starts over, which for its own file is seen to already (EventData.FileUpdate)
+pub fn Reload(self: *AManager, engine_context: *EngineContext, comptime asset_type: type, asset_id: AssetHandle.Type, other_changed: bool) !void {
+    comptime std.debug.assert(LoadJob.StaysInUse(asset_type));
+    const kind = comptime KindOf(asset_type);
+    std.debug.assert(self.IsLoaded(asset_type, asset_id));
+    if (self.FindLoad(asset_id, kind)) |job| {
+        if (other_changed and !job.IsWaiting()) job.mStale = true;
+        return;
+    }
+    try self.StartLoad(engine_context, asset_id, kind, .WhenReady, true);
 }
 
 /// Has the asset loading as `kind`, as soon as `option` says: started if it isn't, and done when this returns for .Now
@@ -531,7 +591,7 @@ fn AskToLoad(self: *AManager, engine_context: *EngineContext, asset_id: AssetHan
     }
     //a load changes the asset manager, which a hook speculating in a batch mustn't: it runs again on its own
     if (engine_context.mTransactions.RefuseSpeculative()) |err| return err;
-    if (self.FindLoad(asset_id, kind)) |job| job.mOption = option else try self.StartLoad(engine_context, asset_id, kind, option);
+    if (self.FindLoad(asset_id, kind)) |job| job.mOption = option else try self.StartLoad(engine_context, asset_id, kind, option, false);
     if (option != .Now) return;
     //again while it is there: one whose file changed while it was read is loaded again
     while (self.FindLoad(asset_id, kind)) |job| {
@@ -540,8 +600,9 @@ fn AskToLoad(self: *AManager, engine_context: *EngineContext, asset_id: AssetHan
     }
 }
 
-/// Starts loading the asset as `kind` on the engine's threads, once one gets to it. With no threads to have it is loaded when this returns
-fn StartLoad(self: *AManager, engine_context: *EngineContext, asset_id: AssetHandle.Type, kind: usize, option: LoadOption) anyerror!void {
+/// Starts loading the asset as `kind` on the engine's threads, once one gets to it. With no threads to have it is loaded when
+/// this returns. `replaces` is for one that is loaded already (Reload)
+fn StartLoad(self: *AManager, engine_context: *EngineContext, asset_id: AssetHandle.Type, kind: usize, option: LoadOption, replaces: bool) anyerror!void {
     engine_context.mTransactions.CheckMainThread("Loading an asset");
     const loader = &self.mLoaders[kind].?;
 
@@ -549,6 +610,7 @@ fn StartLoad(self: *AManager, engine_context: *EngineContext, asset_id: AssetHan
     const abs_path = try self.GetAbsPath(engine_context.Scratch(), file_data.mRelPath.items, file_data.mPathType);
     const job = try loader.mCreate(loader, engine_context, kind, abs_path, file_data.mRelPath.items);
     job.mOption = option;
+    job.mReplaces = replaces;
     {
         errdefer job.Destroy(engine_context, true);
         const loading = self.mECSManager.GetComponentMut(LoadingComponent, asset_id) orelse
@@ -560,7 +622,8 @@ fn StartLoad(self: *AManager, engine_context: *EngineContext, asset_id: AssetHan
     if (job.mFuture == null or job.mFuture.?.any_future == null) try self.FinishLoad(engine_context, asset_id, job, .Asked);
 }
 
-/// Ends a load whose job is done, or that never started: its asset is moved into the ECS, or marked failed. One whose file
+/// Ends a load whose job is done, or that never started: its asset is moved into the ECS, or marked failed, or has the one
+/// in use replaced (LoadJob.mReplaces). One whose file
 /// changed since it started is loaded again instead, and one nothing holds any more is thrown away, unless whoever is
 /// asking for it wants it. `from` is FinishLoads (.Finishing) or someone asking for the asset (.Asked)
 fn FinishLoad(self: *AManager, engine_context: *EngineContext, asset_id: AssetHandle.Type, job: *LoadJob, from: enum { Finishing, Asked }) !void {
@@ -578,7 +641,7 @@ fn FinishLoad(self: *AManager, engine_context: *EngineContext, asset_id: AssetHa
     defer job.Destroy(engine_context, !added);
 
     if (from == .Finishing and !self.IsHeld(asset_id)) return;
-    if (job.mStale) return try self.StartLoad(engine_context, asset_id, kind, job.mOption);
+    if (job.mStale) return try self.StartLoad(engine_context, asset_id, kind, job.mOption, job.mReplaces);
 
     const load_ended = LoadEndedComponent{ .mEarly = from == .Asked };
     if (self.mECSManager.GetComponentMut(LoadEndedComponent, asset_id)) |ended| {
@@ -586,6 +649,7 @@ fn FinishLoad(self: *AManager, engine_context: *EngineContext, asset_id: AssetHa
     } else {
         _ = try self.mECSManager.AddComponentSync(engine_context, asset_id, load_ended);
     }
+    if (job.mReplaces) return try loader.mReplace.?(job.mAsset, engine_context, asset_id, &job.mContext, job.mError);
     if (job.mError == null) {
         loader.mFinish(job.mAsset, engine_context, &job.mContext) catch |err| {
             job.mError = err;
@@ -870,6 +934,11 @@ pub fn OnManagerEvents(self: *AManager, engine_context: *EngineContext, event: E
                 while (next) |job| : (next = job.mNext) {
                     if (!job.IsWaiting()) job.mStale = true;
                 }
+            }
+            //what stays in use until the new contents are loaded. A script or data file is ScriptsProcessor's to build again
+            inline for (AssetComponentsList) |asset_type| {
+                if (comptime !@hasDecl(asset_type, "StaysInUse")) continue;
+                if (self.IsLoaded(asset_type, e.mAssetID)) try self.Reload(engine_context, asset_type, e.mAssetID, false);
             }
             //for the next frame, so what was built from the old contents can catch up (see FileChangedTag)
             if (!self.mECSManager.HasComponent(FileChangedTag, e.mAssetID)) {

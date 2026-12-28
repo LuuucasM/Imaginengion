@@ -16,6 +16,10 @@ const Bus = @import("../../ECSObjects/Bus.zig");
 const AudioComponent = @import("../../ECSComponents/Shared/AudioComponent.zig");
 const ObjectRef = @import("../../ECSComponents/Entity/ObjectRefComponent.zig").Ref;
 const Voice = @import("../../ECSObjects/Voice.zig");
+const AudioAsset = @import("../../ECSComponents/AComponents.zig").AudioAsset;
+const EngineFiles = @import("../../GameBuild/EngineFiles.zig");
+const TestAssetManager = @import("../TestAssetManager.zig");
+const Compiling = @import("../Scripts/Compiling.zig");
 
 fn InitEngine() !*EngineContext {
     const engine_context = try std.heap.page_allocator.create(EngineContext);
@@ -252,4 +256,49 @@ test "voices played in the middle of a run are listed through their staged copie
     source.StopAudio();
     try std.testing.expect(first.GetComponent(VoiceComponent).?.mOrphaned);
     try std.testing.expect(second.GetComponent(VoiceComponent).?.mOrphaned);
+}
+
+/// Takes everything mixed so far, as the sound card does, so the next mix has room to fill
+fn PlayOut(audio: *AudioManager) void {
+    var samples: [1024]f32 = undefined;
+    while (audio.mOutputBuffer.AvailableRead() > 0) _ = audio.mOutputBuffer.PopSlice(&samples);
+}
+
+test "a sound still loading plays nothing, and starts from its beginning once it is there" {
+    const engine_context = try InitEngine();
+    try TestAssetManager.Init(engine_context);
+    const world = &engine_context.mEditorWorld;
+    const audio = &engine_context.mAudioManager;
+    const asset_manager = &engine_context.mAssetManager;
+    var compiling = try Compiling.Begin(engine_context);
+    //DeinitEngine, with the asset manager going after what holds the sound
+    defer {
+        compiling.End();
+        world.Deinit(engine_context);
+        audio.DeinitMixer(engine_context);
+        engine_context.mSerializer.Deinit(engine_context.Keep());
+        TestAssetManager.Deinit(engine_context);
+        _ = engine_context._Internal.KeepHeap.deinit();
+        std.heap.page_allocator.destroy(engine_context);
+    }
+
+    const scene = try world.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const source = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
+    const sound = try asset_manager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = EngineFiles.DEFAULT_SOUND, .path_type = .Eng } });
+    _ = try source.AddComponent(engine_context, AudioComponent{ .mAudioAsset = sound });
+    const voice = (try source.PlayAudio(engine_context)).?;
+
+    //the one thread is held up, so it stays loading
+    for (0..3) |_| {
+        try engine_context.mSystems.RunSystem(AudioManager.Mix, engine_context, .{audio});
+        PlayOut(audio);
+    }
+    try std.testing.expect(asset_manager.IsArriving(AudioAsset, sound.mID));
+    try std.testing.expect(voice.IsActive());
+    try std.testing.expectEqual(@as(f64, 0), @as(f64, @floatCast(voice.GetComponent(VoiceComponent).?.mCursor)));
+
+    _ = try asset_manager.GetAsset(engine_context, AudioAsset, sound.mID, .Now);
+    try engine_context.mSystems.RunSystem(AudioManager.Mix, engine_context, .{audio});
+    try std.testing.expect(voice.GetComponent(VoiceComponent).?.mCursor > 0);
+    source.StopAudio();
 }

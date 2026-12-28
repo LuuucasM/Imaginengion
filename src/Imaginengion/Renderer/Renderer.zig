@@ -701,7 +701,7 @@ fn FillLayer(self: *Renderer, engine_context: *EngineContext, world: *WorldManag
         const before = buffers.mShapeBufferBase.items.len;
         if (draws) {
             if (item.Kind == .Text) {
-                if (DrawsLetters(world, item)) try texts.append(scratch_allocator, .{ .Item = item, .Shape = @intCast(item_ind), .Mask = mask });
+                if (try DrawsLetters(engine_context, world, item)) try texts.append(scratch_allocator, .{ .Item = item, .Shape = @intCast(item_ind), .Mask = mask });
             } else {
                 try self.DrawItem(engine_context, world, buffers, item, mask, &masks, display_scale);
                 if (buffers.mShapeBufferBase.items.len != before) stats.TotalObjects += 1;
@@ -774,8 +774,8 @@ const DrawnText = struct {
 };
 
 /// Whether a text item's letters are drawn (DrawLetters): not for a text with nothing to draw, shown off, no letters,
-/// or stretched to nothing
-fn DrawsLetters(world: *WorldManager, item: WorldBVH.WorldItem) bool {
+/// stretched to nothing, or whose surface's texture is still loading
+fn DrawsLetters(engine_context: *EngineContext, world: *WorldManager, item: WorldBVH.WorldItem) !bool {
     const entity = world.GetEntity(item.Entity);
     const transform = entity.GetComponent(TransformComponent) orelse return false;
     const surface = entity.GetComponent(SurfaceComponent) orelse return false;
@@ -783,7 +783,9 @@ fn DrawsLetters(world: *WorldManager, item: WorldBVH.WorldItem) bool {
     const text = entity.GetComponent(TextComponent) orelse return false;
     if (world.mBVH.mTexts.items[item.Index].NodeCount == 0) return false;
     const stretch = ShapeGeometry.GetTextParams(transform, text).Stretch;
-    return stretch.x != 0 and stretch.y != 0;
+    if (stretch.x == 0 or stretch.y == 0) return false;
+    _ = try surface.mTexture.GetAsset(engine_context, Texture2D, .WhenReady);
+    return !Renderer2D.TextureArriving(engine_context, surface);
 }
 
 /// One shape for each of a text's letters, in its letter tree's order (its letters' own), placed where the text is now.

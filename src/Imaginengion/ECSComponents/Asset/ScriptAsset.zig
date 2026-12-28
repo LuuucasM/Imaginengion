@@ -1,12 +1,14 @@
 //! A script file, built into a DLL and loaded. The DLL hands back a ScriptInfo (see Scripts/ScriptABI.zig): which object
 //! type the script goes on, its hooks, and its variables. Every script child running this script has an instance of the
 //! variables, kept in the DLL by an instance id handed out here (ScriptComponent.mInstance).
-//! When the file changes it is built again and swapped in place (Reload), the instances carried over by variable name. A
-//! script that no longer compiles keeps running the last version that did.
+//! When the file changes it is built again in the background (AManager.Reload), the old build running meanwhile, and swapped
+//! in place (Replace), the instances carried over by variable name. A script that no longer compiles keeps running the last
+//! version that did.
 //! It is built again too when a project file it imports changes (its dependencies, from the DLL, which this holds asset
 //! handles to so the asset manager watches them). If that build fails the script stops (mStopped) rather than keep
 //! running: its old build was made with the old file, and a game event is only understood the same way by every script
-//! when they are all built with the same version of it (see Scripts/GameEvents.zig)
+//! when they are all built with the same version of it (see Scripts/GameEvents.zig). Which is also why everything being built
+//! again is swapped in at once
 //! The same file built as a data file (a DataComponent's, see DataAsset) is a ScriptAsset of kind Data: its DLL has only
 //! the variables, kept and reloaded the same way, and nothing to run.
 //! A script compiled into the exe has none of that: its ScriptInfo comes from the exe's table instead
@@ -36,6 +38,9 @@ const Lib = if (game_build_options.packaged_game) struct {} else switch (builtin
 };
 
 pub const Name: []const u8 = "ScriptAsset";
+
+/// Scripts built with different versions of a file they share don't understand each other
+pub const ReplacedTogether = true;
 
 /// What a file is built as (ScriptABI.BuildKind)
 pub const Kind = ScriptABI.BuildKind;
@@ -70,6 +75,12 @@ _Keeps: std.ArrayList(std.mem.Allocator) = .empty,
 mGeneration: u32 = 0,
 /// a file it imports changed and it didn't build after: nothing of it runs until it does
 mStopped: bool = false,
+/// the last change didn't build, so it runs the version from before it (or not at all, mStopped)
+mChangeFailed: bool = false,
+/// it is being built again because a file it imports changed, not only its own
+mImportChanged: bool = false,
+/// a file it imports was changed while it was being built, which it may have been built without: it has to be built again
+mOutdated: bool = false,
 /// the project files it imports, as file-only assets so the asset manager watches them
 _Dependencies: std.ArrayList(AssetHandle) = .empty,
 
@@ -91,7 +102,7 @@ pub fn Finish(self: *ScriptAsset, engine_context: *EngineContext, load: *const L
         return error.AssetInitFailed;
     } else {
         self._Info = try self._Lib.Open(engine_context, load.AbsPath, load.RelPath, 0, self._Kind);
-        try self.WatchDependencies(engine_context);
+        try self.WatchDependencies(engine_context, load);
     }
 }
 
@@ -126,30 +137,47 @@ pub fn Deinit(self: *ScriptAsset, engine_context: *EngineContext, keep_allocator
     self.ReleaseDependencies(engine_context);
 }
 
-/// Builds the file again and swaps the new build in, every instance carried over by variable name: a variable that is
-/// still there with the same kind keeps its value, a new one starts at its default. False if the new one doesn't build
-/// or load (why is logged): the old build keeps running, unless `for_import` (a file it imports changed), when it
+/// Whether a change to its file, or one it imports, can be built and swapped in: not for one compiled into the exe
+pub fn CanReload(self: *const ScriptAsset, rel_path: []const u8) bool {
+    if (self._CompiledIn) std.log.warn("{s} is compiled into the editor: the change is used once the editor is built again", .{rel_path});
+    return !self._CompiledIn and !game_build_options.packaged_game;
+}
+
+/// It has been built again (AManager.Reload): the new build is swapped in, every instance carried over by variable name: a
+/// variable that is still there with the same kind keeps its value, a new one starts at its default. If it didn't build
+/// (`failure`) or doesn't load, why is logged, and the old build keeps running, unless a file it imports changed, when it
 /// stops until a build works (mStopped)
-pub fn Reload(self: *ScriptAsset, engine_context: *EngineContext, abs_path: []const u8, rel_path: []const u8, for_import: bool) !bool {
-    const zone = Tracy.ZoneInit("ScriptAsset::Reload", @src());
+pub fn Replace(self: *ScriptAsset, engine_context: *EngineContext, load: *const LoadJob.Context, failure: ?anyerror) !void {
+    const zone = Tracy.ZoneInit("ScriptAsset::Replace", @src());
     defer zone.Deinit();
-    zone.Text(rel_path);
+    zone.Text(load.RelPath);
 
-    if (self._CompiledIn) {
-        std.log.warn("{s} is compiled into the editor: the change is used once the editor is built again", .{rel_path});
-        return false;
+    if (game_build_options.packaged_game) return;
+    if (failure) |err| {
+        //the compiler's own message is logged already
+        if (err != error.AssetInitFailed) std.log.err("{s} couldn't be built: {s}", .{ load.RelPath, @errorName(err) });
+        return self.Failed(load.RelPath, "build");
     }
-    if (game_build_options.packaged_game) return false;
-
-    Lib.Build(&.OnMainThread(engine_context, abs_path, rel_path, engine_context.mAssetManager.KeepFor(ScriptAsset)), self._Kind) catch |err| switch (err) {
-        error.AssetInitFailed => return self.Failed(rel_path, "build", for_import),
-        else => return err,
-    };
     var new_lib: Lib = .{};
-    const new_info = new_lib.Open(engine_context, abs_path, rel_path, self.mGeneration + 1, self._Kind) catch |err| switch (err) {
-        error.AssetInitFailed => return self.Failed(rel_path, "load", for_import),
+    const new_info = new_lib.Open(engine_context, load.AbsPath, load.RelPath, self.mGeneration + 1, self._Kind) catch |err| switch (err) {
+        error.AssetInitFailed => return self.Failed(load.RelPath, "load"),
         else => return err,
     };
+    errdefer new_lib.Close(engine_context);
+    try self.SwapIn(engine_context, new_info);
+    //the old build can be unloaded now that nothing of it is in use
+    self._Lib.Close(engine_context);
+    self._Lib = new_lib;
+    if (self.mStopped) std.log.info("{s} builds again, so it runs again", .{load.RelPath});
+    self.mStopped = false;
+    self.mChangeFailed = false;
+    self.mImportChanged = false;
+    //what it imports can be different now
+    try self.WatchDependencies(engine_context, load);
+}
+
+/// Has the asset run `new_info` from now on, every instance carried over to it. As it was if there isn't the memory to
+pub fn SwapIn(self: *ScriptAsset, engine_context: *EngineContext, new_info: *const ScriptInfo) !void {
     const old_info = self._Info.?;
 
     var live = self._Live.iterator(.{});
@@ -163,7 +191,6 @@ pub fn Reload(self: *ScriptAsset, engine_context: *EngineContext, abs_path: []co
                 new_info.mFreeInstance(engine_context, &self._Keeps.items[made_index], @intCast(made_index));
             }
             new_info.mDeinit(engine_context);
-            new_lib.Close(engine_context);
             return error.OutOfMemory;
         }
         ScriptValues.CarryOver(old_info, old_info.mGetInstance(id).?, new_info, new_info.mGetInstance(id).?);
@@ -177,39 +204,37 @@ pub fn Reload(self: *ScriptAsset, engine_context: *EngineContext, abs_path: []co
     while (live.next()) |index| old_info.mFreeInstance(engine_context, &self._Keeps.items[index], @intCast(index));
 
     old_info.mDeinit(engine_context);
-    self._Lib.Close(engine_context);
-    self._Lib = new_lib;
     self._Info = new_info;
     self.mGeneration += 1;
-    if (self.mStopped) std.log.info("{s} builds again, so it runs again", .{rel_path});
-    self.mStopped = false;
-    //what it imports can be different now
-    try self.WatchDependencies(engine_context);
-    return true;
 }
 
-/// A reload that didn't build or load. A script already stopped stays stopped: its old build is still the stale one
-fn Failed(self: *ScriptAsset, rel_path: []const u8, comptime what: []const u8, for_import: bool) bool {
-    if (for_import or self.mStopped) {
+/// A change that didn't build or load. A script already stopped stays stopped: its old build is still the stale one
+fn Failed(self: *ScriptAsset, rel_path: []const u8, comptime what: []const u8) void {
+    self.mChangeFailed = true;
+    if (self.mImportChanged or self.mStopped) {
         self.mStopped = true;
         std.log.err("{s} didn't " ++ what ++ " after a file it imports changed: it stops until it builds, so it never runs with an old version of that file", .{rel_path});
     } else {
         std.log.err("{s} didn't " ++ what ++ ", it keeps running the last version that did", .{rel_path});
     }
-    return false;
+    self.mImportChanged = false;
 }
 
-/// Whether a project file it imports changed last frame (see FileChangedTag)
+/// Whether a project file it imports changed last frame (see FileChangedTag), or while it was being built
 pub fn DependencyChanged(self: *const ScriptAsset, engine_context: *EngineContext) bool {
+    if (self.mOutdated) return true;
     for (self._Dependencies.items) |dependency| {
         if (engine_context.mAssetManager.FileChanged(dependency.mID)) return true;
     }
     return false;
 }
 
-/// Holds an asset handle for each project file the loaded build imports, in place of the last build's
-fn WatchDependencies(self: *ScriptAsset, engine_context: *EngineContext) !void {
+/// Holds an asset handle for each project file the loaded build, made by `load`, imports, in place of the last build's.
+/// Until now nothing said it imports them, so one that changed while it was being built went by unnoticed (mOutdated)
+fn WatchDependencies(self: *ScriptAsset, engine_context: *EngineContext, load: *const LoadJob.Context) !void {
+    self.mOutdated = false;
     self.ReleaseDependencies(engine_context);
+    const now = std.Io.Timestamp.now(engine_context.Io(), .real);
     const asset_manager = &engine_context.mAssetManager;
     for (self.GetInfo().Dependencies()) |dependency| {
         const abs_path = std.mem.span(dependency);
@@ -219,6 +244,9 @@ fn WatchDependencies(self: *ScriptAsset, engine_context: *EngineContext) !void {
             std.log.warn("couldn't watch {s}, a file a script imports: {s}", .{ abs_path, @errorName(err) });
             continue;
         };
+        //one dated later than now says nothing, and would have it built over and over
+        const changed = handle.GetFileMetaData().mLastModified.nanoseconds;
+        if (changed >= load.Started.nanoseconds and changed <= now.nanoseconds) self.mOutdated = true;
         try self._Dependencies.append(engine_context.mAssetManager.KeepFor(ScriptAsset), handle);
     }
 }
@@ -250,6 +278,15 @@ fn ReleaseDependencies(self: *ScriptAsset, engine_context: *EngineContext) void 
 
 pub fn GetInfo(self: *const ScriptAsset) *const ScriptInfo {
     return self._Info.?;
+}
+
+/// What there is to say about its last change, "" when it runs its file as it is. `loading` is whether it is being built
+/// again right now
+pub fn ChangeNote(self: *const ScriptAsset, loading: bool) []const u8 {
+    if (loading) return if (self.mStopped) "compiling the change..." else "compiling the change, the last version is used until then";
+    if (self.mStopped) return "stopped: a file it imports changed, and it doesn't compile with it. The log says why";
+    if (self.mChangeFailed) return "the change doesn't compile, so the last version is used. The log says why";
+    return "";
 }
 
 /// The object type the script goes on
@@ -289,7 +326,7 @@ pub fn FreeInstance(self: *ScriptAsset, engine_context: *EngineContext, id: u32)
     self._Live.unset(id);
 }
 
-/// Where instance `id`'s variables are, until it is freed or the script is swapped for a new build (Reload)
+/// Where instance `id`'s variables are, until it is freed or the script is swapped for a new build (Replace)
 pub fn GetInstance(self: *const ScriptAsset, id: u32) ?*anyopaque {
     return self.GetInfo().mGetInstance(id);
 }

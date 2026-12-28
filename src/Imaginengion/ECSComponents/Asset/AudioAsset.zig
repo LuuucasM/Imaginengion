@@ -3,6 +3,8 @@ const AssetsList = @import("../AComponents.zig").AssetsList;
 const AudioBuffer = @import("AudioBuffers/AudioBuffer.zig");
 const miniaudio = @import("../../Core/CImports.zig").miniaudio;
 const EngineContext = @import("../../Core/EngineContext.zig");
+const Tracy = @import("../../Core/Tracy.zig");
+const LoadJob = @import("../../ECSManagers/LoadJob.zig");
 const AudioAsset = @This();
 
 pub const Name: []const u8 = "AudioAsset";
@@ -11,9 +13,16 @@ pub const Name: []const u8 = "AudioAsset";
 /// AudioManager), so one asset can be played by any number of voices at once
 mAudioBuffer: AudioBuffer = .{},
 
-pub fn Init(self: *AudioAsset, engine_context: *EngineContext, _: []const u8, rel_path: []const u8, asset_file: std.Io.File) !void {
-    try self.mAudioBuffer.Init(engine_context, rel_path, asset_file);
+pub const StaysInUse = true;
+
+pub fn Prepare(self: *AudioAsset, load: *const LoadJob.Context) !void {
+    const zone = Tracy.ZoneInit("AudioAsset::Prepare", @src());
+    defer zone.Deinit();
+    try self.mAudioBuffer.Decode(try load.ReadFile(), load.RelPath);
 }
+
+/// Nothing: once it is decoded it can be played
+pub fn Finish(_: *AudioAsset, _: *EngineContext, _: *const LoadJob.Context) !void {}
 
 pub fn Deinit(self: *AudioAsset, _: *EngineContext, _: std.mem.Allocator) void {
     self.mAudioBuffer.Deinit();

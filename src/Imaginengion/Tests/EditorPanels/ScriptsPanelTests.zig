@@ -86,7 +86,13 @@ const TestPanel = struct {
         const rows = self.mPanel.mRows orelse return 0;
         var count: usize = 0;
         var children = rows.GetIterator(.Child);
-        while (children.next()) |row| : (count += 1) {
+        while (children.next()) |row| {
+            //the line under each, for what there is to say about it
+            const is_note = for (self.mPanel.mNotes.items) |note| {
+                if (note.Eq(row)) break true;
+            } else false;
+            if (is_note) continue;
+            defer count += 1;
             var parts = row.GetIterator(.Child);
             if (count < out.len) out[count] = parts.next().?.GetComponent(TextComponent).?.mText.items;
         }
@@ -231,4 +237,47 @@ test "a script's row says it is compiling, doesn't compile, or is for another ki
     _ = test_panel.RowTexts(&names);
     try std.testing.expectEqualStrings("doesn't compile, the log says why", names[1]);
     try std.testing.expectEqualStrings("is a script for a scene, so it doesn't run here", names[3]);
+}
+
+/// A script that goes on an entity
+const Mover = struct {
+    mSpeed: f32 = 3,
+    pub fn OnUpdate(_: *Mover, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
+        return .Continue;
+    }
+};
+
+test "a script's row says its change is compiling or didn't, without its variables' rows being built again" {
+    const test_panel = try TestPanel.Init();
+    defer test_panel.Deinit();
+    const engine_context = test_panel.mEngineContext;
+    const asset_manager = &engine_context.mAssetManager;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "Mover.zig", .data = "//only named, never compiled" });
+    const handle = try asset_manager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = try std.fmt.allocPrint(engine_context.Scratch(), ".zig-cache/tmp/{s}/Mover.zig", .{tmp.sub_path}), .path_type = .Eng } });
+    _ = try asset_manager.mECSManager.AddComponentSync(engine_context, handle.mID, ScriptAsset{ ._Info = &ScriptExport.Exports(Mover, "Mover", &.{}).info });
+    const entity = try test_panel.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
+    _ = try ECSObject.Core(Entity).AddScript(entity, engine_context, handle);
+    var compiling = try Compiling.Begin(engine_context);
+    defer compiling.End();
+
+    var names: [8][]const u8 = undefined;
+    try test_panel.Update(.{ .entity = entity });
+    _ = test_panel.RowTexts(&names);
+    try std.testing.expectEqualStrings("", names[1]);
+    const rows = test_panel.mPanel.mRows.?;
+
+    const asset = asset_manager.GetLoadedAsset(ScriptAsset, handle.mID).?;
+    try asset_manager.Reload(engine_context, ScriptAsset, handle.mID, false);
+    try test_panel.Update(.{ .entity = entity });
+    _ = test_panel.RowTexts(&names);
+    try std.testing.expect(std.mem.startsWith(u8, names[1], "compiling the change"));
+
+    asset.mChangeFailed = true;
+    try std.testing.expect(std.mem.startsWith(u8, asset.ChangeNote(false), "the change doesn't compile"));
+    asset.mStopped = true;
+    try std.testing.expect(std.mem.startsWith(u8, asset.ChangeNote(false), "stopped"));
+    //the same rows all along, so a value being typed isn't interrupted
+    try std.testing.expect(rows.Eq(test_panel.mPanel.mRows.?));
 }

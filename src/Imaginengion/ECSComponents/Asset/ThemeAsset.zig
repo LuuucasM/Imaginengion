@@ -95,6 +95,10 @@ pub fn Init(self: *ThemeAsset, engine_context: *EngineContext, _: []const u8, re
 /// one, that frame would wait on it (a big font takes about 100 ms). A font that can't be read is logged and left to
 /// the text drawing it, as before
 fn LoadFonts(self: *ThemeAsset, engine_context: *EngineContext) void {
+    //all of them started before any is waited for
+    for (self.mStyles.values()) |style| {
+        if (style.Font.IsIDValid()) _ = style.Font.GetAsset(engine_context, TextAsset, .WhenReady) catch {};
+    }
     for (self.mStyles.values()) |style| {
         if (!style.Font.IsIDValid()) continue;
         _ = style.Font.GetAsset(engine_context, TextAsset, .Now) catch |err| {

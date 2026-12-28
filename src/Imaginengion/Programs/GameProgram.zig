@@ -307,6 +307,7 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         try engine_context.mUIManager.UpdateBeforeLayout(engine_context);
         //the stats overlay's lines are set before they are laid out
         if (GameStats.enabled) try self.mStats.Update(engine_context, &Profiler.gMain);
+        try LayoutSystem.MarkFontsLoaded(engine_context, game_world);
         try engine_context.mSystems.RunSystem(LayoutSystem, engine_context, .{game_world});
         const ui_worlds = [_]*WorldManager{game_world};
         try engine_context.mUIManager.UpdateAfterLayout(engine_context, &ui_worlds);

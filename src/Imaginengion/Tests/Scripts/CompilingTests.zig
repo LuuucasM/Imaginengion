@@ -345,3 +345,113 @@ test "two scripts of the same name in different folders are compiled for real, s
     const script = try @import("../../ECSObjects/ECSObject.zig").Core(Entity).AddScript(entity, engine_context, handles[2]);
     try std.testing.expect(script.HasComponent(OnUpdateScript));
 }
+
+/// A project of two scripts that both import the event Ping, compiled for real. Always in the same place, so only the first
+/// run ever has to compile most of it
+const PingProject = struct {
+    mWorld: *TestWorld,
+    mHandles: [2]AssetHandle = undefined,
+    mEntities: [2]Entity = undefined,
+
+    const FOLDER = ".zig-cache/tmp/recompile-tests";
+    const PING = "pub const Phase: @import(\"IM\").GamePhase = .AfterUpdate;\nmValue: u32 = 0,\n";
+    const LISTENER = "const IM = @import(\"IM\");\nconst Ping = @import(\"Ping\");\nconst Self = @This();\nmHeard: u32 = 1,\n" ++
+        "pub fn OnPing(self: *Self, _: *IM.EngineContext, _: IM.Entity, ping: *const Ping) IM.ScriptResult {\n    self.mHeard += ping.mValue;\n    return .Continue;\n}\n";
+    const NAMES = [2][]const u8{ "Ears.zig", "Mouth.zig" };
+
+    fn Init(world: *TestWorld) !PingProject {
+        const engine_context = world.mEngineContext;
+        engine_context._Internal.ThreadPool.deinit();
+        engine_context._Internal.ThreadPool = std.Io.Threaded.init(engine_context._Internal.KeepHeap.allocator(), .{ .async_limit = .nothing, .concurrent_limit = .limited(3) });
+        engine_context.mJobPool = .{ .mIo = engine_context._Internal.ThreadPool.io(), .mWorkers = 3 };
+        engine_context._Internal.ThreadScratchArenas.mMainThread = std.Thread.getCurrentId();
+        engine_context.mEnviron = std.testing.environ;
+        try engine_context.mAudioManager.InitMixer(engine_context);
+
+        var self: PingProject = .{ .mWorld = world };
+        try std.Io.Dir.cwd().createDirPath(std.testing.io, FOLDER);
+        try Write("Ping.zig", PING);
+        for (NAMES) |name| try Write(name, LISTENER);
+        try engine_context.mProject.New(engine_context, try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, FOLDER, engine_context.Scratch()));
+        for (NAMES, &self.mHandles, &self.mEntities) |name, *handle, *entity| {
+            handle.* = try engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = name, .path_type = .Prj } });
+            entity.* = try world.mLevel.CreateEntity(engine_context, Entity.DefaultConfig);
+            handle.RetainAsset();
+            _ = try @import("../../ECSObjects/ECSObject.zig").Core(Entity).AddScript(entity.*, engine_context, handle.*);
+        }
+        try self.Settle();
+        return self;
+    }
+
+    fn Deinit(self: *PingProject) void {
+        const engine_context = self.mWorld.mEngineContext;
+        for (&self.mHandles) |*handle| handle.ReleaseAsset();
+        engine_context.mProject.Deinit(engine_context);
+        engine_context.mAudioManager.DeinitMixer(engine_context);
+        engine_context._Internal.JobQueue.Deinit(engine_context);
+        engine_context.mJobPool = .{};
+        engine_context._Internal.ThreadScratchArenas.Deinit();
+    }
+
+    fn Write(name: []const u8, text: []const u8) !void {
+        //a file's date only moves on so often, and a change within one tick of it goes unseen
+        try std.testing.io.sleep(.fromMilliseconds(20), .awake);
+        var path: [128]u8 = undefined;
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = try std.fmt.bufPrint(&path, FOLDER ++ "/{s}", .{name}), .data = text });
+    }
+
+    fn Asset(self: *PingProject, index: usize) *ScriptAsset {
+        return self.mWorld.mEngineContext.mAssetManager.GetLoadedAsset(ScriptAsset, self.mHandles[index].mID).?;
+    }
+
+    fn Heard(self: *PingProject, index: usize) *u32 {
+        const instance = ScriptValues.InstanceOf(ScriptOf(self.mEntities[index]).GetComponent(ScriptComponent).?).?;
+        return @ptrCast(@alignCast(instance.mData));
+    }
+
+    /// The id of the Ping script `index` is built with
+    fn PingId(self: *PingProject, index: usize) u64 {
+        return self.Asset(index).GetInfo().mHandlers[0].mId;
+    }
+
+    /// The editor's frames, as far as assets go, until nothing has changed or is compiling for a while. In every one the two
+    /// scripts are built with the same Ping
+    fn Settle(self: *PingProject) !void {
+        const engine_context = self.mWorld.mEngineContext;
+        const asset_manager = &engine_context.mAssetManager;
+        var quiet: usize = 0;
+        var frames: usize = 0;
+        while (quiet < 5) : (frames += 1) {
+            if (frames > 60_000) return error.NeverSettled;
+            try asset_manager.FinishLoads(engine_context);
+            try self.mWorld.Sync();
+            const changed = asset_manager.AnyFileChanged();
+            try asset_manager.OnUpdate(engine_context);
+            try asset_manager.ProcessDestroyedAssets(engine_context);
+            engine_context.EndScratchPass();
+            if (asset_manager.IsLoaded(ScriptAsset, self.mHandles[0].mID) and asset_manager.IsLoaded(ScriptAsset, self.mHandles[1].mID)) {
+                try std.testing.expectEqual(self.PingId(0), self.PingId(1));
+            }
+            quiet = if (changed or asset_manager.AnyFileChanged() or asset_manager.NumLoading() != 0) 0 else quiet + 1;
+            try std.testing.io.sleep(.fromMilliseconds(2), .awake);
+        }
+    }
+};
+
+test "changing an event recompiles every script that imports it, swapped in at once with their values kept" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    var project = try PingProject.Init(world);
+    defer project.Deinit();
+    const first_id = project.PingId(0);
+    project.Heard(0).* = 5;
+    project.Heard(1).* = 6;
+
+    //Settle checks in every frame that both have the same Ping
+    try PingProject.Write("Ping.zig", PingProject.PING ++ "mLoud: bool = false,\n");
+    try project.Settle();
+    try std.testing.expect(project.PingId(0) != first_id);
+    for (0..2) |i| try std.testing.expectEqual(@as(u32, 1), project.Asset(i).mGeneration);
+    try std.testing.expectEqual(@as(u32, 5), project.Heard(0).*);
+    try std.testing.expectEqual(@as(u32, 6), project.Heard(1).*);
+}

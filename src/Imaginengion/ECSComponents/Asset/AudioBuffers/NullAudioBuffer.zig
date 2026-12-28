@@ -1,7 +1,7 @@
 const std = @import("std");
 const NullAudioBuffer = @This();
 
-pub fn Init(_: std.mem.Allocator, _: std.fs.File) !NullAudioBuffer {
+pub fn Decode(_: *NullAudioBuffer, _: []const u8, _: []const u8) !void {
     Unsupported();
 }
 

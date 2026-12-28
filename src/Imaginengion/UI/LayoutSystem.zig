@@ -28,6 +28,7 @@ const MathTypes = @import("../Math/MathTypes.zig");
 const Vec2 = MathTypes.Vec2;
 const Vec3 = MathTypes.Vec3;
 
+const Tracy = @import("../Core/Tracy.zig");
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
 const UIManager = @import("UIManager.zig");
@@ -72,6 +73,20 @@ pub fn Run(engine_context: *EngineContext, world: *WorldManager) !void {
 
     for (roots.items) |root_id| {
         try LayoutTree(world.GetEntity(root_id), engine_context);
+    }
+}
+
+/// Has every text in `world` whose font was just loaded, or a new version of it, laid out again: until now it was sized by
+/// the font standing in for it, or the old version. Once a pass, after AManager.FinishLoads and before the layout
+pub fn MarkFontsLoaded(engine_context: *EngineContext, world: *WorldManager) !void {
+    if (!engine_context.mAssetManager.AnyLoadEnded()) return;
+    const zone = Tracy.ZoneInit("LayoutSystem::MarkFontsLoaded", @src());
+    defer zone.Deinit();
+    const texts = try world.GetEntityGroup(world.Scratch(), .{ .Component = TextComponent });
+    for (texts.items) |entity_id| {
+        const entity = world.GetEntity(entity_id);
+        const font = entity.GetComponent(TextComponent).?.mTextAssetHandle;
+        if (font.IsIDValid() and engine_context.mAssetManager.LoadEnded(font.mID)) try entity.MarkLayoutDirty(engine_context);
     }
 }
 

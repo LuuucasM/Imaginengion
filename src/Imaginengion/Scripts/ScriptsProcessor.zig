@@ -22,6 +22,7 @@ const PComponents = @import("../ECSComponents/PComponents.zig");
 const SComponents = @import("../ECSComponents/SComponents.zig");
 
 const ScriptComponent = @import("../ECSComponents/Shared/ScriptComponent.zig");
+const DataAsset = @import("../ECSComponents/AComponents.zig").DataAsset;
 const DataComponent = @import("../ECSComponents/Shared/DataComponent.zig");
 const ChildComponent = @import("../ECS/Components.zig").ChildComponent;
 const EntitySceneComponent = EComponents.EntitySceneComponent;
@@ -948,52 +949,73 @@ fn RunPickedLinks(comptime ObjectType: type, engine_context: *EngineContext, wor
     return result;
 }
 
-/// Catches the scripts in `worlds` up with the files that changed last frame (AManager.FileChanged): each script whose
-/// own file or a project file it imports changed is built again and swapped in, its script children keeping their
-/// variables (ScriptAsset.Reload), and each of its script children gets the tags of what it has now (SetUpScript). A
-/// script whose own file no longer builds keeps running the last build that did; one that doesn't build after a file it
-/// imports changed stops until it does. One that never built is loaded now if it does. Has to come before
-/// AManager.OnUpdate, which clears what changed. On a frame where no file changed it does nothing
+/// Catches the scripts in `worlds` up with the files that changed last frame (AManager.FileChanged), and with what has been
+/// built since. Each script whose own file or a project file it imports changed is built again in the background, its last
+/// build running until then (AManager.Reload). Once it has been swapped in, its script children keeping their variables
+/// (ScriptAsset.Replace), each of them gets the tags of what it has now (SetUpLoaded). A script whose own file no longer
+/// builds keeps running the last build that did; one that doesn't build after a file it imports changed stops until it
+/// does. One that never built is loaded now if it does. Has to come after AManager.FinishLoads, and before
+/// AManager.OnUpdate, which clears what changed. On a frame where nothing changed it does nothing
 pub fn SyncScripts(engine_context: *EngineContext, worlds: []const *WorldManager) !void {
     const zone = Tracy.ZoneInit("ScriptsProcessor::SyncScripts", @src());
     defer zone.Deinit();
 
     const asset_manager = &engine_context.mAssetManager;
+    //a build that ended can turn out to be out of date already
+    if (asset_manager.AnyFileChanged() or asset_manager.AnyLoadEnded()) try BuildChanged(engine_context, worlds);
     if (asset_manager.AnyLoadEnded()) try SetUpLoaded(engine_context, worlds);
-    if (!asset_manager.AnyFileChanged()) return;
+}
 
+fn BuildChanged(engine_context: *EngineContext, worlds: []const *WorldManager) !void {
+    const zone = Tracy.ZoneInit("ScriptsProcessor::BuildChanged", @src());
+    defer zone.Deinit();
+    const asset_manager = &engine_context.mAssetManager;
     const scratch_allocator = engine_context.Scratch();
-    //each changed script is built once, however many script children run it
-    var reloaded: std.AutoHashMapUnmanaged(AssetHandle.Type, void) = .empty;
+    //each changed file is built once, however many run it. Apart, as one file can be both
+    var scripts: std.AutoHashMapUnmanaged(AssetHandle.Type, void) = .empty;
+    var data_files: std.AutoHashMapUnmanaged(AssetHandle.Type, void) = .empty;
     for (worlds) |world_manager| {
         inline for (.{ Entity, Scene, Player, GameContext }) |ObjectType| {
             const manager = world_manager.GetManager(ObjectType);
             const script_ids = try manager.GetGroup(scratch_allocator, GroupQuery{ .Component = ScriptComponent });
             for (script_ids.items) |script_id| {
-                const script_handle = manager.GetComponent(ScriptComponent, script_id).?.mScriptAssetHandle;
-                if (script_handle.mID == AssetHandle.NullObject) continue;
-                const loaded = asset_manager.GetLoadedAsset(ScriptAsset, script_handle.mID);
-                const own_changed = asset_manager.FileChanged(script_handle.mID);
-                const import_changed = if (loaded) |script_asset| script_asset.DependencyChanged(engine_context) else false;
-                if (!own_changed and !import_changed) continue;
-                if (!reloaded.contains(script_handle.mID)) {
-                    try reloaded.put(scratch_allocator, script_handle.mID, {});
-                    if (loaded) |script_asset| {
-                        const file_data = script_handle.GetFileMetaData();
-                        const abs_path = try asset_manager.GetAbsPath(scratch_allocator, file_data.mRelPath.items, file_data.mPathType);
-                        _ = try script_asset.Reload(engine_context, abs_path, file_data.mRelPath.items, import_changed);
-                    }
+                const handle = manager.GetComponent(ScriptComponent, script_id).?.mScriptAssetHandle;
+                if (handle.mID == AssetHandle.NullObject) continue;
+                if (asset_manager.GetLoadedAsset(ScriptAsset, handle.mID)) |script_asset| {
+                    try BuildIfChanged(ScriptAsset, engine_context, handle, script_asset, &scripts);
+                } else if (asset_manager.FileChanged(handle.mID)) {
+                    try SetUpScript(ObjectType, .{ .mID = script_id, .mManager = world_manager }, engine_context);
                 }
-                try SetUpScript(ObjectType, .{ .mID = script_id, .mManager = world_manager }, engine_context);
+            }
+            const data_ids = try manager.GetGroup(scratch_allocator, GroupQuery{ .Component = DataComponent });
+            for (data_ids.items) |id| {
+                const data = manager.GetComponent(DataComponent, id).?;
+                if (data.AssetOf()) |data_asset| {
+                    try BuildIfChanged(DataAsset, engine_context, data.mValuesFile, &data_asset.mBuild, &data_files);
+                } else if (data.mFile.IsIDValid() and asset_manager.FileChanged(data.mFile.mID)) {
+                    _ = try DataComponent.CatchUp(engine_context, ObjectType{ .mID = id, .mManager = world_manager }, .WhenReady);
+                }
             }
         }
     }
-    try SyncData(engine_context, worlds);
+}
+
+/// Has the file `handle` is of, loaded as an `asset_type` whose build is `build`, built again if it or one it imports
+/// changed, unless it is in `seen` already
+fn BuildIfChanged(comptime asset_type: type, engine_context: *EngineContext, handle: AssetHandle, build: *ScriptAsset, seen: *std.AutoHashMapUnmanaged(AssetHandle.Type, void)) !void {
+    const asset_manager = &engine_context.mAssetManager;
+    const import_changed = build.DependencyChanged(engine_context);
+    if (!import_changed and !asset_manager.FileChanged(handle.mID)) return;
+    if ((try seen.getOrPut(engine_context.Scratch(), handle.mID)).found_existing) return;
+    if (!build.CanReload(handle.GetFileMetaData().mRelPath.items)) return;
+    build.mOutdated = false;
+    if (import_changed) build.mImportChanged = true;
+    try asset_manager.Reload(engine_context, asset_type, handle.mID, import_changed);
 }
 
 /// Every script child and DataComponent in `worlds` whose file has just been loaded and that has been waiting for it: a
 /// script is set up (SetUpScript), a DataComponent given its values, each with the saved values that waited, whose object
-/// variables are then linked
+/// variables are then linked. And every script child whose script was swapped for a new build, which can have other hooks
 fn SetUpLoaded(engine_context: *EngineContext, worlds: []const *WorldManager) !void {
     const zone = Tracy.ZoneInit("ScriptsProcessor::SetUpLoaded", @src());
     defer zone.Deinit();
@@ -1006,7 +1028,9 @@ fn SetUpLoaded(engine_context: *EngineContext, worlds: []const *WorldManager) !v
             const script_ids = try manager.GetGroup(scratch_allocator, GroupQuery{ .Component = ScriptComponent });
             for (script_ids.items) |script_id| {
                 const component = manager.GetComponent(ScriptComponent, script_id).?;
-                if (component.mInstance != null or !asset_manager.LoadEnded(component.mScriptAssetHandle.mID)) continue;
+                if (!asset_manager.LoadEnded(component.mScriptAssetHandle.mID)) continue;
+                //set up as it was added, and its script the same one since
+                if (component.mInstance != null and (ScriptValues.AssetOf(component) orelse continue).mGeneration == 0) continue;
                 try SetUpScript(ObjectType, .{ .mID = script_id, .mManager = world_manager }, engine_context);
                 any = true;
             }
@@ -1035,38 +1059,6 @@ pub fn CatchUpScript(comptime ObjectType: type, script: ObjectType, engine_conte
         };
     }
     if (asset_manager.IsLoaded(ScriptAsset, handle.mID)) try SetUpScript(ObjectType, script, engine_context);
-}
-
-/// SyncScripts for data files (DataComponent): each whose file or a project file it imports changed is built again and
-/// swapped in, every DataComponent keeping its values by field name (DataAsset.Reload). One that never built gets values
-/// now if it does
-fn SyncData(engine_context: *EngineContext, worlds: []const *WorldManager) !void {
-    const asset_manager = &engine_context.mAssetManager;
-    const scratch_allocator = engine_context.Scratch();
-    var reloaded: std.AutoHashMapUnmanaged(AssetHandle.Type, void) = .empty;
-    for (worlds) |world_manager| {
-        inline for (.{ Entity, Scene, Player, GameContext }) |ObjectType| {
-            const manager = world_manager.GetManager(ObjectType);
-            const ids = try manager.GetGroup(scratch_allocator, GroupQuery{ .Component = DataComponent });
-            for (ids.items) |id| {
-                const object: ObjectType = .{ .mID = id, .mManager = world_manager };
-                const data = object.GetComponentMut(DataComponent).?;
-                const loaded = data.AssetOf();
-                if (loaded) |data_asset| {
-                    const handle = data.mValuesFile;
-                    const import_changed = data_asset.DependencyChanged(engine_context);
-                    if (!asset_manager.FileChanged(handle.mID) and !import_changed) continue;
-                    if (reloaded.contains(handle.mID)) continue;
-                    try reloaded.put(scratch_allocator, handle.mID, {});
-                    const file_data = handle.GetFileMetaData();
-                    const abs_path = try asset_manager.GetAbsPath(scratch_allocator, file_data.mRelPath.items, file_data.mPathType);
-                    _ = try data_asset.Reload(engine_context, abs_path, file_data.mRelPath.items, import_changed);
-                } else if (data.mFile.IsIDValid() and asset_manager.FileChanged(data.mFile.mID)) {
-                    _ = try DataComponent.CatchUp(engine_context, object, .WhenReady);
-                }
-            }
-        }
-    }
 }
 
 /// Gives a script child what it needs to run its script: its variables (an instance in the script's DLL, kept from

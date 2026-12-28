@@ -6,6 +6,7 @@ const Texture2D = @This();
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Tracy = @import("../../Core/Tracy.zig");
 const GPUCounts = @import("../../Core/GPUCounts.zig");
+const LoadJob = @import("../../ECSManagers/LoadJob.zig");
 const stb = @import("../../Core/CImports.zig").stb;
 
 const JsonUtils = @import("../../Serializer/JsonUtils.zig");
@@ -167,30 +168,52 @@ mTextureId: u32 = 0,
 /// what its alpha holds (Alpha), read when it loaded
 mAlpha: Alpha = .solid,
 
-/// Loads the image in `asset_file` (any format stb reads) and hands its pixels to the renderer. A loaded texture is shared
-/// by every world: the engine's
-pub fn Init(self: *Texture2D, engine_context: *EngineContext, _: []const u8, rel_path: []const u8, asset_file: std.Io.File) !void {
-    const zone = Tracy.ZoneInit("Texture2D::Init", @src());
+/// whether it is with the renderer, under mTextureId
+mRegistered: bool = false,
+/// its pixels, RGBA8, once they are read and until the renderer has them (Prepare to Finish)
+mPixels: ?[*]u8 = null,
+
+pub const StaysInUse = true;
+
+/// Reads the image (any format stb reads), on any thread
+pub fn Prepare(self: *Texture2D, load: *const LoadJob.Context) !void {
+    try self.Decode(try load.ReadFile(), load.RelPath);
+}
+
+/// Hands its pixels to the renderer. A loaded texture is shared by every world: the engine's
+pub fn Finish(self: *Texture2D, engine_context: *EngineContext, _: *const LoadJob.Context) !void {
+    const zone = Tracy.ZoneInit("Texture2D::Finish", @src());
+    defer zone.Deinit();
+    defer self.FreePixels();
+    try self.Register(engine_context, self.mPixels, self.mWidth, self.mHeight);
+}
+
+/// Its pixels out of an image file's `contents`, and what their alpha holds. Finish takes it from there
+pub fn Decode(self: *Texture2D, contents: []const u8, rel_path: []const u8) !void {
+    const zone = Tracy.ZoneInit("Texture2D::Decode", @src());
     defer zone.Deinit();
     zone.Text(rel_path);
-
-    var file_reader = asset_file.reader(engine_context.Io(), &.{});
-    const contents = try file_reader.interface.allocRemaining(engine_context.Scratch(), .unlimited);
 
     var width: c_int = 0;
     var height: c_int = 0;
     var channels: c_int = 0;
-    stb.stbi_set_flip_vertically_on_load(1);
+    //only for this thread: others can be reading images too
+    stb.stbi_set_flip_vertically_on_load_thread(1);
     const data = stb.stbi_load_from_memory(contents.ptr, @intCast(contents.len), &width, &height, &channels, 4);
-    defer stb.stbi_image_free(data);
     if (data == null) {
         std.log.err("stbi_load_from_memory unable to correctly load the data for file {s}!", .{rel_path});
         return error.AssetInitFailed;
     }
+    self.mPixels = data;
+    self.mWidth = @intCast(width);
+    self.mHeight = @intCast(height);
+    self.mAlpha = ReadPixels(data, self.mWidth, self.mHeight);
     std.log.debug("Loaded file: {s} that is width: {d} height: {d}", .{ rel_path, width, height });
+}
 
-    self.mAlpha = ReadPixels(data, @intCast(width), @intCast(height));
-    try self.Register(engine_context, data, @intCast(width), @intCast(height));
+fn FreePixels(self: *Texture2D) void {
+    if (self.mPixels) |pixels| stb.stbi_image_free(pixels);
+    self.mPixels = null;
 }
 
 /// A texture made from `descriptor`'s pixels rather than loaded, the engine's
@@ -203,7 +226,9 @@ pub fn InitGen(self: *Texture2D, engine_context: *EngineContext, descriptor: Gen
 }
 
 pub fn Deinit(self: *Texture2D, engine_context: *EngineContext, _: std.mem.Allocator) void {
-    engine_context.mRenderer.mBackend.UnregisterTexture(engine_context, self.mTextureId);
+    self.FreePixels();
+    if (self.mRegistered) engine_context.mRenderer.mBackend.UnregisterTexture(engine_context, self.mTextureId);
+    self.mRegistered = false;
     self.mTextureId = 0;
 }
 
@@ -227,6 +252,7 @@ pub fn GetTextureHandle(self: Texture2D) u32 {
 /// Hands `width` by `height` RGBA8 pixels to the renderer (Backend.RegisterTexture) for the engine
 fn Register(self: *Texture2D, engine_context: *EngineContext, pixels: ?*const anyopaque, width: usize, height: usize) !void {
     self.mTextureId = try engine_context.mRenderer.mBackend.RegisterTexture(engine_context, pixels, width, height, GPUCounts.ENGINE);
+    self.mRegistered = true;
     self.mWidth = width;
     self.mHeight = height;
 }

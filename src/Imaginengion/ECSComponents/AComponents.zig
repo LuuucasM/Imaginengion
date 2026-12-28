@@ -82,13 +82,9 @@ pub const EComponents = enum(16) {
     GCAsset = ListInd(&ComponentsList, GCAsset),
 };
 
-/// The assets that are unloaded when their file changes, and loaded again the next time they are asked for. A script (or
-/// a data file, DataAsset) is not one of them: it is swapped for its new build in place, keeping its instances (see
-/// ScriptAsset.Reload)
+/// The assets that are unloaded when their file changes, and loaded again the next time they are asked for. The ones that
+/// load in the background aren't: they stay in use until the new version is there (LoadJob, StaysInUse and Replace)
 pub const FileUpdateList = [_]type{
-    Texture2D,
-    TextAsset,
-    AudioAsset,
     ThemeAsset,
     EnumAsset,
     SpriteAnimAsset,

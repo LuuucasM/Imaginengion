@@ -1,6 +1,5 @@
 const std = @import("std");
 const ma = @import("../../../Core/CImports.zig").miniaudio;
-const EngineContext = @import("../../../Core/EngineContext.zig");
 const MiniAudioBuffer = @This();
 
 const AUDIO_FORMAT = @import("../../../AudioManager/AudioManager.zig").AUDIO_FORMAT;
@@ -13,12 +12,7 @@ const AudioFormatToMAFormat = @import("../../../AudioManager/MiniAudioContext.zi
 mPcmFrames: ?*anyopaque = null,
 mFrameCount: u64 = 0,
 
-pub fn Init(self: *MiniAudioBuffer, engine_context: *EngineContext, rel_path: []const u8, asset_file: std.Io.File) !void {
-    const scratch_allocator = engine_context.Scratch();
-
-    var file_reader = asset_file.reader(engine_context.Io(), &.{});
-    const contents = try file_reader.interface.allocRemaining(scratch_allocator, .unlimited);
-
+pub fn Decode(self: *MiniAudioBuffer, contents: []const u8, rel_path: []const u8) !void {
     var decoder_config = ma.ma_decoder_config_init(AudioFormatToMAFormat(AUDIO_FORMAT), AUDIO_CHANNELS, SAMPLE_RATE);
 
     if (ma.ma_decode_memory(contents.ptr, contents.len, &decoder_config, &self.mFrameCount, &self.mPcmFrames) != ma.MA_SUCCESS) {
@@ -35,8 +29,9 @@ pub fn Init(self: *MiniAudioBuffer, engine_context: *EngineContext, rel_path: []
 }
 
 pub fn Deinit(self: *MiniAudioBuffer) void {
-    std.debug.assert(self.mPcmFrames != null);
-    ma.ma_free(self.mPcmFrames, null);
+    //none for one that couldn't be decoded
+    if (self.mPcmFrames) |frames| ma.ma_free(frames, null);
+    self.mPcmFrames = null;
 }
 
 pub fn GetFrameCount(self: MiniAudioBuffer) u64 {

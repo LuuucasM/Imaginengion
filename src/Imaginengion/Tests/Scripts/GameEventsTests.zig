@@ -223,8 +223,6 @@ test "a script's event handlers are found by their last parameter, whatever they
     try std.testing.expect(info.HandlerFor(GameEvents.IdOf(ScoreChanged)) != null);
     try std.testing.expect(info.HandlerFor(GameEvents.IdOf(Collided)) == null);
     try std.testing.expectEqualStrings("Scored", std.mem.span(info.HandlerFor(GameEvents.IdOf(Scored)).?.mName));
-    //an event's id is its name, the same wherever it is compiled
-    try std.testing.expectEqual(std.hash.Fnv1a_64.hash("Scored"), GameEvents.IdOf(Scored));
 }
 
 test "an event goes to every handler in the world at its phase, the game context first, until one handles it" {
@@ -396,4 +394,52 @@ test "an event with nothing in it dispatches, ignoring its phase" {
     try std.testing.expectEqual(ScriptResult.Continue, try game_world.Dispatch(engine_context, Collided{}));
     try std.testing.expectEqualStrings("B", gHandled.items);
     try std.testing.expectEqual(@as(usize, 0), game_world.mGameEventManager.GetQueue(.AfterPhysics).mEntries.items.len);
+}
+
+/// The versions of one event, Scored, that scripts could have been built with
+const Versions = struct {
+    const Same = struct {
+        const Scored = struct {
+            pub const Phase: GameEvents.GamePhase = .AfterUpdate;
+            mPoints: u32 = 7,
+            mBy: Entity = .uninit,
+        };
+    };
+    const Longer = struct {
+        const Scored = struct {
+            pub const Phase: GameEvents.GamePhase = .AfterUpdate;
+            mPoints: u32 = 0,
+            mBy: Entity = .uninit,
+            mTeam: u8 = 0,
+        };
+    };
+    const Signed = struct {
+        const Scored = struct {
+            pub const Phase: GameEvents.GamePhase = .AfterUpdate;
+            mPoints: i32 = 0,
+            mBy: Entity = .uninit,
+        };
+    };
+    const Won = struct {
+        const Ended = struct {
+            pub const Phase: GameEvents.GamePhase = .AfterUpdate;
+            mHow: ?enum { Won, Lost } = null,
+        };
+    };
+    const Lost = struct {
+        const Ended = struct {
+            pub const Phase: GameEvents.GamePhase = .AfterUpdate;
+            mHow: ?enum { Lost, Won } = null,
+        };
+    };
+};
+
+test "an event's id is the same in every build of the same version of it, and another once what is in it changes" {
+    const id = GameEvents.IdOf(Scored);
+    try std.testing.expectEqual(id, GameEvents.IdOf(Versions.Same.Scored));
+    try std.testing.expect(id != GameEvents.IdOf(Versions.Longer.Scored));
+    try std.testing.expect(id != GameEvents.IdOf(Versions.Signed.Scored));
+    try std.testing.expect(id != GameEvents.IdOf(ScoreChanged));
+    //the same bytes, meaning something else
+    try std.testing.expect(GameEvents.IdOf(Versions.Won.Ended) != GameEvents.IdOf(Versions.Lost.Ended));
 }

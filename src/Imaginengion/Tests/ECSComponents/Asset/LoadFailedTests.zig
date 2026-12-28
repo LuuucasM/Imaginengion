@@ -10,6 +10,8 @@ const FileMetaData = Assets.FileMetaData;
 const TextAsset = Assets.TextAsset;
 const AssetHandle = @import("../../../ECSObjects/AssetHandle.zig");
 const AudioAsset = Assets.AudioAsset;
+const EnumAsset = Assets.EnumAsset;
+const DataAsset = Assets.DataAsset;
 const PendingDelete = Assets.PendingDelete;
 const EngineFiles = @import("../../../GameBuild/EngineFiles.zig");
 
@@ -83,7 +85,7 @@ test "a change to the file clears the mark so the next GetAsset tries again" {
     const keep_allocator = engine_context.Keep();
 
     const asset_id = try CreateMissingFileAsset(engine_context);
-    try asset_manager.MarkLoadFailed(engine_context, TextAsset, asset_id);
+    try asset_manager.MarkLoadFailed(engine_context, EnumAsset, asset_id);
 
     //what OnUpdate queues when it sees the file's mtime or size change
     try asset_manager.mEventManager.Insert(keep_allocator, .EndOfFrame, .{ .FileUpdate = .{ .mAssetID = asset_id } });
@@ -93,7 +95,7 @@ test "a change to the file clears the mark so the next GetAsset tries again" {
     try std.testing.expect(asset_manager.mECSManager.IsActiveEntity(asset_id));
 
     //no longer short-circuited: it really tries the file now, which here is missing
-    try std.testing.expectError(error.FileNotFound, asset_manager.GetAsset(engine_context, TextAsset, asset_id, .Now));
+    try std.testing.expectError(error.FileNotFound, asset_manager.GetAsset(engine_context, EnumAsset, asset_id, .Now));
 }
 
 test "a change to the file marks it changed until the next update clears it" {
@@ -184,16 +186,16 @@ test "a file that failed as one kind of asset is still tried as another" {
 
     //a .zig file that can't be a data file, say
     const asset_id = try CreateMissingFileAsset(engine_context);
-    try asset_manager.MarkLoadFailed(engine_context, TextAsset, asset_id);
-    try std.testing.expect(asset_manager.HasLoadFailed(TextAsset, asset_id));
-    try std.testing.expect(!asset_manager.HasLoadFailed(AudioAsset, asset_id));
+    try asset_manager.MarkLoadFailed(engine_context, DataAsset, asset_id);
+    try std.testing.expect(asset_manager.HasLoadFailed(DataAsset, asset_id));
+    try std.testing.expect(!asset_manager.HasLoadFailed(EnumAsset, asset_id));
     //tried, which here is a missing file
-    try std.testing.expectError(error.FileNotFound, asset_manager.GetAsset(engine_context, AudioAsset, asset_id, .Now));
+    try std.testing.expectError(error.FileNotFound, asset_manager.GetAsset(engine_context, EnumAsset, asset_id, .Now));
 
     //both are remembered, and forgotten together when the file changes
-    try asset_manager.MarkLoadFailed(engine_context, AudioAsset, asset_id);
-    try std.testing.expect(asset_manager.HasLoadFailed(TextAsset, asset_id) and asset_manager.HasLoadFailed(AudioAsset, asset_id));
+    try asset_manager.MarkLoadFailed(engine_context, EnumAsset, asset_id);
+    try std.testing.expect(asset_manager.HasLoadFailed(DataAsset, asset_id) and asset_manager.HasLoadFailed(EnumAsset, asset_id));
     try asset_manager.mEventManager.Insert(engine_context.Keep(), .EndOfFrame, .{ .FileUpdate = .{ .mAssetID = asset_id } });
     try asset_manager.ProcessDestroyedAssets(engine_context);
-    try std.testing.expect(!asset_manager.HasLoadFailed(TextAsset, asset_id) and !asset_manager.HasLoadFailed(AudioAsset, asset_id));
+    try std.testing.expect(!asset_manager.HasLoadFailed(DataAsset, asset_id) and !asset_manager.HasLoadFailed(EnumAsset, asset_id));
 }

@@ -7,6 +7,7 @@ const Vec2 = MathTypes.Vec2;
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Tracy = @import("../../Core/Tracy.zig");
 const Texture2D = @import("Texture2D.zig");
+const LoadJob = @import("../../ECSManagers/LoadJob.zig");
 const TextLayout = @import("../../Renderer/TextLayout.zig");
 const TextAsset = @This();
 
@@ -29,6 +30,8 @@ pub const Name: []const u8 = "TextAsset";
 const BOX_IND = 351;
 
 mGlyphs: [GYLPH_SET_SIZE]GlyphInfo = undefined,
+/// whether they have been filled in, each with kernings to let go of
+mHasGlyphs: bool = false,
 mDistanceRange: u32 = 0,
 mSize: u32 = 0,
 mLineHeight: f32 = 0.0,
@@ -41,91 +44,84 @@ mAtlas: Texture2D = .{},
 /// before laying it out (TextLayout.Reach). Null until then, which bounds nothing
 mReach: ?TextLayout.FontReach = null,
 
-/// `abs_path` is the font's, or in a packaged game its atlas .json's (AManager.PackagedPath): only the atlas's files are
-/// read, from next to it. The font itself is only needed to generate them
-pub fn Init(self: *TextAsset, engine_context: *EngineContext, abs_path: []const u8, rel_path: []const u8, _: std.Io.File) !void {
-    //builds the font atlas, which makes this one of the slowest asset loads
-    const zone = Tracy.ZoneInit("TextAsset::Init", @src());
-    defer zone.Deinit();
-    zone.Text(rel_path);
+pub const StaysInUse = true;
 
-    const scratch_allocator = engine_context.Scratch();
+/// Reads the font's atlas, made first if there is none yet, which makes this one of the slowest loads. The load's path is
+/// the font's, or in a packaged game its atlas .json's (AManager.PackagedPath): only the atlas's files are
+/// read, from next to it. The font itself is only needed to generate them
+pub fn Prepare(self: *TextAsset, load: *const LoadJob.Context) !void {
+    const zone = Tracy.ZoneInit("TextAsset::Prepare", @src());
+    defer zone.Deinit();
+    zone.Text(load.RelPath);
 
     //the generated files sit next to the font, so they are built from the absolute path: the rel path is
     //relative to the project (or engine) folder, not the working directory the files are opened from
-    const ext = std.fs.path.extension(abs_path);
-    const base_path = abs_path[0 .. abs_path.len - ext.len];
-
-    const name_png = try std.fmt.allocPrint(scratch_allocator, "{s}.png", .{base_path});
-    const name_json = try std.fmt.allocPrint(scratch_allocator, "{s}.json", .{base_path});
-
-    //test to see if both of the files are present already
-    var file_json: ?std.Io.File = std.Io.Dir.cwd().openFile(engine_context.Io(), name_json, .{}) catch |err| switch (err) {
-        error.FileNotFound => null,
-        else => return err,
-    };
-    var file_png: ?std.Io.File = std.Io.Dir.cwd().openFile(engine_context.Io(), name_png, .{}) catch |err| switch (err) {
-        error.FileNotFound => null,
-        else => return err,
-    };
+    const ext = std.fs.path.extension(load.AbsPath);
+    const base_path = load.AbsPath[0 .. load.AbsPath.len - ext.len];
+    const name_png = try std.fmt.allocPrint(load.Arena, "{s}.png", .{base_path});
+    const name_json = try std.fmt.allocPrint(load.Arena, "{s}.json", .{base_path});
 
     //if one of them is missing then we generate new files using msdfgen
-    if (file_png == null or file_json == null) {
-        if (file_json) |f| f.close(engine_context.Io());
-        if (file_png) |f| f.close(engine_context.Io());
-
-        std.log.info("Font generated files not found for {s}.\n Generating files now.", .{rel_path});
-
-        var child = try std.process.spawn(
-            engine_context.Io(),
-            .{
-                .argv = &[_][]const u8{
-                    "./src/Imaginengion/Vendor/msdfgen/msdf-atlas-gen.exe",
-                    "-type",
-                    "msdf",
-                    "-font",
-                    abs_path,
-                    "-charset",
-                    "./src/Imaginengion/EngineAssets/fonts/charset.txt",
-                    "-size",
-                    "64",
-                    "-pxrange",
-                    "4",
-                    "-imageout",
-                    name_png,
-                    "-json",
-                    name_json,
-                },
-                .stdin = .inherit,
-                .stdout = .inherit,
-                .stderr = .inherit,
-            },
-        );
-        const result = try child.wait(engine_context.Io());
-
-        if (result != .exited) {
-            std.log.err("Unable to correctly generate text files {s}. It terminated by {s}!", .{ rel_path, @tagName(result) });
-            return error.AssetInitFailed;
-        }
-        if (result.exited != 0) {
-            std.log.err("Unable to correctly generate text files {s} exited with code {d}!", .{ rel_path, result.exited });
-            return error.AssetInitFailed;
-        }
-        std.log.info("text {s} generated success!\n", .{rel_path});
-
-        file_json = try std.Io.Dir.cwd().openFile(engine_context.Io(), name_json, .{});
-        file_png = try std.Io.Dir.cwd().openFile(engine_context.Io(), name_png, .{});
+    const cwd = std.Io.Dir.cwd();
+    const both_there = for ([_][]const u8{ name_png, name_json }) |name| {
+        cwd.access(load.Io, name, .{}) catch |err| switch (err) {
+            error.FileNotFound => break false,
+            else => return err,
+        };
+    } else true;
+    if (!both_there) {
+        //says it is missing, rather than the tool saying it can't read it
+        try cwd.access(load.Io, load.AbsPath, .{});
+        try MakeAtlas(load, name_png, name_json);
     }
-    defer file_json.?.close(engine_context.Io());
-    defer file_png.?.close(engine_context.Io());
 
-    var json_reader = file_json.?.reader(engine_context.Io(), &.{});
-    const contents = try json_reader.interface.allocRemaining(scratch_allocator, .unlimited);
-    try self.ReadAtlasJson(engine_context.mAssetManager.KeepFor(TextAsset), scratch_allocator, contents);
+    try self.ReadAtlasJson(load.Keep, load.Arena, try cwd.readFileAlloc(load.Io, name_json, load.Arena, .unlimited));
+    const rel_ext = std.fs.path.extension(load.RelPath);
+    const atlas_rel_path = try std.fmt.allocPrint(load.Arena, "{s}.png", .{load.RelPath[0 .. load.RelPath.len - rel_ext.len]});
+    try self.mAtlas.Decode(try cwd.readFileAlloc(load.Io, name_png, load.Arena, .unlimited), atlas_rel_path);
+}
 
-    const rel_ext = std.fs.path.extension(rel_path);
-    const atlas_rel_path = try std.fmt.allocPrint(scratch_allocator, "{s}.png", .{rel_path[0 .. rel_path.len - rel_ext.len]});
-    try self.mAtlas.Init(engine_context, name_png, atlas_rel_path, file_png.?);
+pub fn Finish(self: *TextAsset, engine_context: *EngineContext, load: *const LoadJob.Context) !void {
+    try self.mAtlas.Finish(engine_context, load);
+}
+
+/// Has msdf-atlas-gen write the font's atlas, a picture and a .json saying where each letter is in it
+fn MakeAtlas(load: *const LoadJob.Context, name_png: []const u8, name_json: []const u8) !void {
+    std.log.info("Font generated files not found for {s}.\n Generating files now.", .{load.RelPath});
+    var child = try std.process.spawn(load.Io, .{
+        .argv = &[_][]const u8{
+            "./src/Imaginengion/Vendor/msdfgen/msdf-atlas-gen.exe",
+            "-type",
+            "msdf",
+            "-font",
+            load.AbsPath,
+            "-charset",
+            "./src/Imaginengion/EngineAssets/fonts/charset.txt",
+            "-size",
+            "64",
+            "-pxrange",
+            "4",
+            "-imageout",
+            name_png,
+            "-json",
+            name_json,
+        },
+        .stdin = .inherit,
+        .stdout = .inherit,
+        .stderr = .inherit,
+    });
+    //told to stop (the engine is closing), so it is too. Nothing once it has ended by itself
+    defer child.kill(load.Io);
+    const result = try child.wait(load.Io);
+    if (result != .exited) {
+        std.log.err("Unable to correctly generate text files {s}. It terminated by {s}!", .{ load.RelPath, @tagName(result) });
+        return error.AssetInitFailed;
+    }
+    if (result.exited != 0) {
+        std.log.err("Unable to correctly generate text files {s} exited with code {d}!", .{ load.RelPath, result.exited });
+        return error.AssetInitFailed;
+    }
+    std.log.info("text {s} generated success!\n", .{load.RelPath});
 }
 
 /// Assets are shared through reference counted handles instead of being copied, and this one owns a GPU
@@ -136,8 +132,8 @@ pub fn Clone(_: *const TextAsset, _: *EngineContext, _: std.mem.Allocator) !Text
 }
 
 pub fn Deinit(self: *TextAsset, engine_context: *EngineContext, keep_allocator: std.mem.Allocator) void {
-    for (self.mGlyphs, 0..) |_, i| {
-        self.mGlyphs[i].mKernings.deinit();
+    if (self.mHasGlyphs) {
+        for (&self.mGlyphs) |*glyph| glyph.mKernings.deinit();
     }
     self.mAtlas.Deinit(engine_context, keep_allocator);
 }
@@ -187,6 +183,7 @@ pub fn ReadAtlasJson(self: *TextAsset, keep_allocator: std.mem.Allocator, scratc
 
     //every slot starts as no glyph (mAdvance -1), so one the font has no glyph for is never read as garbage
     for (&self.mGlyphs) |*glyph| glyph.* = .{ .mKernings = KerningsT.init(keep_allocator) };
+    self.mHasGlyphs = true;
     for (file.glyphs) |read| {
         //the glyph's corners are kept as (left, top) and (right, bottom)
         var glyph = GlyphInfo{ .mAdvance = read.advance, .mKernings = KerningsT.init(keep_allocator) };

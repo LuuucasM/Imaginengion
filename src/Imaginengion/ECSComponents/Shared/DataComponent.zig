@@ -168,10 +168,16 @@ pub fn UIRender(self: *DataComponent, ui: *Inspector.Builder) !void {
         if (asset_manager.HasLoadFailed(DataAsset, self.mFile.mID)) try ui.Note("doesn't compile, the log says why");
         return;
     }
+    try ui.LiveNote(self, ChangeNote);
     switch (ui.mObject) {
         inline .Entity, .Scene, .Player, .GameContext => |object| try ScriptValues.BuildFieldsFor(DataComponent, ui.mEngineContext, ui.mParent, ui.mRoot, object),
         else => {},
     }
+}
+
+fn ChangeNote(self: *const DataComponent) []const u8 {
+    const asset = self.AssetOf() orelse return "";
+    return asset.mBuild.ChangeNote(self.mValuesFile.mManager.IsLoading(DataAsset, self.mValuesFile.mID));
 }
 
 /// The file and the values by name (ScriptValues.Write), the way a script is saved

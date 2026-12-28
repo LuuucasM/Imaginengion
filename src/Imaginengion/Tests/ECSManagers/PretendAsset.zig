@@ -7,13 +7,14 @@ const LoadJob = @import("../../ECSManagers/LoadJob.zig");
 /// Two, for one file being loaded as two kinds at once
 pub const One = PretendAsset("PretendOne");
 pub const Two = PretendAsset("PretendTwo");
-pub const ALL = [_]type{ One, Two };
+pub const ALL = [_]type{ One, Two, Swapped };
 
 fn PretendAsset(comptime name: []const u8) type {
     return struct {
         const Self = @This();
 
         pub const Name: []const u8 = name;
+        pub const StaysInUse = true;
 
         /// What the tests set and look at, by any thread
         pub var gHold: std.atomic.Value(bool) = .init(false);
@@ -76,3 +77,48 @@ fn PretendAsset(comptime name: []const u8) type {
         }
     };
 }
+
+/// One that stays in use while its file is loaded again and is replaced together with the others, as a script is. Loading a file that says
+/// "slow" is held up by gHold, and one that says "broken" fails
+pub const Swapped = struct {
+    pub const Name: []const u8 = "PretendSwapped";
+    pub const ReplacedTogether = true;
+
+    pub var gHold: std.atomic.Value(bool) = .init(false);
+    pub var gPrepares: std.atomic.Value(u32) = .init(0);
+
+    mText: std.ArrayList(u8) = .empty,
+    /// How often it was replaced, and how often it was told it couldn't be
+    mReplaced: u32 = 0,
+    mFailed: u32 = 0,
+
+    pub fn Reset() void {
+        gHold.store(false, .release);
+        gPrepares.store(0, .release);
+    }
+
+    pub fn Prepare(_: *Swapped, load: *const LoadJob.Context) !void {
+        _ = gPrepares.fetchAdd(1, .acq_rel);
+        const text = try load.ReadFile();
+        while (std.mem.startsWith(u8, text, "slow") and gHold.load(.acquire)) try load.Io.sleep(.fromMilliseconds(1), .awake);
+        if (std.mem.startsWith(u8, text, "broken")) return error.AssetInitFailed;
+    }
+
+    pub fn Finish(self: *Swapped, engine_context: *EngineContext, load: *const LoadJob.Context) !void {
+        self.mText.clearRetainingCapacity();
+        try self.mText.appendSlice(engine_context.mAssetManager.KeepFor(Swapped), try load.ReadFile());
+    }
+
+    pub fn Replace(self: *Swapped, engine_context: *EngineContext, load: *const LoadJob.Context, failure: ?anyerror) !void {
+        if (failure != null) {
+            self.mFailed += 1;
+            return;
+        }
+        try self.Finish(engine_context, load);
+        self.mReplaced += 1;
+    }
+
+    pub fn Deinit(self: *Swapped, _: *EngineContext, keep_allocator: std.mem.Allocator) void {
+        self.mText.deinit(keep_allocator);
+    }
+};

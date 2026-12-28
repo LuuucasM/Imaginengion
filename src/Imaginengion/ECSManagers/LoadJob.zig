@@ -6,6 +6,13 @@
 //!     pub fn Finish(self: *T, engine_context: *EngineContext, load: *const LoadJob.Context) !void
 //! and, if some of its files have nothing slow to do, which are then loaded when they are asked for:
 //!     pub fn NothingToPrepare(engine_context: *EngineContext, rel_path: []const u8) bool
+//! and, if a loaded one stays in use while its changed file is loaded again (AManager.Reload), one of these. The first is
+//! for one that can simply be exchanged for the new one, which is finished first; it stays if that can't be loaded:
+//!     pub const StaysInUse = true;
+//!     /// Puts the new one in its place itself, in place of Finish, or carries on without if its Prepare failed (`failure`)
+//!     pub fn Replace(self: *T, engine_context: *EngineContext, load: *const LoadJob.Context, failure: ?anyerror) !void
+//! and with either, if every one of its kind being loaded again has to take its place at once (AManager.FinishLoads):
+//!     pub const ReplacedTogether = true;
 //! The asset is filled in here, outside the asset ECS: a component moves in memory when another is added or removed, and
 //! having the component is what says an asset is loaded. The main thread moves it in once it is finished.
 //! The asset needs no lock: the main thread makes the job and starts it (Io.async), only the thread running it touches the
@@ -33,6 +40,8 @@ pub const Context = struct {
     Keep: std.mem.Allocator,
     /// For what is only needed while loading: all of it goes with the job
     Arena: std.mem.Allocator,
+    /// When the load was started, by the clock files are dated with: a file changed since may not have been read as it is now
+    Started: std.Io.Timestamp,
     /// The open project's folder, null with none open, and the environment programs are run in
     ProjectPath: ?[]const u8,
     Environ: std.process.Environ,
@@ -45,6 +54,7 @@ pub const Context = struct {
             .Io = engine_context.Io(),
             .Keep = keep_allocator,
             .Arena = engine_context.Scratch(),
+            .Started = .now(engine_context.Io(), .real),
             .ProjectPath = if (engine_context.mProject.IsOpen()) engine_context.mProject.mPath.items else null,
             .Environ = engine_context.mEnviron,
         };
@@ -59,6 +69,11 @@ pub const Context = struct {
     }
 };
 
+/// Whether a loaded asset of a type stays in use while its changed file is loaded again
+pub fn StaysInUse(comptime asset_type: type) bool {
+    return @hasDecl(asset_type, "Replace") or @hasDecl(asset_type, "StaysInUse");
+}
+
 /// How one asset type is loaded, with the type erased. The asset manager has one for each type that loads in the background
 /// (AManager.mLoaders), filled in by the engine: a script DLL asking for an asset has code of its own for all this, which
 /// must not be what is running on another thread when the DLL goes
@@ -68,6 +83,10 @@ pub const Loader = struct {
     mMake: *const fn (allocator: std.mem.Allocator) std.mem.Allocator.Error!*anyopaque,
     mPrepare: *const fn (asset: *anyopaque, load: *const Context) anyerror!void,
     mFinish: *const fn (asset: *anyopaque, engine_context: *EngineContext, load: *const Context) anyerror!void,
+    /// Puts `prepared` in the place of the one in use, leaving what is to be dropped in it. Null for a type whose changed
+    /// file unloads it instead
+    mReplace: ?*const fn (prepared: *anyopaque, engine_context: *EngineContext, asset_id: u32, load: *const Context, failure: ?anyerror) anyerror!void,
+    mReplacedTogether: bool,
     mNothingToPrepare: *const fn (engine_context: *EngineContext, rel_path: []const u8) bool,
     /// Moves the asset into the asset ECS, onto `asset_id`
     mAdd: *const fn (asset: *anyopaque, engine_context: *EngineContext, asset_id: u32) anyerror!void,
@@ -97,6 +116,19 @@ pub const Loader = struct {
             fn Finish(asset: *anyopaque, engine_context: *EngineContext, load: *const Context) anyerror!void {
                 try Typed(asset).Finish(engine_context, load);
             }
+            fn Replace(prepared: *anyopaque, engine_context: *EngineContext, asset_id: u32, load: *const Context, failure: ?anyerror) anyerror!void {
+                const current = engine_context.mAssetManager.GetLoadedAsset(asset_type, asset_id) orelse return;
+                if (@hasDecl(asset_type, "Replace")) return try current.Replace(engine_context, load, failure);
+                var failed = failure;
+                if (failed == null) Typed(prepared).Finish(engine_context, load) catch |err| {
+                    failed = err;
+                };
+                if (failed) |err| {
+                    std.log.err("{s} changed but can't be loaded as it is now ({s}), so the version from before stays in use", .{ load.RelPath, @errorName(err) });
+                    return;
+                }
+                std.mem.swap(asset_type, current, Typed(prepared));
+            }
             fn NothingToPrepare(engine_context: *EngineContext, rel_path: []const u8) bool {
                 return if (@hasDecl(asset_type, "NothingToPrepare")) asset_type.NothingToPrepare(engine_context, rel_path) else false;
             }
@@ -121,6 +153,8 @@ pub const Loader = struct {
             .mMake = &fns.Make,
             .mPrepare = &fns.Prepare,
             .mFinish = &fns.Finish,
+            .mReplace = if (StaysInUse(asset_type)) &fns.Replace else null,
+            .mReplacedTogether = @hasDecl(asset_type, "ReplacedTogether"),
             .mNothingToPrepare = &fns.NothingToPrepare,
             .mAdd = &fns.Add,
             .mDrop = &fns.Drop,
@@ -160,6 +194,8 @@ mOption: LoadOption = .WhenReady,
 /// Its file changed after it started, so what it read may be the old contents: it is thrown away and loaded again.
 /// Only the main thread's
 mStale: bool = false,
+/// The asset is loaded and in use, and this is its changed file being loaded again (AManager.Reload)
+mReplaces: bool = false,
 /// Another kind the same file is being loaded as (LoadingComponent.mFirst)
 mNext: ?*LoadJob = null,
 
@@ -184,6 +220,7 @@ fn Create(loader: *const Loader, engine_context: *EngineContext, kind: usize, ab
         .Io = engine_context.mJobPool.mIo orelse engine_context.Io(),
         .Keep = loader.mKeepFor(engine_context),
         .Arena = arena,
+        .Started = .now(engine_context.Io(), .real),
         .ProjectPath = if (engine_context.mProject.IsOpen()) try arena.dupe(u8, engine_context.mProject.mPath.items) else null,
         .Environ = engine_context.mEnviron,
     };

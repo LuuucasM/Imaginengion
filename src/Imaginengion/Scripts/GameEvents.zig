@@ -7,8 +7,10 @@
 //! event's type: each world keeps the events sent in it as bytes tagged with the event's id (GameEventManager), and at
 //! the event's phase hands them to the scripts with a handler for that id (ScriptsProcessor.ProcessGameEvents).
 //! world.Dispatch (WorldManager.Dispatch) sends one to the same handlers right away instead, skipping the queue and phase.
-//! The id comes from the event's name, the same in every script's DLL. That is safe through renames and edits because
-//! a script is rebuilt whenever a file it imports changes, and stops if that rebuild fails (ScriptsProcessor.SyncScripts)
+//! The id comes from the event's name and what is in it, the same in every script's DLL built with the same version of it.
+//! A script is rebuilt whenever a file it imports changes, everything rebuilt is swapped in at once, and one stops if that
+//! rebuild fails (ScriptsProcessor.SyncScripts), so scripts don't miss each other's events. Should two builds with
+//! different versions ever meet, the ids differ, so neither reads the other's bytes wrong
 const std = @import("std");
 const Entity = @import("../ECSObjects/Entity.zig");
 const Scene = @import("../ECSObjects/Scene.zig");
@@ -37,9 +39,40 @@ pub fn NameOf(comptime T: type) [:0]const u8 {
     return full[if (std.mem.lastIndexOfScalar(u8, full, '.')) |dot| dot + 1 else 0..];
 }
 
-/// An event's id, what its queued bytes and its handlers are matched by: the same in every DLL built with it
+/// An event's id, what its queued bytes and its handlers are matched by: the same in every DLL built with it as it is now
 pub fn IdOf(comptime T: type) u64 {
-    return comptime std.hash.Fnv1a_64.hash(NameOf(T));
+    return comptime blk: {
+        @setEvalBranchQuota(100_000);
+        var hash = std.hash.Fnv1a_64.init();
+        hash.update(NameOf(T));
+        HashLayout(T, &hash);
+        break :blk hash.final();
+    };
+}
+
+/// Everything about how a value of type T is laid out as bytes that an edit to it can change, down to its numbers. A type
+/// an event can't have in it (Check) only goes by its size
+fn HashLayout(comptime T: type, comptime hash: *std.hash.Fnv1a_64) void {
+    hash.update(std.fmt.comptimePrint("{s}{d}", .{ @tagName(@typeInfo(T)), @sizeOf(T) }));
+    if (T == Entity or T == Scene or T == Player or T == GameContext) return;
+    switch (@typeInfo(T)) {
+        .int => |int| hash.update(@tagName(int.signedness)),
+        .array => |array| HashLayout(array.child, hash),
+        .optional => |optional| HashLayout(optional.child, hash),
+        .vector => |vector| HashLayout(vector.child, hash),
+        .@"enum" => |info| for (info.field_names, 0..) |name, i| {
+            hash.update(std.fmt.comptimePrint("{s}{d}", .{ name, @intFromEnum(@field(T, info.field_names[i])) }));
+        },
+        .@"struct" => |info| for (info.field_names, info.field_types) |name, field_type| {
+            hash.update(std.fmt.comptimePrint("{s}{d}", .{ name, @bitOffsetOf(T, name) }));
+            HashLayout(field_type, hash);
+        },
+        .@"union" => |info| for (info.field_names, info.field_types) |name, field_type| {
+            hash.update(name);
+            HashLayout(field_type, hash);
+        },
+        else => {},
+    }
 }
 
 pub fn PhaseOf(comptime T: type) GamePhase {
