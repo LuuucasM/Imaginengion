@@ -249,6 +249,8 @@ pub fn Core(comptime Self: type) type {
                 //right for a root sitting at the origin: a child needs the pass to pick up its parent's
                 //world transform, or it renders at the origin at its own local size
                 if (component_ind == ECSManagerT.ComponentInd(EntityTransformComponent)) {
+                    //drawn where it comes in, also one copied from something that was moving (DrawBlend)
+                    if (self.mECSManager.GetComponentMut(EntityTransformComponent, obj_id)) |transform| transform._MarkJumped();
                     if (!self.mECSManager.HasComponent(TransformDirtyTag, obj_id)) {
                         _ = try self.mECSManager.AddComponentSync(engine_context, obj_id, TransformDirtyTag{});
                     }

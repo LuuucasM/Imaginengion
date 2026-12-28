@@ -8,6 +8,8 @@ const EngineContext = @import("../../Core/EngineContext.zig");
 const WorldManager = @import("../../Core/WorldManager.zig");
 const Timer = @import("../../Core/Timer.zig");
 const GameTick = @import("../../Programs/GameTick.zig");
+const DrawBlend = @import("../../Core/DrawBlend.zig");
+const TransformSystem = @import("../../Physics/TransformSystem.zig");
 const TickInput = @import("../../Inputs/TickInput.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
 const Scene = @import("../../ECSObjects/Scene.zig");
@@ -167,6 +169,9 @@ fn TestGame(comptime world_type: EngineContext.WorldType) type {
             engine_context.mScheduler.BeginLoop(engine_context, 0, &.{world_type});
             try GameTick.BuildTree(world_type, engine_context);
             try GameTick.Run(world_type, engine_context, self, &self.mInput);
+            //up to where its frame is drawn, which must change nothing for the game
+            try engine_context.mSystems.RunSystem(TransformSystem, engine_context, .{self.World()});
+            try DrawBlend.Blend(engine_context, self.World());
         }
     };
 }

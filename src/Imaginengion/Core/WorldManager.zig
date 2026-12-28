@@ -8,6 +8,7 @@ const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 const LayerType = @import("../ECSComponents/Scene/SceneComponent.zig").LayerType;
 const OverlayCanvas = @import("../Math/OverlayCanvas.zig");
 const WorldBVH = @import("WorldBVH.zig");
+const DrawBlend = @import("DrawBlend.zig");
 const WorldClocks = @import("WorldClocks.zig");
 const CodeTimers = @import("CodeTimers.zig");
 const ActionInput = @import("../Inputs/ActionInput.zig");
@@ -111,8 +112,11 @@ mActionInput: ActionInput = .empty,
 /// Everything in this world that takes up space, one tree per layer: built at the start of each frame (BuildBVH), refit
 /// as things move. Names entities by id, so it goes with them
 mBVH: WorldBVH = .{},
+/// What moved, drawn on its way between two game steps
+mDrawBlend: DrawBlend = .empty,
 
-/// The world's trees over what it has now. Places what was made at the last commit first, since nothing has yet
+/// The world's trees over what it has now. Places what was made at the last commit first, since nothing has yet, where the
+/// game has it rather than where the last frame drew it (DrawBlend)
 pub fn BuildBVH(self: *WorldManager, engine_context: *EngineContext) !void {
     try engine_context.mSystems.RunSystem(TransformSystem, engine_context, .{self});
     try engine_context.mSystems.RunSystem(BVHBuildSystem, engine_context, .{ self, BVHBuildSystem.AssetFonts{ .mEngineContext = engine_context } });
@@ -247,6 +251,7 @@ pub fn Deinit(self: *WorldManager, engine_context: *EngineContext) void {
     self.mGameEventManager.Deinit(self.Keep());
     self.mBVH.Deinit(self.Keep());
     self.mActionInput.Deinit(self.Keep());
+    self.mDrawBlend.Deinit(self.Keep());
     self.mMemory.Detach();
 }
 
@@ -326,6 +331,7 @@ pub fn clearAndFree(self: *WorldManager, engine_context: *EngineContext, options
     if (options == .All) self.mRandom = null;
     //so does the tree
     if (options == .All or options == .EManager) self.mBVH.Clear();
+    if (options == .All or options == .EManager) self.mDrawBlend.Reset();
     //asks about the world that is going. Safe from inside this world's own ProcessEvents: its loop sees the list empty
     if (options == .All) self.mEventManager.EventsReset(self.Keep(), .ClearAndFree);
     //game events too, which can name the entities going
@@ -375,6 +381,7 @@ pub fn Copy(self: *WorldManager, engine_context: *EngineContext, other_world: *W
     other_world.mCodeTimers.clearAndFree(engine_context);
     //nor what is pressed: nothing in the copy has been
     other_world.mActionInput.Reset(other_world.Keep());
+    other_world.mDrawBlend.Reset();
     //nor where its random numbers had got to: the copy's are seeded anew, so each play gets its own
     other_world.mRandom = null;
 }

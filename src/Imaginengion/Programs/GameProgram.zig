@@ -26,6 +26,7 @@ const UIManager = @import("../UI/UIManager.zig");
 const PointerSystem = @import("../Pointer/PointerSystem.zig");
 const GameStats = @import("GameStats.zig");
 const GameTick = @import("GameTick.zig");
+const DrawBlend = @import("../Core/DrawBlend.zig");
 const Profiler = @import("../Core/Profiler.zig");
 const EventResult = @import("../Events/EventManager.zig").EventResult;
 
@@ -179,9 +180,9 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         const input_zone = Tracy.ZoneInit("Inputs Section", @src());
         defer input_zone.Deinit();
         try engine_context.mAppWindow.PollInputEvents(engine_context);
-        //what the pointer is over, found in the world as it is now, before anything in a tick changes it
-        try GameTick.BuildTree(.Game, engine_context);
+        //what the pointer is over, found in the last frame as the player sees it: before the tree is built again
         try self.mInput.Gather(engine_context, .{ .mAt = try PointerInput(engine_context), .mOverGame = true }, true);
+        try GameTick.BuildTree(.Game, engine_context);
     }
     //---------------Inputs End-------------------
 
@@ -216,6 +217,7 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         const world_transform_zone = Tracy.ZoneInit("World Transform Update Section", @src());
         defer world_transform_zone.Deinit();
         try engine_context.mSystems.RunSystem(TransformSystem, engine_context, .{game_world});
+        if (engine_context.mScheduler.CanRun(.Render)) try DrawBlend.Blend(engine_context, game_world);
     }
     //---------------End World Transform Update ------------
 

@@ -17,6 +17,36 @@ const InternalData = struct {
     WorldPosition: Vec3(f32) = .{ .x = 0.0, .y = 0.0, .z = 0.0 },
     WorldRotation: Quat(f32) = .{ .w = 1.0, .x = 0.0, .y = 0.0, .z = 0.0 },
     WorldScale: Vec3(f32) = .{ .x = 1.0, .y = 1.0, .z = 1.0 },
+    /// Where it was before the last game steps, for drawing it on the way (Core/DrawBlend.zig). Only drawing goes by it
+    Last: Placement = .{},
+    /// It is to be drawn where it next is, not sliding there from Last: it has just come into the world, or jumped
+    Jumped: bool = true,
+};
+
+/// A whole world transform
+pub const Placement = struct {
+    Position: Vec3(f32) = .{ .x = 0.0, .y = 0.0, .z = 0.0 },
+    Rotation: Quat(f32) = .{ .w = 1.0, .x = 0.0, .y = 0.0, .z = 0.0 },
+    Scale: Vec3(f32) = .{ .x = 1.0, .y = 1.0, .z = 1.0 },
+
+    /// `fraction` of the way to `target`, 0 to 1. Turns the short way round
+    pub fn Toward(self: Placement, target: Placement, fraction: f32) Placement {
+        //a quaternion and its negative are the same turn: from whichever is nearer, or it would go the long way
+        const near: f32 = if (self.Rotation.Dot(target.Rotation) < 0) -1 else 1;
+        const from = near * (1 - fraction);
+        var rotation = Quat(f32){
+            .w = self.Rotation.w * from + target.Rotation.w * fraction,
+            .x = self.Rotation.x * from + target.Rotation.x * fraction,
+            .y = self.Rotation.y * from + target.Rotation.y * fraction,
+            .z = self.Rotation.z * from + target.Rotation.z * fraction,
+        };
+        rotation.Normalize();
+        return .{
+            .Position = self.Position.Lerp(target.Position, fraction),
+            .Rotation = rotation,
+            .Scale = self.Scale.Lerp(target.Scale, fraction),
+        };
+    }
 };
 
 pub const Editable: bool = true;
@@ -79,6 +109,34 @@ pub fn GetWorldScale(self: TransformComponent) Vec3(f32) {
 }
 pub fn _SetWorldScale(self: *TransformComponent, new_scale: Vec3(f32)) void {
     self._InternalData.WorldScale = new_scale;
+}
+
+/// The whole world transform, and writing it, for drawing it somewhere on its way (Core/DrawBlend.zig)
+pub fn _GetPlacement(self: *const TransformComponent) Placement {
+    const data = &self._InternalData;
+    return .{ .Position = data.WorldPosition, .Rotation = data.WorldRotation, .Scale = data.WorldScale };
+}
+pub fn _SetPlacement(self: *TransformComponent, placement: Placement) void {
+    self._InternalData.WorldPosition = placement.Position;
+    self._InternalData.WorldRotation = placement.Rotation;
+    self._InternalData.WorldScale = placement.Scale;
+}
+
+/// Where it was before the last game steps
+pub fn _GetLast(self: *const TransformComponent) Placement {
+    return self._InternalData.Last;
+}
+/// It is drawn from where it is now: right there until it moves
+pub fn _KeepLast(self: *TransformComponent) void {
+    self._InternalData.Last = self._GetPlacement();
+}
+/// Whether it is somewhere else than before the last game steps
+pub fn _HasMoved(self: *const TransformComponent) bool {
+    return !self._InternalData.Jumped and !std.meta.eql(self._InternalData.Last, self._GetPlacement());
+}
+/// The next time its world transform is worked out it is drawn there at once, and so is everything under it
+pub fn _MarkJumped(self: *TransformComponent) void {
+    self._InternalData.Jumped = true;
 }
 
 pub fn UIRender(self: *TransformComponent, ui: *Inspector.Builder) !void {

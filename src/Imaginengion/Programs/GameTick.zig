@@ -7,7 +7,7 @@
 //!     OnLateGameTick. One a tick at normal speed, fewer in slow motion, more sped up, none while paused (WorldClocks)
 //!
 //! What is this machine's own rather than the game's stays with the programs, once a pass: reading the window's events,
-//! assets, layout, drawing, sound.
+//! assets, layout, drawing, sound. A frame draws the game between two steps, so it moves smoothly (Core/DrawBlend.zig).
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
@@ -16,7 +16,9 @@ const WorldType = EngineContext.WorldType;
 const TimerSystem = @import("../Core/TimerSystem.zig");
 const ActionInput = @import("../Inputs/ActionInput.zig");
 const TickInput = @import("../Inputs/TickInput.zig");
+const DrawBlend = @import("../Core/DrawBlend.zig");
 const PhysicsManager = @import("../Physics/PhysicsManager.zig");
+const TransformSystem = @import("../Physics/TransformSystem.zig");
 const PhysicsEventData = @import("../Events/PhysicsEventData.zig");
 const SpriteAnimSystem = @import("../Animation/SpriteAnimSystem.zig");
 const ScriptsProcessor = @import("../Scripts/ScriptsProcessor.zig");
@@ -30,9 +32,9 @@ const SceneComponents = @import("../ECSComponents/SComponents.zig");
 const PlayerComponents = @import("../ECSComponents/PComponents.zig");
 const GameContextComponents = @import("../ECSComponents/GCComponents.zig");
 
-/// The world's tree of what takes up space, for finding what the pointer is over, physics and drawing. Right after the
-/// deletes, so what is in the world can't change until the next ones. Once a pass before the input is gathered, and again
-/// between two ticks of one pass
+/// The world's tree of what takes up space, for physics and drawing. Right after the deletes, so what is in the world can't
+/// change until the next ones. Once a pass, and again between two ticks of one pass. After the input is gathered: what the
+/// pointer is over is found in the last frame as it was drawn, this puts the exact places back (DrawBlend)
 pub fn BuildTree(comptime world_type: WorldType, engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("Build BVH", @src());
     defer zone.Deinit();
@@ -84,7 +86,10 @@ pub fn Tick(comptime world_type: WorldType, engine_context: *EngineContext, prog
 
     var steps: u32 = 0;
     clocks.AddGameTime();
-    while (clocks.NextStep()) : (steps += 1) try GameStep(world_type, engine_context);
+    while (clocks.NextStep()) : (steps += 1) {
+        if (steps == 0) DrawBlend.BeforeSteps(world);
+        try GameStep(world_type, engine_context);
+    }
     if (steps == 0) {
         //what the input and the timers set off is still seen to: a menu that opened, an event its button sent
         try ScriptsProcessor.RunSpawnHooks(engine_context, world);
@@ -115,6 +120,8 @@ fn GameStep(comptime world_type: WorldType, engine_context: *EngineContext) !voi
     const zone = Tracy.ZoneInit("GameTick::GameStep(" ++ @tagName(world_type) ++ ")", @src());
     defer zone.Deinit();
     const world = engine_context.World(world_type);
+    world.mDrawBlend.mStepping = true;
+    defer world.mDrawBlend.mStepping = false;
 
     {
         const game_logic_zone = Tracy.ZoneInit("Game Logic Section", @src());
@@ -148,6 +155,8 @@ fn GameStep(comptime world_type: WorldType, engine_context: *EngineContext) !voi
         defer late_zone.Deinit();
         try RunLateGameTickScripts(world_type, engine_context);
     }
+    //what the last of them moved, while that still counts as the step's: it is drawn moving there
+    try engine_context.mSystems.RunSystem(TransformSystem, engine_context, .{world});
     //the scripts have had their chance at what was pressed: a second step in this tick isn't a second press
     try engine_context.mSystems.RunSystem(ActionInput.Forget, engine_context, .{world});
 }

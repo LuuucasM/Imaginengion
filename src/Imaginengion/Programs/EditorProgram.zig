@@ -98,6 +98,7 @@ const EditorMenuBar = @import("EditorMenuBar.zig");
 const Histories = @import("../Undo/Histories.zig");
 const GameExport = @import("GameExport.zig");
 const GameTick = @import("GameTick.zig");
+const DrawBlend = @import("../Core/DrawBlend.zig");
 const AssetHandlesPanel = @import("../EditorPanels/AssetHandlesPanel.zig");
 const GameMemory = @import("../Core/GameMemory.zig");
 const AudioBusesPanel = @import("../EditorPanels/AudioBusesPanel.zig");
@@ -532,9 +533,10 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         try engine_context.mSystems.RunSystem(ActionInput.Forget, engine_context, .{&engine_context.mEditorWorld});
 
         //what the user does to the played game and to the editor comes in together: a click can land on either
-        if (self.mEditorState == .Play) try GameTick.BuildTree(.Simulate, engine_context);
+        //what the pointer is over in the game is found in the last frame as it was drawn: before its tree is built again
         const pointer = try self.PointerInput(engine_context);
         try self.mInput.Gather(engine_context, pointer, self.mEditorState == .Play and (pointer.mOverGame or self.mGameHasKeys));
+        if (self.mEditorState == .Play) try GameTick.BuildTree(.Simulate, engine_context);
 
         //for the editor camera's script this pass, set again below by what is handed out
         engine_context.mInputManager.mEditorCamera.PressHit = null;
@@ -628,6 +630,7 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         try engine_context.mSystems.RunSystem(TransformSystem, engine_context, .{&engine_context.mTmplEditWorld});
         if (self.mEditorState == .Play) {
             try engine_context.mSystems.RunSystem(TransformSystem, engine_context, .{&engine_context.mSimulateWorld});
+            if (engine_context.mScheduler.CanRun(.Render)) try DrawBlend.Blend(engine_context, &engine_context.mSimulateWorld);
         }
     }
     //---------------End World Transform Update ------------

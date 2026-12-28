@@ -5,6 +5,7 @@
 const std = @import("std");
 const EngineContext = @import("../Core/EngineContext.zig");
 const WorldManager = @import("../Core/WorldManager.zig");
+const DrawBlend = @import("../Core/DrawBlend.zig");
 const Entity = @import("../ECSObjects/Entity.zig");
 
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
@@ -26,6 +27,9 @@ const IDENTITY_ROTATION: Quat(f32) = .{ .w = 1.0, .x = 0.0, .y = 0.0, .z = 0.0 }
 const IDENTITY_SCALE: Vec3(f32) = .{ .x = 1.0, .y = 1.0, .z = 1.0 };
 
 pub fn Run(engine_context: *EngineContext, world_manager: *WorldManager) !void {
+    //what the last frame drew instead of the exact places: nothing may be worked out from those
+    DrawBlend.Restore(world_manager);
+
     //only entities whose local transform changed since the last pass, which is a single component
     //query and so costs O(dirty) rather than the whole world. Every write goes through Entity's
     //transform setters, which is what puts the tag on.
@@ -44,7 +48,7 @@ pub fn Run(engine_context: *EngineContext, world_manager: *WorldManager) !void {
         //into itself. That is also why a parent and child both being dirty is merely redundant work
         //rather than wrong, so nothing here tries to skip entities that have a dirty ancestor.
         const seed = AncestorWorldTransform(entity);
-        CalculateEntityTransform(entity, seed.position, seed.rotation, seed.scale);
+        CalculateEntityTransform(entity, seed.position, seed.rotation, seed.scale, false);
 
         //cleared synchronously, so this entity is clean the moment its subtree is done. The later
         //passes in the same frame (a physics substep, a solver iteration) then see only what has
@@ -85,7 +89,7 @@ fn AncestorWorldTransform(entity: Entity) SeedTransform {
     return .{ .position = IDENTITY_POSITION, .rotation = IDENTITY_ROTATION, .scale = IDENTITY_SCALE };
 }
 
-fn CalculateChildren(parent_entity: Entity, position_acc: Vec3(f32), rotation_acc: Quat(f32), scale_acc: Vec3(f32)) void {
+fn CalculateChildren(parent_entity: Entity, position_acc: Vec3(f32), rotation_acc: Quat(f32), scale_acc: Vec3(f32), jumped_acc: bool) void {
     const parent_component = parent_entity.GetComponent(ParentComponent).?;
 
     //an entity with only script children still has a ParentComponent, its entity list is just empty
@@ -96,22 +100,25 @@ fn CalculateChildren(parent_entity: Entity, position_acc: Vec3(f32), rotation_ac
     while (true) : (if (curr_id == parent_component.mFirstEntity) break) {
         const child_entity = Entity{ .mID = curr_id, .mManager = parent_entity.mManager };
 
-        CalculateEntityTransform(child_entity, position_acc, rotation_acc, scale_acc);
+        CalculateEntityTransform(child_entity, position_acc, rotation_acc, scale_acc, jumped_acc);
 
         const child_component = child_entity.GetComponent(ChildComponent).?;
         curr_id = child_component.mNext;
     }
 }
 
-fn CalculateEntityTransform(entity: Entity, position_acc: Vec3(f32), rotation_acc: Quat(f32), scale_acc: Vec3(f32)) void {
+/// `jumped_acc`: something above it is drawn where it was put rather than sliding there, so it is too
+fn CalculateEntityTransform(entity: Entity, position_acc: Vec3(f32), rotation_acc: Quat(f32), scale_acc: Vec3(f32), jumped_acc: bool) void {
     //a convenience entity is just a bundle of components hanging off its parent, so it can be
     //missing a TransformComponent. It contributes nothing then, but the walk still goes through
     //it: its own children keep accumulating from the nearest ancestor that does have one.
     var position_out = position_acc;
     var rotation_out = rotation_acc;
     var scale_out = scale_acc;
+    var jumped_out = jumped_acc;
 
     if (entity.GetComponentMut(TransformComponent)) |transform| {
+        const before = transform._GetPlacement();
         //the local position is an offset in the parent's space: it stretches with the parent's scale
         //and turns with its rotation before it is added on, so a child orbits a turning parent and
         //moves out with a growing one instead of staying put
@@ -125,9 +132,16 @@ fn CalculateEntityTransform(entity: Entity, position_acc: Vec3(f32), rotation_ac
         position_out = transform.GetWorldPosition();
         rotation_out = transform.GetWorldRotation();
         scale_out = transform.GetWorldScale();
+
+        //only what a game step moves slides, from where it was before the step (see DrawBlend). What layout or an edit
+        //puts somewhere, what is new and what jumped is drawn there
+        jumped_out = jumped_acc or transform._InternalData.Jumped;
+        const put = !entity.mManager.mDrawBlend.mStepping and !std.meta.eql(before, transform._GetPlacement());
+        if (jumped_out or put) transform._KeepLast();
+        transform._InternalData.Jumped = false;
     }
 
     if (entity.HasComponent(ParentComponent)) {
-        CalculateChildren(entity, position_out, rotation_out, scale_out);
+        CalculateChildren(entity, position_out, rotation_out, scale_out, jumped_out);
     }
 }

@@ -59,6 +59,10 @@ mGameStep: u64 = 0,
 mTickLeftover: i64 = 0,
 /// Game time that hasn't made up a step yet, out of WHOLE_STEP
 mStepLeftover: u64 = 0,
+/// The tick the newest game step was in, and how many ticks after it the next one comes at the speed it had then: only for
+/// drawing (DrawFraction)
+mSteppedTick: u64 = 0,
+mTicksToNext: u64 = 1,
 
 /// The world's game goes by `rates` from here, unless it has started already: they never change during a game
 pub fn Start(self: *WorldClocks, rates: TickRates.Rates) void {
@@ -93,7 +97,7 @@ pub fn BeginTick(self: *WorldClocks) void {
 /// pauses the game has already done so
 pub fn AddGameTime(self: *WorldClocks) void {
     if (self.mPaused) return;
-    self.mStepLeftover +|= std.math.lossyCast(u64, @round(@as(f64, self.mScale) * WHOLE_STEP));
+    self.mStepLeftover +|= self.StepShare();
 }
 
 /// Whether the tick has a game step to run, and starts it: the Game clock moves on, the Unscaled clock stands still. Asked
@@ -103,9 +107,26 @@ pub fn NextStep(self: *WorldClocks) bool {
     self.mStepLeftover -= WHOLE_STEP;
     self.mGameStep += 1;
     self.Move(.Game, self.mGameStep);
+    self.mSteppedTick = self.mTick;
+    self.mTicksToNext = @max(std.math.divCeil(u64, WHOLE_STEP -| self.mStepLeftover, @max(self.StepShare(), 1)) catch unreachable, 1);
     self.mClocks.getPtr(.Game).mStepSeconds = self.Rates().StepSeconds();
     self.Hold(.Unscaled);
     return true;
+}
+
+/// How far a frame drawn now is from where things were before the last tick with game steps to where those left them, 0 to
+/// 1 (DrawBlend): the time since that tick, out of the time to the next one with steps. Goes by the real time since the
+/// last tick too, so it is only for drawing, never for the game. Paused it goes on, so what was moving gets to where it is
+pub fn DrawFraction(self: *const WorldClocks) f32 {
+    if (self.mGameStep == 0) return 1;
+    const since_tick = @as(f32, @floatFromInt(self.mTickLeftover)) / std.time.ns_per_s;
+    const ticks = @as(f32, @floatFromInt(self.mTick - self.mSteppedTick)) + since_tick;
+    return std.math.clamp(ticks / @as(f32, @floatFromInt(self.mTicksToNext)), 0, 1);
+}
+
+/// How much of mStepLeftover a tick adds, by the game's speed
+fn StepShare(self: *const WorldClocks) u64 {
+    return std.math.lossyCast(u64, @round(@as(f64, self.mScale) * WHOLE_STEP));
 }
 
 /// Moves a clock on to its `count`th tick or step, worked out from the count so nothing adds up over a long game

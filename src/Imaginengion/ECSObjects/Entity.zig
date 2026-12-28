@@ -182,6 +182,14 @@ pub fn SetTranslation(self: Entity, engine_context: *EngineContext, translation:
     try self._SnapBackIfPlacedByLayout(engine_context);
 }
 
+/// SetTranslation for a jump rather than a move, e.g. through a portal or back to a start: it and everything under it are
+/// drawn there at once, where SetTranslation has a move in a game step drawn sliding to its new place until the next
+pub fn TeleportTo(self: Entity, engine_context: *EngineContext, translation: Vec3(f32)) !void {
+    const transform = self.GetComponentMut(TransformComponent) orelse return;
+    transform._MarkJumped();
+    try self.SetTranslation(engine_context, translation);
+}
+
 pub fn SetRotation(self: Entity, engine_context: *EngineContext, rotation: Quat(f32)) !void {
     const transform = self.GetComponentMut(TransformComponent) orelse return;
     transform._SetLocalUntagged(transform.GetTranslation(), rotation, transform.GetScale());
@@ -370,6 +378,7 @@ pub fn _CalculateWorldTransform(self: Entity) void {
         transform._InternalData.WorldPosition = translation_out;
         transform._InternalData.WorldRotation = rotation_out;
         transform._InternalData.WorldScale = scale_out;
+        transform._KeepLast();
     }
 }
 
