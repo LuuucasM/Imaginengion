@@ -46,6 +46,7 @@ const Allocators = @import("Allocators.zig");
 const GPUCounts = @import("GPUCounts.zig");
 const MakeIoVTable = @import("Ios.zig").MakeIoVTable;
 const JobGroup = @import("JobGroup.zig");
+const JobQueue = @import("JobQueue.zig");
 const FileDialogs = @import("../PlatformUtils/FileDialogs.zig");
 const PlatformUtils = @import("../PlatformUtils/PlatformUtils.zig");
 
@@ -67,10 +68,14 @@ const InternalData = struct {
     /// The engine's thread pool, under both its Ios (Io, AriaIo): the file calls they pass on run on the thread that
     /// makes them, and its workers (one fewer than the machine has cores) run their groups' tasks (mJobPool)
     ThreadPool: std.Io.Threaded = undefined,
+    /// The jobs waiting for one of those threads: everything queued through the Ios goes in, however many there are
+    /// (Core/JobQueue.zig)
+    JobQueue: JobQueue = .{},
 };
 
 /// The engine's Ios, each the same file, time and other calls passed on to its thread pool, with groups of their own:
-///   - Job (Io): a group's tasks are queued, then run by the pool's workers and the waiting thread together. For work
+///   - Job (Io): a job (io.async) or a group's tasks go on the engine's job queue, run by its threads and whichever thread waits
+///     for them. Any number can be queued, whatever the number of threads. For work
 ///     whose parts can't get in each other's way, like building the BVH
 ///   - Aria (AriaIo): a group's tasks are run as a batch of transactions, Aria's way (Transactions.RunTasks). For work
 ///     the engine can't see into, like script hooks
@@ -111,8 +116,8 @@ mTransactions: Transactions = .empty,
 /// audio, stats), and the loop's parts ask it (see Core/Scheduler.zig)
 mScheduler: Scheduler = .{},
 
-/// The thread pool the engine's groups run on, and how many workers it has (JobGroup.ParallelFor). Empty until Init,
-/// which runs everything on the calling thread
+/// The engine's one set of threads, and how many there are besides the main one. Empty until Init, which runs everything on
+/// the calling thread
 mJobPool: JobGroup.Pool = .{},
 
 mAppWindow: Window = .{},
@@ -183,13 +188,16 @@ pub fn Init(self: *EngineContext, environ: std.process.Environ) !void {
     const zone = Tracy.ZoneInit("EngineContext::Init", @src());
     defer zone.Deinit();
     self.mEnviron = environ;
-    //async left at its default, one worker fewer than the machine has cores, the thread waiting on a group being the last
+    //one worker fewer than the machine has cores, the main thread being the last. One set of threads for everything, which
+    //the Ios' job queue has for as long as the engine runs (JobQueue.TakeJobs)
+    const cores = std.Thread.getCpuCount() catch 1;
+    const workers = cores -| 1;
     self._Internal.ThreadPool = std.Io.Threaded.init(self._Internal.KeepHeap.allocator(), .{
-        .concurrent_limit = .nothing,
+        .async_limit = .nothing,
+        .concurrent_limit = .limited(workers),
     });
     self._Internal.ThreadScratchArenas.mMainThread = std.Thread.getCurrentId();
-    const cores = std.Thread.getCpuCount() catch 1;
-    self.mJobPool = .{ .mIo = self._Internal.ThreadPool.io(), .mWorkers = cores -| 1 };
+    self.mJobPool = .{ .mIo = self._Internal.ThreadPool.io(), .mWorkers = workers };
 
     self.mEngineStats.AppTimer = .now(self._Internal.ThreadPool.io(), .awake);
     //the exe's dialogs: a script DLL's copy of the engine can't link nativefiledialog, so it calls these
@@ -207,6 +215,8 @@ pub fn Init(self: *EngineContext, environ: std.process.Environ) !void {
     try self.mGameWorld.Init(self);
     try self.mEditorWorld.Init(self);
     try self.mSimulateWorld.Init(self);
+    //only ever has the game played in the editor in it
+    self.mSimulateWorld.mPlayed = true;
 
     try self.mAssetWorld.Init(self);
     self.mAssetEntityScene = try self.mAssetWorld.NewScene(self, .GameLayer, .{ .bAddSceneUUID = false, .bAddSceneName = false });
@@ -267,6 +277,7 @@ pub fn DeInit(self: *EngineContext) void {
     //empty already once every ECS has unregistered in its Deinit, this is for any left registered
     self.mSystems.Deinit(self.Keep());
     self.mTransactions.Deinit(self.Keep());
+    self._Internal.JobQueue.Deinit(self);
     self.mJobPool = .{};
     self._Internal.ThreadPool.deinit();
     self._Internal.ThreadScratchArenas.Deinit();

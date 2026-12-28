@@ -237,7 +237,7 @@ const TreeWalk = struct {
                     try self.Consider(entity, .Quad, RayIntersect.RayRoundedBox2D(ray, box.Center, box.Rotation, box.HalfExtents, box.CornerRadii), true);
                 } else {
                     const text = entity.GetComponent(TextComponent) orelse return;
-                    const font = try text.mTextAssetHandle.GetAsset(self.mEngineContext, TextAsset);
+                    const font = try text.mTextAssetHandle.GetAsset(self.mEngineContext, TextAsset, .WhenReady);
                     const box = ShapeGeometry.TextBox(TextAsset, transform, text, font, canvas);
                     try self.Consider(entity, .Text, RayIntersect.RayBox(ray, box.Center, box.Rotation, box.HalfExtents), true);
                 }
@@ -331,7 +331,7 @@ pub fn CastRayLinear(engine_context: *EngineContext, world: *WorldManager, ray: 
                     }
                 }
                 if (entity.GetComponent(TextComponent)) |text| {
-                    const font = try text.mTextAssetHandle.GetAsset(engine_context, TextAsset);
+                    const font = try text.mTextAssetHandle.GetAsset(engine_context, TextAsset, .WhenReady);
                     const box = ShapeGeometry.TextBox(TextAsset, transform, text, font, canvas);
                     const hit = RayIntersect.RayBox(ray, box.Center, box.Rotation, box.HalfExtents);
                     if (InMasks(&view.Masks, shape.Mask, ray, hit)) ConsiderPick(best, .{ .Entity = entity, .Kind = .Text }, hit, far, options.SkipStartedInside);

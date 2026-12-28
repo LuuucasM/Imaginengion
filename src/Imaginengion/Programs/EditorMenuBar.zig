@@ -130,6 +130,8 @@ pub const State = struct {
     AnyModified: bool = false,
     /// whether Play/Stop can be used: stopping always, starting with a run player that can be drawn
     CanPlayStop: bool,
+    /// how many files are still loading, which Play waits for
+    NumLoading: usize = 0,
     /// whether a game is being played, so it can be paused
     Playing: bool = false,
     /// whether the game being played is paused
@@ -227,7 +229,7 @@ pub fn Build(engine_context: *EngineContext, bar: Entity) !EditorMenuBar {
     const editor = try Widgets.Menu(engine_context, bar, "Editor");
     _ = try self.Add(engine_context, editor, "UI Theme...", item_options, .PickTheme);
     const play_menu = try Widgets.Submenu(engine_context, editor, "Play Menu");
-    self.mPlayStop = try self.Add(engine_context, play_menu, "Play/Stop", .{ .Shortcut = EditorShortcuts.Text(.PlayStop) }, .PlayStop);
+    self.mPlayStop = try self.Add(engine_context, play_menu, PLAY_STOP, .{ .Shortcut = EditorShortcuts.Text(.PlayStop) }, .PlayStop);
     //the same pause a game's own scripts set: what goes by the Unscaled clock (input, a pause menu) keeps going
     self.mPause = try self.Add(engine_context, play_menu, "Pause Game", .{ .Checkable = true, .Shortcut = EditorShortcuts.Text(.TogglePause) }, .TogglePause);
     self.mPlayPreview = try self.Add(engine_context, editor, "Use Preview Panel", check_options, .TogglePlayPreview);
@@ -295,6 +297,10 @@ pub fn Update(self: *EditorMenuBar, engine_context: *EngineContext, state: State
     try WidgetActions.SetDisabled(engine_context, self.mExportEntity, state.Selected != .Entity);
     try WidgetActions.SetDisabled(engine_context, self.mSaveProjectSettings, !state.ProjectOpen);
     try WidgetActions.SetDisabled(engine_context, self.mPlayStop, !state.CanPlayStop);
+    try SetItemText(engine_context, self.mPlayStop, if (state.NumLoading == 0 or state.Playing)
+        PLAY_STOP
+    else
+        try std.fmt.allocPrint(engine_context.ProgramScratch(), PLAY_STOP ++ " ({d} still loading)", .{state.NumLoading}));
     try ShowStep(engine_context, self.mUndo, "Undo", state.ToUndo);
     try ShowStep(engine_context, self.mRedo, "Redo", state.ToRedo);
     try WidgetActions.SetDisabled(engine_context, self.mPause, !state.Playing);
@@ -310,11 +316,16 @@ pub fn Update(self: *EditorMenuBar, engine_context: *EngineContext, state: State
 /// An Undo or Redo item says the step it would undo or redo ("Undo Rename Player"), and is greyed out with none
 fn ShowStep(engine_context: *EngineContext, item: Entity, comptime verb: []const u8, step: ?[]const u8) !void {
     try WidgetActions.SetDisabled(engine_context, item, step == null);
+    try SetItemText(engine_context, item, if (step) |name| try std.fmt.allocPrint(engine_context.ProgramScratch(), verb ++ " {s}", .{name}) else verb);
+}
+
+fn SetItemText(engine_context: *EngineContext, item: Entity, text: []const u8) !void {
     var children = item.GetIterator(.Child);
     const label = children.next() orelse return;
-    const text = if (step) |name| try std.fmt.allocPrint(engine_context.ProgramScratch(), verb ++ " {s}", .{name}) else verb;
     try label.SetText(engine_context, text);
 }
+
+const PLAY_STOP = "Play/Stop";
 
 /// The Player Camera items, made again whenever the players change
 fn UpdatePlayers(self: *EditorMenuBar, engine_context: *EngineContext, players: []const Player) !void {

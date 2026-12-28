@@ -1,8 +1,9 @@
-//! The engine's Io for jobs (EngineContext.Io, Core/JobGroup.zig): a group's tasks are queued by async and run by
-//! await, on the pool's workers and the waiting thread together. Run with `zig build test-engine`.
+//! The engine's Io for jobs (EngineContext.Io, Core/JobGroup.zig): a group's tasks go on the engine's job queue as async
+//! adds them, and await has the waiting thread run the ones not started yet. Run with `zig build test-engine`.
 const std = @import("std");
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Allocators = @import("../../Core/Allocators.zig");
+const JobQueue = @import("../../Core/JobQueue.zig");
 
 /// A context with a job pool of `workers` threads (none for 0), and the pool to tear down
 const TestJobs = struct {
@@ -15,7 +16,7 @@ const TestJobs = struct {
         var self: TestJobs = .{ .mEngineContext = engine_context };
         if (workers > 0) {
             const threads = try std.heap.page_allocator.create(std.Io.Threaded);
-            threads.* = std.Io.Threaded.init(std.heap.page_allocator, .{ .async_limit = .limited(workers), .concurrent_limit = .nothing });
+            threads.* = std.Io.Threaded.init(std.heap.page_allocator, .{ .async_limit = .nothing, .concurrent_limit = .limited(workers) });
             self.mThreads = threads;
             engine_context.mJobPool = .{ .mIo = threads.io(), .mWorkers = workers };
             engine_context._Internal.ThreadScratchArenas.mMainThread = std.Thread.getCurrentId();
@@ -25,6 +26,7 @@ const TestJobs = struct {
 
     fn Deinit(self: TestJobs) !void {
         if (self.mThreads) |threads| {
+            self.mEngineContext._Internal.JobQueue.Deinit(self.mEngineContext);
             threads.deinit();
             std.heap.page_allocator.destroy(threads);
         }
@@ -39,7 +41,7 @@ fn Doubles(results: []u64, index: usize) void {
     results[index] = index * 2;
 }
 
-test "a job group's tasks are queued by async, and all run by await" {
+test "a job group's tasks have all run once await returns, with threads or without" {
     for ([_]usize{ 0, 4 }) |workers| {
         const jobs = try TestJobs.Init(workers);
         defer jobs.Deinit() catch unreachable;
@@ -48,9 +50,6 @@ test "a job group's tasks are queued by async, and all run by await" {
 
         var group: std.Io.Group = .init;
         for (0..results.len) |index| group.async(io, Doubles, .{ &results, index });
-        //nothing has run yet
-        for (results) |result| try std.testing.expectEqual(std.math.maxInt(u64), result);
-
         try group.await(io);
         for (results, 0..) |result, index| try std.testing.expectEqual(index * 2, result);
     }
@@ -119,4 +118,87 @@ test "a task on a worker thread takes scratch memory from that thread's own aren
     }
     //emptied with the engine's at the end of the frame, keeping the memory
     engine_context._Internal.ThreadScratchArenas.Reset();
+}
+
+/// Counts how often each task ran, how many ran at once, and which threads ran any
+const Counting = struct {
+    mRan: [300]std.atomic.Value(u32) = @splat(.init(0)),
+    mRunning: std.atomic.Value(u32) = .init(0),
+    mMostRunning: std.atomic.Value(u32) = .init(0),
+    mByWaitingThread: std.atomic.Value(u32) = .init(0),
+    mWaitingThread: std.Thread.Id,
+
+    fn Run(self: *Counting, index: usize) void {
+        _ = self.mMostRunning.fetchMax(self.mRunning.fetchAdd(1, .acq_rel) + 1, .acq_rel);
+        if (std.Thread.getCurrentId() == self.mWaitingThread) _ = self.mByWaitingThread.fetchAdd(1, .acq_rel);
+        //long enough for the others to come and take some
+        std.testing.io.sleep(.fromMilliseconds(1), .awake) catch {};
+        _ = self.mRan[index].fetchAdd(1, .acq_rel);
+        _ = self.mRunning.fetchSub(1, .acq_rel);
+    }
+
+    fn RunGroup(io: std.Io) !Counting {
+        var self: Counting = .{ .mWaitingThread = std.Thread.getCurrentId() };
+        var group: std.Io.Group = .init;
+        for (0..self.mRan.len) |index| group.async(io, Run, .{ &self, index });
+        try group.await(io);
+        for (&self.mRan) |*ran| try std.testing.expectEqual(@as(u32, 1), ran.load(.acquire));
+        return self;
+    }
+};
+
+test "far more tasks than threads: each runs once, shared by the pool and the waiting thread, never more at once than there are threads" {
+    const jobs = try TestJobs.Init(4);
+    defer jobs.Deinit() catch unreachable;
+    //one group straight after another: a thread still leaving the last one doesn't matter
+    for (0..5) |_| {
+        const counts = try Counting.RunGroup(jobs.mEngineContext.Io());
+        const most = counts.mMostRunning.load(.acquire);
+        const here = counts.mByWaitingThread.load(.acquire);
+        try std.testing.expect(most > 1 and most <= 5);
+        try std.testing.expect(here > 0 and here < counts.mRan.len);
+    }
+}
+
+test "the threads start on a group's tasks before it is awaited" {
+    const jobs = try TestJobs.Init(1);
+    defer jobs.Deinit() catch unreachable;
+    const io = jobs.mEngineContext.Io();
+    var ran: std.atomic.Value(bool) = .init(false);
+    var group: std.Io.Group = .init;
+    group.async(io, struct {
+        fn Run(flag: *std.atomic.Value(bool)) void {
+            flag.store(true, .release);
+        }
+    }.Run, .{&ran});
+    var waits: usize = 0;
+    while (!ran.load(.acquire)) : (waits += 1) {
+        try std.testing.expect(waits < 20_000);
+        try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+    }
+    try group.await(io);
+}
+
+test "a frame's tasks behind a queue of long jobs are run by the thread waiting for them, which leaves the long ones alone" {
+    const jobs = try TestJobs.Init(1);
+    defer jobs.Deinit() catch unreachable;
+    const engine_context = jobs.mEngineContext;
+    const queue = &engine_context._Internal.JobQueue;
+    const Long = struct {
+        mJob: JobQueue.Job = .{ .mRun = &Run },
+        var gGo: std.atomic.Value(bool) = .init(false);
+        fn Run(_: *JobQueue.Job) void {
+            while (!gGo.load(.acquire)) std.testing.io.sleep(.fromMilliseconds(1), .awake) catch return;
+        }
+    };
+    Long.gGo.store(false, .release);
+    var long: [3]Long = @splat(.{});
+    for (&long) |*job| queue.Add(engine_context, &job.mJob);
+
+    const counts = try Counting.RunGroup(engine_context.Io());
+    try std.testing.expectEqual(@as(u32, counts.mRan.len), counts.mByWaitingThread.load(.acquire));
+    //one on the thread there is, the others still waiting for it
+    try std.testing.expectEqual(JobQueue.State.Queued, long[2].mJob.GetState());
+    Long.gGo.store(true, .release);
+    for (&long) |*job| queue.WaitFor(engine_context, &job.mJob);
 }

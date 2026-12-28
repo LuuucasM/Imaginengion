@@ -53,7 +53,7 @@ pub const AssetFonts = struct {
     mEngineContext: *EngineContext,
 
     pub fn Get(self: AssetFonts, text: *const TextComponent) !*const TextAsset {
-        return text.mTextAssetHandle.GetAsset(self.mEngineContext, TextAsset);
+        return text.mTextAssetHandle.GetAsset(self.mEngineContext, TextAsset, .WhenReady);
     }
 };
 

@@ -22,6 +22,7 @@ const Inspector = @import("../../UI/Inspector.zig");
 const DataAsset = @import("../Asset/DataAsset.zig");
 const ScriptComponent = @import("ScriptComponent.zig");
 const ScriptValues = @import("../../Scripts/ScriptValues.zig");
+const WaitingValues = @import("../../Scripts/WaitingValues.zig");
 
 pub const Editable: bool = true;
 pub const Name: []const u8 = "DataComponent";
@@ -35,8 +36,11 @@ mValuesFile: AssetHandle = .uninit,
 mInstance: ?u32 = null,
 /// The object each object field wants, whether it is loaded or not (see ScriptValues)
 mLinks: std.ArrayList(ScriptComponent.Link) = .empty,
-/// The values read from a file, for PostParse to set once there is somewhere for them to go. Only between jsonParse and
-/// PostParse
+/// The saved values of mWaitingFor's fields, while that file is compiling or doesn't compile. None once it has an instance
+mWaiting: WaitingValues = .{},
+mWaitingFor: AssetHandle.Type = AssetHandle.NullObject,
+/// The values read from a file, for PostParse to set, or have wait until there is somewhere for them to go. Only between
+/// jsonParse and PostParse
 _LoadValues: ?std.json.Value = null,
 
 const link_fns = ScriptComponent.LinkFns(DataComponent);
@@ -63,6 +67,7 @@ pub fn Deinit(self: *DataComponent, engine_context: *EngineContext, keep_allocat
     self.DropValues(engine_context);
     self.mFile.ReleaseAsset();
     self.mLinks.deinit(keep_allocator);
+    self.mWaiting.Deinit(keep_allocator);
 }
 
 /// Lets go of the values and the build they are in: the field references they hold, their instance, and the
@@ -78,11 +83,11 @@ fn DropValues(self: *DataComponent, engine_context: *EngineContext) void {
 }
 
 /// Values for mFile, at its struct's defaults, made in `keep_allocator` (its object's KeepFor(DataComponent)): none if
-/// it has no file or it doesn't build (why is logged)
-fn MakeValues(self: *DataComponent, engine_context: *EngineContext, keep_allocator: std.mem.Allocator) !void {
+/// it has no file, it is still compiling, or it doesn't build (why is logged). `option` is how soon it is needed
+fn MakeValues(self: *DataComponent, engine_context: *EngineContext, keep_allocator: std.mem.Allocator, option: AssetHandle.LoadOption) !void {
     if (!self.mFile.IsIDValid()) return;
-    const asset = self.mFile.GetAsset(engine_context, DataAsset) catch |err| switch (err) {
-        error.NoDefaultAsset => return,
+    const asset = self.mFile.GetAsset(engine_context, DataAsset, option) catch |err| switch (err) {
+        error.NoDefaultAsset, error.StillLoading => return,
         else => return err,
     };
     self.mInstance = try asset.NewInstance(engine_context, keep_allocator, null);
@@ -94,9 +99,23 @@ fn MakeValues(self: *DataComponent, engine_context: *EngineContext, keep_allocat
 /// file's. Nothing when they already go together. True when it changed which fields there are
 pub fn Follow(self: *DataComponent, engine_context: *EngineContext, keep_allocator: std.mem.Allocator) !bool {
     if (self.mFile.mID == self.mValuesFile.mID and (self.mInstance != null or !self.mFile.IsIDValid())) return false;
+    //values are waiting for this very file (an undo put the component back while it compiles): they still are
+    if (self.mWaiting.IsSet() and self.mWaitingFor == self.mFile.mID) return false;
     self.DropValues(engine_context);
     self.mLinks.clearRetainingCapacity();
-    try self.MakeValues(engine_context, keep_allocator);
+    self.mWaiting.Deinit(keep_allocator);
+    try self.MakeValues(engine_context, keep_allocator, .WhenReady);
+    return true;
+}
+
+/// Gives the component on `owner` its values if its file is ready for it now and wasn't before, with what was saved for them.
+/// `option` is how soon they are needed. True if it has values it hadn't
+pub fn CatchUp(engine_context: *EngineContext, owner: anytype, option: AssetHandle.LoadOption) !bool {
+    const self = owner.GetComponentMut(DataComponent) orelse return false;
+    if (self.mInstance != null or !self.mFile.IsIDValid()) return false;
+    try self.MakeValues(engine_context, owner.KeepFor(DataComponent), option);
+    if (self.mInstance == null) return false;
+    try ScriptValues.TakeWaiting(DataComponent, engine_context, owner);
     return true;
 }
 
@@ -115,6 +134,8 @@ pub fn Clone(self: *const DataComponent, engine_context: *EngineContext, keep_al
 
     new_component.mLinks = try self.mLinks.clone(keep_allocator);
     errdefer new_component.mLinks.deinit(keep_allocator);
+    new_component.mWaiting = try self.mWaiting.Clone(keep_allocator);
+    errdefer new_component.mWaiting.Deinit(keep_allocator);
 
     //and values of its own, starting as these are
     new_component.mInstance = null;
@@ -126,18 +147,27 @@ pub fn Clone(self: *const DataComponent, engine_context: *EngineContext, keep_al
     return new_component;
 }
 
-/// Loaded from a file, or copied onto an object: values for the file if it has none yet, and then the ones read
+/// Loaded from a file, or copied onto an object: values for the file if it has none yet, and then the ones read, which wait
+/// if there is nowhere for them to go yet. A world being played can't go on without them, so there its file is waited for
 pub fn PostParse(self: *DataComponent, engine_context: *EngineContext, owner: anytype) !void {
-    if (self.mInstance == null) try self.MakeValues(engine_context, owner.KeepFor(DataComponent));
+    if (self.mInstance == null) try self.MakeValues(engine_context, owner.KeepFor(DataComponent), if (owner.mManager.mPlayed) .Now else .WhenReady);
     if (self._LoadValues) |values| {
         self._LoadValues = null;
-        try ScriptValues.ReadInto(DataComponent, engine_context, owner, values);
+        if (self.mInstance != null) return try ScriptValues.ReadInto(DataComponent, engine_context, owner, values);
+        try self.mWaiting.Set(owner.KeepFor(DataComponent), values);
+        self.mWaitingFor = self.mFile.mID;
     }
 }
 
 pub fn UIRender(self: *DataComponent, ui: *Inspector.Builder) !void {
     try ui.Asset(&self.mFile, "Data File", &.{".zig"}, .{ .Rebuilds = true });
-    if (self.mInstance == null) return;
+    if (self.mInstance == null) {
+        if (!self.mFile.IsIDValid()) return;
+        const asset_manager = self.mFile.mManager;
+        if (asset_manager.IsLoading(DataAsset, self.mFile.mID)) try ui.Note("compiling...");
+        if (asset_manager.HasLoadFailed(DataAsset, self.mFile.mID)) try ui.Note("doesn't compile, the log says why");
+        return;
+    }
     switch (ui.mObject) {
         inline .Entity, .Scene, .Player, .GameContext => |object| try ScriptValues.BuildFieldsFor(DataComponent, ui.mEngineContext, ui.mParent, ui.mRoot, object),
         else => {},
@@ -152,6 +182,9 @@ pub fn jsonStringify(self: *const DataComponent, jw: anytype) !void {
     if (self.Values()) |instance| {
         try jw.objectField("Values");
         try ScriptValues.Write(self, instance, jw);
+    } else if (self.mWaiting.IsSet()) {
+        try jw.objectField("Values");
+        try self.mWaiting.Write(jw);
     }
     try jw.endObject();
 }

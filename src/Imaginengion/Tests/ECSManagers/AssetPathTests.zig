@@ -84,7 +84,7 @@ test "an asset asked for by a file's whole path loads, is shared, and is saved b
 
     var handle = try asset_manager.GetAssetHandle(engine_context, source);
     defer handle.ReleaseAsset();
-    const file = try handle.GetAsset(engine_context, SpriteAnimAsset);
+    const file = try handle.GetAsset(engine_context, SpriteAnimAsset, .Now);
     try std.testing.expectEqual(@as(usize, 1), file.mAnims.len);
     try std.testing.expectEqualStrings("Flap", file.AnimName(0));
     try std.testing.expectEqual(@as(u32, 200), file.Length(0));

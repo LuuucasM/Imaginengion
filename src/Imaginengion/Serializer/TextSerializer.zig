@@ -239,7 +239,7 @@ fn DeserializeComponent(engine_context: *EngineContext, scanner: *std.json.Scann
 /// One of an object's "Scripts", as ScriptComponent.jsonStringify writes it
 const ScriptEntry = struct {
     Script: AssetHandle = .uninit,
-    /// the script's variables by name, set once the script is added and has them
+    /// the script's variables by name, set once the script is added and has them, or waiting for it to
     Values: ?std.json.Value = null,
 };
 
@@ -250,7 +250,7 @@ fn DeserializeScripts(engine_context: *EngineContext, scanner: *std.json.Scanner
         if (!entry.Script.IsIDValid()) continue; //the script asset could not be found
         //AddScript creates the script child, its variables and the tags for its hooks from the asset
         const script = try ECSObject.Core(@TypeOf(object)).AddScript(object, engine_context, entry.Script);
-        if (entry.Values) |values| try ScriptValues.Read(engine_context, script, values);
+        if (entry.Values) |values| try ScriptValues.ReadOrWait(engine_context, script, values);
     }
     _ = try scanner.next();
 }

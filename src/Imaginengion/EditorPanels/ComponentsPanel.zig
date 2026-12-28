@@ -28,6 +28,7 @@ const SurfaceComponent = EntityComponents.SurfaceComponent;
 const RigidBodyComponent = EntityComponents.RigidBodyComponent;
 const AudioComponent = EntityComponents.AudioComponent;
 const EnumComponent = EntityComponents.EnumComponent;
+const DataAsset = @import("../ECSComponents/AComponents.zig").DataAsset;
 const DataComponent = EntityComponents.DataComponent;
 const ActionComponent = EntityComponents.ActionComponent;
 const ControlComponent = @import("../ECSComponents/PComponents.zig").ControlComponent;
@@ -413,13 +414,17 @@ fn ToListAction(comptime List: type, action: Action) List.Action {
 
 /// Both name sets the inspector shows on checkboxes, the collision layers' and the light channels', as one number that
 /// changes when either is renamed, so the components are built again with the new names
-/// Which build of which data file the selected object's DataComponent values are in, 0 for none: changes when a file is
+/// Which build of which data file the selected object's DataComponent values are in, below any for none: changes when a file is
 /// dropped on it, its file is built again (DataAsset.Generation), or it gets values for the first time
 fn DataVersion(object: SelectedObject) u64 {
     return switch (object) {
         inline else => |typed| blk: {
             const data = typed.GetComponent(DataComponent) orelse break :blk 0;
-            const asset = data.AssetOf() orelse break :blk 0;
+            //still compiling, or doesn't compile: its row says which
+            const asset = data.AssetOf() orelse {
+                if (!data.mFile.IsIDValid()) break :blk 0;
+                break :blk if (data.mFile.mManager.IsLoading(DataAsset, data.mFile.mID)) 1 else 2;
+            };
             break :blk (@as(u64, data.mValuesFile.mID) << 32) | asset.Generation();
         },
     };

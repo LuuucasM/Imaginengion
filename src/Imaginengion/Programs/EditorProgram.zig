@@ -686,6 +686,8 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
     {
         const assets_zone = Tracy.ZoneInit("Assets Section", @src());
         defer assets_zone.Deinit();
+        //what loaded in the background since the last pass, first so the rest of this one has it
+        try engine_context.mAssetManager.FinishLoads(engine_context);
         //scripts whose files changed last frame, before OnUpdate clears what changed. The asset world too: the templates
         //loaded there are what Spawn copies, tags and all, so a template's script with stale hook tags would hand them
         //to every copy (a hook added to the script would never run on one)
@@ -1772,6 +1774,11 @@ pub fn OnChangeEditorStateEvent(self: *EditorProgram, engine_context: *EngineCon
         self.mGameLockedMouseBefore = false;
         engine_context.mSimulateWorld.clearAndFree(engine_context, .All);
     } else {
+        //a game started with some of its scripts still compiling would have half of it missing
+        const num_loading = engine_context.mAssetManager.NumLoading();
+        if (num_loading != 0) {
+            return try self.mSaveNotice.Show(engine_context, "Can't play yet: {d} file{s} still loading", .{ num_loading, if (num_loading == 1) "" else "s" });
+        }
         //only start when the run player can actually be drawn, otherwise play shows nothing
         if (self.mRunPlayer) |run_player| {
             if (run_player.GetRenderView() != null) {
@@ -1853,8 +1860,10 @@ fn UpdateMenuBar(self: *EditorProgram, engine_context: *EngineContext) !void {
         //while playing, what is changed is the copy being played, which the history doesn't know
         .ToUndo = if (self.UndoTarget(engine_context)) |target| (if (target.mBuffer.ToUndo()) |step| step.mName else null) else null,
         .ToRedo = if (self.UndoTarget(engine_context)) |target| (if (target.mBuffer.ToRedo()) |step| step.mName else null) else null,
-        //stopping is always allowed, starting needs a run player that can be drawn
-        .CanPlayStop = self.mEditorState == .Play or (if (self.mRunPlayer) |run_player| run_player.GetRenderView() != null else false),
+        //stopping is always allowed, starting needs a run player that can be drawn and everything loaded
+        .CanPlayStop = self.mEditorState == .Play or
+            (engine_context.mAssetManager.NumLoading() == 0 and (if (self.mRunPlayer) |run_player| run_player.GetRenderView() != null else false)),
+        .NumLoading = engine_context.mAssetManager.NumLoading(),
         .Playing = self.mEditorState == .Play,
         .Paused = engine_context.mSimulateWorld.mClocks.IsPaused(),
         .PlayPreview = self.mShowPlayPreview,

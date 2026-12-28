@@ -145,18 +145,22 @@ pub fn OnDrop(self: ScriptsPanel, engine_context: *EngineContext, on: Entity, dr
     const object = selected orelse return;
     if (!object.IsActive()) return;
 
-    //loading it (compiling it if it hasn't been) to find out what it is a script for
+    //what it is a script for is only known once it is compiled. One that hasn't been is added right away, and its row says
+    //so if it turns out to be for something else
     var script_handle = try engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = rel_path, .path_type = file_ref.mPathType } });
     defer script_handle.ReleaseAsset();
-    const script_asset = script_handle.GetAsset(engine_context, ScriptAsset) catch |err| switch (err) {
+    const loaded: ?*ScriptAsset = script_handle.GetAsset(engine_context, ScriptAsset, .WhenReady) catch |err| switch (err) {
         //it failed to load (the reason is already logged), so there is nothing to add
         error.NoDefaultAsset => return,
+        error.StillLoading => null,
         else => return err,
     };
-    const owner = script_asset.GetOwner();
-    if (ScriptOwnerOf(owner) != std.meta.activeTag(object)) {
-        std.log.warn("{s} is a {s} script, which doesn't go on a {s}", .{ rel_path, @tagName(owner), @tagName(object) });
-        return;
+    if (loaded) |script_asset| {
+        const owner = script_asset.GetOwner();
+        if (ScriptOwnerOf(owner) != std.meta.activeTag(object)) {
+            std.log.warn("{s} is a {s} script, which doesn't go on a {s}", .{ rel_path, @tagName(owner), @tagName(object) });
+            return;
+        }
     }
     const name = std.fmt.allocPrint(engine_context.ProgramScratch(), "Add Script {s}", .{std.fs.path.stem(rel_path)}) catch "Add Script";
     switch (object) {
@@ -178,14 +182,42 @@ fn IsBuiltFor(self: ScriptsPanel, listed: ?SelectedObject, scripts: []const Sele
     return true;
 }
 
-/// Which build of its script a script child runs, so a new one is noticed: maxInt for one with no variables yet (its
-/// script never loaded), which has none to show
+/// Which build of its script a script child runs, so a new one is noticed: past any build for one with no variables yet,
+/// which has none to show, as its script is still compiling (COMPILING) or never loaded (NO_BUILD)
 fn Version(script: SelectedObject) u32 {
     const component = switch (script) {
         inline else => |typed| typed.GetComponent(ScriptComponent),
-    } orelse return std.math.maxInt(u32);
-    if (ScriptValues.InstanceOf(component) == null) return std.math.maxInt(u32);
-    return ScriptValues.AssetOf(component).?.mGeneration;
+    } orelse return NO_BUILD;
+    if (ScriptValues.InstanceOf(component) != null) return ScriptValues.AssetOf(component).?.mGeneration;
+    const handle = component.mScriptAssetHandle;
+    return if (handle.IsIDValid() and handle.mManager.IsLoading(ScriptAsset, handle.mID)) COMPILING else NO_BUILD;
+}
+const NO_BUILD: u32 = std.math.maxInt(u32);
+const COMPILING: u32 = NO_BUILD - 1;
+
+/// What a script's row says under it when it can't run, null when it can
+fn WhyNot(scratch_allocator: std.mem.Allocator, script: SelectedObject) !?[]const u8 {
+    const component = switch (script) {
+        inline else => |typed| typed.GetComponent(ScriptComponent) orelse return null,
+    };
+    const handle = component.mScriptAssetHandle;
+    switch (Version(script)) {
+        COMPILING => return "compiling...",
+        NO_BUILD => {
+            //or it has no script file yet
+            const failed = handle.IsIDValid() and handle.mManager.HasLoadFailed(ScriptAsset, handle.mID);
+            return if (failed) "doesn't compile, the log says why" else null;
+        },
+        else => {},
+    }
+    const owner = ScriptValues.AssetOf(component).?.GetOwner();
+    if (ScriptOwnerOf(owner) == std.meta.activeTag(script)) return null;
+    return try std.fmt.allocPrint(scratch_allocator, "is a script for a {s}, so it doesn't run here", .{switch (owner) {
+        .Entity => "entity",
+        .Scene => "scene",
+        .Player => "player",
+        .GameContext => "game context",
+    }});
 }
 
 /// The old rows hidden and deleted, and new ones built for `scripts`
@@ -217,8 +249,9 @@ fn Rebuild(self: *ScriptsPanel, engine_context: *EngineContext, listed: ?Selecte
         const item = try Widgets.MenuItem(engine_context, menu, "Delete Script", .{});
         try self.mItems.append(keep_allocator, .{ .Item = item, .Script = script });
 
+        if (try WhyNot(engine_context.ProgramScratch(), script)) |why| _ = try Widgets.Label(engine_context, .{ .Entity = rows }, why);
         //its variables under it, for one that has some
-        if (Version(script) == std.math.maxInt(u32)) continue;
+        if (Version(script) >= COMPILING) continue;
         switch (script) {
             inline else => |typed| {
                 if (ScriptValues.InstanceOf(typed.GetComponent(ScriptComponent).?).?.mInfo.mFieldCount == 0) continue;

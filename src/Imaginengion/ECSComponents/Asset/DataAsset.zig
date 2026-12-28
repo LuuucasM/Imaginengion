@@ -9,13 +9,22 @@ const DataAsset = @This();
 const EngineContext = @import("../../Core/EngineContext.zig");
 const ScriptABI = @import("../../Scripts/ScriptABI.zig");
 const ScriptAsset = @import("ScriptAsset.zig");
+const LoadJob = @import("../../ECSManagers/LoadJob.zig");
 
 pub const Name: []const u8 = "DataAsset";
 
 mBuild: ScriptAsset = .{ ._Kind = .Data },
 
-pub fn Init(self: *DataAsset, engine_context: *EngineContext, abs_path: []const u8, rel_path: []const u8, file: std.Io.File) !void {
-    try self.mBuild.Init(engine_context, abs_path, rel_path, file);
+pub fn Prepare(self: *DataAsset, load: *const LoadJob.Context) !void {
+    try self.mBuild.Prepare(load);
+}
+
+pub fn Finish(self: *DataAsset, engine_context: *EngineContext, load: *const LoadJob.Context) !void {
+    try self.mBuild.Finish(engine_context, load);
+}
+
+pub fn NothingToPrepare(engine_context: *EngineContext, rel_path: []const u8) bool {
+    return ScriptAsset.IsCompiledIn(engine_context, rel_path, .Data);
 }
 
 pub fn Deinit(self: *DataAsset, engine_context: *EngineContext, keep_allocator: std.mem.Allocator) void {

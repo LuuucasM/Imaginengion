@@ -97,7 +97,7 @@ pub fn Init(self: *ThemeAsset, engine_context: *EngineContext, _: []const u8, re
 fn LoadFonts(self: *ThemeAsset, engine_context: *EngineContext) void {
     for (self.mStyles.values()) |style| {
         if (!style.Font.IsIDValid()) continue;
-        _ = style.Font.GetAsset(engine_context, TextAsset) catch |err| {
+        _ = style.Font.GetAsset(engine_context, TextAsset, .Now) catch |err| {
             std.log.err("A theme font could not be read: {s}", .{@errorName(err)});
         };
     }

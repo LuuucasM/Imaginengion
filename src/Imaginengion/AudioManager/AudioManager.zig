@@ -572,7 +572,7 @@ fn ReadVoice(self: *AudioManager, engine_context: *EngineContext, voice_id: Voic
     //loading an asset only touches the asset manager's storage, so the component pointers above stay valid.
     //asked of the asset manager by id rather than through a handle: an unset handle has no manager pointer, and the
     //asset manager answers an unset id with its default sound
-    const audio_asset = try engine_context.mAssetManager.GetAsset(engine_context, AudioAsset, asset_id);
+    const audio_asset = try engine_context.mAssetManager.GetAsset(engine_context, AudioAsset, asset_id, .WhenReady);
     const frames_read = AudioMath.Read(AUDIO_CHANNELS, audio_asset.GetSamples(), voice_buffer, &voice_component.mCursor, pitch, loop);
 
     if (frames_read < voice_buffer.len / AUDIO_CHANNELS) {

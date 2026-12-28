@@ -17,6 +17,7 @@
 //! pipelines of one call one after another, so each is made on a thread of the job pool (MakeKernels)
 const std = @import("std");
 const JobGroup = @import("../../../Core/JobGroup.zig");
+const EngineContext = @import("../../../Core/EngineContext.zig");
 const Tracy = @import("../../../Core/Tracy.zig");
 const PassPlan = @import("../../PassPlan.zig");
 const RayQueue = @import("../../SDFRayMarcher.zig").RayQueue;
@@ -48,7 +49,7 @@ mHandles: c.VkPipeline = null,
 
 /// The layouts, then every kernel's pipeline, made side by side on `pool`'s threads. `table_layout` is the texture
 /// table's (set 3). `scratch` is only for the shaders' code on its way to the driver
-pub fn Init(self: *VulkanPipelines, device: *const VulkanDevice, table_layout: c.VkDescriptorSetLayout, scratch: std.mem.Allocator, pool: JobGroup.Pool) !void {
+pub fn Init(self: *VulkanPipelines, device: *const VulkanDevice, table_layout: c.VkDescriptorSetLayout, scratch: std.mem.Allocator, engine_context: *EngineContext) !void {
     self.* = .{ .mDevice = device };
     errdefer self.Deinit();
 
@@ -72,7 +73,7 @@ pub fn Init(self: *VulkanPipelines, device: *const VulkanDevice, table_layout: c
     //set 0 is never bound for the handles, but has to be in its layout for sets 1 and 2 to be where the shader has them
     self.mHandlesLayout = try MakeLayout(device, &.{ self.mDataLayout, self.mTargetLayout, self.mHandlesUniformLayout }, "Handles layout");
 
-    try self.MakeKernels(scratch, pool);
+    try self.MakeKernels(scratch, engine_context);
 }
 
 /// After the GPU is done with every frame that used them
@@ -116,7 +117,7 @@ pub fn Get(self: *const VulkanPipelines, layer: RayQueue.Layer, kernel: PassPlan
 /// Every compile of every kernel, each pipeline a task of its own on `pool` (the main thread takes some too). Making a
 /// pipeline is safe from any thread, the modules are made here first. With nothing cached: 41 s in one call, 9.9 s
 /// side by side on 12 threads, 8.5 s with the biggest shaders started first (RTX 4060, 2026-12-11)
-fn MakeKernels(self: *VulkanPipelines, scratch: std.mem.Allocator, pool: JobGroup.Pool) !void {
+fn MakeKernels(self: *VulkanPipelines, scratch: std.mem.Allocator, engine_context: *EngineContext) !void {
     const device = self.mDevice;
     const Compile = struct { Layer: RayQueue.Layer, Kernel: PassPlan.Kernel, Variant: PassPlan.ShaderVariant, Name: [:0]const u8, Code: []const u8 };
     const compiles = comptime blk: {
@@ -161,7 +162,7 @@ fn MakeKernels(self: *VulkanPipelines, scratch: std.mem.Allocator, pool: JobGrou
             job.Results[index] = job.Device.mFns.vkCreateComputePipelines(job.Device.mDevice, null, 1, &job.Infos[index], null, &job.Made[index]);
         }
     };
-    JobGroup.ParallelFor(pool, compiles.len, Job{ .Device = device, .Infos = &infos, .Made = &made, .Results = &results }, Job.Make);
+    JobGroup.ParallelFor(engine_context, compiles.len, Job{ .Device = device, .Infos = &infos, .Made = &made, .Results = &results }, Job.Make);
     //each one made is kept before any failure is told, so Deinit lets go of it
     inline for (compiles, made) |compile, pipeline| {
         self.mPipelines.getPtr(compile.Layer).getPtr(compile.Kernel).set(compile.Variant, pipeline);

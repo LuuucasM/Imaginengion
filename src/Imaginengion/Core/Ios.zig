@@ -2,6 +2,7 @@ const std = @import("std");
 const EngineContext = @import("EngineContext.zig");
 const IoType = EngineContext.IoType;
 const JobGroup = @import("JobGroup.zig");
+const JobFuture = @import("JobFuture.zig");
 const Transactions = @import("../ECS/Transactions.zig");
 
 pub inline fn MakeIoVTable(comptime io_type: IoType) type {
@@ -182,14 +183,19 @@ pub inline fn MakeIoVTable(comptime io_type: IoType) type {
         pub const vtable: std.Io.VTable = .{
             .crashHandler = std.Io.noCrashHandler,
 
-            .async = std.Io.noAsync,
+            //a job on its own goes on the engine's job queue too. Aria has none: its tasks are only run as a batch
+            .async = if (io_type == .Job) JobFuture.Async else std.Io.noAsync,
             .concurrent = std.Io.failingConcurrent,
-            .await = std.Io.unreachableAwait,
-            .cancel = std.Io.unreachableCancel,
+            .await = if (io_type == .Job) JobFuture.Await else std.Io.unreachableAwait,
+            .cancel = if (io_type == .Job) JobFuture.Cancel else std.Io.unreachableCancel,
 
-            //every group's tasks are queued by async and run by await: on the pool and the waiting thread for jobs, as a
-            //batch of transactions for Aria
-            .groupAsync = JobGroup.GroupAsync,
+            //a job's task goes on the engine's job queue right away, and await helps with the ones not started. Aria's are
+            //kept until await runs them as a batch of transactions
+            .groupAsync = switch (io_type) {
+                .Job => JobGroup.GroupAsync,
+                .Aria => JobGroup.AriaGroupAsync,
+                .Evented => @compileError("evented not implemented for this Io yet"),
+            },
             .groupConcurrent = std.Io.failingGroupConcurrent,
             .groupAwait = switch (io_type) {
                 .Job => JobGroup.GroupAwait,

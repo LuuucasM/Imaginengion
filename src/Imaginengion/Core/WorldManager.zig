@@ -62,6 +62,10 @@ const ClearAndFreeOptions = enum {
 /// told apart from the engine's and other worlds', and its ECSs' nodes under it
 mMemory: MemoryNode = .{},
 
+/// Whether what is in it is a game being played, by a player or in the editor. Its scripts can't be left for later, so one
+/// added to it that still has to compile is waited for
+mPlayed: bool = false,
+
 mEManager: EManager = .empty,
 mGCManager: GCManager = .empty,
 mPManager: PManager = .empty,

@@ -30,6 +30,8 @@ const Widgets = @import("../UI/Widgets.zig");
 const MathTypes = @import("../Math/MathTypes.zig");
 const ScriptComponent = @import("../ECSComponents/Shared/ScriptComponent.zig");
 const DataComponent = @import("../ECSComponents/Shared/DataComponent.zig");
+const UUIDComponent = @import("../ECSComponents/EComponents.zig").UUIDComponent;
+const WaitingValues = @import("WaitingValues.zig");
 const ScriptAsset = @import("../ECSComponents/Asset/ScriptAsset.zig");
 const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 const Tracy = @import("../Core/Tracy.zig");
@@ -265,6 +267,42 @@ pub fn ReadInto(comptime Holder: type, engine_context: *EngineContext, script: a
     }
 }
 
+/// Read, or for a script that is still compiling or doesn't compile, has `values` wait for it (WaitingValues)
+pub fn ReadOrWait(engine_context: *EngineContext, script: anytype, values: std.json.Value) !void {
+    const component = script.GetComponentMut(ScriptComponent) orelse return;
+    if (InstanceOf(component) != null) return try Read(engine_context, script, values);
+    try component.mWaiting.Set(script.KeepFor(ScriptComponent), values);
+}
+
+/// Sets the variables of `script`'s `Holder` (ScriptComponent or DataComponent) that has just got them from the values
+/// waiting for it, if any are. In a copy, an object variable that pointed at an entity copied along with it points at that
+/// entity's copy. Its other object variables wait for their objects as after any Read
+pub fn TakeWaiting(comptime Holder: type, engine_context: *EngineContext, script: anytype) !void {
+    const holding = script.GetComponentMut(Holder) orelse return;
+    if (!holding.mWaiting.IsSet() or InstanceOf(holding) == null) return;
+    var waiting = holding.mWaiting;
+    holding.mWaiting = .{};
+    defer waiting.Deinit(script.KeepFor(Holder));
+    try ReadInto(Holder, engine_context, script, try waiting.Parse(engine_context.Scratch()));
+    if (waiting.mCopies.items.len == 0) return;
+
+    const component = script.GetComponentMut(Holder).?;
+    const instance = InstanceOf(component).?;
+    for (instance.mInfo.Fields()) |field| {
+        switch (field.mKind) {
+            inline .Entity, .EntityTimerLink, .EntityActionLink => |kind| {
+                const uuid = component.GetLink(field.Name()) orelse continue;
+                const copy = Entity{ .mID = waiting.CopyOf(uuid) orelse continue, .mManager = script.mManager };
+                component.RemoveLink(field.Name());
+                if (!copy.IsActive()) continue;
+                At(kind.ObjectType(), instance.mData, field).* = copy;
+                if (copy.GetComponent(UUIDComponent)) |own| try component.SetLink(script.KeepFor(Holder), field.Name(), own.ID);
+            },
+            else => {},
+        }
+    }
+}
+
 /// Links every waiting object variable of every script in `world` whose object is loaded now, see ObjectLink.Relink
 pub fn Relink(_: *EngineContext, world: *WorldManager) !void {
     const zone = Tracy.ZoneInit("ScriptValues::Relink", @src());
@@ -352,7 +390,13 @@ fn ResolveObjectFile(comptime Holder: type, requester: Serializer.Requester, uui
 /// its template is (ECSObject.Core._CopyObject). Its object variables still point where `from`'s do, see RemapRefs
 /// `keep_allocator` is the Keep of the script `to` is on, which frees what it is given
 pub fn CopyValues(keep_allocator: std.mem.Allocator, from: *const ScriptComponent, to: *ScriptComponent) !void {
-    const source = InstanceOf(from) orelse return;
+    const source = InstanceOf(from) orelse {
+        //still waiting for the script, as the copy is
+        const waiting = try from.mWaiting.Clone(keep_allocator);
+        to.mWaiting.Deinit(keep_allocator);
+        to.mWaiting = waiting;
+        return;
+    };
     const dest = InstanceOf(to) orelse return;
     if (source.mInfo != dest.mInfo) return;
     const size = source.mInfo.mDataSize;
@@ -608,7 +652,7 @@ fn NoteForTransaction(script: anytype, instance: Instance) void {
 /// which is how Write leaves out an empty one: puts back variables Write wrote, as undo does
 pub fn Restore(engine_context: *EngineContext, script: anytype, values: std.json.Value) !void {
     const component = script.GetComponentMut(ScriptComponent) orelse return;
-    const instance = InstanceOf(component) orelse return;
+    const instance = InstanceOf(component) orelse return try ReadOrWait(engine_context, script, values);
     const data = instance.mData;
     for (instance.mInfo.Fields()) |field| {
         if (field.IsHidden()) continue;
@@ -726,10 +770,4 @@ fn Floats(comptime n: usize, value: std.json.Value) ?[n]f32 {
 }
 
 /// A UUID as JSON has it: a u64 too big for an i64 comes as a number string
-fn UUIDOf(value: std.json.Value) ?u64 {
-    return switch (value) {
-        .integer => |i| if (i < 0) null else @intCast(i),
-        .number_string => |s| std.fmt.parseInt(u64, s, 10) catch null,
-        else => null,
-    };
-}
+const UUIDOf = WaitingValues.UUIDOf;

@@ -190,7 +190,7 @@ pub fn UIRender(self: *SpriteAnimComponent, ui: *Inspector.Builder) !void {
     try ui.Asset(&self.mFile, "Animations", &.{SpriteAnimAsset.FILE_EXTENSION}, .{ .OnChange = OnFileChanged, .Rebuilds = true });
     if (self.mFile.IsIDValid()) {
         //the file's animations as they are now: the panel is built again when it changes
-        const file = try self.mFile.GetAsset(ui.mEngineContext, SpriteAnimAsset);
+        const file = try self.mFile.GetAsset(ui.mEngineContext, SpriteAnimAsset, .Now);
         const name = self.GetAnimName();
         if (name.len > 0 and file.AnimIndex(self.mHash) == null) {
             var buffer: [MAX_NAME_LEN + 48]u8 = undefined;

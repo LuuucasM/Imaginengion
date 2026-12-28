@@ -959,6 +959,7 @@ pub fn SyncScripts(engine_context: *EngineContext, worlds: []const *WorldManager
     defer zone.Deinit();
 
     const asset_manager = &engine_context.mAssetManager;
+    if (asset_manager.AnyLoadEnded()) try SetUpLoaded(engine_context, worlds);
     if (!asset_manager.AnyFileChanged()) return;
 
     const scratch_allocator = engine_context.Scratch();
@@ -990,6 +991,52 @@ pub fn SyncScripts(engine_context: *EngineContext, worlds: []const *WorldManager
     try SyncData(engine_context, worlds);
 }
 
+/// Every script child and DataComponent in `worlds` whose file has just been loaded and that has been waiting for it: a
+/// script is set up (SetUpScript), a DataComponent given its values, each with the saved values that waited, whose object
+/// variables are then linked
+fn SetUpLoaded(engine_context: *EngineContext, worlds: []const *WorldManager) !void {
+    const zone = Tracy.ZoneInit("ScriptsProcessor::SetUpLoaded", @src());
+    defer zone.Deinit();
+    const asset_manager = &engine_context.mAssetManager;
+    const scratch_allocator = engine_context.Scratch();
+    for (worlds) |world_manager| {
+        var any = false;
+        inline for (.{ Entity, Scene, Player, GameContext }) |ObjectType| {
+            const manager = world_manager.GetManager(ObjectType);
+            const script_ids = try manager.GetGroup(scratch_allocator, GroupQuery{ .Component = ScriptComponent });
+            for (script_ids.items) |script_id| {
+                const component = manager.GetComponent(ScriptComponent, script_id).?;
+                if (component.mInstance != null or !asset_manager.LoadEnded(component.mScriptAssetHandle.mID)) continue;
+                try SetUpScript(ObjectType, .{ .mID = script_id, .mManager = world_manager }, engine_context);
+                any = true;
+            }
+            const data_ids = try manager.GetGroup(scratch_allocator, GroupQuery{ .Component = DataComponent });
+            for (data_ids.items) |id| {
+                if (!asset_manager.LoadEnded(manager.GetComponent(DataComponent, id).?.mFile.mID)) continue;
+                if (try DataComponent.CatchUp(engine_context, ObjectType{ .mID = id, .mManager = world_manager }, .WhenReady)) any = true;
+            }
+        }
+        if (any) try ScriptValues.Relink(engine_context, world_manager);
+    }
+    engine_context.mSerializer.ResolveUUIDs();
+}
+
+/// Sets `script` up if its script has been loaded since it was added (SetUpScript), rather than the next time SyncScripts
+/// runs: for what is about to copy it. With `now`, a script still loading is waited for
+pub fn CatchUpScript(comptime ObjectType: type, script: ObjectType, engine_context: *EngineContext, now: bool) !void {
+    const component = script.GetComponent(ScriptComponent) orelse return;
+    const handle = component.mScriptAssetHandle;
+    if (component.mInstance != null or !handle.IsIDValid()) return;
+    const asset_manager = &engine_context.mAssetManager;
+    if (now) {
+        _ = handle.GetAsset(engine_context, ScriptAsset, .Now) catch |err| switch (err) {
+            error.NoDefaultAsset => return,
+            else => return err,
+        };
+    }
+    if (asset_manager.IsLoaded(ScriptAsset, handle.mID)) try SetUpScript(ObjectType, script, engine_context);
+}
+
 /// SyncScripts for data files (DataComponent): each whose file or a project file it imports changed is built again and
 /// swapped in, every DataComponent keeping its values by field name (DataAsset.Reload). One that never built gets values
 /// now if it does
@@ -1015,7 +1062,7 @@ fn SyncData(engine_context: *EngineContext, worlds: []const *WorldManager) !void
                     const abs_path = try asset_manager.GetAbsPath(scratch_allocator, file_data.mRelPath.items, file_data.mPathType);
                     _ = try data_asset.Reload(engine_context, abs_path, file_data.mRelPath.items, import_changed);
                 } else if (data.mFile.IsIDValid() and asset_manager.FileChanged(data.mFile.mID)) {
-                    _ = try data.Follow(engine_context, object.KeepFor(DataComponent));
+                    _ = try DataComponent.CatchUp(engine_context, object, .WhenReady);
                 }
             }
         }
@@ -1023,16 +1070,17 @@ fn SyncData(engine_context: *EngineContext, worlds: []const *WorldManager) !void
 }
 
 /// Gives a script child what it needs to run its script: its variables (an instance in the script's DLL, kept from
-/// then on), a tag for each of the script's hooks, GameEventScript if it handles game events, TimerLinkScript if it
+/// then on, starting as the saved values waiting for it if there are any), a tag for each of the script's hooks, GameEventScript if it handles game events, TimerLinkScript if it
 /// has a timer link and ActionLinkScript if it has an action link. A script with nothing
 /// it can run here gets UntypedScriptTag
 /// instead: one that doesn't load (does not compile, say), or one for another kind of object. Done when the script is
-/// added (Core.AddScript, which may build the script), and again when its file changes (SyncScripts)
+/// added (Core.AddScript), and again when its file changes (SyncScripts). One that still has to be compiled has the tag
+/// meanwhile, and this is done again once it has been (SetUpLoaded), except in a game being played, which waits for it here
 pub fn SetUpScript(comptime ObjectType: type, script: ObjectType, engine_context: *EngineContext) !void {
     const script_handle = script.GetComponent(ScriptComponent).?.mScriptAssetHandle;
-    const script_asset: ?*ScriptAsset = script_handle.GetAsset(engine_context, ScriptAsset) catch |err| switch (err) {
-        //it failed to load, the reason is already logged
-        error.NoDefaultAsset => null,
+    const script_asset: ?*ScriptAsset = script_handle.GetAsset(engine_context, ScriptAsset, if (script.mManager.mPlayed) .Now else .WhenReady) catch |err| switch (err) {
+        //it failed to load, the reason is already logged, or it is still compiling
+        error.NoDefaultAsset, error.StillLoading => null,
         else => return err,
     };
 
@@ -1040,6 +1088,7 @@ pub fn SetUpScript(comptime ObjectType: type, script: ObjectType, engine_context
         if (script.GetComponent(ScriptComponent).?.mInstance == null) {
             const id = try asset.NewInstance(engine_context, script.KeepFor(ScriptComponent), null);
             script.GetComponentMut(ScriptComponent).?.mInstance = id;
+            try ScriptValues.TakeWaiting(ScriptComponent, engine_context, script);
         }
     }
 

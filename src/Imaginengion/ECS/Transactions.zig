@@ -222,7 +222,7 @@ pub fn AriaGroupAwait(userdata: ?*anyopaque, group: *std.Io.Group, token: *anyop
 /// place in the list is Aria's TID; one that fails says so with MarkFailed, and is dropped rather than kept. Each round
 /// has Aria's three phases:
 ///   1. Execution: every task still to run speculates in a transaction of its own, against the same state, writing down
-///      what it reads and writes, on the engine's job pool and the calling thread together (JobGroup.ParallelFor). None
+///      what it reads and writes, on the engine's threads and the calling one together (JobGroup.ParallelFor). None
 ///      sees another's changes, and none may do anything for real (Transaction)
 ///   2. Reservation (ReserveWrite): each task that ran to the end reserves every key it writes; a key's reservation is
 ///      the lowest place in the batch that writes it. Tasks that failed or must run on their own reserve nothing
@@ -299,11 +299,11 @@ pub fn RunTasks(self: *Transactions, engine_context: *EngineContext, tasks: []co
         defer round_zone.Deinit();
         round_zone.Value(pending.items.len);
 
-        // 1. execution: every task is queued first, then the pool's workers and this thread take them until none is
-        // left. Each finds its own transaction through the per-thread lookup (Current)
+        // 1. execution: every task goes on the engine's job queue, and its threads and this one take them until none
+        // is left. Each finds its own transaction through the per-thread lookup (Current)
         const execution = Execution{ .mTransactions = self, .mEngineContext = engine_context, .mTasks = tasks, .mPending = pending.items };
         self.mParallel = true;
-        JobGroup.ParallelFor(engine_context.mJobPool, pending.items.len, &execution, Execution.Speculate);
+        JobGroup.ParallelFor(engine_context, pending.items.len, &execution, Execution.Speculate);
         self.mParallel = false;
 
         // 2. reservation. A reservation that couldn't be written down (out of memory) leaves the round unable to tell

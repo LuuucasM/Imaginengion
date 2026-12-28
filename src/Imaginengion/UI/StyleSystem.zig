@@ -125,7 +125,7 @@ pub const Update = struct {
 /// which takes the editor's theme, or one that can't be read
 fn ThemeOf(self: *StyleSystem, engine_context: *EngineContext, style: StyleComponent) !?*const ThemeAsset {
     if (!style.mTheme.IsIDValid()) return null;
-    const theme = style.mTheme.GetAsset(engine_context, ThemeAsset) catch return null;
+    const theme = style.mTheme.GetAsset(engine_context, ThemeAsset, .Now) catch return null;
     if (std.mem.indexOfScalar(AssetHandle.Type, self.mThemesUsed.items, style.mTheme.mID) == null) {
         try self.mThemesUsed.append(engine_context.Keep(), style.mTheme.mID);
     }

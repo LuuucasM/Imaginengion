@@ -5,6 +5,14 @@
 const std = @import("std");
 const TestAssetManager = @import("../TestAssetManager.zig");
 
+const UIManager = @import("../../UI/UIManager.zig");
+const AssetHandle = @import("../../ECSObjects/AssetHandle.zig");
+const ECSObject = @import("../../ECSObjects/ECSObject.zig");
+const ScriptABI = @import("../../Scripts/ScriptABI.zig");
+const ScriptExport = @import("../../Scripts/ScriptExport.zig");
+const ScriptsProcessor = @import("../../Scripts/ScriptsProcessor.zig");
+const ScriptAsset = @import("../../ECSComponents/AComponents.zig").ScriptAsset;
+const Compiling = @import("../Scripts/Compiling.zig");
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
 const Scene = @import("../../ECSObjects/Scene.zig");
@@ -56,6 +64,22 @@ const TestPanel = struct {
 
     fn Update(self: *TestPanel, selected: ?SelectedObject) !void {
         try self.mPanel.Update(self.mEngineContext, selected);
+    }
+
+    /// The text of every line there is: each script's name, and what is said under it
+    fn RowTexts(self: *TestPanel, out: [][]const u8) usize {
+        const rows = self.mPanel.mRows orelse return 0;
+        var count: usize = 0;
+        var children = rows.GetIterator(.Child);
+        while (children.next()) |row| : (count += 1) {
+            if (count >= out.len) continue;
+            const label = UIManager.LabelOf(row) orelse {
+                out[count] = "";
+                continue;
+            };
+            out[count] = label.GetComponent(TextComponent).?.mText.items;
+        }
+        return count;
     }
 
     fn RowNames(self: *TestPanel, out: [][]const u8) usize {
@@ -161,4 +185,50 @@ test "the Window menu hides and shows it, and hidden it isn't updated" {
     try panel.Toggle(engine_context);
     try test_panel.Update(null);
     try std.testing.expectEqualStrings("Select an object to see its scripts", TextOf(panel.mMessage));
+}
+
+/// A script that goes on a scene
+const SceneRule = struct {
+    mRounds: u32 = 3,
+    pub fn OnSceneStart(_: *SceneRule, _: *EngineContext, _: Scene) ScriptABI.ScriptResult {
+        return .Continue;
+    }
+};
+
+test "a script's row says it is compiling, doesn't compile, or is for another kind of object" {
+    const test_panel = try TestPanel.Init();
+    defer test_panel.Deinit();
+    const engine_context = test_panel.mEngineContext;
+    const asset_manager = &engine_context.mAssetManager;
+    var compiling = try Compiling.Begin(engine_context);
+    defer compiling.End();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const entity = try test_panel.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
+    var handles: [2]AssetHandle = undefined;
+    for (&handles, [_][]const u8{ "Broken.zig", "Rule.zig" }) |*handle, name| {
+        try tmp.dir.writeFile(std.testing.io, .{ .sub_path = name, .data = "//only named, never compiled" });
+        const path = try std.fmt.allocPrint(engine_context.Scratch(), ".zig-cache/tmp/{s}/{s}", .{ tmp.sub_path, name });
+        handle.* = try asset_manager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = path, .path_type = .Eng } });
+        //the script child's reference
+        _ = try ECSObject.Core(Entity).AddScript(entity, engine_context, handle.*);
+    }
+    var names: [8][]const u8 = undefined;
+    try test_panel.Update(.{ .entity = entity });
+    try std.testing.expectEqual(@as(usize, 4), test_panel.RowTexts(&names));
+    try std.testing.expectEqualStrings("Broken", names[0]);
+    try std.testing.expectEqualStrings("compiling...", names[1]);
+    try std.testing.expectEqualStrings("Rule", names[2]);
+    try std.testing.expectEqualStrings("compiling...", names[3]);
+
+    try compiling.DidNotCompile(ScriptAsset, handles[0]);
+    try compiling.Compiled(ScriptAsset, handles[1], &ScriptExport.Exports(SceneRule, "Rule", &.{}).info);
+    std.testing.log_level = .err;
+    defer std.testing.log_level = .warn;
+    try ScriptsProcessor.SyncScripts(engine_context, &.{&engine_context.mEditorWorld});
+    try test_panel.Update(.{ .entity = entity });
+    _ = test_panel.RowTexts(&names);
+    try std.testing.expectEqualStrings("doesn't compile, the log says why", names[1]);
+    try std.testing.expectEqualStrings("is a script for a scene, so it doesn't run here", names[3]);
 }

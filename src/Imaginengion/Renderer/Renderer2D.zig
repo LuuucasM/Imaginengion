@@ -411,7 +411,7 @@ pub fn DrawQuad(
     //cut off altogether: nothing to draw, and nothing for every pixel to march past
     if (masks.CutsOff(mask, box)) return;
 
-    const texture_asset = try surface.mTexture.GetAsset(engine_context, Texture2D);
+    const texture_asset = try surface.mTexture.GetAsset(engine_context, Texture2D, .WhenReady);
 
     const lighting = SurfaceLighting.Of(surface);
     const shading_handle = if (shown) |target|
@@ -485,7 +485,7 @@ pub fn DrawMerge(
     var plain = SurfaceComponent{};
     plain.mTexture.mManager = &engine_context.mAssetManager;
     const surface = root.GetComponent(SurfaceComponent) orelse &plain;
-    const texture_asset = try surface.mTexture.GetAsset(engine_context, Texture2D);
+    const texture_asset = try surface.mTexture.GetAsset(engine_context, Texture2D, .WhenReady);
     //the whole merge is lit the way its root's surface is, after its parts' colors are blended (SDFRayMarcher.Lit)
     const lighting = SurfaceLighting.Of(surface);
     const shading_handle = try shading_buff.AddSurface(keep_allocator, &surface.mTexOptions, texture_asset, lighting);
@@ -506,7 +506,7 @@ pub fn DrawMerge(
         const known = try painters.getOrPut(keep_allocator, painter_entity.mID);
         if (!known.found_existing) {
             const painter_surface = painter_entity.GetComponent(SurfaceComponent).?;
-            const painter_texture = try painter_surface.mTexture.GetAsset(engine_context, Texture2D);
+            const painter_texture = try painter_surface.mTexture.GetAsset(engine_context, Texture2D, .WhenReady);
             known.value_ptr.* = @intCast(try shading_buff.AddSurface(keep_allocator, &painter_surface.mTexOptions, painter_texture, .unlit));
             shading_flag |= ShapeData.SeeThroughFlags(painter_surface.mTexOptions, painter_texture.GetAlpha(), false);
         }
@@ -601,7 +601,7 @@ pub const AreaShadings = struct {
 pub fn AddAreaShadings(engine_context: *EngineContext, shading_buff: *ShadingBuffers, look: AreaLook, display_scale: f32) !AreaShadings {
     var plain = SurfaceComponent{};
     plain.mTexture.mManager = &engine_context.mAssetManager;
-    const texture_asset = try plain.mTexture.GetAsset(engine_context, Texture2D);
+    const texture_asset = try plain.mTexture.GetAsset(engine_context, Texture2D, .WhenReady);
     var fill: Texture2D.TexOptions = .default;
     fill.mColor = look.Fill;
     var edge: Texture2D.TexOptions = .default;
@@ -749,7 +749,7 @@ pub fn VisLook(vis: *const AreaVisComponent) AreaLook {
 
 /// A plain white surface's shading, for a merge's parts that nothing paints
 fn PlainShading(engine_context: *EngineContext, shading_buff: *ShadingBuffers, plain: *SurfaceComponent) !usize {
-    const texture_asset = try plain.mTexture.GetAsset(engine_context, Texture2D);
+    const texture_asset = try plain.mTexture.GetAsset(engine_context, Texture2D, .WhenReady);
     return shading_buff.AddSurface(engine_context.Keep(), &plain.mTexOptions, texture_asset, .unlit);
 }
 
@@ -784,8 +784,8 @@ pub const TextFill = struct {
 
     /// Adds the text's fill shading
     pub fn Of(engine_context: *EngineContext, text_component: *const TextComponent, surface: *const SurfaceComponent, shading_buff: *ShadingBuffers) !TextFill {
-        const font = try text_component.mTextAssetHandle.GetAsset(engine_context, TextAsset);
-        const texture_asset = try surface.mTexture.GetAsset(engine_context, Texture2D);
+        const font = try text_component.mTextAssetHandle.GetAsset(engine_context, TextAsset, .WhenReady);
+        const texture_asset = try surface.mTexture.GetAsset(engine_context, Texture2D, .WhenReady);
         const lighting = SurfaceLighting.Of(surface);
         const shading = try shading_buff.AddSurface(engine_context.Keep(), &surface.mTexOptions, texture_asset, lighting);
         return .{

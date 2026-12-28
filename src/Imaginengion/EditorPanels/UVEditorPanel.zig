@@ -252,7 +252,7 @@ fn TargetOf(entity: Entity) Target {
 /// The texture's size in pixels, null if it can't be loaded. A handle with no texture is the default one's: a surface's
 /// handle always has the asset manager to ask (Entity.AddComponent sets it)
 fn TextureSize(engine_context: *EngineContext, texture: AssetHandle) ?Vec2(f32) {
-    const asset = texture.GetAsset(engine_context, Texture2D) catch return null;
+    const asset = texture.GetAsset(engine_context, Texture2D, .Now) catch return null;
     const width = asset.GetWidth();
     const height = asset.GetHeight();
     if (width == 0 or height == 0) return null;

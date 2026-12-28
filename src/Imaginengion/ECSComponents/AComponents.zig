@@ -1,8 +1,11 @@
+const builtin = @import("builtin");
 const ListInd = @import("../ECS/Components.zig").ListInd;
 pub const AssetMetaData = @import("Asset/AssetMetaData.zig");
 pub const FileMetaData = @import("Asset/FileMetaData.zig");
 pub const PendingDelete = @import("Asset/PendingDelete.zig");
-pub const LoadFailedTag = @import("Asset/LoadFailedTag.zig");
+pub const LoadFailedComponent = @import("Asset/LoadFailedComponent.zig");
+pub const LoadingComponent = @import("Asset/LoadingComponent.zig");
+pub const LoadEndedComponent = @import("Asset/LoadEndedComponent.zig");
 pub const FileChangedTag = @import("Asset/FileChangedTag.zig");
 pub const GenMetaData = @import("Asset/GenMetaData.zig");
 pub const ScriptAsset = @import("Asset/ScriptAsset.zig");
@@ -38,7 +41,9 @@ pub const ComponentsList = [_]type{
     AssetMetaData,
     FileMetaData,
     PendingDelete,
-    LoadFailedTag,
+    LoadFailedComponent,
+    LoadingComponent,
+    LoadEndedComponent,
     FileChangedTag,
     GenMetaData,
     AudioAsset,
@@ -49,7 +54,10 @@ pub const ComponentsList = [_]type{
     SceneAsset,
     PlayerAsset,
     GCAsset,
-};
+} ++ TestOnly;
+
+/// Pretend assets in a test exe, whose loads the tests hold up and make fail (Tests/ECSManagers/AsyncLoadTests.zig)
+const TestOnly = if (builtin.is_test) @import("../Tests/ECSManagers/PretendAsset.zig").ALL else [_]type{};
 
 pub const EComponents = enum(16) {
     Texture2D = ListInd(&ComponentsList, Texture2D),
@@ -59,7 +67,9 @@ pub const EComponents = enum(16) {
     AssetMetaData = ListInd(&ComponentsList, AssetMetaData),
     FileMetaData = ListInd(&ComponentsList, FileMetaData),
     PendingDelete = ListInd(&ComponentsList, PendingDelete),
-    LoadFailedTag = ListInd(&ComponentsList, LoadFailedTag),
+    LoadFailedComponent = ListInd(&ComponentsList, LoadFailedComponent),
+    LoadingComponent = ListInd(&ComponentsList, LoadingComponent),
+    LoadEndedComponent = ListInd(&ComponentsList, LoadEndedComponent),
     FileChangedTag = ListInd(&ComponentsList, FileChangedTag),
     GenMetaData = ListInd(&ComponentsList, GenMetaData),
     AudioAsset = ListInd(&ComponentsList, AudioAsset),

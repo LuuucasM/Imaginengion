@@ -19,7 +19,6 @@ const TextComponent = EntityComponents.TextComponent;
 const LayoutComponent = EntityComponents.LayoutComponent;
 const DragSourceComponent = EntityComponents.DragSourceComponent;
 const FileRefComponent = EntityComponents.FileRefComponent;
-const LoadFailedTag = @import("../../ECSComponents/AComponents.zig").LoadFailedTag;
 const EngineFiles = @import("../../GameBuild/EngineFiles.zig");
 
 const TestBrowser = struct {
@@ -155,7 +154,7 @@ fn GiveNamesStandInFont(browser: *TestBrowser, advance: f32, size: f32) !void {
         var handle = font;
         handle.ReleaseAsset();
     }
-    _ = try asset_manager.mECSManager.AddComponentSync(engine_context, font.mID, LoadFailedTag{});
+    try asset_manager.MarkLoadFailed(engine_context, @import("../../ECSComponents/AComponents.zig").TextAsset, font.mID);
     for (browser.mPanel.mTiles.items) |tile| {
         var parts = tile.Entity.GetIterator(.Child);
         _ = parts.next().?; //the icon

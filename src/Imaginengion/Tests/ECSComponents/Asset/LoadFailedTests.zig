@@ -1,11 +1,11 @@
-//! LoadFailedTag marks an asset whose last load failed, so GetAsset stops retrying it every frame
+//! LoadFailedComponent marks an asset whose last load failed, so GetAsset stops retrying it every frame
 //! (a font retried its seconds-long atlas generation every call) until the file changes.
 //! Run with `zig build test-engine`.
 const std = @import("std");
 
 const EngineContext = @import("../../../Core/EngineContext.zig");
 const Assets = @import("../../../ECSComponents/AComponents.zig");
-const LoadFailedTag = Assets.LoadFailedTag;
+const LoadFailedComponent = Assets.LoadFailedComponent;
 const FileMetaData = Assets.FileMetaData;
 const TextAsset = Assets.TextAsset;
 const AssetHandle = @import("../../../ECSObjects/AssetHandle.zig");
@@ -67,10 +67,10 @@ test "a failed asset hands back the default without loading again" {
     const asset_manager = &engine_context.mAssetManager;
 
     const asset_id = try CreateMissingFileAsset(engine_context);
-    _ = try asset_manager.mECSManager.AddComponentSync(engine_context, asset_id, LoadFailedTag{});
+    try asset_manager.MarkLoadFailed(engine_context, TextAsset, asset_id);
 
     //a load would try to open the missing file and error, so getting the default back means it was skipped
-    const asset = try asset_manager.GetAsset(engine_context, TextAsset, asset_id);
+    const asset = try asset_manager.GetAsset(engine_context, TextAsset, asset_id, .Now);
     try std.testing.expectEqual(&asset_manager._internal.DefaultTextAsset, asset);
     try std.testing.expect(!asset_manager.mECSManager.HasComponent(TextAsset, asset_id));
 }
@@ -83,17 +83,17 @@ test "a change to the file clears the mark so the next GetAsset tries again" {
     const keep_allocator = engine_context.Keep();
 
     const asset_id = try CreateMissingFileAsset(engine_context);
-    _ = try asset_manager.mECSManager.AddComponentSync(engine_context, asset_id, LoadFailedTag{});
+    try asset_manager.MarkLoadFailed(engine_context, TextAsset, asset_id);
 
     //what OnUpdate queues when it sees the file's mtime or size change
     try asset_manager.mEventManager.Insert(keep_allocator, .EndOfFrame, .{ .FileUpdate = .{ .mAssetID = asset_id } });
     try asset_manager.ProcessDestroyedAssets(engine_context);
 
-    try std.testing.expect(!asset_manager.mECSManager.HasComponent(LoadFailedTag, asset_id));
+    try std.testing.expect(!asset_manager.mECSManager.HasComponent(LoadFailedComponent, asset_id));
     try std.testing.expect(asset_manager.mECSManager.IsActiveEntity(asset_id));
 
     //no longer short-circuited: it really tries the file now, which here is missing
-    try std.testing.expectError(error.FileNotFound, asset_manager.GetAsset(engine_context, TextAsset, asset_id));
+    try std.testing.expectError(error.FileNotFound, asset_manager.GetAsset(engine_context, TextAsset, asset_id, .Now));
 }
 
 test "a change to the file marks it changed until the next update clears it" {
@@ -126,19 +126,19 @@ test "a default is an ordinary asset: a file naming it shares it, and a failed a
     //the sound, the one default that needs no GPU
     try asset_manager.HoldDefault(engine_context, AudioAsset, EngineFiles.DEFAULT_SOUND);
     const held = asset_manager._internal.DefaultAudioHandle.?;
-    const default_sound = try held.GetAsset(engine_context, AudioAsset);
+    const default_sound = try held.GetAsset(engine_context, AudioAsset, .Now);
     try std.testing.expect(default_sound.GetFrameCount() > 0);
 
     //naming the same file is the same asset, read once
     var named = try asset_manager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = EngineFiles.DEFAULT_SOUND, .path_type = .Eng } });
     defer named.ReleaseAsset();
     try std.testing.expectEqual(held.mID, named.mID);
-    try std.testing.expectEqual(default_sound, try named.GetAsset(engine_context, AudioAsset));
+    try std.testing.expectEqual(default_sound, try named.GetAsset(engine_context, AudioAsset, .Now));
 
     //an asset that failed gets the held default, not the empty stand-in
     const failed_id = try CreateMissingFileAsset(engine_context);
-    _ = try asset_manager.mECSManager.AddComponentSync(engine_context, failed_id, LoadFailedTag{});
-    try std.testing.expectEqual(default_sound, try asset_manager.GetAsset(engine_context, AudioAsset, failed_id));
+    try asset_manager.MarkLoadFailed(engine_context, AudioAsset, failed_id);
+    try std.testing.expectEqual(default_sound, try asset_manager.GetAsset(engine_context, AudioAsset, failed_id, .Now));
 }
 
 test "an asset nothing holds is destroyed after the grace period, unless something takes it up again first" {
@@ -150,7 +150,7 @@ test "an asset nothing holds is destroyed after the grace period, unless somethi
 
     var handle = try asset_manager.GetAssetHandle(engine_context, source);
     const asset_id = handle.mID;
-    _ = try handle.GetAsset(engine_context, AudioAsset);
+    _ = try handle.GetAsset(engine_context, AudioAsset, .Now);
 
     //held: left alone
     try asset_manager.ProcessDestroyedAssets(engine_context);
@@ -174,4 +174,26 @@ test "an asset nothing holds is destroyed after the grace period, unless somethi
     var fresh = try asset_manager.GetAssetHandle(engine_context, source);
     defer fresh.ReleaseAsset();
     try std.testing.expect(!asset_manager.IsLoaded(AudioAsset, fresh.mID));
+}
+
+test "a file that failed as one kind of asset is still tried as another" {
+    const test_context = try TestContext.Init();
+    defer test_context.Deinit();
+    const engine_context = test_context.mEngineContext;
+    const asset_manager = &engine_context.mAssetManager;
+
+    //a .zig file that can't be a data file, say
+    const asset_id = try CreateMissingFileAsset(engine_context);
+    try asset_manager.MarkLoadFailed(engine_context, TextAsset, asset_id);
+    try std.testing.expect(asset_manager.HasLoadFailed(TextAsset, asset_id));
+    try std.testing.expect(!asset_manager.HasLoadFailed(AudioAsset, asset_id));
+    //tried, which here is a missing file
+    try std.testing.expectError(error.FileNotFound, asset_manager.GetAsset(engine_context, AudioAsset, asset_id, .Now));
+
+    //both are remembered, and forgotten together when the file changes
+    try asset_manager.MarkLoadFailed(engine_context, AudioAsset, asset_id);
+    try std.testing.expect(asset_manager.HasLoadFailed(TextAsset, asset_id) and asset_manager.HasLoadFailed(AudioAsset, asset_id));
+    try asset_manager.mEventManager.Insert(engine_context.Keep(), .EndOfFrame, .{ .FileUpdate = .{ .mAssetID = asset_id } });
+    try asset_manager.ProcessDestroyedAssets(engine_context);
+    try std.testing.expect(!asset_manager.HasLoadFailed(TextAsset, asset_id) and !asset_manager.HasLoadFailed(AudioAsset, asset_id));
 }

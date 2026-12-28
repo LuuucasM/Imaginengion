@@ -20,8 +20,12 @@ pub const uninit: AssetHandle = .{
 mID: Type,
 mManager: *AssetManager,
 
-pub fn GetAsset(self: AssetHandle, engine_context: *EngineContext, comptime component_type: type) !*component_type {
-    return try self.mManager.GetAsset(engine_context, component_type, self.mID);
+pub const LoadOption = AssetManager.LoadOption;
+
+/// The asset, or its stand-in, loaded as soon as `option` says if it isn't yet: `handle.GetAsset(engine_context, Texture2D,
+/// .WhenReady)` (AManager.GetAsset)
+pub fn GetAsset(self: AssetHandle, engine_context: *EngineContext, comptime component_type: type, option: LoadOption) !*component_type {
+    return try self.mManager.GetAsset(engine_context, component_type, self.mID, option);
 }
 
 pub fn GetFileMetaData(self: AssetHandle) *FileMetaData {

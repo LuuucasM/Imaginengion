@@ -25,7 +25,7 @@ pub fn Run(engine_context: *EngineContext, world: *WorldManager) !void {
         const entity = world.GetEntity(entity_id);
         const anim_component = entity.GetComponentMut(SpriteAnimComponent) orelse continue;
         if (!anim_component.mFile.IsIDValid()) continue;
-        const file = try anim_component.mFile.GetAsset(engine_context, SpriteAnimAsset);
+        const file = try anim_component.mFile.GetAsset(engine_context, SpriteAnimAsset, .WhenReady);
         //an animation the file hasn't (renamed, or a file that couldn't be read: the empty default)
         const anim_index = anim_component.AnimIndexIn(file) orelse continue;
 

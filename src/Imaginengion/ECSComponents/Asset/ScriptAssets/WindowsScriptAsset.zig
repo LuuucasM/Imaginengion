@@ -1,5 +1,5 @@
-//! Building and loading a script's DLL on Windows, for ScriptAsset. A build goes to zig-out/bin/<file name>.dll (a data
-//! file's to <file name>.data.dll, so one file can be both), and what is loaded is a numbered copy of it (<file name>.<generation>.dll): Windows won't let a loaded DLL be written over, and
+//! Building and loading a script's DLL on Windows, for ScriptAsset. A build goes to zig-out/bin/<DllName>.dll, and what is
+//! loaded is a numbered copy of it (<DllName>.<generation>.dll): Windows won't let a loaded DLL be written over, and
 //! the old build has to stay loaded while the next one is built, to keep running if that one doesn't
 const std = @import("std");
 const builtin = @import("builtin");
@@ -8,67 +8,88 @@ const WindowsScriptAsset = @This();
 const ScriptAsset = @import("../ScriptAsset.zig");
 const EngineContext = @import("../../../Core/EngineContext.zig");
 const Tracy = @import("../../../Core/Tracy.zig");
+const LoadJob = @import("../../../ECSManagers/LoadJob.zig");
 const ScriptABI = @import("../../../Scripts/ScriptABI.zig");
 
 mLib: ?std.os.windows.HMODULE = null,
 /// the copy that is loaded, deleted once it is unloaded
 mLoadedPath: std.ArrayList(u8) = .empty,
 
-/// What the DLL of the file at abs_path is called, built as `kind`
-fn DllName(scratch_allocator: std.mem.Allocator, abs_path: []const u8, kind: ScriptAsset.Kind) ![]const u8 {
-    const name = std.fs.path.basename(abs_path);
-    return switch (kind) {
-        .Script => name,
-        .Data => try std.fmt.allocPrint(scratch_allocator, "{s}.data", .{name}),
-    };
+/// What the DLL of the file at abs_path is called, built as `kind`: the file's name, then which file of that name it is
+/// (a hash of its whole path), as two folders can each have a Button.zig and be built at once, then `data` for a data
+/// file, so one file can be both
+fn DllName(allocator: std.mem.Allocator, abs_path: []const u8, kind: ScriptAsset.Kind) ![]const u8 {
+    const hash: u32 = @truncate(std.hash.Fnv1a_64.hash(abs_path));
+    return std.fmt.allocPrint(allocator, "{s}.{x:0>8}{s}", .{ std.fs.path.basename(abs_path), hash, switch (kind) {
+        .Script => "",
+        .Data => ".data",
+    } });
 }
 
-/// Builds the file at abs_path as `kind` into zig-out/bin/<DllName>.dll with the engine's own build (zig build script)
-pub fn Build(engine_context: *EngineContext, abs_path: []const u8, rel_path: []const u8, kind: ScriptAsset.Kind) !void {
+/// Builds the load's file as `kind` into zig-out/bin/<DllName>.dll with the engine's own build (zig build script). Runs on
+/// any thread: it only uses `load`. What the compiler has to say is logged all at once, as several can be going
+pub fn Build(load: *const LoadJob.Context, kind: ScriptAsset.Kind) !void {
     const zone = Tracy.ZoneInit("WindowsScriptAsset::Build", @src());
     defer zone.Deinit();
+    zone.Text(load.RelPath);
 
-    const name = try DllName(engine_context.Scratch(), abs_path, kind);
-    const path_arg = try std.fmt.allocPrint(engine_context.Scratch(), "-Dscript_path={s}", .{abs_path});
-    const name_arg = try std.fmt.allocPrint(engine_context.Scratch(), "-Dscript_name={s}", .{name});
-    const environ_map = try engine_context.mEnviron.createMap(engine_context.Scratch());
+    const said = try RunBuild(load, kind) orelse return;
+    //Zig sometimes can't open a file of its own standard library while other builds run, and can the next time
+    if (std.mem.indexOf(u8, said, "unable to load") != null and std.mem.indexOf(u8, said, ": Unexpected") != null) {
+        std.log.warn("Compiling {s} again: Zig couldn't read one of its own files", .{load.RelPath});
+        if (try RunBuild(load, kind)) |said_again| return Failed(load, said_again);
+        return;
+    }
+    return Failed(load, said);
+}
+
+fn Failed(load: *const LoadJob.Context, said: []const u8) error{AssetInitFailed} {
+    std.log.err("{s} doesn't compile:\n{s}", .{ load.RelPath, said });
+    return error.AssetInitFailed;
+}
+
+/// Null if it built, or what the compiler said if it didn't
+fn RunBuild(load: *const LoadJob.Context, kind: ScriptAsset.Kind) !?[]const u8 {
+    const arena = load.Arena;
+    const environ_map = try load.Environ.createMap(arena);
 
     var argv: std.ArrayList([]const u8) = .empty;
-    try argv.appendSlice(engine_context.Scratch(), &.{
+    try argv.appendSlice(arena, &.{
         "zig",
         "build",
         "script",
-        path_arg,
-        name_arg,
+        try std.fmt.allocPrint(arena, "-Dscript_path={s}", .{load.AbsPath}),
+        try std.fmt.allocPrint(arena, "-Dscript_name={s}", .{try DllName(arena, load.AbsPath, kind)}),
         //the same mode as the engine: a script shares the engine's structs (EngineContext and the rest), whose
         //layout can differ between modes, so a script built in another one reads their fields from the wrong place
         "-Doptimize=" ++ @tagName(builtin.mode),
     });
-    if (kind == .Data) try argv.append(engine_context.Scratch(), "-Dscript_kind=data");
+    if (kind == .Data) try argv.append(arena, "-Dscript_kind=data");
     //a project's script can import the project's files by their names (see build_script.zig)
-    const project = &engine_context.mProject;
-    if (project.IsOpen() and std.mem.startsWith(u8, abs_path, project.mPath.items)) {
-        try argv.append(engine_context.Scratch(), try std.fmt.allocPrint(engine_context.Scratch(), "-Dproject_path={s}", .{project.mPath.items}));
+    if (load.ProjectPath) |project_path| {
+        if (std.mem.startsWith(u8, load.AbsPath, project_path)) try argv.append(arena, try std.fmt.allocPrint(arena, "-Dproject_path={s}", .{project_path}));
     }
 
-    var child = try std.process.spawn(engine_context.Io(), .{
+    var child = try std.process.spawn(load.Io, .{
         .argv = argv.items,
         .environ_map = &environ_map,
-        .request_resource_usage_statistics = true,
-        .stdin = .inherit,
-        .stdout = .inherit,
-        .stderr = .inherit,
+        .stdin = .ignore,
+        .stdout = .ignore,
+        .stderr = .pipe,
     });
-    const result = try child.wait(engine_context.Io());
-    if (result != .exited) {
-        std.log.err("Unable to correctly compile {s} it terminated by {s}!", .{ rel_path, @tagName(result) });
-        return error.AssetInitFailed;
+    //told to stop (the engine is closing), so the compiler is too. Nothing once it has ended by itself
+    defer child.kill(load.Io);
+    var stderr = child.stderr.?.reader(load.Io, &.{});
+    const said = stderr.interface.allocRemaining(arena, .unlimited) catch |err| switch (err) {
+        error.ReadFailed => return stderr.err orelse error.ReadFailed,
+        else => return err,
+    };
+    const result = try child.wait(load.Io);
+    if (result == .exited and result.exited == 0) {
+        std.log.info("{s} compiled", .{load.RelPath});
+        return null;
     }
-    if (result.exited != 0) {
-        std.log.err("Unable to correctly compile script {s} exited with code {d}!", .{ rel_path, result.exited });
-        return error.AssetInitFailed;
-    }
-    std.log.info("script {s} compile success!\n", .{rel_path});
+    return said;
 }
 
 /// Loads the last build as `kind` of the file at abs_path, as copy number `generation`, and hands back what it exports

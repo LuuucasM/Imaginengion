@@ -27,7 +27,6 @@ const ScrollComponent = @import("../../ECSComponents/UIComponents.zig").ScrollCo
 const EntityChildComponent = @import("../../ECS/Components.zig").ChildComponent(Entity.Type);
 const TextComponent = EntityComponents.TextComponent;
 const AssetHandle = @import("../../ECSObjects/AssetHandle.zig");
-const LoadFailedTag = @import("../../ECSComponents/AComponents.zig").LoadFailedTag;
 const EngineFiles = @import("../../GameBuild/EngineFiles.zig");
 
 const SEventData = @import("../../Events/SManagerData.zig");
@@ -85,7 +84,7 @@ const TestWorld = struct {
 
         //a font file that is there, as making a handle opens it, marked as failed so it is never read
         const handle = try asset_manager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = EngineFiles.DEFAULT_FONT, .path_type = .Eng } });
-        _ = try asset_manager.mECSManager.AddComponentSync(engine_context, handle.mID, LoadFailedTag{});
+        try asset_manager.MarkLoadFailed(engine_context, @import("../../ECSComponents/AComponents.zig").TextAsset, handle.mID);
         self.mFont = handle;
         return self;
     }

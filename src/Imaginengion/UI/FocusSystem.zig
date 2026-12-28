@@ -334,7 +334,7 @@ fn CaretPlace(engine_context: *EngineContext, text: *const TextComponent, caret_
     if (!text.mTextAssetHandle.IsIDValid()) {
         return .{ .Center = .{ .x = line_start, .y = text.mFontSize * 0.5 }, .Height = text.mFontSize };
     }
-    const font = try text.mTextAssetHandle.GetAsset(engine_context, TextAsset);
+    const font = try text.mTextAssetHandle.GetAsset(engine_context, TextAsset, .WhenReady);
     const pen = TextLayout.CaretPen(TextAsset, text.mText.items, font, text.mFontSize, WrapWidth(text), caret_index);
     const ascender = font.mAscender * text.mFontSize;
     const descender = font.mDescender * text.mFontSize;
@@ -351,7 +351,7 @@ fn PlaceCaretAt(self: *FocusSystem, engine_context: *EngineContext, focused: Ent
     const text = focused.GetComponent(TextComponent) orelse return;
     if (!text.mTextAssetHandle.IsIDValid()) return;
     const local = PointerSystem.LocalPoint(focused, pointer_input.Position, pointer_input.View) orelse return;
-    const font = try text.mTextAssetHandle.GetAsset(engine_context, TextAsset);
+    const font = try text.mTextAssetHandle.GetAsset(engine_context, TextAsset, .WhenReady);
     //lines start at the left bound, x = 0 for text layout
     const point = Vec2(f32){ .x = local.x + text.mBounds.x, .y = local.y };
     self.mCaret = TextLayout.CaretIndexAt(TextAsset, text.mText.items, font, text.mFontSize, WrapWidth(text), point);

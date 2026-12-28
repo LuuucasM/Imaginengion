@@ -16,7 +16,10 @@ const AssetComponents = @import("../ECSComponents/AComponents.zig");
 const AssetComponentsList = AssetComponents.ComponentsList;
 const FileMetaData = AssetComponents.FileMetaData;
 const PendingDelete = AssetComponents.PendingDelete;
-const LoadFailedTag = AssetComponents.LoadFailedTag;
+const LoadFailedComponent = AssetComponents.LoadFailedComponent;
+const LoadingComponent = AssetComponents.LoadingComponent;
+const LoadEndedComponent = AssetComponents.LoadEndedComponent;
+const LoadJob = @import("LoadJob.zig");
 const FileChangedTag = AssetComponents.FileChangedTag;
 const AssetMetaData = AssetComponents.AssetMetaData;
 const GenMetaData = AssetComponents.GenMetaData;
@@ -47,7 +50,46 @@ const PlatformUtils = @import("../PlatformUtils/PlatformUtils.zig");
 const FileTimeAndSize = PlatformUtils.FileTimeAndSize;
 
 const ECSCore = @import("Manager.zig").Core;
+const ListInd = @import("../ECS/Components.zig").ListInd;
+const BuiltinComponentCount = @import("../ECS/Components.zig").BuiltinComponentCount;
 const UUIDMap = @import("Manager.zig").UUIDMap;
+
+/// How each asset type that loads in the background is loaded (LoadJob), by its place in the components list, null for
+/// the others
+const Loaders = [AssetComponentsList.len]?LoadJob.Loader;
+
+const LOADERS: Loaders = blk: {
+    @setEvalBranchQuota(100_000);
+    var loaders: Loaders = @splat(null);
+    for (AssetComponentsList, 0..) |component_type, kind| {
+        if (LoadsInBackground(component_type)) loaders[kind] = .Of(component_type);
+    }
+    break :blk loaders;
+};
+
+/// Whether an asset type's load has the two halves a load in the background is made of (see LoadJob). Any other is loaded
+/// by its Init, right when it is asked for
+fn LoadsInBackground(comptime asset_type: type) bool {
+    return @hasDecl(asset_type, "Prepare") and @hasDecl(asset_type, "Finish");
+}
+
+/// An asset type's place in the components list, which its loads and failed loads are kept by
+fn KindOf(comptime asset_type: type) usize {
+    return comptime ListInd(&AssetComponentsList, asset_type) - BuiltinComponentCount;
+}
+
+/// How soon whoever asks for an asset needs it (GetAsset), the least soon first. An asset asked for more than once while it
+/// loads is loaded as soon as the soonest needs it.
+/// Later: Streaming, a part of the asset at a time
+pub const LoadOption = enum(u8) {
+    /// Whenever it is ready, however many frames that takes. What is drawn or played meanwhile is its stand-in
+    WhenReady,
+    /// Before this frame shows anything: the loads asked for this way run side by side while the rest of the game logic
+    /// does, and FinishLoads waits for the last of them. Asked for after FinishLoads, it is the next frame's
+    ThisFrame,
+    /// Before GetAsset returns
+    Now,
+};
 
 pub const EventType = enum {
     ECSRemove,
@@ -173,11 +215,15 @@ mCWDPath: std.ArrayList(u8),
 /// looks in before building one into a DLL. Init points it at the exe's table: a script DLL's copy of ScriptAsset finds
 /// it here rather than importing it, so a DLL never compiles its own copy of every stock script
 mCompiledScripts: []const ScriptABI.CompiledScript = &.{},
+/// How to load each asset type that loads in the background. Init points it at the exe's, for a script DLL's copy of this
+/// code to load with (see LoadJob.Loader)
+mLoaders: *const Loaders = &@as(Loaders, @splat(null)),
 _internal: InternalData,
 
 pub fn Init(self: *AManager, engine_context: *EngineContext) !void {
     try self.mECSManager.Init(engine_context.Keep());
     self.mCompiledScripts = &@import("compiled_scripts").scripts;
+    self.mLoaders = &LOADERS;
 
     self.mCWD = std.Io.Dir.cwd();
     const cwd_path = try self.mCWD.realPathFileAlloc(engine_context.Io(), ".", engine_context.Scratch());
@@ -200,8 +246,8 @@ pub fn HoldDefault(self: *AManager, engine_context: *EngineContext, comptime ass
     const held = self.HeldDefault(asset_type);
     std.debug.assert(held.* == null);
     held.* = try self.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = rel_path, .path_type = .Eng } });
-    _ = try self.GetAsset(engine_context, asset_type, held.*.?.mID);
-    if (self.mECSManager.HasComponent(LoadFailedTag, held.*.?.mID)) return error.DefaultAssetFailed;
+    _ = try self.GetAsset(engine_context, asset_type, held.*.?.mID, .Now);
+    if (self.HasLoadFailed(asset_type, held.*.?.mID)) return error.DefaultAssetFailed;
 }
 
 /// Where the held default of `asset_type` is, for the types with one read from a file
@@ -226,6 +272,8 @@ pub fn Deinit(self: *AManager, engine_context: *EngineContext) void {
         if (self.HeldDefault(asset_type).*) |*handle| handle.ReleaseAsset();
         self.HeldDefault(asset_type).* = null;
     }
+    self.StopWaitingLoads(engine_context) catch |err| std.log.err("Loads still waiting couldn't be stopped: {s}", .{@errorName(err)});
+    //what is still being loaded is told to stop and waited for, as its LoadingComponent goes
     Core.Deinit(self, engine_context);
     self.mCWDPath.deinit(engine_context.Keep());
 
@@ -327,14 +375,25 @@ pub fn GetLoadedAsset(self: *AManager, comptime asset_type: type, asset_id: Asse
     return self.mECSManager.GetComponentMut(asset_type, asset_id);
 }
 
-pub fn GetAsset(self: *AManager, engine_context: *EngineContext, comptime asset_type: type, asset_id: AssetHandle.Type) !*asset_type {
+/// The asset, or what stands in for it (GetDefaultAsset) if it can't be had. The first time it is asked for it is loaded.
+/// `option` is how soon it is needed, for a type that loads in the background (LoadJob): any other is always loaded now.
+/// Until it is loaded its stand-in is handed back, or error.StillLoading for a type with none, which .Now never does
+pub fn GetAsset(self: *AManager, engine_context: *EngineContext, comptime asset_type: type, asset_id: AssetHandle.Type, option: LoadOption) !*asset_type {
     _ValidateAssetType(asset_type);
 
     if (self.mECSManager.IsActiveEntity(asset_id)) {
         if (self.mECSManager.GetComponentMut(asset_type, asset_id)) |asset| {
             return asset;
-        } else if (self.mECSManager.HasComponent(LoadFailedTag, asset_id)) {
+        } else if (self.HasLoadFailed(asset_type, asset_id)) {
             //it failed last time and the file has not changed since, so it would only fail again
+            return try self.GetDefaultAsset(engine_context, asset_type);
+        } else if (comptime LoadsInBackground(asset_type)) {
+            try self.AskToLoad(engine_context, asset_id, KindOf(asset_type), option);
+            //loaded by now, if it was waited for or there are no threads to load on
+            if (self.mECSManager.GetComponentMut(asset_type, asset_id)) |asset| return asset;
+            if (comptime !HasDefault(asset_type)) {
+                if (!self.HasLoadFailed(asset_type, asset_id)) return error.StillLoading;
+            }
             return try self.GetDefaultAsset(engine_context, asset_type);
         } else {
             //a load changes the asset manager, which a hook speculating in a batch mustn't: it runs again on its own
@@ -360,7 +419,7 @@ pub fn GetAsset(self: *AManager, engine_context: *EngineContext, comptime asset_
             asset_component.Init(engine_context, abs_path, file_data.mRelPath.items, asset_file) catch |err| {
                 if (err == error.AssetInitFailed) {
                     std.log.err("Failed To initialize asset {s} for asset type {s}\n", .{ abs_path, @typeName(asset_type) });
-                    _ = try self.mECSManager.AddComponentSync(engine_context, asset_id, LoadFailedTag{});
+                    try self.MarkLoadFailed(engine_context, asset_type, asset_id);
                     return try self.GetDefaultAsset(engine_context, asset_type);
                 } else return err;
             };
@@ -370,6 +429,199 @@ pub fn GetAsset(self: *AManager, engine_context: *EngineContext, comptime asset_
     } else {
         return try self.GetDefaultAsset(engine_context, asset_type);
     }
+}
+
+//------------------------------loading in the background------------------------------
+
+/// Whether the asset is being loaded as an `asset_type` right now, or waiting for a thread to be
+pub fn IsLoading(self: *AManager, comptime asset_type: type, asset_id: AssetHandle.Type) bool {
+    return self.FindLoad(asset_id, KindOf(asset_type)) != null;
+}
+
+/// How many assets are still loading
+pub fn NumLoading(self: *AManager) usize {
+    return self.mECSManager.NumWithComponent(LoadingComponent);
+}
+
+/// Whether any asset's load ended in the last pass of the loop (see LoadEndedComponent)
+pub fn AnyLoadEnded(self: *AManager) bool {
+    return self.mECSManager.NumWithComponent(LoadEndedComponent) != 0;
+}
+
+/// Whether this asset's load ended in the last pass of the loop, well or not (see LoadEndedComponent)
+pub fn LoadEnded(self: *AManager, asset_id: AssetHandle.Type) bool {
+    return self.mECSManager.IsActiveEntity(asset_id) and self.mECSManager.HasComponent(LoadEndedComponent, asset_id);
+}
+
+/// Whether the asset couldn't be loaded as an `asset_type`, and its file hasn't changed since
+pub fn HasLoadFailed(self: *AManager, comptime asset_type: type, asset_id: AssetHandle.Type) bool {
+    if (!self.mECSManager.IsActiveEntity(asset_id)) return false;
+    const failed = self.mECSManager.GetComponent(LoadFailedComponent, asset_id) orelse return false;
+    return failed.Has(KindOf(asset_type));
+}
+
+/// Remembers that the asset can't be loaded as an `asset_type`, until its file changes
+pub fn MarkLoadFailed(self: *AManager, engine_context: *EngineContext, comptime asset_type: type, asset_id: AssetHandle.Type) !void {
+    try self.MarkKindFailed(engine_context, asset_id, KindOf(asset_type));
+}
+
+fn MarkKindFailed(self: *AManager, engine_context: *EngineContext, asset_id: AssetHandle.Type, kind: usize) !void {
+    if (self.mECSManager.GetComponentMut(LoadFailedComponent, asset_id)) |failed| {
+        failed.mKinds |= LoadFailedComponent.Bit(kind);
+        return;
+    }
+    _ = try self.mECSManager.AddComponentSync(engine_context, asset_id, LoadFailedComponent{ .mKinds = LoadFailedComponent.Bit(kind) });
+}
+
+/// Once a pass of the loop, after the game logic and before what shows it (layout, rendering, sound): nothing holds a
+/// pointer to an asset then, and what loaded is there for the same frame. Every load whose job is done is finished, and
+/// the ones needed this frame (LoadOption.ThisFrame) are waited for if they aren't. An asset whose load ended says so (LoadEndedComponent)
+/// for the rest of the pass
+pub fn FinishLoads(self: *AManager, engine_context: *EngineContext) !void {
+    const zone = Tracy.ZoneInit("AssetManager::FinishLoads", @src());
+    defer zone.Deinit();
+    const scratch_allocator = engine_context.Scratch();
+
+    if (self.mECSManager.NumWithComponent(LoadEndedComponent) != 0) {
+        const ended = try self.mECSManager.GetGroup(scratch_allocator, .{ .Component = LoadEndedComponent });
+        for (ended.items) |asset_id| {
+            const load_ended = self.mECSManager.GetComponentMut(LoadEndedComponent, asset_id).?;
+            if (load_ended.mEarly) {
+                load_ended.mEarly = false;
+                continue;
+            }
+            try self.mECSManager.RemoveComponentSync(engine_context, asset_id, ECSManagerT.ComponentInd(LoadEndedComponent));
+        }
+    }
+
+    if (self.NumLoading() != 0) {
+        const loading = try self.mECSManager.GetGroup(scratch_allocator, .{ .Component = LoadingComponent });
+        zone.Value(loading.items.len);
+        //this thread loads what is needed this frame and no other thread has started, before it waits for the ones they have
+        for (loading.items) |asset_id| {
+            if (!self.IsHeld(asset_id)) continue;
+            var next = self.mECSManager.GetComponent(LoadingComponent, asset_id).?.mFirst;
+            while (next) |job| : (next = job.mNext) {
+                if (job.mOption == .ThisFrame and job.IsWaiting()) job.Wait(engine_context);
+            }
+        }
+        for (loading.items) |asset_id| {
+            //by kind, each looked up again: finishing one can change the list, or take the component away
+            for (self.mLoaders, 0..) |loader, kind| {
+                if (loader == null) continue;
+                //again while it is there: one whose file changed is loaded again, which is waited for too
+                while (self.FindLoad(asset_id, kind)) |job| {
+                    if (!self.IsHeld(asset_id)) {
+                        //thrown away: right now if it hasn't started, else once it has ended
+                        if (!job.IsWaiting() and !job.IsDone()) break;
+                    } else if (job.mOption == .ThisFrame) {
+                        job.Wait(engine_context);
+                    } else if (!job.IsDone()) break;
+                    try self.FinishLoad(engine_context, asset_id, job, .Finishing);
+                }
+            }
+        }
+    }
+}
+
+/// Has the asset loading as `kind`, as soon as `option` says: started if it isn't, and done when this returns for .Now
+fn AskToLoad(self: *AManager, engine_context: *EngineContext, asset_id: AssetHandle.Type, kind: usize, option: LoadOption) !void {
+    if (self.FindLoad(asset_id, kind)) |job| {
+        if (@intFromEnum(option) <= @intFromEnum(job.mOption)) return;
+    }
+    //a load changes the asset manager, which a hook speculating in a batch mustn't: it runs again on its own
+    if (engine_context.mTransactions.RefuseSpeculative()) |err| return err;
+    if (self.FindLoad(asset_id, kind)) |job| job.mOption = option else try self.StartLoad(engine_context, asset_id, kind, option);
+    if (option != .Now) return;
+    //again while it is there: one whose file changed while it was read is loaded again
+    while (self.FindLoad(asset_id, kind)) |job| {
+        job.Wait(engine_context);
+        try self.FinishLoad(engine_context, asset_id, job, .Asked);
+    }
+}
+
+/// Starts loading the asset as `kind` on the engine's threads, once one gets to it. With no threads to have it is loaded when this returns
+fn StartLoad(self: *AManager, engine_context: *EngineContext, asset_id: AssetHandle.Type, kind: usize, option: LoadOption) anyerror!void {
+    engine_context.mTransactions.CheckMainThread("Loading an asset");
+    const loader = &self.mLoaders[kind].?;
+
+    const file_data = self.mECSManager.GetComponent(FileMetaData, asset_id).?;
+    const abs_path = try self.GetAbsPath(engine_context.Scratch(), file_data.mRelPath.items, file_data.mPathType);
+    const job = try loader.mCreate(loader, engine_context, kind, abs_path, file_data.mRelPath.items);
+    job.mOption = option;
+    {
+        errdefer job.Destroy(engine_context, true);
+        const loading = self.mECSManager.GetComponentMut(LoadingComponent, asset_id) orelse
+            try self.mECSManager.AddComponentSync(engine_context, asset_id, LoadingComponent{});
+        job.mNext = loading.mFirst;
+        loading.mFirst = job;
+    }
+    loader.mStart(job, engine_context);
+    if (job.mFuture == null or job.mFuture.?.any_future == null) try self.FinishLoad(engine_context, asset_id, job, .Asked);
+}
+
+/// Ends a load whose job is done, or that never started: its asset is moved into the ECS, or marked failed. One whose file
+/// changed since it started is loaded again instead, and one nothing holds any more is thrown away, unless whoever is
+/// asking for it wants it. `from` is FinishLoads (.Finishing) or someone asking for the asset (.Asked)
+fn FinishLoad(self: *AManager, engine_context: *EngineContext, asset_id: AssetHandle.Type, job: *LoadJob, from: enum { Finishing, Asked }) !void {
+    const zone = Tracy.ZoneInit("AssetManager::FinishLoad", @src());
+    defer zone.Deinit();
+    zone.Text(job.mContext.RelPath);
+
+    const kind = job.mKind;
+    const loader = job.mLoader;
+    const loading = self.mECSManager.GetComponentMut(LoadingComponent, asset_id).?;
+    loading.Take(job);
+    if (loading.mFirst == null) try self.mECSManager.RemoveComponentSync(engine_context, asset_id, ECSManagerT.ComponentInd(LoadingComponent));
+
+    var added = false;
+    defer job.Destroy(engine_context, !added);
+
+    if (from == .Finishing and !self.IsHeld(asset_id)) return;
+    if (job.mStale) return try self.StartLoad(engine_context, asset_id, kind, job.mOption);
+
+    const load_ended = LoadEndedComponent{ .mEarly = from == .Asked };
+    if (self.mECSManager.GetComponentMut(LoadEndedComponent, asset_id)) |ended| {
+        ended.* = load_ended;
+    } else {
+        _ = try self.mECSManager.AddComponentSync(engine_context, asset_id, load_ended);
+    }
+    if (job.mError == null) {
+        loader.mFinish(job.mAsset, engine_context, &job.mContext) catch |err| {
+            job.mError = err;
+        };
+    }
+    if (job.mError) |err| {
+        //the asset type has already logged why, for one of its own
+        if (err != error.AssetInitFailed) std.log.err("{s} couldn't be loaded as a {s}: {s}", .{ job.mContext.RelPath, loader.mTypeName, @errorName(err) });
+        return try self.MarkKindFailed(engine_context, asset_id, kind);
+    }
+    try loader.mAdd(job.mAsset, engine_context, asset_id);
+    added = true;
+}
+
+/// Has every load no thread has started come to nothing when one gets to it, for closing: the threads would go on to them
+/// as the ones they are at are stopped
+pub fn StopWaitingLoads(self: *AManager, engine_context: *EngineContext) !void {
+    const loading = try self.mECSManager.GetGroup(engine_context.Scratch(), .{ .Component = LoadingComponent });
+    for (loading.items) |asset_id| {
+        var next = self.mECSManager.GetComponent(LoadingComponent, asset_id).?.mFirst;
+        while (next) |job| : (next = job.mNext) {
+            if (job.IsWaiting()) job.mUnwanted.store(true, .release);
+        }
+    }
+}
+
+fn FindLoad(self: *AManager, asset_id: AssetHandle.Type, kind: usize) ?*LoadJob {
+    if (!self.mECSManager.IsActiveEntity(asset_id)) return null;
+    const loading = self.mECSManager.GetComponent(LoadingComponent, asset_id) orelse return null;
+    return loading.Find(kind);
+}
+
+/// Whether anything holds a handle to the asset
+fn IsHeld(self: *AManager, asset_id: AssetHandle.Type) bool {
+    const meta_data = self.mECSManager.GetComponent(AssetMetaData, asset_id) orelse return true;
+    return @atomicLoad(usize, &meta_data.mRefs, .monotonic) != 0;
 }
 
 pub fn GetFileMetaData(self: *AManager, id: AssetHandle.Type) *FileMetaData {
@@ -419,7 +671,11 @@ pub fn OnUpdate(self: *AManager, engine_context: *EngineContext) !void {
             return err;
         };
 
-        //the stat worked, so the file is there: the mark it got while missing no longer applies
+        //the stat worked, so the file is there: the mark it got while missing no longer applies, and neither does a load
+        //that failed for want of it
+        if (self.mECSManager.GetComponent(PendingDelete, asset_id)) |pending_delete| {
+            if (pending_delete.mReason & AssetErrorFlags.FileNotFound != 0) try self.ForgetFailedLoads(engine_context, asset_id);
+        }
         try self.UnmarkForDelete(engine_context, asset_id, .FileNotFound);
 
         //an edit that leaves mtime and size untouched is not detected. Catching that would mean
@@ -607,8 +863,13 @@ pub fn OnManagerEvents(self: *AManager, engine_context: *EngineContext, event: E
                 }
             }
             //new contents get a fresh try
-            if (self.mECSManager.HasComponent(LoadFailedTag, e.mAssetID)) {
-                try self.mECSManager.RemoveComponent(engine_context, e.mAssetID, ECSManagerT.ComponentInd(LoadFailedTag));
+            try self.ForgetFailedLoads(engine_context, e.mAssetID);
+            //a load going on may have read the old ones, so it goes again once it ends. One not started will read the new
+            if (self.mECSManager.GetComponent(LoadingComponent, e.mAssetID)) |loading| {
+                var next = loading.mFirst;
+                while (next) |job| : (next = job.mNext) {
+                    if (!job.IsWaiting()) job.mStale = true;
+                }
             }
             //for the next frame, so what was built from the old contents can catch up (see FileChangedTag)
             if (!self.mECSManager.HasComponent(FileChangedTag, e.mAssetID)) {
@@ -619,6 +880,9 @@ pub fn OnManagerEvents(self: *AManager, engine_context: *EngineContext, event: E
             //queued earlier this frame and taken up again since (or already gone)
             if (!self.mECSManager.IsActiveEntity(e.mAssetID)) return .Continue;
             if (@atomicLoad(usize, &self.mECSManager.GetComponent(AssetMetaData, e.mAssetID).?.mRefs, .monotonic) != 0) return .Continue;
+            //destroying it now would wait for its load to stop. It ends by itself, thrown away (FinishLoad), and the asset
+            //is queued to go again every frame until then
+            if (self.mECSManager.HasComponent(LoadingComponent, e.mAssetID)) return .Continue;
             const file_data = self.mECSManager.GetComponent(FileMetaData, e.mAssetID).?;
             const abs_path = try self.GetAbsPath(engine_context.Scratch(), file_data.mRelPath.items, file_data.mPathType);
             const asset_hash = ComputePathHash(abs_path);
@@ -683,6 +947,14 @@ fn ComputePathHash(path: []const u8) u64 {
     return hasher.final();
 }
 
+/// Whether an asset type has a stand-in (GetDefaultAsset)
+fn HasDefault(comptime asset_type: type) bool {
+    return switch (asset_type) {
+        FileMetaData, Texture2D, TextAsset, AudioAsset, EnumAsset, SpriteAnimAsset => true,
+        else => false,
+    };
+}
+
 /// What stands in for an asset of `asset_type` that can't be had. A texture, font or sound is the held default (Setup),
 /// read again if a change to its file unloaded it; the empty stand-in if there is none, or it can't be read either
 fn GetDefaultAsset(self: *AManager, engine_context: *EngineContext, asset_type: type) anyerror!*asset_type {
@@ -698,17 +970,23 @@ fn GetDefaultAsset(self: *AManager, engine_context: *EngineContext, asset_type: 
         const held = self.HeldDefault(asset_type).* orelse return stand_in;
         if (self.mECSManager.GetComponentMut(asset_type, held.mID)) |asset| return asset;
         //a failed read lands back here, finds the mark and takes the stand-in, so this reads it at most once
-        if (self.mECSManager.HasComponent(LoadFailedTag, held.mID)) return stand_in;
-        return try self.GetAsset(engine_context, asset_type, held.mID);
+        if (self.HasLoadFailed(asset_type, held.mID)) return stand_in;
+        return try self.GetAsset(engine_context, asset_type, held.mID, .Now);
     } else if (asset_type == EnumAsset) {
         return &self._internal.DefaultEnumAsset;
     } else if (asset_type == SpriteAnimAsset) {
         return &self._internal.DefaultSpriteAnimAsset;
     } else {
-        //not every asset type has a stand-in; those just fail the load instead
-        std.log.err("No default asset available for asset type {s}", .{@typeName(asset_type)});
+        //not every asset type has a stand-in; those just fail the load instead. Why it couldn't be loaded is logged already
+        std.log.warn("No default asset available for asset type {s}", .{@typeName(asset_type)});
         return error.NoDefaultAsset;
     }
+}
+
+/// Forgets that the asset couldn't be loaded, so the next GetAsset tries again
+fn ForgetFailedLoads(self: *AManager, engine_context: *EngineContext, asset_id: AssetHandle.Type) !void {
+    if (!self.mECSManager.HasComponent(LoadFailedComponent, asset_id)) return;
+    try self.mECSManager.RemoveComponentSync(engine_context, asset_id, ECSManagerT.ComponentInd(LoadFailedComponent));
 }
 
 /// Once a frame, at its end, once the objects deleted this frame have let go of their handles: an asset nothing holds a

@@ -630,7 +630,7 @@ fn FitNames(self: *ContentBrowserPanel, engine_context: *EngineContext) !void {
         const text = label.GetComponent(TextComponent) orelse continue;
         if (!text.mTextAssetHandle.IsIDValid()) continue;
         if (text.mTextAssetHandle.mID == tile.FitFont and text.mFontSize == tile.FitSize) continue;
-        const font = text.mTextAssetHandle.GetAsset(engine_context, TextAsset) catch continue;
+        const font = text.mTextAssetHandle.GetAsset(engine_context, TextAsset, .WhenReady) catch continue;
         tile.FitFont = text.mTextAssetHandle.mID;
         tile.FitSize = text.mFontSize;
         const shown = try FitName(engine_context.ProgramScratch(), self.NameOf(i), .{ .Font = font, .Size = text.mFontSize });

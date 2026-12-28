@@ -134,10 +134,11 @@ test "OnUpdate stats every file on the job pool: a missing one is marked, a chan
 
     //a pool of 3 workers besides this thread, so the stats really are spread over threads
     const threads = try std.heap.page_allocator.create(std.Io.Threaded);
-    threads.* = std.Io.Threaded.init(std.heap.page_allocator, .{ .async_limit = .limited(3), .concurrent_limit = .nothing });
+    threads.* = std.Io.Threaded.init(std.heap.page_allocator, .{ .async_limit = .nothing, .concurrent_limit = .limited(3) });
     engine_context.mJobPool = .{ .mIo = threads.io(), .mWorkers = 3 };
     engine_context._Internal.ThreadScratchArenas.mMainThread = std.Thread.getCurrentId();
     defer {
+        engine_context._Internal.JobQueue.Deinit(engine_context);
         engine_context.mJobPool = .{};
         threads.deinit();
         std.heap.page_allocator.destroy(threads);

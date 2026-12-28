@@ -50,7 +50,7 @@ const TestLayer = struct {
     fn InitThreaded(workers: usize) !*TestLayer {
         const self = try Init();
         const threads = try std.heap.page_allocator.create(std.Io.Threaded);
-        threads.* = std.Io.Threaded.init(std.heap.page_allocator, .{ .async_limit = .limited(workers), .concurrent_limit = .nothing });
+        threads.* = std.Io.Threaded.init(std.heap.page_allocator, .{ .async_limit = .nothing, .concurrent_limit = .limited(workers) });
         self.mThreads = threads;
         self.mEngineContext.mJobPool = .{ .mIo = threads.io(), .mWorkers = workers };
         self.mEngineContext._Internal.ThreadScratchArenas.mMainThread = std.Thread.getCurrentId();
@@ -72,6 +72,7 @@ const TestLayer = struct {
     fn Deinit(self: *TestLayer) !void {
         const engine_context = self.mEngineContext;
         if (self.mThreads) |threads| {
+            self.mEngineContext._Internal.JobQueue.Deinit(self.mEngineContext);
             self.mEngineContext.mJobPool = .{};
             threads.deinit();
             std.heap.page_allocator.destroy(threads);

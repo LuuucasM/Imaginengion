@@ -855,8 +855,9 @@ test "a refit places its items on the job pool, a run of them per task, and come
 
     //the same refit on a pool of 3 workers besides this thread
     const threads = try std.heap.page_allocator.create(std.Io.Threaded);
-    threads.* = std.Io.Threaded.init(std.heap.page_allocator, .{ .async_limit = .limited(3), .concurrent_limit = .nothing });
+    threads.* = std.Io.Threaded.init(std.heap.page_allocator, .{ .async_limit = .nothing, .concurrent_limit = .limited(3) });
     defer {
+        engine_context._Internal.JobQueue.Deinit(engine_context);
         engine_context.mJobPool = .{};
         threads.deinit();
         std.heap.page_allocator.destroy(threads);

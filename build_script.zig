@@ -83,10 +83,7 @@ pub fn BuildScript(b: *std.Build, module: *std.Build.Module, target: std.Build.R
             .data => "DataExports",
         },
         //a data file's struct is found by the file's own name (DataOf), whatever its DLL is called
-        switch (script_kind) {
-            .script => std.fs.path.stem(name),
-            .data => std.fs.path.stem(path),
-        },
+        std.fs.path.stem(path),
     });
     const root_file = b.addWriteFiles().add("script_root.zig", root_source);
 

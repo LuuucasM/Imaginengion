@@ -458,7 +458,7 @@ fn ForgetMeasuredText(entity: Entity) void {
 fn MeasureText(entity: Entity, unit: bool, engine_context: *EngineContext) !?TextLayout.Metrics {
     const text = entity.GetComponent(TextComponent) orelse return null;
     if (!text.mTextAssetHandle.IsIDValid()) return null;
-    const font = try text.mTextAssetHandle.GetAsset(engine_context, TextAsset);
+    const font = try text.mTextAssetHandle.GetAsset(engine_context, TextAsset, .WhenReady);
     return TextLayout.Measure(TextAsset, text.mText.items, font, if (unit) 1 else text.mFontSize, 0);
 }
 

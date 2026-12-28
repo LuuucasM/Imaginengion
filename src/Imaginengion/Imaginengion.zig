@@ -4,13 +4,15 @@ test {
     _ = @import("Tests/ECS/SystemsLayerTests.zig");
     _ = @import("Tests/ECS/TransactionTests.zig");
     _ = @import("Tests/Core/JobGroupTests.zig");
+    _ = @import("Tests/Core/JobQueueTests.zig");
     _ = @import("Tests/ECSObjects/DeleteTests.zig");
     _ = @import("Tests/Serializer/SerializerTests.zig");
     _ = @import("Tests/ECSComponents/Asset/ObjectAssetTests.zig");
     _ = @import("Tests/ECSComponents/Asset/PendingDeleteTests.zig");
-    _ = @import("Tests/ECSComponents/Asset/LoadFailedTagTests.zig");
+    _ = @import("Tests/ECSComponents/Asset/LoadFailedTests.zig");
     _ = @import("Tests/ECSComponents/Asset/EnumAssetTests.zig");
     _ = @import("Tests/ECSManagers/AssetPathTests.zig");
+    _ = @import("Tests/ECSManagers/AsyncLoadTests.zig");
     _ = @import("Tests/ECSComponents/EnumComponentTests.zig");
     _ = @import("Tests/ECSComponents/ActionTests.zig");
     _ = @import("Tests/ECSComponents/ControlTests.zig");
@@ -58,6 +60,7 @@ test {
     _ = @import("Tests/UI/StyleSystemTests.zig");
     _ = @import("Tests/Scripts/EventScriptsTests.zig");
     _ = @import("Tests/Scripts/ScriptValuesTests.zig");
+    _ = @import("Tests/Scripts/CompilingTests.zig");
     _ = @import("Tests/Scripts/TimerLinkTests.zig");
     _ = @import("Tests/Scripts/CodeTimerScriptTests.zig");
     _ = @import("Tests/Scripts/OnSpawnTests.zig");

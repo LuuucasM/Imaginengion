@@ -35,7 +35,7 @@ test "the game's assets are those its objects hold, not the editor's own" {
     //a sound only the editor holds: not the game's
     var editors = try asset_manager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = EngineFiles.DEFAULT_SOUND, .path_type = .Eng } });
     defer editors.ReleaseAsset();
-    const sound = try editors.GetAsset(engine_context, Assets.AudioAsset);
+    const sound = try editors.GetAsset(engine_context, Assets.AudioAsset, .Now);
     const decoded = sound.GetSamples().len * @sizeOf(f32);
     const before = try GameMemory.MeasureParts(engine_context, world);
     try std.testing.expectEqual(0, before.AssetsCPU);

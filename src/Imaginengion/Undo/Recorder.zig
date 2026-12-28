@@ -361,7 +361,11 @@ fn _ScriptCopy(self: *Recorder, comptime kind: ObjectKind, transaction: *Transac
     const path = try keep.dupe(u8, file_data.mRelPath.items);
     errdefer keep.free(path);
 
-    var instance = ScriptValues.InstanceOf(component) orelse return .{ .mPath = path, .mPathType = file_data.mPathType, .mValues = null };
+    var instance = ScriptValues.InstanceOf(component) orelse {
+        // still compiling, or it doesn't compile: the saved values waiting for it
+        const waiting = if (component.mWaiting.IsSet()) try keep.dupe(u8, component.mWaiting.mJson.items) else null;
+        return .{ .mPath = path, .mPathType = file_data.mPathType, .mValues = waiting };
+    };
     // the variables as they were before the action wrote them
     if (side == .Before) {
         const ecs: *anyopaque = @ptrCast(self._ECS(kind));

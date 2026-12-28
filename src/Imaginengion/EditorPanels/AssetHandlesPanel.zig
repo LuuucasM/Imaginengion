@@ -219,7 +219,8 @@ fn WriteRow(writer: *std.Io.Writer, engine_context: *EngineContext, row: Row, to
     const refs = if (ecs.GetComponent(Assets.AssetMetaData, id)) |meta_data| @atomicLoad(usize, &meta_data.mRefs, .monotonic) else 0;
     try writer.print("{s}   held by {d}", .{ asset_manager.GetFileMetaData(id).mRelPath.items, refs });
 
-    if (ecs.HasComponent(Assets.LoadFailedTag, id)) try writer.writeAll("   failed to load");
+    if (ecs.HasComponent(Assets.LoadingComponent, id)) try writer.writeAll("   loading");
+    if (ecs.HasComponent(Assets.LoadFailedComponent, id)) try writer.writeAll("   failed to load");
     if (ecs.GetComponent(Assets.PendingDelete, id)) |pending| {
         const why = if (pending.mReason & AManager.AssetErrorFlags.FileNotFound != 0) "file missing" else "unused";
         const waited = pending.mTime.durationTo(std.Io.Timestamp.now(engine_context.Io(), .awake)).toNanoseconds();

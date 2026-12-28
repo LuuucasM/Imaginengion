@@ -312,7 +312,7 @@ pub fn LoadTheme(self: *UIManager, engine_context: *EngineContext) void {
     defer zone.Deinit();
     _ = self.CurrentTheme(engine_context);
     const plain_texture = self.PlainTexture(engine_context);
-    if (plain_texture.IsIDValid()) _ = plain_texture.GetAsset(engine_context, Texture2D) catch |err| {
+    if (plain_texture.IsIDValid()) _ = plain_texture.GetAsset(engine_context, Texture2D, .Now) catch |err| {
         std.log.err("The plain UI texture could not be read: {s}", .{@errorName(err)});
     };
 }
@@ -326,7 +326,7 @@ pub fn CurrentTheme(self: *UIManager, engine_context: *EngineContext) ?*ThemeAss
             return null;
         };
     }
-    return self.mTheme.GetAsset(engine_context, ThemeAsset) catch null;
+    return self.mTheme.GetAsset(engine_context, ThemeAsset, .Now) catch null;
 }
 
 /// The white texture styled shapes fill with, loaded the first time. uninit if it can't be found, and then they are left

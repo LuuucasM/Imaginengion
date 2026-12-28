@@ -128,7 +128,7 @@ test "each asset is under its type's section with what it takes, and one on its 
 
     //a sound read in (the one asset that needs no GPU), and a script named but not read in yet
     var sound = try asset_manager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = EngineFiles.DEFAULT_SOUND, .path_type = .Eng } });
-    _ = try sound.GetAsset(engine_context, Assets.AudioAsset);
+    _ = try sound.GetAsset(engine_context, Assets.AudioAsset, .Now);
     var script = try asset_manager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = "src/Imaginengion/EngineAssets/scripts/UI/Toggle.zig", .path_type = .Eng } });
     defer script.ReleaseAsset();
 

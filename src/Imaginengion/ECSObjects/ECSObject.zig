@@ -56,6 +56,9 @@ const CodeTimer = @import("CodeTimer.zig");
 /// Only entities for now: nothing a template is loaded with references any other kind of object yet.
 pub const RefMap = struct {
     mEntities: std.AutoHashMapUnmanaged(Entity.Type, Entity) = .empty,
+    /// The same copies by the UUID of what each is a copy of, for a script's saved values that are still waiting for it
+    /// (WaitingValues)
+    mByUUID: std.AutoHashMapUnmanaged(u64, Entity) = .empty,
 
     /// The copy of the template entity `tmpl_entity` points at, or null if that is not part of the template.
     /// Looked up by id alone: AddComponent has already moved the reference into the copy's world by now
@@ -693,7 +696,7 @@ pub fn Core(comptime Self: type) type {
             try tmpl_path.append(engine_context.Scratch(), tmpl_handle.mID);
             defer _ = tmpl_path.pop();
 
-            const tmpl = (try tmpl_handle.GetAsset(engine_context, AComponents.ObjectAssetFor(Self))).mObject;
+            const tmpl = (try tmpl_handle.GetAsset(engine_context, AComponents.ObjectAssetFor(Self), .Now)).mObject;
 
             //what it has before copying is its own (a shell's UUID, Name, Transform, ...) rather than the template's,
             //so any reference in it already points where it should and is not remapped
@@ -741,7 +744,10 @@ pub fn Core(comptime Self: type) type {
         /// Copies the object `tmpl` onto `target`: its components, then its scripts, children and a scene's entities.
         /// `uuids` is what a copy of something with a UUID gets: none (a template's copy), or a new one (Duplicate)
         fn _CopyObject(tmpl: Self, target: Self, engine_context: *EngineContext, ref_map: *RefMap, uuids: CopyUUIDs) anyerror!void {
-            if (Self == Entity) try ref_map.mEntities.put(engine_context.Scratch(), tmpl.mID, target);
+            if (Self == Entity) {
+                try ref_map.mEntities.put(engine_context.Scratch(), tmpl.mID, target);
+                if (GetComponent(tmpl, UUIDComponent)) |uuid| try ref_map.mByUUID.put(engine_context.Scratch(), uuid.ID, target);
+            }
 
             inline for (comptime _SerializeList()) |component_type| {
                 if (component_type == UUIDComponent) {
@@ -751,6 +757,8 @@ pub fn Core(comptime Self: type) type {
                         try new_uuid.PostParse(engine_context, target);
                     }
                 } else if (!HasComponent(target, component_type)) {
+                    //what is copied has values of its own by the time the copy does
+                    if (component_type == DataComponent) _ = try DataComponent.CatchUp(engine_context, tmpl, if (target.mManager.mPlayed) .Now else .WhenReady);
                     //whatever the target already has stays as it is
                     if (GetComponent(tmpl, component_type)) |tmpl_component| {
                         //a component that owns memory copies itself, anything else is a plain value copy (as DuplicateEntity does)
@@ -765,6 +773,8 @@ pub fn Core(comptime Self: type) type {
             if (@hasDecl(Self, "AddScript")) {
                 var script_iter = tmpl.GetIterator(.Script);
                 while (script_iter.next()) |tmpl_script| {
+                    //what is copied has variables of its own by the time the copy does
+                    try ScriptsProcessor.CatchUpScript(Self, tmpl_script, engine_context, target.mManager.mPlayed);
                     //AddScript keeps the handle it is given, and the template keeps its own
                     var script_handle = GetComponent(tmpl_script, ScriptComponent).?.mScriptAssetHandle;
                     script_handle.RetainAsset();
@@ -804,16 +814,20 @@ pub fn Core(comptime Self: type) type {
             //a data file's object fields, which live in its DLL rather than in the component
             inline for (comptime _SerializeList(), 0..) |component_type, i| {
                 if (component_type == DataComponent and !skip.isSet(i)) {
-                    if (GetComponent(target, DataComponent)) |component| {
-                        if (ScriptValues.InstanceOf(component)) |instance| ScriptValues.RemapRefs(instance, ref_map, target.mManager);
+                    if (GetComponentMut(target, DataComponent)) |component| {
+                        if (ScriptValues.InstanceOf(component)) |instance| {
+                            ScriptValues.RemapRefs(instance, ref_map, target.mManager);
+                        } else try component.mWaiting.NoteCopies(KeepFor(target, DataComponent), engine_context.Scratch(), ref_map);
                     }
                 }
             }
             if (@hasDecl(Self, "AddScript")) {
                 var script_iter = target.GetIterator(.Script);
                 while (script_iter.next()) |script| {
-                    const component = GetComponent(script, ScriptComponent) orelse continue;
-                    if (ScriptValues.InstanceOf(component)) |instance| ScriptValues.RemapRefs(instance, ref_map, target.mManager);
+                    const component = GetComponentMut(script, ScriptComponent) orelse continue;
+                    if (ScriptValues.InstanceOf(component)) |instance| {
+                        ScriptValues.RemapRefs(instance, ref_map, target.mManager);
+                    } else try component.mWaiting.NoteCopies(KeepFor(script, ScriptComponent), engine_context.Scratch(), ref_map);
                 }
             }
 

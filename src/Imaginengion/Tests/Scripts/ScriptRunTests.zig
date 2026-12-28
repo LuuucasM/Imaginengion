@@ -502,7 +502,7 @@ const LoadsAsset = struct {
         gLoadRuns += 1;
         //only the first run asks: run again on its own, it would really load, and there is no file
         if (gLoadRuns == 1) {
-            _ = gUnloaded.GetAsset(engine_context, Assets.TextAsset) catch |err| {
+            _ = gUnloaded.GetAsset(engine_context, Assets.TextAsset, .Now) catch |err| {
                 gFirstLoadError = err;
                 return err;
             };

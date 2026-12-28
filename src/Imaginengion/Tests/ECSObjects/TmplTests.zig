@@ -578,7 +578,7 @@ test "copies of another template inside an entity template are filled from it wh
 
     const scene = try world.GameWorld().NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
     //loaded first: the loaded goblin's two shells hold references of their own
-    _ = try goblin_tmpl.GetAsset(engine_context, EntityAsset);
+    _ = try goblin_tmpl.GetAsset(engine_context, EntityAsset, .Now);
     const sword_refs = world.Refs(sword_tmpl);
     const copy = try scene.Spawn(engine_context, goblin_tmpl);
     try std.testing.expectEqual(sword_refs + 2, world.Refs(sword_tmpl));
@@ -592,7 +592,7 @@ test "copies of another template inside an entity template are filled from it wh
     try std.testing.expectEqual(scene.mID, FirstChild(left_copy).GetComponent(EntitySceneComponent).?.mScene.mID);
 
     //the loaded goblin template still only has the shells: filling happens in the copy
-    const tmpl_left = try ChildNamed((try goblin_tmpl.GetAsset(engine_context, EntityAsset)).mObject, "Left Sword");
+    const tmpl_left = try ChildNamed((try goblin_tmpl.GetAsset(engine_context, EntityAsset, .Now)).mObject, "Left Sword");
     try std.testing.expect(!tmpl_left.HasComponent(ShapeComponent));
     var tmpl_left_children = tmpl_left.GetIterator(.Child);
     try std.testing.expect(tmpl_left_children.next() == null);
@@ -799,7 +799,7 @@ test "making an entity a template writes its whole tree to the file and deletes 
     //the template: the whole tree, its own UUID and sitting at the origin
     var tmpl = try TmplAt(world, "Goblin.imen");
     defer tmpl.ReleaseAsset();
-    const tmpl_root = (try tmpl.GetAsset(engine_context, EntityAsset)).mObject;
+    const tmpl_root = (try tmpl.GetAsset(engine_context, EntityAsset, .Now)).mObject;
     try std.testing.expect(tmpl_root.GetUUID() != goblin_uuid);
     try std.testing.expectEqual(@as(f32, 0.0), tmpl_root.GetComponent(TransformComponent).?.GetTranslation().x);
     try std.testing.expectEqual(texture.mID, tmpl_root.GetComponent(SurfaceComponent).?.mTexture.mID);

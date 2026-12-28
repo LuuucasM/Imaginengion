@@ -145,7 +145,7 @@ pub fn UIRender(self: *EnumValue, ui: *Inspector.Builder, file_label: []const u8
     if (!self.mFile.IsIDValid()) return;
 
     //the file's values as they are now: the panel is built again when the file changes
-    const enum_asset = try self.mFile.GetAsset(ui.mEngineContext, EnumAsset);
+    const enum_asset = try self.mFile.GetAsset(ui.mEngineContext, EnumAsset, .Now);
     const value = self.GetName();
     if (value.len > 0 and enum_asset.IndexOf(value) == null) {
         var buffer: [MAX_NAME_LEN * 2 + 32]u8 = undefined;

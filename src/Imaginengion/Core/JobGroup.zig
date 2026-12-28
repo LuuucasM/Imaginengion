@@ -1,17 +1,25 @@
-//! The tasks of one std.Io.Group on one of the engine's Ios (EngineContext.Io for jobs, EngineContext.AriaIo for
-//! transactions): Group.async only adds a task here, running nothing, and Group.await runs them all. So the whole group
-//! is queued before any of it starts, and await is where the main thread works through it alongside the pool's workers
-//! (ParallelFor), rather than waiting. The group's token holds it between the two.
+//! The tasks of one std.Io.Group on one of the engine's Ios:
+//!   - EngineContext.Io: Group.async queues each task on the engine's job queue (JobQueue) right away, so the threads start
+//!     on them while the rest are still being queued. Group.await runs the ones no thread has got to on the waiting thread,
+//!     then waits for the others to end
+//!   - EngineContext.AriaIo, for transactions: Group.async only adds the task here, since a batch needs all of its tasks to
+//!     begin (Transactions.RunTasks, which Group.await calls). Each round's tasks then go on the job queue, as a group of
+//!     the first kind (ParallelFor)
+//! The group's token holds this between async and await.
 const JobGroup = @This();
 
 const std = @import("std");
 const EngineContext = @import("EngineContext.zig");
+const JobQueue = @import("JobQueue.zig");
 const Tracy = @import("Tracy.zig");
 
-/// Where the tasks' copied arguments live
+/// Where the tasks and their copied arguments live
 mArena: std.heap.ArenaAllocator,
-/// The tasks, in the order they were added
+/// AriaIo's tasks, in the order they were added
 mTasks: std.ArrayList(Task) = .empty,
+/// Io's tasks on the job queue, the last one added first (QueuedTask.mPrevious)
+mLast: ?*QueuedTask = null,
+mBatch: JobQueue.Batch = .{},
 
 /// One task: Group.async's function and a copy of its arguments
 pub const Task = struct {
@@ -23,35 +31,37 @@ pub const Task = struct {
     }
 };
 
-/// The thread pool the engine's jobs run on, and how many workers it has besides the thread waiting on it. No Io runs
-/// everything on the calling thread (tests that don't ask for a pool)
+const QueuedTask = struct {
+    mJob: JobQueue.Job = .{ .mRun = &Run },
+    mTask: Task,
+    mPrevious: ?*QueuedTask,
+
+    fn Run(job: *JobQueue.Job) void {
+        const self: *QueuedTask = @fieldParentPtr("mJob", job);
+        self.mTask.Run();
+    }
+};
+
+/// The engine's threads, which the job queue runs its jobs on, and how many there are besides the main one. No Io runs
+/// everything on the calling thread (tests that don't ask for any)
 pub const Pool = struct {
     mIo: ?std.Io = null,
     mWorkers: usize = 0,
 };
 
-/// Adds a task to `group`, making the group's JobGroup the first time: a vtable groupAsync. The arguments are copied.
-/// With no memory to queue it in, the task runs right away instead
-pub fn Add(keep_allocator: std.mem.Allocator, group: *std.Io.Group, context: []const u8, context_alignment: std.mem.Alignment, start: *const fn (context: *const anyopaque) void) void {
-    _AddOrFail(keep_allocator, group, context, context_alignment, start) catch start(context.ptr);
-}
-
-fn _AddOrFail(keep_allocator: std.mem.Allocator, group: *std.Io.Group, context: []const u8, context_alignment: std.mem.Alignment, start: *const fn (context: *const anyopaque) void) !void {
-    const self = Of(group) orelse blk: {
-        const made = try keep_allocator.create(JobGroup);
-        made.* = .{ .mArena = std.heap.ArenaAllocator.init(keep_allocator) };
-        group.token.store(made, .release);
-        break :blk made;
-    };
-    const copy = self.mArena.allocator().rawAlloc(context.len, context_alignment, @returnAddress()) orelse return error.OutOfMemory;
-    @memcpy(copy[0..context.len], context);
-    try self.mTasks.append(self.mArena.allocator(), .{ .mContext = copy, .mStart = start });
-}
-
 /// The JobGroup `group` holds, null for one nothing was added to
 pub fn Of(group: *std.Io.Group) ?*JobGroup {
     const token = group.token.load(.acquire) orelse return null;
     return @ptrCast(@alignCast(token));
+}
+
+/// `group`'s JobGroup, made the first time
+fn OfOrMake(keep_allocator: std.mem.Allocator, group: *std.Io.Group) !*JobGroup {
+    if (Of(group)) |self| return self;
+    const made = try keep_allocator.create(JobGroup);
+    made.* = .{ .mArena = std.heap.ArenaAllocator.init(keep_allocator) };
+    group.token.store(made, .release);
+    return made;
 }
 
 /// Lets go of the tasks, and leaves `group` empty, as Group.await and Group.cancel have to
@@ -61,65 +71,74 @@ pub fn Free(self: *JobGroup, keep_allocator: std.mem.Allocator, group: *std.Io.G
     group.token.store(null, .release);
 }
 
-/// Runs every task, on the pool's workers and the calling thread together: a vtable groupAwait for jobs
-pub fn RunAll(self: *JobGroup, pool: Pool) void {
-    const zone = Tracy.ZoneInit("JobGroup::RunAll", @src());
-    defer zone.Deinit();
-    zone.Value(self.mTasks.items.len);
-    ParallelFor(pool, self.mTasks.items.len, self.mTasks.items, struct {
-        fn Run(tasks: []const Task, index: usize) void {
-            tasks[index].Run();
-        }
-    }.Run);
+/// A task with its arguments copied
+fn MakeTask(self: *JobGroup, context: []const u8, context_alignment: std.mem.Alignment, start: *const fn (context: *const anyopaque) void) !Task {
+    const copy = self.mArena.allocator().rawAlloc(context.len, context_alignment, @returnAddress()) orelse return error.OutOfMemory;
+    @memcpy(copy[0..context.len], context);
+    return .{ .mContext = copy, .mStart = start };
 }
 
-/// Calls run(context, i) once for every i below `count`. One loop per worker of the pool, and one on the calling
-/// thread, each taking the next i nobody has started until none is left; then it waits for the workers' loops to end.
-/// So the calling thread works as long as there is anything left to start, and each i costs one atomic add. With no
-/// pool, or nothing for a worker to do, it all runs on the calling thread
-pub fn ParallelFor(pool: Pool, count: usize, context: anytype, comptime run: fn (@TypeOf(context), usize) void) void {
-    const Context = @TypeOf(context);
-    const Loop = struct {
-        fn Drain(loop_context: Context, next: *std.atomic.Value(usize), total: usize) void {
-            while (true) {
-                const index = next.fetchAdd(1, .monotonic);
-                if (index >= total) return;
-                run(loop_context, index);
-            }
-        }
-    };
-
-    var next: std.atomic.Value(usize) = .init(0);
-    const loops = @min(pool.mWorkers, count -| 1);
-    const io = pool.mIo orelse return Loop.Drain(context, &next, count);
-    if (loops == 0) return Loop.Drain(context, &next, count);
-
+/// Calls run(context, i) once for every i below `count`, each a job of its own on the engine's job queue, and returns once
+/// all of them have ended, the calling thread running the ones no other has got to
+pub fn ParallelFor(engine_context: *EngineContext, count: usize, context: anytype, comptime run: fn (@TypeOf(context), usize) void) void {
+    const io = engine_context.Io();
     var group: std.Io.Group = .init;
-    for (0..loops) |_| group.async(io, Loop.Drain, .{ context, &next, count });
-    Loop.Drain(context, &next, count);
-    group.await(io) catch |err| std.debug.panic("Waiting for a job's workers was {s}", .{@errorName(err)});
+    for (0..count) |index| group.async(io, run, .{ context, index });
+    group.await(io) catch |err| std.debug.panic("Waiting for jobs was {s}", .{@errorName(err)});
 }
 
-//----------------the vtable's group calls for jobs (Core/Ios.zig)----------------
+//----------------the vtable's group calls (Core/Ios.zig)----------------
 
+/// Io's: the task is queued for the engine's threads. With no memory to queue it in, it runs right away instead, and so
+/// does one inside an open transaction (a refit from a serial hook's cast): it reads through the transaction, which writes
+/// down what is read, and that isn't safe from several threads
 pub fn GroupAsync(userdata: ?*anyopaque, group: *std.Io.Group, context: []const u8, context_alignment: std.mem.Alignment, start: *const fn (context: *const anyopaque) void) void {
     const engine_context: *EngineContext = @ptrCast(@alignCast(userdata.?));
-    Add(engine_context.Keep(), group, context, context_alignment, start);
+    if (engine_context.mTransactions.Current() != null) return start(context.ptr);
+    Queue(engine_context, group, context, context_alignment, start) catch start(context.ptr);
 }
 
+fn Queue(engine_context: *EngineContext, group: *std.Io.Group, context: []const u8, context_alignment: std.mem.Alignment, start: *const fn (context: *const anyopaque) void) !void {
+    const self = try OfOrMake(engine_context.Keep(), group);
+    const task = try self.MakeTask(context, context_alignment, start);
+    const queued = try self.mArena.allocator().create(QueuedTask);
+    queued.* = .{ .mTask = task, .mPrevious = self.mLast };
+    queued.mJob.mBatch = &self.mBatch;
+    self.mLast = queued;
+    engine_context._Internal.JobQueue.Add(engine_context, &queued.mJob);
+}
+
+/// Io's: this thread takes the group's tasks no other has got to, from the last one, as the threads take them from the
+/// first. Then it waits for the ones they are running
 pub fn GroupAwait(userdata: ?*anyopaque, group: *std.Io.Group, token: *anyopaque) std.Io.Cancelable!void {
+    const zone = Tracy.ZoneInit("JobGroup::Await", @src());
+    defer zone.Deinit();
     const engine_context: *EngineContext = @ptrCast(@alignCast(userdata.?));
     const self: *JobGroup = @ptrCast(@alignCast(token));
-    //inside an open transaction (a refit from a serial hook's cast): its tasks read through it, and it writes down what
-    //they read, which isn't safe from several threads, so they all run here
-    const pool: Pool = if (engine_context.mTransactions.Current() != null) .{} else engine_context.mJobPool;
-    self.RunAll(pool);
+    var next = self.mLast;
+    while (next) |queued| : (next = queued.mPrevious) engine_context._Internal.JobQueue.RunIfWaiting(engine_context, &queued.mJob);
+    engine_context._Internal.JobQueue.WaitForBatch(engine_context, &self.mBatch);
     self.Free(engine_context.Keep(), group);
 }
 
-/// Nothing has started before await, so canceling only lets go of the tasks
+/// Either's: tasks not started never are, and the ones that are are waited for
 pub fn GroupCancel(userdata: ?*anyopaque, group: *std.Io.Group, token: *anyopaque) void {
     const engine_context: *EngineContext = @ptrCast(@alignCast(userdata.?));
     const self: *JobGroup = @ptrCast(@alignCast(token));
+    var next = self.mLast;
+    while (next) |queued| : (next = queued.mPrevious) _ = engine_context._Internal.JobQueue.Remove(engine_context, &queued.mJob);
+    engine_context._Internal.JobQueue.WaitForBatch(engine_context, &self.mBatch);
     self.Free(engine_context.Keep(), group);
+}
+
+/// AriaIo's: only adds the task. With no memory to, it runs right away instead
+pub fn AriaGroupAsync(userdata: ?*anyopaque, group: *std.Io.Group, context: []const u8, context_alignment: std.mem.Alignment, start: *const fn (context: *const anyopaque) void) void {
+    const engine_context: *EngineContext = @ptrCast(@alignCast(userdata.?));
+    AddTask(engine_context.Keep(), group, context, context_alignment, start) catch start(context.ptr);
+}
+
+fn AddTask(keep_allocator: std.mem.Allocator, group: *std.Io.Group, context: []const u8, context_alignment: std.mem.Alignment, start: *const fn (context: *const anyopaque) void) !void {
+    const self = try OfOrMake(keep_allocator, group);
+    const task = try self.MakeTask(context, context_alignment, start);
+    try self.mTasks.append(self.mArena.allocator(), task);
 }

@@ -4,6 +4,7 @@ const ScriptComponent = @This();
 const AssetHandle = @import("../../ECSObjects/AssetHandle.zig");
 const JsonUtils = @import("../../Serializer/JsonUtils.zig");
 const ScriptValues = @import("../../Scripts/ScriptValues.zig");
+const WaitingValues = @import("../../Scripts/WaitingValues.zig");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 
@@ -15,6 +16,8 @@ mInstance: ?u32 = null,
 /// The object each object variable wants, whether it is loaded or not (see ScriptValues). The variables themselves are in
 /// the script's DLL, and are only handles, which can't hold it
 mLinks: std.ArrayList(Link) = .empty,
+/// Its variables' saved values, while the script is compiling or doesn't compile. None once it has an instance
+mWaiting: WaitingValues = .{},
 
 pub const Link = struct {
     /// the variable's name, hashed: the name itself is in the script's DLL, which a new build replaces
@@ -35,6 +38,7 @@ pub fn Deinit(self: *ScriptComponent, engine_context: *EngineContext, keep_alloc
     self.mInstance = null;
     self.mScriptAssetHandle.ReleaseAsset();
     self.mLinks.deinit(keep_allocator);
+    self.mWaiting.Deinit(keep_allocator);
 }
 
 const link_fns = LinkFns(ScriptComponent);
@@ -96,6 +100,8 @@ pub fn Clone(self: *const ScriptComponent, engine_context: *EngineContext, keep_
     // and its own list of what its variables want
     new_component.mLinks = try self.mLinks.clone(keep_allocator);
     errdefer new_component.mLinks.deinit(keep_allocator);
+    new_component.mWaiting = try self.mWaiting.Clone(keep_allocator);
+    errdefer new_component.mWaiting.Deinit(keep_allocator);
 
     // and its own variables, starting as these are
     new_component.mInstance = null;
@@ -108,7 +114,7 @@ pub fn Clone(self: *const ScriptComponent, engine_context: *EngineContext, keep_
     return new_component;
 }
 
-/// The script, and its variables by name (see ScriptValues.Write). Read back by TextSerializer.DeserializeScripts, which
+/// The script, and its variables by name (see ScriptValues.Write), or their saved values while they wait for it. Read back by TextSerializer.DeserializeScripts, which
 /// has to add the script before its variables can be set
 pub fn jsonStringify(self: *const ScriptComponent, jw: anytype) !void {
     try jw.beginObject();
@@ -117,6 +123,9 @@ pub fn jsonStringify(self: *const ScriptComponent, jw: anytype) !void {
     if (ScriptValues.InstanceOf(self)) |instance| {
         try jw.objectField("Values");
         try ScriptValues.Write(self, instance, jw);
+    } else if (self.mWaiting.IsSet()) {
+        try jw.objectField("Values");
+        try self.mWaiting.Write(jw);
     }
     try jw.endObject();
 }

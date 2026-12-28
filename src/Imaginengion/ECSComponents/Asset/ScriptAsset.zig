@@ -22,6 +22,7 @@ const Tracy = @import("../../Core/Tracy.zig");
 const ScriptABI = @import("../../Scripts/ScriptABI.zig");
 const ScriptValues = @import("../../Scripts/ScriptValues.zig");
 const AssetHandle = @import("../../ECSObjects/AssetHandle.zig");
+const LoadJob = @import("../../ECSManagers/LoadJob.zig");
 const Player = @import("../../ECSObjects/Player.zig");
 const ScriptInfo = ScriptABI.ScriptInfo;
 const Hook = ScriptABI.Hook;
@@ -55,7 +56,7 @@ pub fn HookIsUsed(comptime ObjectType: type, comptime hook: Hook) bool {
 
 _Lib: Lib = .{},
 _Info: ?*const ScriptInfo = null,
-/// set before Init by the asset holding it (DataAsset): it can't be told from the file
+/// set from the start by the asset holding it (DataAsset): it can't be told from the file
 _Kind: Kind = .Script,
 /// it's compiled into the exe (AManager.mCompiledScripts): _Lib is unused, and a change to its file isn't built
 _CompiledIn: bool = false,
@@ -72,24 +73,36 @@ mStopped: bool = false,
 /// the project files it imports, as file-only assets so the asset manager watches them
 _Dependencies: std.ArrayList(AssetHandle) = .empty,
 
-pub fn Init(self: *ScriptAsset, engine_context: *EngineContext, abs_path: []const u8, rel_path: []const u8, _: std.Io.File) !void {
-    const zone = Tracy.ZoneInit("ScriptAsset::Init", @src());
-    defer zone.Deinit();
-    zone.Text(rel_path);
+/// Building it is the slow part of loading it (LoadJob)
+pub fn Prepare(self: *ScriptAsset, load: *const LoadJob.Context) !void {
+    if (game_build_options.packaged_game) return;
+    try Lib.Build(load, self._Kind);
+}
 
-    if (CompiledIn(engine_context, rel_path, self._Kind)) |info| {
+/// Loads what was built, or finds the one compiled into the exe
+pub fn Finish(self: *ScriptAsset, engine_context: *EngineContext, load: *const LoadJob.Context) !void {
+    if (CompiledIn(engine_context, load.RelPath, self._Kind)) |info| {
         self._Info = info;
         self._CompiledIn = true;
         return;
     }
     if (game_build_options.packaged_game) {
-        std.log.err("{s} isn't compiled into the game: nothing the build could find uses it", .{rel_path});
+        std.log.err("{s} isn't compiled into the game: nothing the build could find uses it", .{load.RelPath});
         return error.AssetInitFailed;
     } else {
-        try Lib.Build(engine_context, abs_path, rel_path, self._Kind);
-        self._Info = try self._Lib.Open(engine_context, abs_path, rel_path, 0, self._Kind);
+        self._Info = try self._Lib.Open(engine_context, load.AbsPath, load.RelPath, 0, self._Kind);
         try self.WatchDependencies(engine_context);
     }
+}
+
+pub fn NothingToPrepare(engine_context: *EngineContext, rel_path: []const u8) bool {
+    return IsCompiledIn(engine_context, rel_path, .Script);
+}
+
+/// Whether the file at rel_path has nothing to build as `kind`: it is compiled into the exe, as all of them are in a
+/// packaged game
+pub fn IsCompiledIn(engine_context: *EngineContext, rel_path: []const u8, kind: Kind) bool {
+    return game_build_options.packaged_game or CompiledIn(engine_context, rel_path, kind) != null;
 }
 
 /// The ScriptInfo of the file at rel_path built as `kind` if it's compiled into the exe, null if it's built into a DLL.
@@ -128,7 +141,7 @@ pub fn Reload(self: *ScriptAsset, engine_context: *EngineContext, abs_path: []co
     }
     if (game_build_options.packaged_game) return false;
 
-    Lib.Build(engine_context, abs_path, rel_path, self._Kind) catch |err| switch (err) {
+    Lib.Build(&.OnMainThread(engine_context, abs_path, rel_path, engine_context.mAssetManager.KeepFor(ScriptAsset)), self._Kind) catch |err| switch (err) {
         error.AssetInitFailed => return self.Failed(rel_path, "build", for_import),
         else => return err,
     };
