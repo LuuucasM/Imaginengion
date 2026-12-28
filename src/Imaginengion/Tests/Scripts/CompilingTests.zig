@@ -42,7 +42,7 @@ const Looks = struct {
 };
 const LooksExports = ScriptExport.DataExports(Looks, "Looks", &.{});
 
-const TestWorld = struct {
+pub const TestWorld = struct {
     mEngineContext: *EngineContext,
     mTmpDir: std.testing.TmpDir,
     mHistories: Histories = .{},
@@ -53,7 +53,7 @@ const TestWorld = struct {
     mLooks: AssetHandle = .uninit,
     mCompiling: ?Compiling = null,
 
-    fn Init() !*TestWorld {
+    pub fn Init() !*TestWorld {
         const self = try std.heap.page_allocator.create(TestWorld);
         self.* = .{ .mEngineContext = try std.heap.page_allocator.create(EngineContext), .mTmpDir = std.testing.tmpDir(.{}) };
         const engine_context = self.mEngineContext;
@@ -77,7 +77,7 @@ const TestWorld = struct {
         return self;
     }
 
-    fn Deinit(self: *TestWorld) void {
+    pub fn Deinit(self: *TestWorld) void {
         const engine_context = self.mEngineContext;
         const keep_allocator = engine_context.Keep();
         if (self.mCompiling) |*compiling| compiling.End();
@@ -104,7 +104,7 @@ const TestWorld = struct {
         std.heap.page_allocator.destroy(self);
     }
 
-    fn TmpPath(self: *TestWorld, file_name: []const u8) ![]const u8 {
+    pub fn TmpPath(self: *TestWorld, file_name: []const u8) ![]const u8 {
         return std.fmt.allocPrint(self.mEngineContext.Scratch(), ".zig-cache/tmp/{s}/{s}", .{ self.mTmpDir.sub_path, file_name });
     }
 
@@ -264,6 +264,22 @@ test "copies made while a script compiles each point at what was copied with the
     //and one made now, of the template loaded before the script was
     const late = try tmpl.Spawn(engine_context, world.mLevel);
     try ExpectReady(late, ChildOf(late));
+}
+
+test "a copy made in the moment a template's script has compiled points at its own parts, not the template's" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    world.mCompiling = try .Begin(world.mEngineContext);
+    const engine_context = world.mEngineContext;
+    var file = try engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = try world.WriteFile("Goblin.imen"), .path_type = .Eng } });
+    defer file.ReleaseAsset();
+    _ = try file.GetAsset(engine_context, Assets.EntityAsset, .Now);
+    try world.mCompiling.?.Compiled(ScriptAsset, world.mChaser, &ChaserExports.info);
+    try world.mCompiling.?.Compiled(DataAsset, world.mLooks, &LooksExports.info);
+
+    //before anything has set the template up with them (SyncScripts)
+    const spawned = try (Tmpl(Entity){ .mFile = file }).Spawn(engine_context, world.mLevel);
+    try ExpectReady(spawned, ChildOf(spawned));
 }
 
 test "deleting an object while its script compiles, and undoing it, brings its saved values back with it" {

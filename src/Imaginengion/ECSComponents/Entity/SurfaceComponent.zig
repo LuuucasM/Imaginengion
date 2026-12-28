@@ -14,6 +14,9 @@ const SurfaceComponent = @This();
 pub const Editable: bool = true;
 pub const Name: []const u8 = "SurfaceComponent";
 
+/// What it holds, and what as (AssetsUsed)
+pub const UsedAssets = .{.{ "mTexture", @import("../AComponents.zig").Texture2D }};
+
 /// How an entity looks: what its ShapeComponent or its TextComponent is painted with. What is drawn and clicked is
 /// everything with a surface. One per entity, so a shape and a text that look different are two entities
 mShouldRender: bool = true,

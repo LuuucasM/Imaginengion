@@ -130,7 +130,7 @@ pub const State = struct {
     AnyModified: bool = false,
     /// whether Play/Stop can be used: stopping always, starting with a run player that can be drawn
     CanPlayStop: bool,
-    /// how many files are still loading, which Play waits for
+    /// how many files are still loading, which Play waits for before it starts
     NumLoading: usize = 0,
     /// whether a game is being played, so it can be paused
     Playing: bool = false,

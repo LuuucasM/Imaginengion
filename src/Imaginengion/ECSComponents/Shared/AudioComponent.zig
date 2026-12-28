@@ -22,6 +22,9 @@ pub const AudioType = enum(u8) {
 pub const Editable: bool = true;
 pub const Name: []const u8 = "AudioComponent";
 
+/// What it holds, and what as (AssetsUsed)
+pub const UsedAssets = .{.{ "mAudioAsset", @import("../AComponents.zig").AudioAsset }};
+
 //how the sound should be played. The playing itself is done by voices in the AudioManager (see PlayVoice). Attached
 //voices read these live, so one component can be playing any number of voices at once and editing it changes them all
 mAudioType: AudioType = .Audio2D,

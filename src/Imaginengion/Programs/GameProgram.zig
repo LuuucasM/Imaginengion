@@ -65,6 +65,7 @@ const SEventData = @import("../Events/SManagerData.zig");
 const ECSEventData = @import("../Events/ECSEventData.zig");
 
 const AManager = @import("../ECSManagers/AManager.zig");
+const AssetsUsed = @import("../ECSManagers/AssetsUsed.zig");
 const EManager = @import("../ECSManagers/EManager.zig");
 const GCManager = @import("../ECSManagers/GCManager.zig");
 const PManager = @import("../ECSManagers/PManager.zig");
@@ -152,6 +153,9 @@ pub fn StartGame(engine_context: *EngineContext) !void {
     _ = try engine_context.mGameWorld.Load(Scene, engine_context, project.GetEntry(.Scene), .Prj);
     _ = try engine_context.mGameWorld.Load(Player, engine_context, project.GetEntry(.Player), .Prj);
     _ = try engine_context.mGameWorld.Load(GameContext, engine_context, project.GetEntry(.GameContext), .Prj);
+
+    //all of what they use, so the game doesn't start with things missing
+    try AssetsUsed.LoadNow(engine_context, &engine_context.mGameWorld, .{});
 
     //the game context's start scripts set up the game's rules first
     _ = try ScriptsProcessor.RunScript(GameContext, OnGameStartScript, .Game, engine_context, .{});

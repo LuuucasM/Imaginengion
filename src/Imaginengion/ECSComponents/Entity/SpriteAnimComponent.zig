@@ -24,6 +24,9 @@ const SpriteAnimComponent = @This();
 pub const Editable: bool = true;
 pub const Name: []const u8 = "SpriteAnimComponent";
 
+/// What it holds, and what as (AssetsUsed)
+pub const UsedAssets = .{.{ "mFile", @import("../AComponents.zig").SpriteAnimAsset }};
+
 /// The longest an animation's name can be, in bytes
 pub const MAX_NAME_LEN = 64;
 

@@ -14,6 +14,9 @@ const TextComponent = @This();
 pub const Editable: bool = true;
 pub const Name: []const u8 = "TextComponent";
 
+/// What it holds, and what as (AssetsUsed)
+pub const UsedAssets = .{.{ "mTextAssetHandle", @import("../AComponents.zig").TextAsset }};
+
 //what it is painted with, the texture and color, is the entity's SurfaceComponent: text with no surface isn't drawn
 mText: std.ArrayList(u8) = .empty,
 mTextAssetHandle: AssetHandle = .uninit,

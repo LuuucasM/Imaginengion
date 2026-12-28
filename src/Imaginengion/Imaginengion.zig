@@ -13,6 +13,7 @@ test {
     _ = @import("Tests/ECSComponents/Asset/EnumAssetTests.zig");
     _ = @import("Tests/ECSManagers/AssetPathTests.zig");
     _ = @import("Tests/ECSManagers/AsyncLoadTests.zig");
+    _ = @import("Tests/ECSManagers/AssetsUsedTests.zig");
     _ = @import("Tests/ECSComponents/EnumComponentTests.zig");
     _ = @import("Tests/ECSComponents/ActionTests.zig");
     _ = @import("Tests/ECSComponents/ControlTests.zig");

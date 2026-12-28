@@ -235,19 +235,37 @@ pub fn Setup(self: *AManager, engine_context: *EngineContext) !void {
     //FILE META DATA =======================
     _ = try self._internal.DefaultFileMetaData.mRelPath.appendSlice(engine_context.Keep(), "default");
 
-    try self.HoldDefault(engine_context, Texture2D, EngineFiles.DEFAULT_TEXTURE);
-    try self.HoldDefault(engine_context, TextAsset, EngineFiles.DEFAULT_FONT);
-    try self.HoldDefault(engine_context, AudioAsset, EngineFiles.DEFAULT_SOUND);
+    //started here and waited for later (WaitForDefaults), so the rest of the start goes on meanwhile
+    try self.StartDefault(engine_context, Texture2D, EngineFiles.DEFAULT_TEXTURE);
+    try self.StartDefault(engine_context, TextAsset, EngineFiles.DEFAULT_FONT);
+    try self.StartDefault(engine_context, AudioAsset, EngineFiles.DEFAULT_SOUND);
 }
 
-/// Makes the engine file at `rel_path` the default `asset_type`: an ordinary asset, held until the asset manager goes
-/// and read now, so anything else naming the file gets this one. A default that can't be read stops the engine starting
-pub fn HoldDefault(self: *AManager, engine_context: *EngineContext, comptime asset_type: type, rel_path: []const u8) !void {
+/// Makes the engine file at `rel_path` the default `asset_type`: an ordinary asset, held until the asset manager goes, so
+/// anything else naming the file gets this one. Its load is only started: whoever needs it first waits for it
+/// (GetDefaultAsset)
+fn StartDefault(self: *AManager, engine_context: *EngineContext, comptime asset_type: type, rel_path: []const u8) !void {
     const held = self.HeldDefault(asset_type);
     std.debug.assert(held.* == null);
     held.* = try self.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = rel_path, .path_type = .Eng } });
-    _ = try self.GetAsset(engine_context, asset_type, held.*.?.mID, .Now);
-    if (self.HasLoadFailed(asset_type, held.*.?.mID)) return error.DefaultAssetFailed;
+    try self.StartLoading(engine_context, asset_type, held.*.?.mID);
+}
+
+/// Returns once the default assets are there, for the end of the program's start. One that can't be read stops it starting
+pub fn WaitForDefaults(self: *AManager, engine_context: *EngineContext) !void {
+    inline for (.{ Texture2D, TextAsset, AudioAsset }) |asset_type| {
+        const id = self.HeldDefault(asset_type).*.?.mID;
+        _ = try self.GetAsset(engine_context, asset_type, id, .Now);
+        if (self.HasLoadFailed(asset_type, id)) return error.DefaultAssetFailed;
+    }
+}
+
+/// StartDefault, and waits for it
+pub fn HoldDefault(self: *AManager, engine_context: *EngineContext, comptime asset_type: type, rel_path: []const u8) !void {
+    try self.StartDefault(engine_context, asset_type, rel_path);
+    const id = self.HeldDefault(asset_type).*.?.mID;
+    _ = try self.GetAsset(engine_context, asset_type, id, .Now);
+    if (self.HasLoadFailed(asset_type, id)) return error.DefaultAssetFailed;
 }
 
 /// Where the held default of `asset_type` is, for the types with one read from a file
@@ -598,6 +616,14 @@ fn AskToLoad(self: *AManager, engine_context: *EngineContext, asset_id: AssetHan
         job.Wait(engine_context);
         try self.FinishLoad(engine_context, asset_id, job, .Asked);
     }
+}
+
+/// Has the asset loading as an `asset_type`, if it isn't loaded and can be, without waiting or handing anything back: for
+/// starting several before the first is needed
+pub fn StartLoading(self: *AManager, engine_context: *EngineContext, comptime asset_type: type, asset_id: AssetHandle.Type) !void {
+    comptime std.debug.assert(LoadsInBackground(asset_type));
+    if (self.IsLoaded(asset_type, asset_id) or self.HasLoadFailed(asset_type, asset_id)) return;
+    try self.AskToLoad(engine_context, asset_id, KindOf(asset_type), .WhenReady);
 }
 
 /// Starts loading the asset as `kind` on the engine's threads, once one gets to it. With no threads to have it is loaded when

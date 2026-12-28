@@ -284,9 +284,11 @@ pub fn TakeWaiting(comptime Holder: type, engine_context: *EngineContext, script
     holding.mWaiting = .{};
     defer waiting.Deinit(script.KeepFor(Holder));
     try ReadInto(Holder, engine_context, script, try waiting.Parse(engine_context.Scratch()));
-    if (waiting.mCopies.items.len == 0) return;
 
     const component = script.GetComponentMut(Holder).?;
+    //what is loaded already, last, so whatever copies the script next copies it pointing at its objects
+    defer RelinkOne(component);
+    if (waiting.mCopies.items.len == 0) return;
     const instance = InstanceOf(component).?;
     for (instance.mInfo.Fields()) |field| {
         switch (field.mKind) {
@@ -317,16 +319,19 @@ fn RelinkHeld(comptime Holder: type, world: *WorldManager, comptime ObjectType: 
     const manager = world.GetManager(ObjectType);
     const script_ids = try manager.GetGroup(world.Scratch(), GroupQuery{ .Component = Holder });
     for (script_ids.items) |script_id| {
-        const component = manager.GetComponent(Holder, script_id) orelse continue;
-        if (component.mLinks.items.len == 0) continue;
-        const instance = InstanceOf(component) orelse continue;
-        for (instance.mInfo.Fields()) |field| {
-            switch (field.mKind) {
-                inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| {
-                    ObjectLink.Relink(At(kind.ObjectType(), instance.mData, field), component.GetLink(field.Name()));
-                },
-                else => {},
-            }
+        RelinkOne(manager.GetComponent(Holder, script_id) orelse continue);
+    }
+}
+
+fn RelinkOne(component: anytype) void {
+    if (component.mLinks.items.len == 0) return;
+    const instance = InstanceOf(component) orelse return;
+    for (instance.mInfo.Fields()) |field| {
+        switch (field.mKind) {
+            inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| {
+                ObjectLink.Relink(At(kind.ObjectType(), instance.mData, field), component.GetLink(field.Name()));
+            },
+            else => {},
         }
     }
 }

@@ -58,6 +58,7 @@ pub fn Init(self: *Application, init: std.process.Init.Minimal) !void {
     self.mEngineContext._Internal.ProgramMemory = &self.mProgram.mMemory;
     try self.mEngineContext.Init(init.environ);
     try self.mProgram.Init(&self.mEngineContext, init.args);
+    try self.mEngineContext.mAssetManager.WaitForDefaults(&self.mEngineContext);
     self.mEngineContext.SetSyncCallbacks(&self.mProgram);
 }
 

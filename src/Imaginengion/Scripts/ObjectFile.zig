@@ -14,6 +14,7 @@ const Scene = @import("../ECSObjects/Scene.zig");
 const RefMap = @import("../ECSObjects/ECSObject.zig").RefMap;
 const Serializer = @import("../Serializer/Serializer.zig");
 const Inspector = @import("../UI/Inspector.zig");
+const AssetsUsed = @import("../ECSManagers/AssetsUsed.zig");
 const UUIDComponent = @import("../ECSComponents/Shared/UUIDComponent.zig");
 const PathType = @import("../ECSManagers/AManager.zig").PathType;
 
@@ -103,6 +104,17 @@ pub fn ObjectFile(comptime obj_t: type) type {
             else
                 try where.Load(obj_t, engine_context, file_data.mRelPath.items, file_data.mPathType);
             return self.mObject;
+        }
+
+        /// Starts loading everything what is in the file uses, without waiting, and says how far that is: for a loading
+        /// screen, or a while before Get, which otherwise draws and plays things as they come in. Called again each frame
+        /// until it IsDone:
+        ///     const progress = try self.Level.LoadAhead(engine_context);
+        ///     if (progress.IsDone()) _ = try self.Level.Get(engine_context, world) else ShowBar(progress.Fraction());
+        /// error.NoFileSet if it has no file
+        pub fn LoadAhead(self: Self, engine_context: *EngineContext) !AssetsUsed.Progress {
+            if (!self.mFile.IsIDValid()) return error.NoFileSet;
+            return try AssetsUsed.LoadFile(obj_t, engine_context, self.mFile, .{});
         }
 
         /// Takes a reference on the file for a copy of this variable

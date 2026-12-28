@@ -14,6 +14,7 @@ const Scene = @import("../ECSObjects/Scene.zig");
 const RefMap = @import("../ECSObjects/ECSObject.zig").RefMap;
 const Inspector = @import("../UI/Inspector.zig");
 const ObjectFile = @import("ObjectFile.zig");
+const AssetsUsed = @import("../ECSManagers/AssetsUsed.zig");
 
 /// Whether T is a Tmpl type
 pub fn IsTmpl(comptime T: type) bool {
@@ -40,6 +41,14 @@ pub fn Tmpl(comptime obj_t: type) type {
             if (!self.mFile.IsIDValid()) return error.NoFileSet;
             if (obj_t == Entity) return try where.Spawn(engine_context, self.mFile);
             return try where.Spawn(obj_t, engine_context, self.mFile);
+        }
+
+        /// Starts loading everything a copy of it uses, without waiting, and says how far that is: for a loading screen, or
+        /// a while before the first Spawn, which otherwise draws and plays things as they come in. Called again each frame
+        /// until it IsDone. error.NoFileSet if it has no file
+        pub fn LoadAhead(self: Self, engine_context: *EngineContext) !AssetsUsed.Progress {
+            if (!self.mFile.IsIDValid()) return error.NoFileSet;
+            return try AssetsUsed.LoadFile(obj_t, engine_context, self.mFile, .{});
         }
 
         /// Takes a reference on the file for a copy of this variable

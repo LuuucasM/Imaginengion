@@ -88,17 +88,23 @@ pub fn Init(self: *ThemeAsset, engine_context: *EngineContext, _: []const u8, re
         self.Deinit(engine_context, keep_allocator);
         return error.AssetInitFailed;
     };
-    self.LoadFonts(engine_context);
+    self.StartFonts(engine_context);
 }
 
-/// Reads every font the theme's styles use now, while the theme is being read: left until something is first drawn with
-/// one, that frame would wait on it (a big font takes about 100 ms). A font that can't be read is logged and left to
-/// the text drawing it, as before
-fn LoadFonts(self: *ThemeAsset, engine_context: *EngineContext) void {
-    //all of them started before any is waited for
+/// Starts loading every font the theme's styles use, so they are there soon after the theme. A text is drawn in the default
+/// font until then
+fn StartFonts(self: *ThemeAsset, engine_context: *EngineContext) void {
     for (self.mStyles.values()) |style| {
-        if (style.Font.IsIDValid()) _ = style.Font.GetAsset(engine_context, TextAsset, .WhenReady) catch {};
+        if (!style.Font.IsIDValid()) continue;
+        engine_context.mAssetManager.StartLoading(engine_context, TextAsset, style.Font.mID) catch |err| {
+            std.log.err("A theme font could not be loaded: {s}", .{@errorName(err)});
+        };
     }
+}
+
+/// Returns once the fonts are there, for a program that is starting. One that can't be read is logged and left to the text
+/// drawing it
+pub fn WaitForFonts(self: *const ThemeAsset, engine_context: *EngineContext) void {
     for (self.mStyles.values()) |style| {
         if (!style.Font.IsIDValid()) continue;
         _ = style.Font.GetAsset(engine_context, TextAsset, .Now) catch |err| {

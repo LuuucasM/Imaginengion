@@ -310,7 +310,10 @@ pub fn SetTheme(self: *UIManager, engine_context: *EngineContext, theme: AssetHa
 pub fn LoadTheme(self: *UIManager, engine_context: *EngineContext) void {
     const zone = Tracy.ZoneInit("UIManager::LoadTheme", @src());
     defer zone.Deinit();
-    _ = self.CurrentTheme(engine_context);
+    if (self.CurrentTheme(engine_context)) |theme| {
+        const fonts = theme.*;
+        fonts.WaitForFonts(engine_context);
+    }
     const plain_texture = self.PlainTexture(engine_context);
     if (plain_texture.IsIDValid()) _ = plain_texture.GetAsset(engine_context, Texture2D, .Now) catch |err| {
         std.log.err("The plain UI texture could not be read: {s}", .{@errorName(err)});

@@ -70,6 +70,7 @@ const SEventData = @import("../Events/SManagerData.zig");
 const ECSEventData = @import("../Events/ECSEventData.zig");
 
 const AManager = @import("../ECSManagers/AManager.zig");
+const AssetsUsed = @import("../ECSManagers/AssetsUsed.zig");
 const EManager = @import("../ECSManagers/EManager.zig");
 const GCManager = @import("../ECSManagers/GCManager.zig");
 const PManager = @import("../ECSManagers/PManager.zig");
@@ -289,6 +290,8 @@ mHoveredPart: ?TransformGizmo.Part = null,
 mPressOnHandle: bool = false,
 
 mEditorState: EditorState = .Stop,
+/// Play was pressed and starts once everything the game uses is loaded (StartPlay)
+mPlayWhenLoaded: bool = false,
 /// Since the game's memory was last set against the target platform's budgets (TargetPlatforms.Check)
 mSinceBudgetCheck: f32 = 0,
 /// Since the engine's baseline a game recorded was last read (TargetPlatforms.RefreshBaseline). Starts due
@@ -580,6 +583,7 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         try engine_context.mSystems.RunSystem(ActionInput.RunHeldLinks, engine_context, .{&engine_context.mEditorWorld});
 
         //AI Inputs
+        try self.StartPlayWhenLoaded(engine_context);
     }
     //---------------Inputs End-------------------
 
@@ -1775,25 +1779,48 @@ pub fn OnChangeEditorStateEvent(self: *EditorProgram, engine_context: *EngineCon
         self.mGameLockedMouseBefore = false;
         engine_context.mSimulateWorld.clearAndFree(engine_context, .All);
     } else {
-        //a game started with some of its scripts still compiling would have half of it missing
-        const num_loading = engine_context.mAssetManager.NumLoading();
-        if (num_loading != 0) {
-            return try self.mSaveNotice.Show(engine_context, "Can't play yet: {d} file{s} still loading", .{ num_loading, if (num_loading == 1) "" else "s" });
+        //pressed again while it waits to start: not after all
+        if (self.mPlayWhenLoaded) {
+            self.mPlayWhenLoaded = false;
+            return try self.mSaveNotice.Show(engine_context, "Not playing", .{});
         }
-        //only start when the run player can actually be drawn, otherwise play shows nothing
-        if (self.mRunPlayer) |run_player| {
-            if (run_player.GetRenderView() != null) {
-                try engine_context.mGameWorld.Copy(engine_context, &engine_context.mSimulateWorld);
-                self.mActiveWorld = &engine_context.mSimulateWorld;
-                self.mActiveWorldType = .Simulate;
-                self.mEditorState = .Play;
-                //the game starting, the same as in a built game (GameProgram): its game contexts' start scripts set up
-                //its rules, then its scenes' start scripts set it up
-                _ = try ScriptsProcessor.RunScript(GameContext, OnGameStartScript, .Simulate, engine_context, .{});
-                _ = try ScriptsProcessor.RunScript(Scene, OnSceneStartScript, .Simulate, engine_context, .{});
-            }
-        }
+        try self.StartPlay(engine_context);
     }
+}
+
+/// Starts playing the project's world, once everything it uses is loaded: a game started before would have things missing,
+/// and stop each time it needed a script that isn't compiled. If something isn't yet, that is started, and this is tried
+/// again as it comes in (StartPlayWhenLoaded)
+fn StartPlay(self: *EditorProgram, engine_context: *EngineContext) !void {
+    self.mPlayWhenLoaded = false;
+    //only start when the run player can actually be drawn, otherwise play shows nothing
+    const run_player = self.mRunPlayer orelse return;
+    if (run_player.GetRenderView() == null) return;
+
+    //the scenes its scripts can open too, unlike a built game, whose scripts are compiled already
+    const progress = try AssetsUsed.Load(engine_context, &engine_context.mGameWorld, .{ .mObjectFiles = true });
+    const num_loading = engine_context.mAssetManager.NumLoading();
+    if (!progress.IsDone() or num_loading != 0) {
+        self.mPlayWhenLoaded = true;
+        return try self.mSaveNotice.Show(engine_context, "Loading {d} file{s}, then it plays", .{ num_loading, if (num_loading == 1) "" else "s" });
+    }
+
+    try engine_context.mGameWorld.Copy(engine_context, &engine_context.mSimulateWorld);
+    self.mActiveWorld = &engine_context.mSimulateWorld;
+    self.mActiveWorldType = .Simulate;
+    self.mEditorState = .Play;
+    //the game starting, the same as in a built game (GameProgram): its game contexts' start scripts set up its rules, then
+    //its scenes' start scripts set it up
+    _ = try ScriptsProcessor.RunScript(GameContext, OnGameStartScript, .Simulate, engine_context, .{});
+    _ = try ScriptsProcessor.RunScript(Scene, OnSceneStartScript, .Simulate, engine_context, .{});
+}
+
+/// Once a frame, with the presses that start playing: tries again (StartPlay) if it is waiting and something has loaded
+fn StartPlayWhenLoaded(self: *EditorProgram, engine_context: *EngineContext) !void {
+    if (!self.mPlayWhenLoaded) return;
+    const asset_manager = &engine_context.mAssetManager;
+    if (asset_manager.NumLoading() != 0 and !asset_manager.AnyLoadEnded()) return;
+    try self.StartPlay(engine_context);
 }
 
 /// Pauses the game being played, or goes on with it: the same Game clock pause its own scripts set (WorldClocks), so
@@ -1861,9 +1888,8 @@ fn UpdateMenuBar(self: *EditorProgram, engine_context: *EngineContext) !void {
         //while playing, what is changed is the copy being played, which the history doesn't know
         .ToUndo = if (self.UndoTarget(engine_context)) |target| (if (target.mBuffer.ToUndo()) |step| step.mName else null) else null,
         .ToRedo = if (self.UndoTarget(engine_context)) |target| (if (target.mBuffer.ToRedo()) |step| step.mName else null) else null,
-        //stopping is always allowed, starting needs a run player that can be drawn and everything loaded
-        .CanPlayStop = self.mEditorState == .Play or
-            (engine_context.mAssetManager.NumLoading() == 0 and (if (self.mRunPlayer) |run_player| run_player.GetRenderView() != null else false)),
+        //stopping is always allowed, starting needs a run player that can be drawn, and waits for everything to be loaded
+        .CanPlayStop = self.mEditorState == .Play or (if (self.mRunPlayer) |run_player| run_player.GetRenderView() != null else false),
         .NumLoading = engine_context.mAssetManager.NumLoading(),
         .Playing = self.mEditorState == .Play,
         .Paused = engine_context.mSimulateWorld.mClocks.IsPaused(),
