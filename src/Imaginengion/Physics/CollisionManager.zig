@@ -17,7 +17,6 @@ const WorldManager = @import("../Core/WorldManager.zig");
 const SkipField = @import("../Core/SkipField.zig").StaticSkipField;
 const TransformSystem = @import("TransformSystem.zig");
 const PhysicsEventManager = @import("PhysicsManager.zig").EventManagerT;
-const SUB_STEP_DT = @import("PhysicsManager.zig").SUB_STEP_DT;
 const WorldBVH = @import("../Core/WorldBVH.zig");
 const BVH = @import("../Core/BVH.zig");
 const Aabb = @import("../Math/Aabb.zig");
@@ -95,9 +94,15 @@ const SPECULATIVE_MARGIN: f32 = 2.0 * SLOP;
 const RESTITUTION_THRESHOLD: f32 = 1.0;
 
 //sliding slower than this at the start of a substep counts as still, held by static friction rather than kinetic.
-//A body resting on a slope picks up a substep of gravity along it before the solver runs, at most 9.81 / 120 ~ 0.08,
-//so this has to be above that or a resting body would never be held by its static friction
-const STATIC_SLIP_SPEED: f32 = 0.1;
+//A body resting on a slope picks up a substep of gravity along it before the solver runs, at most 9.81 * dt, so this has
+//to be above that or a resting body would never be held by its static friction. MIN_ is what it comes to with the
+//default rates (120 substeps a second), and as low as it goes with shorter ones
+const MIN_STATIC_SLIP_SPEED: f32 = 0.1;
+const STATIC_SLIP_ACCELERATION: f32 = 12.0;
+
+fn StaticSlipSpeed(dt: f32) f32 {
+    return @max(MIN_STATIC_SLIP_SPEED, STATIC_SLIP_ACCELERATION * dt);
+}
 
 const CollisionManager = @This();
 
@@ -590,7 +595,7 @@ pub fn SolveVelocities(self: *CollisionManager, dt: f32) void {
             if (InvMassOf(q_rb_origin, contact.mOriginCares) == 0 and InvMassOf(q_rb_target, contact.mTargetCares) == 0) continue;
 
             StopAtSurface(contact, q_rb_origin, q_rb_target, dt);
-            ApplyFriction(contact, q_rb_origin, q_rb_target);
+            ApplyFriction(contact, q_rb_origin, q_rb_target, dt);
         }
     }
 
@@ -744,7 +749,7 @@ fn Moved(q_rb: ?*RigidBodyComponent, cares: bool) ?*RigidBodyComponent {
 pub fn SubstepReach(collider: Entity) f32 {
     const body = collider.GetMainObject();
     const speed = VelocityOf(body, body.GetComponent(RigidBodyComponent)).Len();
-    return speed * SUB_STEP_DT + SPECULATIVE_MARGIN * 0.5;
+    return speed * collider.mManager.mClocks.Rates().SubStepSeconds() + SPECULATIVE_MARGIN * 0.5;
 }
 
 /// A static body never moves, so whatever velocity it was given is not what it hits with
@@ -801,11 +806,11 @@ fn RelativeTangentVelocity(contact: Contact, q_rb_origin: ?*const RigidBodyCompo
 /// push is, and it is the total that is held under the limit, so it can not pile up past it one iteration at a time.
 /// Without spin, friction drags on the bodies' centres: a ball slides rather than rolls.
 /// Callers make sure at least one side has a nonzero inverse mass
-fn ApplyFriction(contact: *Contact, q_rb_origin: ?*RigidBodyComponent, q_rb_target: ?*RigidBodyComponent) void {
+fn ApplyFriction(contact: *Contact, q_rb_origin: ?*RigidBodyComponent, q_rb_target: ?*RigidBodyComponent, dt: f32) void {
     if (contact.mImpulse <= 0.0) return;
 
     const friction = CombinedFriction(q_rb_origin, q_rb_target);
-    const coefficient = if (contact.mSlipSpeed < STATIC_SLIP_SPEED) friction.Static else friction.Kinetic;
+    const coefficient = if (contact.mSlipSpeed < StaticSlipSpeed(dt)) friction.Static else friction.Kinetic;
     const max_impulse = coefficient * contact.mImpulse;
 
     //the impulse on the target that would stop the sliding outright, added to what was already dragged

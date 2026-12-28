@@ -20,12 +20,6 @@ const InternalData = struct {
     Accumulator: f32,
 };
 
-pub const PHYSICS_DT: f32 = 1.0 / 60.0;
-
-/// How many substeps one fixed step is split into (PhysicsStepSystem)
-pub const SUB_STEPS: u32 = 2;
-pub const SUB_STEP_DT: f32 = PHYSICS_DT / @as(f32, @floatFromInt(SUB_STEPS));
-
 /// What the steps have to report, e.g. the collisions that began. Nothing in here listens to it:
 /// whoever steps the world processes it afterwards, see ProcessEvents
 mEventManager: EventManagerT = .empty,
@@ -66,13 +60,13 @@ pub fn Reset(self: *PhysicsManager, keep_allocator: std.mem.Allocator) void {
     self.mEventManager.EventsReset(keep_allocator, .ClearRetainingCapacity);
 }
 
-/// How many fixed steps are due once `dt` more seconds have passed, taken off the leftover time. Asked by the scheduler
-/// at the start of a pass of the loop (Scheduler.BeginLoop), with the Game clock's step: a paused game (WorldClocks)
+/// How many fixed steps of `step_seconds` (the world's TickRates) are due once `dt` more seconds have passed, taken off
+/// the leftover time. Asked by the scheduler at the start of a pass of the loop (Scheduler.BeginLoop), with the Game clock's step: a paused game (WorldClocks)
 /// hands it 0, so there are no steps and no time builds up to catch up on later
-pub fn TakeDueSteps(self: *PhysicsManager, dt: f32) u32 {
+pub fn TakeDueSteps(self: *PhysicsManager, dt: f32, step_seconds: f32) u32 {
     self._InternalData.Accumulator += dt;
     var steps: u32 = 0;
-    while (self._InternalData.Accumulator >= PHYSICS_DT) : (self._InternalData.Accumulator -= PHYSICS_DT) steps += 1;
+    while (self._InternalData.Accumulator >= step_seconds) : (self._InternalData.Accumulator -= step_seconds) steps += 1;
     return steps;
 }
 
@@ -91,11 +85,12 @@ pub fn OnUpdate(self: *PhysicsManager, engine_context: *EngineContext, world_man
     for (0..steps) |_| try self.Step(engine_context, world_manager);
 }
 
-/// One fixed step of PHYSICS_DT. Whatever acts at the physics' own rate does so first (StepBeginEvent, which
+/// One fixed step, as long as the world's rates say (WorldClocks.Rates). Whatever acts at the physics' own rate does so
+/// first (StepBeginEvent, which
 /// runs OnPhysicsUpdate scripts), then the substeps, then the forces applied for the step are let go of.
 fn Step(self: *PhysicsManager, engine_context: *EngineContext, world_manager: *WorldManager) !void {
     //synchronous, so everything listening is done before the step goes on
-    _ = try self.mEventManager.Dispatch(engine_context, .{ .StepBegin = .{ .mWorld = world_manager, .mDT = PHYSICS_DT } });
+    _ = try self.mEventManager.Dispatch(engine_context, .{ .StepBegin = .{ .mWorld = world_manager, .mDT = world_manager.mClocks.Rates().StepSeconds() } });
     //what the listeners moved or turned, so the step starts from it. A local constant force reads the rotation
     try engine_context.mSystems.RunSystem(TransformSystem, engine_context, .{world_manager});
 

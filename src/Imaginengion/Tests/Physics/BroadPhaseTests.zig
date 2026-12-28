@@ -6,7 +6,7 @@ const EngineContext = @import("../../Core/EngineContext.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
 const Scene = @import("../../ECSObjects/Scene.zig");
 const CollisionManager = @import("../../Physics/CollisionManager.zig");
-const SUB_STEP_DT = @import("../../Physics/PhysicsManager.zig").SUB_STEP_DT;
+const SUB_STEP_DT = (@import("../../Core/TickRates.zig").Rates{}).SubStepSeconds();
 const Vec3 = @import("../../Math/MathTypes.zig").Vec3;
 
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");

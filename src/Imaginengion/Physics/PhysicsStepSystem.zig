@@ -12,7 +12,6 @@ const Tracy = @import("../Core/Tracy.zig");
 const BVH = @import("../Core/BVH.zig");
 const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 const Entity = @import("../ECSObjects/Entity.zig");
-const PhysicsManager = @import("PhysicsManager.zig");
 const CollisionManager = @import("CollisionManager.zig");
 const TransformSystem = @import("TransformSystem.zig");
 
@@ -37,10 +36,10 @@ const KinematicBodiesQuery = GroupQuery{ .And = &.{ RigidBodyQuery, GroupQuery{ 
 //the dynamic bodies with a push that stays on them, the only ones a constant force can move
 const ConstantForceBodiesQuery = GroupQuery{ .And = &.{ DynamicBodiesQuery, GroupQuery{ .Component = ConstantForceComponent } } };
 
-const SUB_STEP_DT = PhysicsManager.SUB_STEP_DT;
-
 pub fn Run(engine_context: *EngineContext, world_manager: *WorldManager) !void {
     const physics = &world_manager.mPhysicsManager;
+    const rates = world_manager.mClocks.Rates();
+    const sub_step_seconds = rates.SubStepSeconds();
 
     //fetched after the step's listeners, which may have added bodies or changed their types, and once for every substep
     //below: this system's lock keeps the substeps from adding or removing a body or a collider, so the lists can't go stale
@@ -70,12 +69,12 @@ pub fn Run(engine_context: *EngineContext, world_manager: *WorldManager) !void {
         const entity_rb = entity.GetComponentMut(RigidBodyComponent).?;
         const target = entity_rb._MoveTarget orelse continue;
         const to_target = target.SubVec(entity.GetComponent(TransformComponent).?.GetTranslation());
-        entity_rb.SetVelocity(to_target.DivScalar(PhysicsManager.PHYSICS_DT));
+        entity_rb.SetVelocity(to_target.DivScalar(rates.StepSeconds()));
     }
 
     //contacts are found before anything moves, from where the bodies are and how fast they are going, so
     //the solver can stop a body at a surface before the move that would have carried it through
-    for (0..PhysicsManager.SUB_STEPS) |_| {
+    for (0..rates.mSubSteps) |_| {
         {
             //one zone for the whole pass: per-body zones would cost more than the few multiply-adds they time
             const integrate_zone = Tracy.ZoneInit("PhysicsStepSystem::IntegrateVelocities", @src());
@@ -87,7 +86,7 @@ pub fn Run(engine_context: *EngineContext, world_manager: *WorldManager) !void {
             for (dynamic_bodies.items) |entity_id| {
                 const entity = world_manager.GetEntity(entity_id);
                 const entity_rb = entity.GetComponentMut(RigidBodyComponent).?;
-                IntegrateVelocities(entity_rb, GravityOf(entity, entity_rb), SUB_STEP_DT);
+                IntegrateVelocities(entity_rb, GravityOf(entity, entity_rb), sub_step_seconds);
             }
         }
 
@@ -98,10 +97,10 @@ pub fn Run(engine_context: *EngineContext, world_manager: *WorldManager) !void {
         try engine_context.mSystems.RunSystem(BVHRefitSystem, engine_context, .{ world_manager, BVH.Mask.PHYSICS });
 
         try physics._CollisionManager.BroadPass(world_manager, collider_groups);
-        physics._CollisionManager.NarrowPass(SUB_STEP_DT);
+        physics._CollisionManager.NarrowPass(sub_step_seconds);
         try physics._CollisionManager.PreSolverPass(engine_context, &physics.mEventManager);
-        physics._CollisionManager.SolveVelocities(SUB_STEP_DT);
-        physics._CollisionManager.SweepTriggers(SUB_STEP_DT);
+        physics._CollisionManager.SolveVelocities(sub_step_seconds);
+        physics._CollisionManager.SweepTriggers(sub_step_seconds);
 
         {
             const integrate_zone = Tracy.ZoneInit("PhysicsStepSystem::IntegratePositions", @src());
@@ -110,11 +109,11 @@ pub fn Run(engine_context: *EngineContext, world_manager: *WorldManager) !void {
 
             for (dynamic_bodies.items) |entity_id| {
                 const entity = world_manager.GetEntity(entity_id);
-                try IntegratePositions(engine_context, entity, entity.GetComponentMut(RigidBodyComponent).?, SUB_STEP_DT);
+                try IntegratePositions(engine_context, entity, entity.GetComponentMut(RigidBodyComponent).?, sub_step_seconds);
             }
             for (kinematic_bodies.items) |entity_id| {
                 const entity = world_manager.GetEntity(entity_id);
-                try IntegratePositions(engine_context, entity, entity.GetComponentMut(RigidBodyComponent).?, SUB_STEP_DT);
+                try IntegratePositions(engine_context, entity, entity.GetComponentMut(RigidBodyComponent).?, sub_step_seconds);
             }
         }
 

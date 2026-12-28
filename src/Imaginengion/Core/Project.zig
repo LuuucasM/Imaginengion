@@ -33,6 +33,7 @@ const SETTINGS_OWNERS = [_][]const u8{
     "mLightChannels",
     "mTargetPlatforms",
     "mScreenFit",
+    "mTickRates",
     "mPlayKeyboard",
 };
 

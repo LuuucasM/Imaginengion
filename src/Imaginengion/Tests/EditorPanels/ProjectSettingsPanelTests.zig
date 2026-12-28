@@ -211,3 +211,40 @@ test "the engine's baseline a game recorded in the project is read, and none is 
     try std.testing.expectEqual(413760512, platforms.mRecorded.?.Video);
     try std.testing.expectEqualStrings("2026-11-19", platforms.RecordedOn());
 }
+
+test "the rates typed in are kept within their limits and saved with the project" {
+    const engine = try TestEngine.Init();
+    defer engine.Deinit();
+    const engine_context = engine.mEngineContext;
+    const panel = &engine.mPanel;
+    const rates = &engine_context.mTickRates.mRates;
+    try WidgetActions.OpenWindow(engine_context, panel.mWindow);
+    try panel.Update(engine_context);
+    try std.testing.expectEqualStrings("60", TestEngine.Shown(panel.mTicksPerSecond));
+    try std.testing.expectEqualStrings("2", TestEngine.Shown(panel.mSubSteps));
+
+    try Submit(engine, panel.mTicksPerSecond, "30");
+    try Submit(engine, panel.mSubSteps, "1000");
+    try panel.Update(engine_context);
+    try std.testing.expectEqual(30, rates.mTicksPerSecond);
+    try std.testing.expectEqualStrings("16", TestEngine.Shown(panel.mSubSteps));
+    //not a whole number: shown as it was again
+    try Submit(engine, panel.mTicksPerSecond, "fast");
+    try panel.Update(engine_context);
+    try std.testing.expectEqualStrings("30", TestEngine.Shown(panel.mTicksPerSecond));
+
+    try engine_context.mProject.Save(engine_context);
+    engine_context.mTickRates.SetTicksPerSecond(100);
+    const contents = try engine_context.mProject.GetDirectory().readFileAlloc(engine_context.Io(), Project.SETTINGS_FOLDER ++ "/Ticks.json", engine_context.Scratch(), .unlimited);
+    var scanner = std.json.Scanner.initCompleteInput(engine_context.Scratch(), contents);
+    defer scanner.deinit();
+    try engine_context.mTickRates.LoadProjectSettings(engine_context, &scanner);
+    try std.testing.expectEqual(30, rates.mTicksPerSecond);
+    try std.testing.expectEqual(16, rates.mSubSteps);
+
+    var empty = std.json.Scanner.initCompleteInput(engine_context.Scratch(), "{}");
+    defer empty.deinit();
+    try engine_context.mTickRates.LoadProjectSettings(engine_context, &empty);
+    try std.testing.expectEqual(60, rates.mTicksPerSecond);
+    try std.testing.expectEqual(2, rates.mSubSteps);
+}

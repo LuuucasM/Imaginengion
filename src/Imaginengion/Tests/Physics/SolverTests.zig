@@ -21,6 +21,7 @@ const StaticBodyTag = EntityComponents.StaticBodyTag;
 const KinematicBodyTag = EntityComponents.KinematicBodyTag;
 const MainObjectComponent = EntityComponents.MainObjectComponent;
 const ScenePhysicsComponent = @import("../../ECSComponents/SComponents.zig").PhysicsComponent;
+const TickRates = @import("../../Core/TickRates.zig");
 
 const ECSObject = @import("../../ECSObjects/ECSObject.zig");
 const ScriptsProcessor = @import("../../Scripts/ScriptsProcessor.zig");
@@ -719,13 +720,17 @@ test "a turned box dropped on a floor comes to rest on its corner" {
 }
 
 /// A wide floor, a bare collider with its top at y = 0.5 before turning, turned `degrees` about z with a unit box resting
-/// on its top turned the same way. How far the box has moved after a second
-fn DistanceSlidOnSlope(degrees: f32) !f32 {
+/// on its top turned the same way, at the given rates. How far the box has moved after a second. It has no friction once it
+/// slides when `slippery`, so only static friction can hold it
+fn DistanceSlidOnSlope(degrees: f32, rates: TickRates.Rates, slippery: bool) !f32 {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
     const scene = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
     _ = try scene.AddComponent(engine_context, ScenePhysicsComponent{});
+
+    engine_context.mTickRates.mRates = rates;
+    engine_context.mDT = rates.StepSeconds();
 
     const slope = Quat(f32).FromAxisAngle(.{ .x = 0, .y = 0, .z = 1 }, std.math.degreesToRadians(degrees));
 
@@ -741,15 +746,23 @@ fn DistanceSlidOnSlope(degrees: f32) !f32 {
     const box = try MakeBall(engine_context, scene, start, .{ .x = 0, .y = 0, .z = 0 });
     box.GetComponentMut(ColliderComponent).?.mShape = .Box;
     try box.SetRotation(engine_context, slope);
+    if (slippery) SetFriction(box, 0.6, 0);
 
-    for (0..60) |_| try PhysicsFrame(engine_context);
+    for (0..rates.mTicksPerSecond) |_| try PhysicsFrame(engine_context);
     return box.GetComponent(TransformComponent).?.GetTranslation().SubVec(start).Len();
 }
 
 test "friction holds a box on a gentle slope and lets it slide down a steep one" {
-    try std.testing.expect(try DistanceSlidOnSlope(20) < 0.02);
+    try std.testing.expect(try DistanceSlidOnSlope(20, .{}, false) < 0.02);
     //45 degrees slides at g (sin 45 - 0.6 cos 45), about 2.8, which is about 1.4 in a second
-    try std.testing.expectApproxEqAbs(@as(f32, 1.39), try DistanceSlidOnSlope(45), 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.39), try DistanceSlidOnSlope(45, .{}, false), 0.1);
+}
+
+test "static friction holds a box on a gentle slope at any rates" {
+    //the fewer the substeps, the more speed gravity gives a resting box in one before friction takes it off again
+    try std.testing.expect(try DistanceSlidOnSlope(20, .{}, true) < 0.02);
+    try std.testing.expect(try DistanceSlidOnSlope(20, .{ .mTicksPerSecond = TickRates.MIN_TICKS_PER_SECOND, .mSubSteps = TickRates.MIN_SUB_STEPS }, true) < 0.02);
+    try std.testing.expect(try DistanceSlidOnSlope(20, .{ .mTicksPerSecond = 120, .mSubSteps = 4 }, true) < 0.02);
 }
 
 /// A unit box resting on a bare floor collider with its top at y = 0.5, already moving at `velocity`

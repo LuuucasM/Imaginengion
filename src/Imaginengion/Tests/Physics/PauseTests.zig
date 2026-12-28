@@ -7,6 +7,7 @@ const EngineContext = @import("../../Core/EngineContext.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
 const Scene = @import("../../ECSObjects/Scene.zig");
 
+const ScenePhysicsComponent = @import("../../ECSComponents/SComponents.zig").PhysicsComponent;
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const RigidBodyComponent = EntityComponents.RigidBodyComponent;
 const TransformComponent = EntityComponents.TransformComponent;
@@ -94,4 +95,24 @@ test "a world copied for play starts unpaused, whatever the world it came from" 
     //what pressing play again does
     try engine_context.mEditorWorld.Copy(engine_context, &engine_context.mSimulateWorld);
     try std.testing.expect(!engine_context.mSimulateWorld.mClocks.IsPaused());
+}
+
+test "the project's rates are how long a physics step is and how many substeps it has" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const scene = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    _ = try scene.AddComponent(engine_context, ScenePhysicsComponent{});
+    const body = try MakeMovingBody(engine_context, scene, 6);
+
+    engine_context.mTickRates.SetTicksPerSecond(16);
+    engine_context.mTickRates.SetSubSteps(4);
+    engine_context.mDT = 0.0625;
+    engine_context.mScheduler.BeginLoop(engine_context, 0, &.{.Editor});
+    try engine_context.mEditorWorld.OnPhysicsUpdate(engine_context);
+    //one step of a sixteenth of a second
+    try std.testing.expectApproxEqAbs(@as(f32, 6.0 / 16.0), PositionOf(body).x, eps);
+    //velocity first, then position, each substep: falls g dt^2 (1 + 2 + 3 + 4) over the four
+    const sub_step: f32 = 1.0 / 64.0;
+    try std.testing.expectApproxEqAbs(-9.81 * sub_step * sub_step * 10, PositionOf(body).y, eps);
 }

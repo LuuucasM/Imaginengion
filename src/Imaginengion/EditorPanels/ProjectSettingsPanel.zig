@@ -6,6 +6,7 @@
 //!   - a row per project entry (Project.Entry: the scene, player and game context the game starts from)
 //!   - the game's screen (ScreenFit): the shape it is made for, as two whole numbers, and a dropdown for what fills a
 //!     window of another shape, more of the world or black bars, each with a line saying what it does
+//!   - the game's rates (TickRates): how many times a second it ticks, and the physics' substeps, as whole numbers
 //!   - the target platforms (TargetPlatforms), a row each: a button making it the target the editor checks the game's
 //!     memory against, its name, its CPU and video memory budgets in MB, and a Remove button; and an Add Platform button
 //!   - the take-back combo (PlayKeyboard): the key that gets the keyboard back from a game played in the editor, in a
@@ -26,6 +27,7 @@ const UIManager = @import("../UI/UIManager.zig");
 const TargetPlatforms = @import("../Core/TargetPlatforms.zig");
 const PlatformBudgets = @import("../GameBuild/PlatformBudgets.zig");
 const ScreenFit = @import("../Renderer/ScreenFit.zig");
+const TickRates = @import("../Core/TickRates.zig");
 const PlayKeyboard = @import("../Inputs/PlayKeyboard.zig");
 const ControlInput = @import("../Inputs/ControlInput.zig");
 const InputCaptureComponent = @import("../ECSComponents/UIComponents.zig").InputCaptureComponent;
@@ -50,6 +52,8 @@ const TARGET_WIDTH: f32 = 110;
 const NAME_WIDTH: f32 = 110;
 /// How wide a side of the game's screen shape is
 const SHAPE_WIDTH: f32 = 60;
+/// How wide the game's rates' fields are
+const RATE_WIDTH: f32 = 60;
 /// The extra space dropdown's choices, in ScreenFit.ExtraSpace's order
 const EXTRA_SPACE_CHOICES = [_][]const u8{ "Show more of the world", "Black bars" };
 /// What a window of another shape shows with each choice, in the same order
@@ -116,6 +120,11 @@ mExtraSpace: Entity = .uninit,
 mExtraSpaceHelp: Entity = .uninit,
 /// The screen settings the fields were last given (ScreenFit.mVersion)
 mShownScreen: ?u32 = null,
+/// The game's rates' text fields' texts, which TextSubmitted is sent from
+mTicksPerSecond: Entity = .uninit,
+mSubSteps: Entity = .uninit,
+/// The rates the fields were last given (TickRates.mVersion)
+mShownRates: ?u32 = null,
 /// The take-back combo's "press a key" box (PlayKeyboard) and its Default button
 mTakeBack: Entity = .uninit,
 mTakeBackDefault: Entity = .uninit,
@@ -153,6 +162,17 @@ pub fn Build(engine_context: *EngineContext, scene: Scene) !ProjectSettingsPanel
     const extra_row = try NamedRow(engine_context, content, "Extra Space");
     self.mExtraSpace = try Widgets.Dropdown(engine_context, .{ .Entity = extra_row }, &EXTRA_SPACE_CHOICES, null);
     self.mExtraSpaceHelp = try Widgets.Label(engine_context, .{ .Entity = content }, "");
+
+    _ = try Widgets.Separator(engine_context, .{ .Entity = content });
+    _ = try Widgets.Label(engine_context, .{ .Entity = content }, "Rates: how often the physics steps, and how many substeps each step is split into. More is more precise and costs more. A game being played keeps the ones it started with");
+    const ticks_row = try NamedRow(engine_context, content, "Ticks a Second");
+    const ticks = try Widgets.TextField(engine_context, .{ .Entity = ticks_row }, "");
+    ticks.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fixed = RATE_WIDTH };
+    self.mTicksPerSecond = UIManager.LabelOf(ticks).?;
+    const sub_steps_row = try NamedRow(engine_context, content, "Substeps");
+    const sub_steps = try Widgets.TextField(engine_context, .{ .Entity = sub_steps_row }, "");
+    sub_steps.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fixed = RATE_WIDTH };
+    self.mSubSteps = UIManager.LabelOf(sub_steps).?;
 
     _ = try Widgets.Separator(engine_context, .{ .Entity = content });
     _ = try Widgets.Label(engine_context, .{ .Entity = content }, "Target platforms: memory budgets in MB, the game's memory checked against the target's. CPU, video, and the GPU scratch part of video (per-frame data and uploads), which the game takes when it starts");
@@ -235,6 +255,7 @@ pub fn Update(self: *ProjectSettingsPanel, engine_context: *EngineContext) !void
     if (!self.IsOpen()) return;
     try self.ShowPlatforms(engine_context);
     try self.ShowScreen(engine_context);
+    try self.ShowRates(engine_context);
     try self.ShowTakeBack(engine_context);
     const project = &engine_context.mProject;
     if (self.mShownVersion == project.mVersion) return;
@@ -274,6 +295,16 @@ fn ShowScreen(self: *ProjectSettingsPanel, engine_context: *EngineContext) !void
     try WidgetActions.ShowChosen(engine_context, self.mExtraSpace, index);
     try WidgetActions.SetText(engine_context, self.mExtraSpaceHelp, EXTRA_SPACE_HELP[index]);
     self.mShownScreen = fit.mVersion;
+}
+
+/// The rates' fields given the game's rates again if they have changed
+fn ShowRates(self: *ProjectSettingsPanel, engine_context: *EngineContext) !void {
+    const tick_rates = &engine_context.mTickRates;
+    if (self.mShownRates == tick_rates.mVersion) return;
+    var number: [16]u8 = undefined;
+    try WidgetActions.SetText(engine_context, self.mTicksPerSecond, try std.fmt.bufPrint(&number, "{d}", .{tick_rates.mRates.mTicksPerSecond}));
+    try WidgetActions.SetText(engine_context, self.mSubSteps, try std.fmt.bufPrint(&number, "{d}", .{tick_rates.mRates.mSubSteps}));
+    self.mShownRates = tick_rates.mVersion;
 }
 
 /// The take-back box shows the combo, unless it is waiting for one: also after a wait that caught nothing (a click
@@ -382,6 +413,7 @@ pub fn OnUIEvent(self: *ProjectSettingsPanel, engine_context: *EngineContext, ev
     if (!event.mEntity.Eq(submitted)) return;
     if (try self.SubmitPlatform(engine_context, submitted)) return;
     if (try self.SubmitShape(engine_context, submitted)) return;
+    if (try self.SubmitRate(engine_context, submitted)) return;
     if (!submitted.Eq(self.mName)) return;
     const text = self.mName.GetComponent(TextComponent) orelse return;
     engine_context.mProject.SetName(engine_context, text.mText.items) catch |err| switch (err) {
@@ -434,6 +466,27 @@ fn SubmitShape(self: *ProjectSettingsPanel, engine_context: *EngineContext, fiel
     };
     const fit = &engine_context.mScreenFit;
     if (field.Eq(self.mShapeWidth)) fit.SetShape(side, fit.mShapeHeight) else fit.SetShape(fit.mShapeWidth, side);
+    return true;
+}
+
+/// A rate field's text kept: the rate set if it's a whole number. True if `field` was one of them. What was typed may not
+/// be what was kept, so the fields are shown the rates again
+fn SubmitRate(self: *ProjectSettingsPanel, engine_context: *EngineContext, field: Entity) !bool {
+    if (!field.Eq(self.mTicksPerSecond) and !field.Eq(self.mSubSteps)) return false;
+    self.mShownRates = null;
+    const text = (field.GetComponent(TextComponent) orelse return true).mText.items;
+    const rate = std.fmt.parseUnsigned(u32, std.mem.trim(u8, text, " \t"), 10) catch {
+        std.log.warn("The ticks a second and the substeps are whole numbers, not {s}", .{text});
+        return true;
+    };
+    const tick_rates = &engine_context.mTickRates;
+    if (field.Eq(self.mTicksPerSecond)) {
+        tick_rates.SetTicksPerSecond(rate);
+        if (tick_rates.mRates.mTicksPerSecond != rate) std.log.warn("A game ticks {d} to {d} times a second, so it is {d}", .{ TickRates.MIN_TICKS_PER_SECOND, TickRates.MAX_TICKS_PER_SECOND, tick_rates.mRates.mTicksPerSecond });
+    } else {
+        tick_rates.SetSubSteps(rate);
+        if (tick_rates.mRates.mSubSteps != rate) std.log.warn("A physics step has {d} to {d} substeps, so it is {d}", .{ TickRates.MIN_SUB_STEPS, TickRates.MAX_SUB_STEPS, tick_rates.mRates.mSubSteps });
+    }
     return true;
 }
 

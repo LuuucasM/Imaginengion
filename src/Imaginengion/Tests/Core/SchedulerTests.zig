@@ -5,10 +5,13 @@ const std = @import("std");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Scheduler = @import("../../Core/Scheduler.zig");
-const PhysicsManager = @import("../../Physics/PhysicsManager.zig");
+const TickRates = @import("../../Core/TickRates.zig");
 const AudioManager = @import("../../AudioManager/AudioManager.zig");
 const WorldClocks = @import("../../Core/WorldClocks.zig");
 const Timer = @import("../../Core/Timer.zig");
+
+/// A step at a new project's rates
+const STEP_SECONDS = (TickRates.Rates{}).StepSeconds();
 
 /// An engine context nothing has been started on: all the scheduler reads is plain data
 fn NewContext() !*EngineContext {
@@ -23,18 +26,18 @@ test "physics steps are decided at the start of the pass, per world, the leftove
     const scheduler = &engine_context.mScheduler;
 
     //two and a half steps: two now, half a step left over
-    engine_context.mDT = 2.5 * PhysicsManager.PHYSICS_DT;
+    engine_context.mDT = 2.5 * STEP_SECONDS;
     scheduler.BeginLoop(engine_context, 0, &.{.Game});
     try std.testing.expectEqual(@as(u32, 2), scheduler.HowMany(.Physics, .Game));
 
     //three quarters more: one step, a quarter left over (well clear of a step, so rounding can't tip it)
-    engine_context.mDT = 0.75 * PhysicsManager.PHYSICS_DT;
+    engine_context.mDT = 0.75 * STEP_SECONDS;
     scheduler.BeginLoop(engine_context, 0, &.{.Game});
     try std.testing.expectEqual(@as(u32, 1), scheduler.HowMany(.Physics, .Game));
 
     //a world the program doesn't step takes none, and builds none up for when it does
     try std.testing.expectEqual(@as(u32, 0), scheduler.HowMany(.Physics, .Simulate));
-    engine_context.mDT = 0.5 * PhysicsManager.PHYSICS_DT;
+    engine_context.mDT = 0.5 * STEP_SECONDS;
     scheduler.BeginLoop(engine_context, 0, &.{.Simulate});
     try std.testing.expectEqual(@as(u32, 0), scheduler.HowMany(.Physics, .Simulate));
     //and the world that was stepped last pass takes none this one
@@ -205,4 +208,111 @@ test "a game starting over is unpaused at speed 1" {
     clocks.Reset();
     try std.testing.expect(!clocks.IsPaused());
     try std.testing.expectEqual(@as(f32, 1), clocks.Scale());
+}
+
+/// How many ticks are due over `passes` passes of `dt_ns` each
+fn TicksOver(clocks: *WorldClocks, passes: usize, dt_ns: i64) u32 {
+    var ticks: u32 = 0;
+    for (0..passes) |_| ticks += clocks.TakeDueTicks(dt_ns);
+    return ticks;
+}
+
+/// How many game steps `ticks` ticks have
+fn StepsOver(clocks: *WorldClocks, ticks: usize) u32 {
+    var steps: u32 = 0;
+    for (0..ticks) |_| steps += clocks.BeginTick();
+    return steps;
+}
+
+test "a second of passes is a second's ticks, however long each pass is" {
+    //250, 125 and 20 passes a second
+    for ([_]i64{ 4, 8, 50 }) |pass_ms| {
+        var clocks: WorldClocks = .{};
+        const passes: usize = @intCast(@divExact(1000, pass_ms));
+        try std.testing.expectEqual(@as(u32, 60), TicksOver(&clocks, passes, pass_ms * std.time.ns_per_ms));
+        //and nothing is lost over a longer time: the leftover is exact
+        try std.testing.expectEqual(@as(u32, 60 * 60), TicksOver(&clocks, 60 * passes, pass_ms * std.time.ns_per_ms));
+        try std.testing.expectEqual(@as(i64, 0), clocks.mTickLeftover);
+    }
+}
+
+test "a pass has at most MAX_TICKS_PER_PASS ticks, and the time past them is dropped" {
+    var clocks: WorldClocks = .{};
+    try std.testing.expectEqual(WorldClocks.MAX_TICKS_PER_PASS, clocks.TakeDueTicks(30 * std.time.ns_per_s));
+    //a breakpoint held for a year or a clock gone backwards doesn't upset it
+    try std.testing.expectEqual(WorldClocks.MAX_TICKS_PER_PASS, clocks.TakeDueTicks(std.math.maxInt(i64)));
+    clocks.Reset();
+    try std.testing.expectEqual(@as(u32, 0), clocks.TakeDueTicks(-std.time.ns_per_s));
+    try std.testing.expectEqual(@as(u32, 1), clocks.TakeDueTicks(17 * std.time.ns_per_ms));
+}
+
+test "the scheduler has each running world's ticks, paused or not, and none for the rest" {
+    const engine_context = try NewContext();
+    defer std.heap.page_allocator.destroy(engine_context);
+    const scheduler = &engine_context.mScheduler;
+
+    //a sixteenth of a second is 3.75 ticks
+    engine_context.mDT = 0.0625;
+    scheduler.BeginLoop(engine_context, 0, &.{.Game});
+    try std.testing.expectEqual(@as(u32, 3), scheduler.HowMany(.Tick, .Game));
+    try std.testing.expectEqual(@as(u32, 0), scheduler.HowMany(.Tick, .Simulate));
+
+    engine_context.mGameWorld.mClocks.SetPaused(true);
+    scheduler.BeginLoop(engine_context, 0, &.{.Game});
+    try std.testing.expectEqual(@as(u32, 4), scheduler.HowMany(.Tick, .Game));
+
+    scheduler.BeginLoop(engine_context, 0, &.{});
+    try std.testing.expectEqual(@as(u32, 0), scheduler.HowMany(.Tick, .Game));
+}
+
+test "a tick has one game step at normal speed, fewer or more at another, none while paused" {
+    var clocks: WorldClocks = .{};
+    for (0..60) |_| try std.testing.expectEqual(@as(u32, 1), clocks.BeginTick());
+    try std.testing.expectEqual(@as(u64, 60), clocks.mTick);
+
+    //half speed: every second tick
+    clocks.SetScale(0.5);
+    for (0..10) |_| {
+        try std.testing.expectEqual(@as(u32, 0), clocks.BeginTick());
+        try std.testing.expectEqual(@as(u32, 1), clocks.BeginTick());
+    }
+    clocks.SetScale(2);
+    for (0..10) |_| try std.testing.expectEqual(@as(u32, 2), clocks.BeginTick());
+    //one that doesn't divide evenly still comes to its share
+    clocks.SetScale(0.3);
+    const steps = StepsOver(&clocks, 1000);
+    try std.testing.expect(steps >= 299 and steps <= 301);
+    clocks.SetScale(0);
+    try std.testing.expectEqual(@as(u32, 0), StepsOver(&clocks, 100));
+
+    //paused: the ticks still count
+    clocks.SetScale(1);
+    clocks.SetPaused(true);
+    const before = clocks.mTick;
+    try std.testing.expectEqual(@as(u32, 0), StepsOver(&clocks, 100));
+    try std.testing.expectEqual(before + 100, clocks.mTick);
+
+    clocks.Reset();
+    try std.testing.expectEqual(@as(u64, 0), clocks.mTick);
+}
+
+test "a world keeps the rates its game started with until it starts over" {
+    const engine_context = try NewContext();
+    defer std.heap.page_allocator.destroy(engine_context);
+    const scheduler = &engine_context.mScheduler;
+    const clocks = &engine_context.mGameWorld.mClocks;
+
+    engine_context.mTickRates.SetTicksPerSecond(32);
+    engine_context.mDT = 0.125;
+    scheduler.BeginLoop(engine_context, 0, &.{.Game});
+    try std.testing.expectEqual(@as(u32, 4), scheduler.HowMany(.Tick, .Game));
+    try std.testing.expectEqual(@as(u32, 4), scheduler.HowMany(.Physics, .Game));
+
+    engine_context.mTickRates.SetTicksPerSecond(16);
+    scheduler.BeginLoop(engine_context, 0, &.{.Game});
+    try std.testing.expectEqual(@as(u32, 4), scheduler.HowMany(.Tick, .Game));
+
+    clocks.Reset();
+    scheduler.BeginLoop(engine_context, 0, &.{.Game});
+    try std.testing.expectEqual(@as(u32, 2), scheduler.HowMany(.Tick, .Game));
 }
