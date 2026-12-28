@@ -230,7 +230,7 @@ test "a menu bar's menus are popups its buttons open, and its items have their t
     try std.testing.expect(menus.File.GetComponent(LayoutComponent).?.mCollapsed);
 
     try std.testing.expectEqualStrings("Ctrl+S", TextOf(Child(menus.Save, 1)));
-    try std.testing.expectEqualStrings("TextDim", StyleOf(Child(menus.Save, 1)));
+    try std.testing.expectEqualStrings("Shortcut", StyleOf(Child(menus.Save, 1)));
     try std.testing.expectEqualStrings(WidgetActions.ARROW_FOLDED, TextOf(Child(menus.RecentRow, 1)));
     //the submenu opens to the right of its row
     try std.testing.expectEqual(@as(f32, 1), UIManager.GetUIComponent(menus.Recent, PopupComponent).?.mPlacement.Anchor.x);

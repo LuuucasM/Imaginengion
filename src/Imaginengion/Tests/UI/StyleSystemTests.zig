@@ -378,7 +378,7 @@ test "the engine's default theme reads, with every style the editor's look needs
     const contents = try std.Io.Dir.cwd().readFileAlloc(engine_context.Io(), UIManager.DEFAULT_THEME_PATH, engine_context.Scratch(), .unlimited);
     var theme: ThemeAsset = .{};
     try theme.FromJson(engine_context, engine_context.Keep(), contents);
-    for ([_][]const u8{ "Window", "Header", "Button", "Field", "Tab", "Title", "Popup", "Text", "Caret", "Scrollbar", "AxisX", "AxisY", "AxisZ", "AxisW", "Checkbox", "Separator", "Swatch", "TextDim", "MenuBar", "MenuCheck", "Arrow", "Grip" }) |name| {
+    for ([_][]const u8{ "Window", "Header", "Button", "Field", "Tab", "Title", "Popup", "Text", "Caret", "Scrollbar", "AxisX", "AxisY", "AxisZ", "AxisW", "Checkbox", "Separator", "Swatch", "TextDim", "Shortcut", "MenuBar", "MenuCheck", "Arrow", "Grip" }) |name| {
         if (theme.GetStyle(name) == null) {
             std.debug.print("the default theme has no style '{s}'\n", .{name});
             return error.TestMissingStyle;
@@ -388,6 +388,7 @@ test "the engine's default theme reads, with every style the editor's look needs
     //every label's style names a font: text with none takes up no room and draws nothing
     try std.testing.expect(theme.GetStyle("Text").?.Font.IsIDValid());
     try std.testing.expect(theme.GetStyle("TextDim").?.Font.IsIDValid());
+    try std.testing.expect(theme.GetStyle("Shortcut").?.Font.IsIDValid());
     theme.Deinit(engine_context, engine_context.Keep());
 
     //the asset manager, minus the default assets Init never set up and the working directory handle it does not own

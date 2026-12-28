@@ -1,6 +1,6 @@
 //! What a world being played does each pass of the loop, written once for a built game (GameProgram, on mGameWorld) and
 //! for the editor's Play (EditorProgram, on mSimulateWorld). In two parts:
-//!   - Tick: its tree of what takes up space, then its input: the ports, and what the player did handed out to its scripts
+//!   - Tick: its input. The ports, and what the player did (Inputs/TickInput.zig) handed out to its scripts
 //!   - GameStep: its game. Timers, OnUpdate, physics, animation, late update
 //! A program calls each once a pass, the step after the tick, and at the end of the pass handles what the game asked to
 //! have deleted (WorldManager.ProcessDeletes). Both are to run by the scheduler's count instead, 0 or more times a pass
@@ -14,6 +14,7 @@ const EngineContext = @import("../Core/EngineContext.zig");
 const WorldType = EngineContext.WorldType;
 const TimerSystem = @import("../Core/TimerSystem.zig");
 const ActionInput = @import("../Inputs/ActionInput.zig");
+const TickInput = @import("../Inputs/TickInput.zig");
 const PhysicsManager = @import("../Physics/PhysicsManager.zig");
 const PhysicsEventData = @import("../Events/PhysicsEventData.zig");
 const SpriteAnimSystem = @import("../Animation/SpriteAnimSystem.zig");
@@ -28,25 +29,30 @@ const SceneComponents = @import("../ECSComponents/SComponents.zig");
 const PlayerComponents = @import("../ECSComponents/PComponents.zig");
 const GameContextComponents = @import("../ECSComponents/GCComponents.zig");
 
-/// The world's input, after the window's events are read. `program.HandOutInput(engine_context)` hands them out: where
-/// the pointer is, then the presses, clicks and UI events, to the ports and the scripts they are for
-pub fn Tick(comptime world_type: WorldType, engine_context: *EngineContext, program: anytype) !void {
+/// The world's tree of what takes up space, which finding what the pointer is over walks: before the input is gathered.
+/// Right after the last pass's deletes, so what is in the world can't change until the next ones
+pub fn BuildTree(comptime world_type: WorldType, engine_context: *EngineContext) !void {
+    const zone = Tracy.ZoneInit("Build BVH", @src());
+    defer zone.Deinit();
+    const world = engine_context.World(world_type);
+    try world.BuildBVH(engine_context);
+    @field(engine_context.mEngineStats, @tagName(world_type) ++ "WorldStats").mBVHStats.Collect(world.mBVH);
+}
+
+/// The world's input. Takes all of `input`, leaving it empty: `program.HandOutInput(engine_context, input)` hands it out,
+/// what the pointer is over, the presses, the clicks and what the UI makes of them, to the ports, the UI and the scripts
+/// they are for. Nothing in here looks at the window or the mouse as they are now, only at `input`
+pub fn Tick(comptime world_type: WorldType, engine_context: *EngineContext, program: anytype, input: *TickInput) !void {
     const zone = Tracy.ZoneInit("GameTick::Tick(" ++ @tagName(world_type) ++ ")", @src());
     defer zone.Deinit();
     const world = engine_context.World(world_type);
 
-    //before the input: picking walks it. Right after the last pass's deletes, so what is in the world can't change until
-    //the next ones
-    {
-        const build_bvh_zone = Tracy.ZoneInit("Build BVH", @src());
-        defer build_bvh_zone.Deinit();
-        try world.BuildBVH(engine_context);
-        @field(engine_context.mEngineStats, @tagName(world_type) ++ "WorldStats").mBVHStats.Collect(world.mBVH);
-    }
+    defer input.Clear();
 
     //the action ports pressed last tick forget it, before this tick's presses
     try engine_context.mSystems.RunSystem(ActionInput.NewPass, engine_context, .{world});
-    try program.HandOutInput(engine_context);
+    world.mActionInput.mMouse = input.mMouse;
+    try program.HandOutInput(engine_context, input);
     //the links of the action ports still held from an earlier tick, after this tick's presses
     try engine_context.mSystems.RunSystem(ActionInput.RunHeldLinks, engine_context, .{world});
 }

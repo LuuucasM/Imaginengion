@@ -16,6 +16,7 @@ const GameContext = @import("../ECSObjects/GameContext.zig");
 const TransformSystem = @import("../Physics/TransformSystem.zig");
 const SpriteAnimSystem = @import("../Animation/SpriteAnimSystem.zig");
 const ActionInput = @import("../Inputs/ActionInput.zig");
+const TickInput = @import("../Inputs/TickInput.zig");
 const EditorShortcuts = @import("EditorShortcuts.zig");
 const ControlInput = @import("../Inputs/ControlInput.zig");
 const RayCast = @import("../Physics/RayCast.zig");
@@ -255,6 +256,8 @@ mUIElementPanel: UIElementPanel = .{},
 mUVEditorPanel: UVEditorPanel = .{},
 /// Hands the pointer's and the UI's events to entities' event scripts
 mEventScripts: ScriptsProcessor.EventScripts = .{},
+/// What the user did since it was last handed out (HandOutInput)
+mInput: TickInput = .empty,
 /// Whether the play preview is shown under the viewport (the menu bar's Play Preview)
 mShowPlayPreview: bool = true,
 
@@ -467,6 +470,7 @@ pub fn Deinit(self: *EditorProgram, engine_context: *EngineContext) void {
     self.mGameContextPanel.Deinit(engine_context.ProgramKeep());
     engine_context.mHistories = null;
     self.mHistories.Deinit(engine_context);
+    self.mInput.Deinit(engine_context.Keep());
 }
 
 //Note other systems to consider in the on update loop
@@ -503,8 +507,8 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
     //==============End Incoming Network packets
 
     //----------------Start Build BVH------------------
-    //before the inputs: picking (UpdatePointer) walks it. Right after last frame's commit, so what is in each world
-    //can't change until the next one. The played world's is built by its tick
+    //before the inputs: picking (PointerInput) walks it. Right after last frame's commit, so what is in each world
+    //can't change until the next one. The played world's is built below (GameTick)
     {
         const build_bvh_zone = Tracy.ZoneInit("Build BVH", @src());
         defer build_bvh_zone.Deinit();
@@ -526,7 +530,15 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         try engine_context.mAppWindow.PollInputEvents(engine_context);
 
         //the played game's input and the editor's come in together: a click can land on either
-        if (self.mEditorState == .Play) try GameTick.Tick(.Simulate, engine_context, self) else try self.HandOutInput(engine_context);
+        if (self.mEditorState == .Play) try GameTick.BuildTree(.Simulate, engine_context);
+        const pointer = try self.PointerInput(engine_context);
+        try self.mInput.Gather(engine_context, pointer, self.mEditorState == .Play and (pointer.mOverGame or self.mGameHasKeys));
+        if (self.mEditorState == .Play) {
+            try GameTick.Tick(.Simulate, engine_context, self, &self.mInput);
+        } else {
+            defer self.mInput.Clear();
+            try self.HandOutInput(engine_context, &self.mInput);
+        }
         //after the game's, the editor's own ports still held from an earlier pass
         try engine_context.mSystems.RunSystem(ActionInput.RunHeldLinks, engine_context, .{&engine_context.mEditorWorld});
 
@@ -713,31 +725,32 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         }
 
         //end of frame resets. FrameStart's events are kept for the start of the next pass
-        engine_context.mSystemEventManager.ClearCategory(keep_allocator, .InputEvent, .ClearRetainingCapacity);
         engine_context.mSystemEventManager.ClearCategory(keep_allocator, .WindowEvent, .ClearRetainingCapacity);
         engine_context.mEditorEventManager.EventsReset(keep_allocator, .ClearRetainingCapacity);
     }
     //-----------------End Frame Cleanup-------------------
 }
 
-/// Hands out what the user did this pass, part of the played game's tick while there is one (GameTick.Tick): where the
-/// pointer is, then the window's input events, and what the pointer and the UI made of them, to the editor and to the
-/// game
-pub fn HandOutInput(self: *EditorProgram, engine_context: *EngineContext) !void {
+/// Hands out what the user did, part of the played game's tick while there is one (GameTick.Tick): where the pointer is
+/// and the window's input events, in the order they happened, then what the pointer and the UI made of them, to the editor
+/// and to the game
+pub fn HandOutInput(self: *EditorProgram, engine_context: *EngineContext, input: *const TickInput) !void {
     var callback_list: std.DoublyLinkedList = .{};
 
     //the editor's own action ports, which only code pushes, forget what was pressed last pass
     try engine_context.mSystems.RunSystem(ActionInput.NewPass, engine_context, .{&engine_context.mEditorWorld});
 
-    //where the mouse is and what it is over, before the presses and clicks below that land on it
-    try self.UpdatePointer(engine_context);
-    try self.UpdateEditorCameraState(engine_context);
-
-    var window_event_callback = EngineContext.WindowEventCallback{ .mCtx = self, .mCallbackFn = OnSystemEvent };
-    callback_list.append(&window_event_callback.mNode);
-    try engine_context.mSystemEventManager.ProcessCategory(.InputEvent, engine_context, callback_list);
-    callback_list.first = null;
-    callback_list.last = null;
+    //set by a press below, for the editor camera's script this pass
+    engine_context.mInputManager.mEditorCamera.PressHit = null;
+    for (input.mEntries.items) |*entry| switch (entry.*) {
+        .Pointer => |pointer| {
+            self.mPointerOverGame = pointer.mOverGame;
+            try engine_context.mPointerSystem.Update(engine_context, pointer.mAt);
+            try self.UpdateEditorCameraState(engine_context);
+        },
+        .Event => |*event| _ = try OnSystemEvent(self, engine_context, event),
+        .Paste => |paste| try engine_context.mUIManager.OnPasted(engine_context, input.TextOf(paste)),
+    };
 
     //what that did to entities: enter, exit, pressed, released, clicked, dragged, dropped. Before game logic, which
     //reacts to it
@@ -959,15 +972,6 @@ pub fn OnUIEvent(editor_program: *anyopaque, engine_context: *EngineContext, eve
     return .Continue;
 }
 
-/// Tells the pointer system where the mouse is and what it is over, once a frame: the running game in one of its views,
-/// or else the editor's own UI. The editor camera's view is for selecting and
-/// moving things, not for using them, so there the pointer is over nothing
-fn UpdatePointer(self: *EditorProgram, engine_context: *EngineContext) !void {
-    const zone = Tracy.ZoneInit("EditorProgram::UpdatePointer", @src());
-    defer zone.Deinit();
-    try engine_context.mPointerSystem.Update(engine_context, try self.PointerInput(engine_context));
-}
-
 /// What the editor camera's script is told this frame (InputManager.EditorCameraState): whether the mouse is over its
 /// view, whether the letters are the editor's, and on a frame the wheel turned the direction through the mouse
 fn UpdateEditorCameraState(self: *EditorProgram, engine_context: *EngineContext) !void {
@@ -975,7 +979,6 @@ fn UpdateEditorCameraState(self: *EditorProgram, engine_context: *EngineContext)
     const state = &input.mEditorCamera;
     state.Keys = self.mEditorState == .Stop;
     state.MouseRay = null;
-    state.PressHit = null;
     //playing without the play preview, the viewport shows the game's players instead
     const shows_camera = self.mShowViewport and !(self.mEditorState == .Play and !self.mShowPlayPreview);
     state.Hovered = shows_camera and self.IsPointerOver(engine_context, self.mShell.mViewportArea);
@@ -1085,8 +1088,9 @@ fn IsPointerOver(_: *const EditorProgram, engine_context: *EngineContext, entity
     return false;
 }
 
-/// Where the mouse is and what it is over this frame, for UpdatePointer
-fn PointerInput(self: *EditorProgram, engine_context: *EngineContext) !PointerSystem.Input {
+/// Where the mouse is and what it is over: the running game in one of its views, or else the editor's own UI. The editor
+/// camera's view is for selecting and moving things, not for using them, so there the pointer is over nothing
+fn PointerInput(self: *EditorProgram, engine_context: *EngineContext) !TickInput.Pointer {
     const pointer = &engine_context.mPointerSystem;
     const mouse = engine_context.mInputManager.GetMousePosition();
     var input = PointerSystem.Input{ .Pixel = mouse };
@@ -1095,7 +1099,7 @@ fn PointerInput(self: *EditorProgram, engine_context: *EngineContext) !PointerSy
     //a drag that started in the editor UI keeps following the mouse there, even over a view of the game
     if (pointer.IsHolding() and self.mPointerCamera != null and self.IsEditorUICamera(self.mPointerCamera.?)) {
         try self.PointAtEditorUI(engine_context, &input);
-        return input;
+        return .{ .mAt = input };
     }
 
     if (self.mEditorState == .Play) {
@@ -1104,7 +1108,6 @@ fn PointerInput(self: *EditorProgram, engine_context: *EngineContext) !PointerSy
         const game_view = if (view_under) |view| (if (self.IsEditorCamera(view.Camera)) null else view) else null;
         if (game_view) |view| {
             self.mPointerCamera = view.Camera;
-            self.mPointerOverGame = true;
             if (self.PointerViewOf(engine_context, view.Camera, view.Pixel)) |pointer_view| {
                 input.View = pointer_view;
                 if (try self.CastInView(engine_context, view.Camera, view.World, pointer_view)) |hit| {
@@ -1119,14 +1122,14 @@ fn PointerInput(self: *EditorProgram, engine_context: *EngineContext) !PointerSy
                 if (self.PixelOffViewOf(engine_context, camera, mouse)) |pixel| input.View = self.PointerViewOf(engine_context, camera, pixel);
             }
         }
-        if (game_view != null or pointer.IsHolding()) return input;
+        if (game_view != null or pointer.IsHolding()) return .{ .mAt = input, .mOverGame = game_view != null };
         //over the editor's own UI: looking for a view already cast the ray into it
         if (under) |ui| self.PointAtUIHit(&input, ui.UIView, ui.Hit);
-        return input;
+        return .{ .mAt = input };
     }
 
     try self.PointAtEditorUI(engine_context, &input);
-    return input;
+    return .{ .mAt = input };
 }
 
 /// Points `input` at what the mouse is over in the editor's own UI, which fills the window

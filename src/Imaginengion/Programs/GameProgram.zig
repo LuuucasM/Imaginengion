@@ -20,6 +20,7 @@ const Vec2 = @import("../Math/MathTypes.zig").Vec2;
 const RayCast = @import("../Physics/RayCast.zig");
 const TransformSystem = @import("../Physics/TransformSystem.zig");
 const ActionInput = @import("../Inputs/ActionInput.zig");
+const TickInput = @import("../Inputs/TickInput.zig");
 const LayoutSystem = @import("../UI/LayoutSystem.zig");
 const UIManager = @import("../UI/UIManager.zig");
 const PointerSystem = @import("../Pointer/PointerSystem.zig");
@@ -69,6 +70,8 @@ const GameProgram = @This();
 
 /// Hands the pointer's and the UI's events to entities' event scripts
 mEventScripts: ScriptsProcessor.EventScripts = .{},
+/// What the player did since the last tick took it
+mInput: TickInput = .empty,
 /// The stats overlay, in a game built with -Dstats (GameStats)
 mStats: if (GameStats.enabled) GameStats else void = if (GameStats.enabled) .{} else {},
 
@@ -97,6 +100,7 @@ pub fn Init(self: *GameProgram, engine_context: *EngineContext, args: std.proces
 }
 
 pub fn Deinit(self: *GameProgram, engine_context: *EngineContext) void {
+    self.mInput.Deinit(engine_context.Keep());
     if (GameStats.enabled) self.mStats.Deinit(engine_context);
 }
 
@@ -175,7 +179,10 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         const input_zone = Tracy.ZoneInit("Inputs Section", @src());
         defer input_zone.Deinit();
         try engine_context.mAppWindow.PollInputEvents(engine_context);
-        try GameTick.Tick(.Game, engine_context, self);
+        //what the pointer is over, found in the world as it is now, before anything in the tick changes it
+        try GameTick.BuildTree(.Game, engine_context);
+        try self.mInput.Gather(engine_context, .{ .mAt = try PointerInput(engine_context), .mOverGame = true }, true);
+        try GameTick.Tick(.Game, engine_context, self, &self.mInput);
     }
     //---------------Inputs End-------------------
 
@@ -267,25 +274,22 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         try engine_context.mUIManager.EndFrame(engine_context);
 
         //FrameStart's events are kept for the start of the next pass
-        engine_context.mSystemEventManager.ClearCategory(keep_allocator, .InputEvent, .ClearRetainingCapacity);
         engine_context.mSystemEventManager.ClearCategory(keep_allocator, .WindowEvent, .ClearRetainingCapacity);
     }
     //-----------------End End of Frame-------------------
 }
 
-/// Hands out what the player did this pass, as part of the game world's tick (GameTick.Tick): where the pointer is, then
-/// the window's input events, and what the pointer and the UI made of them, to the ports, the UI and the scripts
-pub fn HandOutInput(self: *GameProgram, engine_context: *EngineContext) !void {
+/// Hands out what the player did, as part of the game world's tick (GameTick.Tick): where the pointer is and the window's
+/// input events, in the order they happened, then what the pointer and the UI made of them, to the ports, the UI and the
+/// scripts
+pub fn HandOutInput(self: *GameProgram, engine_context: *EngineContext, input: *const TickInput) !void {
     var callback_list: std.DoublyLinkedList = .{};
 
-    //where the mouse is and what it is over, before the presses and clicks below that land on it
-    try engine_context.mPointerSystem.Update(engine_context, try PointerInput(engine_context));
-
-    var window_event_callback = EngineContext.WindowEventCallback{ .mCtx = self, .mCallbackFn = OnSystemEvent };
-    callback_list.append(&window_event_callback.mNode);
-    try engine_context.mSystemEventManager.ProcessCategory(.InputEvent, engine_context, callback_list);
-    callback_list.first = null;
-    callback_list.last = null;
+    for (input.mEntries.items) |*entry| switch (entry.*) {
+        .Pointer => |pointer| try engine_context.mPointerSystem.Update(engine_context, pointer.mAt),
+        .Event => |*event| _ = try OnSystemEvent(self, engine_context, event),
+        .Paste => |paste| try engine_context.mUIManager.OnPasted(engine_context, input.TextOf(paste)),
+    };
 
     //what that did to entities: enter, exit, pressed, released, clicked, dragged, dropped. Before game logic, which
     //reacts to it
@@ -427,7 +431,7 @@ fn ShownView(engine_context: *EngineContext) !?Player.RenderView {
 /// edge and over nothing, though a drag still follows it there
 fn PointerInput(engine_context: *EngineContext) !PointerSystem.Input {
     const mouse = engine_context.mInputManager.GetMousePosition();
-    var input = PointerSystem.Input{ .Pixel = mouse };
+    var input = PointerSystem.Input{ .Pixel = mouse, .Shift = engine_context.mInputManager.IsShiftHeld() };
     const view = try ShownView(engine_context) orelse return input;
 
     const view_width: f32 = @floatFromInt(view.mView.mViewportWidth);

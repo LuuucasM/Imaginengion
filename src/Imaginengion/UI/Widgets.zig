@@ -601,14 +601,14 @@ pub fn Menu(engine_context: *EngineContext, bar: Entity, text: []const u8) !Enti
     return menu;
 }
 
-/// An item of a menu: its text, then at the right the shortcut's name (style "TextDim") and a check box (style
+/// An item of a menu: its text, then at the right the shortcut's name (style "Shortcut") and a check box (style
 /// "MenuCheck") if asked for. Clicking it closes every menu (the stock MenuItem script); what it does is the script put
 /// on it. Greyed out and left alone by the pointer with DisabledTag. Style "Header"
 pub fn MenuItem(engine_context: *EngineContext, menu: Entity, text: []const u8, options: MenuItemOptions) !Entity {
     const item = try MenuRow(engine_context, menu, text);
     if (options.Shortcut) |shortcut| {
         const shown = try Label(engine_context, .{ .Entity = item }, shortcut);
-        try UIManager.Style(engine_context, shown, "TextDim");
+        try UIManager.Style(engine_context, shown, "Shortcut");
     }
     if (options.Checkable) {
         _ = try Box(engine_context, .{ .Entity = item }, .{ .Quad = .{}, .Layout = FixedSize(MENU_CHECK_SIZE, MENU_CHECK_SIZE), .Style = "MenuCheck" });

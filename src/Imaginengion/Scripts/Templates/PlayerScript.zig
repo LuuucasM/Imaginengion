@@ -15,6 +15,7 @@ const Script = @This();
 //every frame, before the physics step
 //owner.GameStep() is how long the frame was in game time, in seconds (0 while the game is paused): move gameplay by it
 //owner.Random(engine_context) gives random numbers: .float(f32) from 0 to 1, .intRangeAtMost(i32, 1, 6)
+//owner.IsKeyHeld(.W), .IsMouseHeld(.BUTTON_LEFT) and .MouseMoved() read the keys and mouse; for keys the player can pick, use an action port
 pub fn OnUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.Player) !IM.ScriptResult {
     _ = .{ self, engine_context, owner };
     return .Continue;

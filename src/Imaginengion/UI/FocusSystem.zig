@@ -5,7 +5,7 @@
 //!     double click, for one whose TextInputComponent says so. It gets FocusedTag and a blinking caret (a thin quad on
 //!     a child entity, made and deleted here). Any button going down anywhere else takes the keyboard away again
 //!   - typing: typed text (TextTyped events) goes in at the caret. Backspace, Delete, Left, Right, Home and End edit
-//!     and move it, Ctrl+V pastes. Enter keeps the edit, Escape puts back the text it had when it got the keyboard,
+//!     and move it, Ctrl+V pastes (its text comes with the input, see Inputs/TickInput.zig). Enter keeps the edit, Escape puts back the text it had when it got the keyboard,
 //!     and either one ends it. A press somewhere else keeps the edit too
 //!   - moments, as events through the engine's UI event manager (Events/UIEventData.zig), to the text input and
 //!     everything it is inside: FocusGained, FocusLost, TextChanged and TextSubmitted
@@ -228,8 +228,6 @@ pub const OnKeyPressed = struct {
         self.mCaret = @min(self.mCaret, text.mText.items.len);
         self.mBlinkTime = 0;
 
-        const input = &engine_context.mInputManager;
-        const ctrl = input.IsKeyPressedUnfiltered(.LCTRL) or input.IsKeyPressedUnfiltered(.RCTRL);
         switch (e._InputCode) {
             .BACKSPACE, .KP_BACKSPACE => if (TextEdit.Backspace(&text.mText, &self.mCaret)) try self.Changed(engine_context, focused),
             .DELETE => if (TextEdit.Delete(&text.mText, self.mCaret)) try self.Changed(engine_context, focused),
@@ -239,16 +237,12 @@ pub const OnKeyPressed = struct {
             .END => self.mCaret = text.mText.items.len,
             .RETURN, .RETURN2, .KP_ENTER => try self.EndEdit(engine_context, .Submit),
             .ESCAPE => try self.EndEdit(engine_context, .Revert),
-            .V => if (ctrl) {
-                const clipboard = try engine_context.mAppWindow.GetClipboardText(engine_context.Scratch());
-                try self.Type(engine_context, clipboard);
-            },
             else => {},
         }
     }
 };
 
-/// Text was typed (a TextTyped event): it goes in at the caret
+/// Text was typed (a TextTyped event) or pasted: it goes in at the caret
 pub const OnTextTyped = struct {
     pub const Name = "FocusOnTextTyped";
 

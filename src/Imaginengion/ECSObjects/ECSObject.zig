@@ -1,6 +1,8 @@
 const std = @import("std");
 
 const EngineContext = @import("../Core/EngineContext.zig");
+const InputEnums = @import("../Inputs/InputEnums.zig");
+const Vec2 = @import("../Math/MathTypes.zig").Vec2;
 const Tracy = @import("../Core/Tracy.zig");
 
 const AManager = @import("../ECSManagers/AManager.zig");
@@ -295,6 +297,29 @@ pub fn Core(comptime Self: type) type {
         /// keeps going while the game is paused
         pub fn GameStep(self: Self) f32 {
             return self.GetWorld().mClocks.StepSeconds(.Game);
+        }
+
+        /// Whether a key is held for the game, by this tick's input: not one being typed into a text field, nor one the
+        /// editor took. For a key the player can pick, use an action port (ActionComponent) instead. Never
+        /// engine_context.mInputManager in a game: that is this machine's keyboard as it is now, which a replay hasn't got
+        pub fn IsKeyHeld(self: Self, key: InputEnums.ScanCodes) bool {
+            return self.GetWorld().mActionInput.IsRead(.{ .Key = key });
+        }
+
+        /// IsKeyHeld for a mouse button: not one that went down on the UI
+        pub fn IsMouseHeld(self: Self, button: InputEnums.MouseCodes) bool {
+            return self.GetWorld().mActionInput.IsRead(.{ .Mouse = button });
+        }
+
+        /// How far the mouse moved for this tick, in window pixels, for a mouse look. Keeps counting while the mouse is
+        /// locked (engine_context.mInputManager.RequestRelativeMouse, asked for each time OnUpdate runs)
+        pub fn MouseMoved(self: Self) Vec2(f32) {
+            return self.GetWorld().mActionInput.mMouse.mMoved;
+        }
+
+        /// How far the wheel turned for this tick
+        pub fn MouseScrolled(self: Self) Vec2(f32) {
+            return self.GetWorld().mActionInput.mMouse.mScrolled;
         }
 
         /// Its world's random numbers for gameplay (WorldManager.Random), shared by everything in that world:

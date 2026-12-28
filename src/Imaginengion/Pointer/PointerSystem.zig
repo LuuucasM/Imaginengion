@@ -59,6 +59,8 @@ pub const Input = struct {
     /// the view the pointer is cast through, which a drag follows the pointer across. Null when there is none:
     /// a drag then waits where it is until there is one again
     View: ?View = null,
+    /// Shift is held, which a drag of a number field goes finer with
+    Shift: bool = false,
 };
 
 /// The pointer's ray, and the camera of the view it is cast through

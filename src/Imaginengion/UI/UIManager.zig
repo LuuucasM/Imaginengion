@@ -155,6 +155,11 @@ pub fn OnInputEvent(self: *UIManager, engine_context: *EngineContext, pointer: *
     }
 }
 
+/// Text was pasted (TickInput): it goes into the text input that has the keyboard, if one does
+pub fn OnPasted(self: *UIManager, engine_context: *EngineContext, text: []const u8) !void {
+    try engine_context.mSystems.RunSystem(FocusSystem.OnTextTyped, engine_context, .{ &self.mFocusSystem, text });
+}
+
 /// Which part of the UI takes a key, and at which turn in the scene stack: its scene's place
 pub const KeyTaker = struct {
     /// the world the taker is in, whose scene stack StackPos is a place in

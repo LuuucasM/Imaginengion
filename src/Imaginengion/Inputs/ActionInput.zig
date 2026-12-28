@@ -55,6 +55,8 @@ const PointerSystem = @import("../Pointer/PointerSystem.zig");
 const ScriptsProcessor = @import("../Scripts/ScriptsProcessor.zig");
 const ScriptResult = @import("../Scripts/ScriptABI.zig").ScriptResult;
 
+const Mouse = @import("TickInput.zig").Mouse;
+
 const ActionInput = @This();
 
 /// One port, by its object: looked up again whenever it is needed, since it may have gone
@@ -135,6 +137,12 @@ pub const empty: ActionInput = .{};
 /// The keys and mouse buttons down, as handed over: what a control's modifiers are checked against
 mKeysHeld: KeySet = .empty,
 mMouseHeld: MouseSet = .empty,
+/// Of those, the ones that are the game's scripts' to read (Core.IsKeyHeld, Core.IsMouseHeld): not one the UI took, or
+/// something outside the world
+mKeysRead: KeySet = .empty,
+mMouseRead: MouseSet = .empty,
+/// How the mouse moved for this tick (Core.MouseMoved, Core.MouseScrolled)
+mMouse: Mouse = .{},
 /// Each press that reached ports and hasn't come up
 mPresses: std.ArrayList(Press) = .empty,
 /// The ports that went down or came up this pass, each once
@@ -168,6 +176,9 @@ pub fn Reset(self: *ActionInput, keep_allocator: std.mem.Allocator) void {
     self.mPushed.clearRetainingCapacity();
     self.mKeysHeld = .empty;
     self.mMouseHeld = .empty;
+    self.mKeysRead = .empty;
+    self.mMouseRead = .empty;
+    self.mMouse = .{};
 }
 
 /// The ports that went down or came up this pass, for what reacts to them
@@ -182,6 +193,23 @@ pub fn IsHeld(self: *const ActionInput, button: Button) bool {
         .Key => |key| self.mKeysHeld.isSet(@intFromEnum(key)),
         .Mouse => |mouse| self.mMouseHeld.isSet(@intFromEnum(mouse)),
     };
+}
+
+/// Whether `button` is down and the game's scripts' to read (mKeysRead)
+pub fn IsRead(self: *const ActionInput, button: Button) bool {
+    return switch (button) {
+        .None => false,
+        .Key => |key| self.mKeysRead.isSet(@intFromEnum(key)),
+        .Mouse => |mouse| self.mMouseRead.isSet(@intFromEnum(mouse)),
+    };
+}
+
+fn SetRead(self: *ActionInput, button: Button, read: bool) void {
+    switch (button) {
+        .None => {},
+        .Key => |key| self.mKeysRead.setValue(@intFromEnum(key), read),
+        .Mouse => |mouse| self.mMouseRead.setValue(@intFromEnum(mouse), read),
+    }
 }
 
 /// The start of a pass, before its presses: the ports that went down or came up last pass forget it. Held stays held
@@ -221,10 +249,12 @@ pub const OnButton = struct {
         if (down) {
             if (self.IsHeld(button)) return .Continue;
             defer self.SetHeld(button, true);
+            self.SetRead(button, reach == .All);
             if (reach == .None) return .Continue;
             return try self.Pressed(engine_context, world, button, reach);
         } else {
             self.SetHeld(button, false);
+            self.SetRead(button, false);
             try self.Released(engine_context, world, button);
             return .Continue;
         }

@@ -121,8 +121,7 @@ fn Drag(self: *NumberFieldSystem, engine_context: *EngineContext, field: Entity,
     const attrib = field.GetComponent(AttribComponent) orelse return;
     if (attrib.mData == .bool) return;
 
-    const input = &engine_context.mInputManager;
-    const fine = input.IsKeyPressed(.LSHIFT) or input.IsKeyPressed(.RSHIFT);
+    const fine = engine_context.mPointerSystem.mInput.Shift;
     const step = StepOf(settings, attrib.mData) * if (fine) FINE_FACTOR else 1;
     const wanted = settings.Clamp(attrib.mData.AsFloat(f64) + self.mRemainder + @as(f64, units) * step);
     try SetValue(engine_context, field, wanted);

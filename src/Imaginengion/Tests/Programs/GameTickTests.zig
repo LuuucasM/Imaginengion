@@ -7,6 +7,7 @@ const EngineContext = @import("../../Core/EngineContext.zig");
 const WorldManager = @import("../../Core/WorldManager.zig");
 const Timer = @import("../../Core/Timer.zig");
 const GameTick = @import("../../Programs/GameTick.zig");
+const TickInput = @import("../../Inputs/TickInput.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
 const Scene = @import("../../ECSObjects/Scene.zig");
 const AssetHandle = @import("../../ECSObjects/AssetHandle.zig");
@@ -66,7 +67,7 @@ const TestProgram = struct {
     mPortOn: bool = false,
     mTreeItems: usize = 0,
 
-    pub fn HandOutInput(self: *TestProgram, _: *EngineContext) !void {
+    pub fn HandOutInput(self: *TestProgram, _: *EngineContext, _: *const TickInput) !void {
         Note(.Input);
         const port = self.mPort.GetComponent(ActionComponent).?;
         self.mPortStarted = port.mStarted;
@@ -107,6 +108,8 @@ fn ExpectOrder(comptime world_type: EngineContext.WorldType) !void {
     defer world.Deinit(engine_context);
 
     var program = TestProgram{ .mWorld = world };
+    var input: TickInput = .empty;
+    defer input.Deinit(keep_allocator);
     world.SetSyncCallback(&program, TestProgram.OnEvent);
 
     //a loaded script asset, as if its DLL had handed it over
@@ -136,7 +139,8 @@ fn ExpectOrder(comptime world_type: EngineContext.WorldType) !void {
     gRanCount = 0;
     engine_context.mDT = 2.5 / 60.0;
     engine_context.mScheduler.BeginLoop(engine_context, 0, &.{world_type});
-    try GameTick.Tick(world_type, engine_context, &program);
+    try GameTick.BuildTree(world_type, engine_context);
+    try GameTick.Tick(world_type, engine_context, &program, &input);
     try GameTick.GameStep(world_type, engine_context);
     try world.ProcessDeletes(engine_context);
     try std.testing.expectEqualSlices(Ran, &.{ .Input, .Timer, .Update, .Physics, .Physics, .LateUpdate }, gRan[0..gRanCount]);
@@ -150,7 +154,7 @@ fn ExpectOrder(comptime world_type: EngineContext.WorldType) !void {
     gRanCount = 0;
     world.mClocks.SetPaused(true);
     engine_context.mScheduler.BeginLoop(engine_context, 0, &.{world_type});
-    try GameTick.Tick(world_type, engine_context, &program);
+    try GameTick.Tick(world_type, engine_context, &program, &input);
     try GameTick.GameStep(world_type, engine_context);
     try std.testing.expectEqualSlices(Ran, &.{ .Input, .Update, .LateUpdate }, gRan[0..gRanCount]);
 }

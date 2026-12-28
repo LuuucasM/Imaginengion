@@ -88,6 +88,10 @@ pub fn IsKeyPressed(self: *const InputManager, key: InputEnums.ScanCodes) bool {
 pub fn IsKeyPressedUnfiltered(self: *const InputManager, key: InputEnums.ScanCodes) bool {
     return self._KeyPressedSet.isSet(@intFromEnum(key));
 }
+/// Whether either Shift is down, even while a text input has the keyboard
+pub fn IsShiftHeld(self: *const InputManager) bool {
+    return self.IsKeyPressedUnfiltered(.LSHIFT) or self.IsKeyPressedUnfiltered(.RSHIFT);
+}
 pub fn IsKeyRepeated(self: *const InputManager, key: InputEnums.ScanCodes) bool {
     if (self.mKeyboardTaken) return false;
     return self._KeyRepeatedSet.isSet(@intFromEnum(key));
