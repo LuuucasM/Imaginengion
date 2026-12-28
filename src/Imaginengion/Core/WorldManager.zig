@@ -459,6 +459,18 @@ pub fn ProcessEvents(self: *WorldManager, comptime event_data: type, comptime ev
     }
 }
 
+/// Handles the deletes asked for in this world: the managers' own events before the ECS's, since an object's Delete is
+/// queued on its manager and handling it queues the ECS destroy. Scenes go first, since deleting one deletes its entities
+/// too
+pub fn ProcessDeletes(self: *WorldManager, engine_context: *EngineContext) !void {
+    var callback_list: std.DoublyLinkedList = .{};
+    try self.ProcessEvents(SEventData, .EndOfFrame, engine_context, &callback_list);
+    try self.ProcessEvents(GCEventData, .EndOfFrame, engine_context, &callback_list);
+    try self.ProcessEvents(PEventData, .EndOfFrame, engine_context, &callback_list);
+    try self.ProcessEvents(EEventData, .EndOfFrame, engine_context, &callback_list);
+    try self.ProcessEvents(ECSEventData, .EndOfFrame, engine_context, &callback_list);
+}
+
 /// A new scene, player or game context with no components, for one whose components all come from somewhere else
 /// (a file, a template). A scene is left out of the stack until a SceneComponent is added through PostParse.
 /// Entities are made blank by the scene they go in (Scene.CreateEntity with Entity.BlankConfig)

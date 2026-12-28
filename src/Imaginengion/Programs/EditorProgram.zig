@@ -13,10 +13,8 @@ const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 const AssetHandle = @import("../ECSObjects/AssetHandle.zig");
 const GameContext = @import("../ECSObjects/GameContext.zig");
 
-const PhysicsManager = @import("../Physics/PhysicsManager.zig");
 const TransformSystem = @import("../Physics/TransformSystem.zig");
 const SpriteAnimSystem = @import("../Animation/SpriteAnimSystem.zig");
-const TimerSystem = @import("../Core/TimerSystem.zig");
 const ActionInput = @import("../Inputs/ActionInput.zig");
 const EditorShortcuts = @import("EditorShortcuts.zig");
 const ControlInput = @import("../Inputs/ControlInput.zig");
@@ -34,7 +32,6 @@ const Vec2 = MathTypes.Vec2;
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const TransformComponent = EntityComponents.TransformComponent;
 const EntityUUIDComponent = EntityComponents.UUIDComponent;
-const OnUpdateScript = EntityComponents.OnUpdateScript;
 const DisplayComponent = EntityComponents.DisplayComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
@@ -63,10 +60,6 @@ const PhysicsEvent = PhysicsEventData.EventT;
 
 const EditorEvent = @import("../Events/EditorEventData.zig").EventT;
 
-const EEventData = @import("../Events/EManagerData.zig");
-const GCEventData = @import("../Events/GCManagerData.zig");
-const PEventData = @import("../Events/PManagerData.zig");
-const SEventData = @import("../Events/SManagerData.zig");
 const ECSEventData = @import("../Events/ECSEventData.zig");
 
 const AManager = @import("../ECSManagers/AManager.zig");
@@ -91,14 +84,7 @@ const SceneComponents = @import("../ECSComponents/SComponents.zig");
 const SceneComponent = SceneComponents.SceneComponent;
 const OverlayLayerTag = SceneComponents.OverlayLayerTag;
 const OnSceneStartScript = SceneComponents.OnSceneStartScript;
-const PlayerOnUpdateScript = @import("../ECSComponents/PComponents.zig").OnUpdateScript;
 const OnGameStartScript = @import("../ECSComponents/GCComponents.zig").OnGameStartScript;
-const GameContextOnUpdateScript = @import("../ECSComponents/GCComponents.zig").OnUpdateScript;
-const SceneOnUpdateScript = @import("../ECSComponents/SComponents.zig").OnUpdateScript;
-const OnLateUpdateScript = EntityComponents.OnLateUpdateScript;
-const PlayerOnLateUpdateScript = @import("../ECSComponents/PComponents.zig").OnLateUpdateScript;
-const GameContextOnLateUpdateScript = @import("../ECSComponents/GCComponents.zig").OnLateUpdateScript;
-const SceneOnLateUpdateScript = @import("../ECSComponents/SComponents.zig").OnLateUpdateScript;
 
 const PlayerComponents = @import("../ECSComponents/PComponents.zig");
 const PossessComponent = PlayerComponents.PossessComponent;
@@ -110,6 +96,7 @@ const EditorShell = @import("EditorShell.zig");
 const EditorMenuBar = @import("EditorMenuBar.zig");
 const Histories = @import("../Undo/Histories.zig");
 const GameExport = @import("GameExport.zig");
+const GameTick = @import("GameTick.zig");
 const AssetHandlesPanel = @import("../EditorPanels/AssetHandlesPanel.zig");
 const GameMemory = @import("../Core/GameMemory.zig");
 const AudioBusesPanel = @import("../EditorPanels/AudioBusesPanel.zig");
@@ -517,7 +504,7 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
 
     //----------------Start Build BVH------------------
     //before the inputs: picking (UpdatePointer) walks it. Right after last frame's commit, so what is in each world
-    //can't change until the next one
+    //can't change until the next one. The played world's is built by its tick
     {
         const build_bvh_zone = Tracy.ZoneInit("Build BVH", @src());
         defer build_bvh_zone.Deinit();
@@ -527,10 +514,6 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         try engine_context.mEditorWorld.BuildBVH(engine_context);
         stats.EditorWorldStats.mBVHStats.Collect(engine_context.mEditorWorld.mBVH);
         try engine_context.mTmplEditWorld.BuildBVH(engine_context);
-        if (self.mEditorState == .Play) {
-            try engine_context.mSimulateWorld.BuildBVH(engine_context);
-            stats.SimulateWorldStats.mBVHStats.Collect(engine_context.mSimulateWorld.mBVH);
-        }
     }
     //------------------END BUild BVH
 
@@ -542,44 +525,9 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         //Human Inputs
         try engine_context.mAppWindow.PollInputEvents(engine_context);
 
-        //the action ports pressed last pass forget it, before this pass's presses: the played game's, and the editor's
-        //own, which only code pushes
-        if (self.mEditorState == .Play) try engine_context.mSystems.RunSystem(ActionInput.NewPass, engine_context, .{&engine_context.mSimulateWorld});
-        try engine_context.mSystems.RunSystem(ActionInput.NewPass, engine_context, .{&engine_context.mEditorWorld});
-
-        //where the mouse is and what it is over, before the presses and clicks below that land on it
-        try self.UpdatePointer(engine_context);
-        try self.UpdateEditorCameraState(engine_context);
-
-        var window_event_callback = EngineContext.WindowEventCallback{ .mCtx = self, .mCallbackFn = OnSystemEvent };
-        callback_list.append(&window_event_callback.mNode);
-        try engine_context.mSystemEventManager.ProcessCategory(.InputEvent, engine_context, callback_list);
-        callback_list.first = null;
-        callback_list.last = null;
-
-        //what that did to entities: enter, exit, pressed, released, clicked, dragged, dropped. Before game logic, which
-        //reacts to it
-        var pointer_event_callback = EngineContext.PointerEventCallback{ .mCtx = self, .mCallbackFn = OnPointerEvent };
-        callback_list.append(&pointer_event_callback.mNode);
-        self.mEventScripts.Reset();
-        try engine_context.mPointerEventManager.ProcessCategory(.Pointer, engine_context, callback_list);
-        engine_context.mPointerEventManager.ClearCategory(keep_allocator, .Pointer, .ClearRetainingCapacity);
-        callback_list.first = null;
-        callback_list.last = null;
-
-        //the move handles: the one dragged follows the mouse, or the one under it lights up
-        try self.UpdateTransformHandles(engine_context);
-
-        //and what the UI did with it: typing, popups
-        var ui_event_callback = EngineContext.UIEventCallback{ .mCtx = self, .mCallbackFn = OnUIEvent };
-        callback_list.append(&ui_event_callback.mNode);
-        self.mEventScripts.Reset();
-        try engine_context.mUIManager.ProcessUIEvents(engine_context, callback_list);
-        callback_list.first = null;
-        callback_list.last = null;
-
-        //the links of the action ports still held from an earlier pass, after this pass's presses
-        if (self.mEditorState == .Play) try engine_context.mSystems.RunSystem(ActionInput.RunHeldLinks, engine_context, .{&engine_context.mSimulateWorld});
+        //the played game's input and the editor's come in together: a click can land on either
+        if (self.mEditorState == .Play) try GameTick.Tick(.Simulate, engine_context, self) else try self.HandOutInput(engine_context);
+        //after the game's, the editor's own ports still held from an earlier pass
         try engine_context.mSystems.RunSystem(ActionInput.RunHeldLinks, engine_context, .{&engine_context.mEditorWorld});
 
         //AI Inputs
@@ -587,104 +535,33 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
     }
     //---------------Inputs End-------------------
 
-    //-------------Game Logic Begin--------------
-    //before the physics step, so what the scripts do with this frame's input is simulated this frame
-    {
-        const game_logic_zone = Tracy.ZoneInit("Game Logic Section", @src());
-        defer game_logic_zone.Deinit();
-
-        if (self.mEditorState == .Play) {
-            //whether the game asks for the mouse locked this pass, after its OnUpdate and late update scripts
-            self.mGameLockedMouseBefore = self.mGameLocksMouse;
-            self.mGameLocksMouse = false;
-            //the timers that ended this pass, and the script functions linked to them, before the OnUpdate scripts
-            const ended_timers = try engine_context.mSystems.RunSystem(TimerSystem, engine_context, .{&engine_context.mSimulateWorld});
-            try ScriptsProcessor.RunTimerLinks(engine_context, &engine_context.mSimulateWorld, ended_timers);
-            //then the functions of the timers started from code that ended
-            try ScriptsProcessor.RunCodeTimers(engine_context, &engine_context.mSimulateWorld);
-
-            //the game's rules first, then each player, each scene, and what is in them
-            _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnUpdateScript, .Simulate, engine_context, .{});
-            _ = try ScriptsProcessor.RunScript(Player, PlayerOnUpdateScript, .Simulate, engine_context, .{});
-            _ = try ScriptsProcessor.RunScript(Scene, SceneOnUpdateScript, .Simulate, engine_context, .{});
-            //entities spawned since the last pass, every one on the first: OnSpawn before their first OnUpdate
-            try ScriptsProcessor.RunSpawnHooks(engine_context, &engine_context.mSimulateWorld);
-            _ = try ScriptsProcessor.RunScript(Entity, OnUpdateScript, .Simulate, engine_context, .{});
-            //the links of the action ports code pushed, the OnUpdate scripts' pushes among them
-            try engine_context.mSystems.RunSystem(ActionInput.RunPushedLinks, engine_context, .{&engine_context.mSimulateWorld});
-            //before the step, so what reacts is simulated this frame too
-            try ScriptsProcessor.ProcessGameEvents(engine_context, &engine_context.mSimulateWorld, .AfterUpdate);
-            self.NoteGameMouseLock(engine_context);
-        }
-        _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnUpdateScript, .Editor, engine_context, .{});
-        _ = try ScriptsProcessor.RunScript(Player, PlayerOnUpdateScript, .Editor, engine_context, .{});
-        _ = try ScriptsProcessor.RunScript(Scene, SceneOnUpdateScript, .Editor, engine_context, .{});
-        //entities spawned since the last pass, every one on the first: OnSpawn before their first OnUpdate
-        try ScriptsProcessor.RunSpawnHooks(engine_context, &engine_context.mEditorWorld);
-        _ = try ScriptsProcessor.RunScript(Entity, OnUpdateScript, .Editor, engine_context, .{});
-        try engine_context.mSystems.RunSystem(ActionInput.RunPushedLinks, engine_context, .{&engine_context.mEditorWorld});
-        try ScriptsProcessor.ProcessGameEvents(engine_context, &engine_context.mEditorWorld, .AfterUpdate);
+    //-------------Game Begin--------------
+    if (self.mEditorState == .Play) {
+        self.mGameLockedMouseBefore = self.mGameLocksMouse;
+        self.mGameLocksMouse = false;
+        try GameTick.GameStep(.Simulate, engine_context);
+        //whether its scripts asked for the mouse locked, before the editor's own scripts can ask for it
+        self.NoteGameMouseLock(engine_context);
+        //the game locking the mouse (an FPS's mouse look) gives it the keyboard: the editor's UI can't be used with the
+        //mouse locked anyway. Only a new lock, so taking the keyboard back while the game still asks for one keeps it,
+        //the mouse free
+        if (self.mGameLocksMouse and !self.mGameLockedMouseBefore) try self.GiveGameKeys(engine_context);
     }
-    //-------------Game Logic End----------------
+    //-------------Game End----------------
 
-    //-------------Physics Begin-----------------
+    //-------------Editor Scripts Begin--------------
     {
-        const physics_zone = Tracy.ZoneInit("Physics Section", @src());
-        defer physics_zone.Deinit();
-        if (self.mEditorState == .Play) {
-            try engine_context.mSimulateWorld.OnPhysicsUpdate(engine_context);
-
-            //what the step queued. processed here and not inside the step, so whatever reacts is free to move or
-            //delete what it hit, and before the animations and late updates so they see the result
-            var physics_event_callback = PhysicsManager.EventManagerT.EventCallback{ .mCtx = self, .mCallbackFn = ScriptsProcessor.OnPhysicsEvent };
-            callback_list.append(&physics_event_callback.mNode);
-            try engine_context.mSimulateWorld.ProcessEvents(PhysicsEventData, .PostPhysics, engine_context, &callback_list);
-            callback_list.first = null;
-            callback_list.last = null;
-            //the game events sent during the step and by what reacted to it
-            try ScriptsProcessor.ProcessGameEvents(engine_context, &engine_context.mSimulateWorld, .AfterPhysics);
-        }
-        //the editor world has no step, but its scripts can still send events for this phase
+        const editor_scripts_zone = Tracy.ZoneInit("Editor Scripts Section", @src());
+        defer editor_scripts_zone.Deinit();
+        //the editor world has no physics, but its scripts can still send events for after it
+        try GameTick.RunUpdateScripts(.Editor, engine_context);
         try ScriptsProcessor.ProcessGameEvents(engine_context, &engine_context.mEditorWorld, .AfterPhysics);
-    }
-    //-------------Physics End-------------------
-
-    //-------------Animation Begin--------------
-    //after the scripts and collisions, which pick what plays
-    {
-        const animation_zone = Tracy.ZoneInit("Animation Section", @src());
-        defer animation_zone.Deinit();
+        try GameTick.RunLateUpdateScripts(.Editor, engine_context);
         //what is being edited only shows the frame its clip starts on, so a sheet picked shows a frame, not the whole image
         try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{&engine_context.mGameWorld});
         try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{&engine_context.mTmplEditWorld});
-        if (self.mEditorState == .Play) {
-            try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{&engine_context.mSimulateWorld});
-        }
     }
-    //-------------Animation End----------------
-
-    //-------------Late Update Begin--------------
-    //everything is where physics and the animations left it: what follows something else (a camera) reads it here
-    {
-        const late_update_zone = Tracy.ZoneInit("Late Update Section", @src());
-        defer late_update_zone.Deinit();
-        if (self.mEditorState == .Play) {
-            _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnLateUpdateScript, .Simulate, engine_context, .{});
-            _ = try ScriptsProcessor.RunScript(Player, PlayerOnLateUpdateScript, .Simulate, engine_context, .{});
-            _ = try ScriptsProcessor.RunScript(Scene, SceneOnLateUpdateScript, .Simulate, engine_context, .{});
-            _ = try ScriptsProcessor.RunScript(Entity, OnLateUpdateScript, .Simulate, engine_context, .{});
-            self.NoteGameMouseLock(engine_context);
-            //the game locking the mouse (an FPS's mouse look) gives it the keyboard: the editor's UI can't be used
-            //with the mouse locked anyway. Only a new lock, so taking the keyboard back while the game still asks
-            //for one keeps it, the mouse free
-            if (self.mGameLocksMouse and !self.mGameLockedMouseBefore) try self.GiveGameKeys(engine_context);
-        }
-        _ = try ScriptsProcessor.RunScript(GameContext, GameContextOnLateUpdateScript, .Editor, engine_context, .{});
-        _ = try ScriptsProcessor.RunScript(Player, PlayerOnLateUpdateScript, .Editor, engine_context, .{});
-        _ = try ScriptsProcessor.RunScript(Scene, SceneOnLateUpdateScript, .Editor, engine_context, .{});
-        _ = try ScriptsProcessor.RunScript(Entity, OnLateUpdateScript, .Editor, engine_context, .{});
-    }
-    //-------------Late Update End----------------
+    //-------------Editor Scripts End----------------
 
     //-------------Assets update Begin---------------
     {
@@ -813,25 +690,15 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         callback_list.first = null;
         callback_list.last = null;
 
-        //the managers' own events before the ECS's: an object's Delete is queued on its manager, and handling it
-        //queues the ECS destroy. scenes go first since deleting one deletes its entities too
         for ([_]*WorldManager{ &engine_context.mGameWorld, &engine_context.mEditorWorld, &engine_context.mSimulateWorld, &engine_context.mTmplEditWorld }) |world| {
-            try world.ProcessEvents(SEventData, .EndOfFrame, engine_context, &callback_list);
-            try world.ProcessEvents(GCEventData, .EndOfFrame, engine_context, &callback_list);
-            try world.ProcessEvents(PEventData, .EndOfFrame, engine_context, &callback_list);
-            try world.ProcessEvents(EEventData, .EndOfFrame, engine_context, &callback_list);
-            try world.ProcessEvents(ECSEventData, .EndOfFrame, engine_context, &callback_list);
+            try world.ProcessDeletes(engine_context);
         }
 
         try engine_context.mAssetManager.ProcessDestroyedAssets(engine_context);
         try engine_context.mAudioManager.ProcessDestroyedVoices(engine_context);
 
         //after the assets: a destroyed object asset deletes its object in here
-        try engine_context.mAssetWorld.ProcessEvents(SEventData, .EndOfFrame, engine_context, &callback_list);
-        try engine_context.mAssetWorld.ProcessEvents(GCEventData, .EndOfFrame, engine_context, &callback_list);
-        try engine_context.mAssetWorld.ProcessEvents(PEventData, .EndOfFrame, engine_context, &callback_list);
-        try engine_context.mAssetWorld.ProcessEvents(EEventData, .EndOfFrame, engine_context, &callback_list);
-        try engine_context.mAssetWorld.ProcessEvents(ECSEventData, .EndOfFrame, engine_context, &callback_list);
+        try engine_context.mAssetWorld.ProcessDeletes(engine_context);
 
         //after every world's deletes, so an element whose entity went this frame goes with it
         try engine_context.mUIManager.EndFrame(engine_context);
@@ -851,6 +718,45 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         engine_context.mEditorEventManager.EventsReset(keep_allocator, .ClearRetainingCapacity);
     }
     //-----------------End Frame Cleanup-------------------
+}
+
+/// Hands out what the user did this pass, part of the played game's tick while there is one (GameTick.Tick): where the
+/// pointer is, then the window's input events, and what the pointer and the UI made of them, to the editor and to the
+/// game
+pub fn HandOutInput(self: *EditorProgram, engine_context: *EngineContext) !void {
+    var callback_list: std.DoublyLinkedList = .{};
+
+    //the editor's own action ports, which only code pushes, forget what was pressed last pass
+    try engine_context.mSystems.RunSystem(ActionInput.NewPass, engine_context, .{&engine_context.mEditorWorld});
+
+    //where the mouse is and what it is over, before the presses and clicks below that land on it
+    try self.UpdatePointer(engine_context);
+    try self.UpdateEditorCameraState(engine_context);
+
+    var window_event_callback = EngineContext.WindowEventCallback{ .mCtx = self, .mCallbackFn = OnSystemEvent };
+    callback_list.append(&window_event_callback.mNode);
+    try engine_context.mSystemEventManager.ProcessCategory(.InputEvent, engine_context, callback_list);
+    callback_list.first = null;
+    callback_list.last = null;
+
+    //what that did to entities: enter, exit, pressed, released, clicked, dragged, dropped. Before game logic, which
+    //reacts to it
+    var pointer_event_callback = EngineContext.PointerEventCallback{ .mCtx = self, .mCallbackFn = OnPointerEvent };
+    callback_list.append(&pointer_event_callback.mNode);
+    self.mEventScripts.Reset();
+    try engine_context.mPointerEventManager.ProcessCategory(.Pointer, engine_context, callback_list);
+    engine_context.mPointerEventManager.ClearCategory(engine_context.Keep(), .Pointer, .ClearRetainingCapacity);
+    callback_list.first = null;
+    callback_list.last = null;
+
+    //the move handles: the one dragged follows the mouse, or the one under it lights up
+    try self.UpdateTransformHandles(engine_context);
+
+    //and what the UI did with it: typing, popups
+    var ui_event_callback = EngineContext.UIEventCallback{ .mCtx = self, .mCallbackFn = OnUIEvent };
+    callback_list.append(&ui_event_callback.mNode);
+    self.mEventScripts.Reset();
+    try engine_context.mUIManager.ProcessUIEvents(engine_context, callback_list);
 }
 
 /// The single synchronous entry point for every event type in the engine. Every event manager's

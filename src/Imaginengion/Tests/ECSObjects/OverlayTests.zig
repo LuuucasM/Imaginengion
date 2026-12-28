@@ -12,9 +12,6 @@ const PlayerComponents = @import("../../ECSComponents/PComponents.zig");
 const OverlayComponent = PlayerComponents.OverlayComponent;
 const NameComponent = PlayerComponents.NameComponent;
 
-const SEventData = @import("../../Events/SManagerData.zig");
-const PEventData = @import("../../Events/PManagerData.zig");
-const EEventData = @import("../../Events/EManagerData.zig");
 const ECSEventData = @import("../../Events/ECSEventData.zig");
 
 const TestWorld = struct {
@@ -57,15 +54,11 @@ const TestWorld = struct {
         return std.fmt.allocPrint(self.mEngineContext.Scratch(), ".zig-cache/tmp/{s}/{s}", .{ self.mTmpDir.sub_path, file_name });
     }
 
-    /// EditorProgram.OnUpdate's end of frame for the editor world, where deletes happen
+    /// The end of a frame, where deletes are handled
     fn EndFrame(self: *TestWorld) !void {
         const engine_context = self.mEngineContext;
         const world = &engine_context.mEditorWorld;
-        var callback_list: std.DoublyLinkedList = .{};
-        try world.ProcessEvents(SEventData, .EndOfFrame, engine_context, &callback_list);
-        try world.ProcessEvents(PEventData, .EndOfFrame, engine_context, &callback_list);
-        try world.ProcessEvents(EEventData, .EndOfFrame, engine_context, &callback_list);
-        try world.ProcessEvents(ECSEventData, .EndOfFrame, engine_context, &callback_list);
+        try world.ProcessDeletes(engine_context);
     }
 };
 

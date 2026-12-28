@@ -117,6 +117,7 @@ test {
     _ = @import("Tests/Core/GameMemoryTests.zig");
     _ = @import("Tests/Core/ProjectTests.zig");
     _ = @import("Tests/Programs/GameProgramTests.zig");
+    _ = @import("Tests/Programs/GameTickTests.zig");
     _ = @import("Tests/Programs/GameStatsTests.zig");
     _ = @import("Tests/Programs/EditorShortcutsTests.zig");
     _ = @import("Tests/Programs/GameExportTests.zig");

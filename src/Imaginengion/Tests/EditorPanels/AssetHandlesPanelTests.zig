@@ -17,8 +17,6 @@ const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const TextComponent = EntityComponents.TextComponent;
 const LayoutDirtyTag = EntityComponents.LayoutDirtyTag;
 
-const SEventData = @import("../../Events/SManagerData.zig");
-const EEventData = @import("../../Events/EManagerData.zig");
 const ECSEventData = @import("../../Events/ECSEventData.zig");
 
 const TestWorld = struct {
@@ -47,14 +45,11 @@ const TestWorld = struct {
         std.heap.page_allocator.destroy(self);
     }
 
-    /// EditorProgram.OnUpdate's end of frame for the editor world, where deletes happen
+    /// The end of a frame, where deletes are handled
     fn EndFrame(self: *TestWorld) !void {
         const engine_context = self.mEngineContext;
         const world = &engine_context.mEditorWorld;
-        var callback_list: std.DoublyLinkedList = .{};
-        try world.ProcessEvents(SEventData, .EndOfFrame, engine_context, &callback_list);
-        try world.ProcessEvents(EEventData, .EndOfFrame, engine_context, &callback_list);
-        try world.ProcessEvents(ECSEventData, .EndOfFrame, engine_context, &callback_list);
+        try world.ProcessDeletes(engine_context);
     }
 };
 
