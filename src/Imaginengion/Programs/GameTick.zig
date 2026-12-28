@@ -45,7 +45,7 @@ pub fn BuildTree(comptime world_type: WorldType, engine_context: *EngineContext)
 
 /// Runs the world's ticks that are due this pass (Scheduler). The first takes all of `input`; with none due it stays, for
 /// the next pass to add to. `program` has HandOutInput (see Tick) and IsPlaying(): false once the input or a script has
-/// ended the game, when nothing more of it runs
+/// ended the game, when nothing more of it runs. It can have AfterTick(engine_context) too, run after each
 pub fn Run(comptime world_type: WorldType, engine_context: *EngineContext, program: anytype, input: *TickInput) !void {
     const zone = Tracy.ZoneInit("GameTick::Run(" ++ @tagName(world_type) ++ ")", @src());
     defer zone.Deinit();
@@ -56,6 +56,10 @@ pub fn Run(comptime world_type: WorldType, engine_context: *EngineContext, progr
         if (i > 0) try BuildTree(world_type, engine_context);
         try Tick(world_type, engine_context, program, input);
         if (!program.IsPlaying()) return;
+        if (comptime @hasDecl(@TypeOf(program.*), "AfterTick")) {
+            try program.AfterTick(engine_context);
+            if (!program.IsPlaying()) return;
+        }
     }
 }
 

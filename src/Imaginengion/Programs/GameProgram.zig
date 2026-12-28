@@ -26,6 +26,7 @@ const UIManager = @import("../UI/UIManager.zig");
 const PointerSystem = @import("../Pointer/PointerSystem.zig");
 const GameStats = @import("GameStats.zig");
 const GameTick = @import("GameTick.zig");
+const RunCheck = @import("RunCheck.zig");
 const DrawBlend = @import("../Core/DrawBlend.zig");
 const Profiler = @import("../Core/Profiler.zig");
 const EventResult = @import("../Events/EventManager.zig").EventResult;
@@ -75,6 +76,8 @@ mEventScripts: ScriptsProcessor.EventScripts = .{},
 mInput: TickInput = .empty,
 /// The stats overlay, in a game built with -Dstats (GameStats)
 mStats: if (GameStats.enabled) GameStats else void = if (GameStats.enabled) .{} else {},
+/// Playing the game twice to see that it comes out the same, in a game built with -Dcheckruns (RunCheck)
+mCheck: if (RunCheck.enabled) RunCheck else void = if (RunCheck.enabled) .{} else {},
 
 /// Opens the project named by the first argument and starts its game
 pub fn Init(self: *GameProgram, engine_context: *EngineContext, args: std.process.Args) !void {
@@ -96,12 +99,14 @@ pub fn Init(self: *GameProgram, engine_context: *EngineContext, args: std.proces
     SetUpWindow(engine_context);
     engine_context.mUIManager.LoadTheme(engine_context);
     if (GameStats.enabled) try GameStats.Start(engine_context);
+    if (RunCheck.enabled) try self.mCheck.Start(engine_context, arg_list[2..]);
 
     try self.StartGame(engine_context);
 }
 
 pub fn Deinit(self: *GameProgram, engine_context: *EngineContext) void {
     self.mInput.Deinit(engine_context.Keep());
+    if (RunCheck.enabled) self.mCheck.Deinit(engine_context.Keep());
     if (GameStats.enabled) self.mStats.Deinit(engine_context);
 }
 
@@ -172,6 +177,7 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
     callback_list.first = null;
     callback_list.last = null;
 
+    if (RunCheck.enabled and self.mCheck.IsOn()) engine_context.mDT = self.mCheck.PassSeconds();
     //what of the timed work runs this pass, asked by each part where it runs
     engine_context.mScheduler.BeginLoop(engine_context, std.Io.Timestamp.now(engine_context.Io(), .awake).toNanoseconds(), &.{.Game});
 
@@ -182,6 +188,7 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         try engine_context.mAppWindow.PollInputEvents(engine_context);
         //what the pointer is over, found in the last frame as the player sees it: before the tree is built again
         try self.mInput.Gather(engine_context, .{ .mAt = try PointerInput(engine_context), .mOverGame = true }, true);
+        if (RunCheck.enabled and self.mCheck.IsOn()) self.mInput.Clear();
         try GameTick.BuildTree(.Game, engine_context);
     }
     //---------------Inputs End-------------------
@@ -286,14 +293,20 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
 }
 
 /// Whether the game goes on after its input (GameTick.Run): always, quitting closes the window at the end of the pass
-pub fn IsPlaying(_: *const GameProgram) bool {
-    return true;
+pub fn IsPlaying(self: *const GameProgram) bool {
+    return !(RunCheck.enabled and self.mCheck.mDone);
+}
+
+/// A tick of the game world is over (GameTick.Run)
+pub fn AfterTick(self: *GameProgram, engine_context: *EngineContext) !void {
+    if (RunCheck.enabled and self.mCheck.IsOn()) try self.mCheck.AfterTick(engine_context, &engine_context.mGameWorld);
 }
 
 /// Hands out what the player did, as part of the game world's tick (GameTick.Tick): where the pointer is and the window's
 /// input events, in the order they happened, then what the pointer and the UI made of them, to the ports, the UI and the
 /// scripts
-pub fn HandOutInput(self: *GameProgram, engine_context: *EngineContext, input: *const TickInput) !void {
+pub fn HandOutInput(self: *GameProgram, engine_context: *EngineContext, gathered: *const TickInput) !void {
+    const input = if (RunCheck.enabled and self.mCheck.IsOn()) try self.mCheck.InputForTick(engine_context, &engine_context.mGameWorld) else gathered;
     var callback_list: std.DoublyLinkedList = .{};
 
     for (input.mEntries.items) |*entry| switch (entry.*) {
@@ -415,10 +428,14 @@ fn OnUIEvent(game_program: *anyopaque, engine_context: *EngineContext, event: *c
 }
 
 /// What the world asked for this frame, see WorldEventData. No else, so a new world event has to be given an arm here
-fn OnWorldEvent(_: *anyopaque, engine_context: *EngineContext, event: *const WorldEvent) anyerror!EventResult {
+fn OnWorldEvent(game_program: *anyopaque, engine_context: *EngineContext, event: *const WorldEvent) anyerror!EventResult {
+    const self: *GameProgram = @ptrCast(@alignCast(game_program));
     switch (event.*) {
         .Default => {},
-        .QuitGame => engine_context.mIsRunning = false,
+        //a made up click on Quit doesn't end a check
+        .QuitGame => if (!(RunCheck.enabled and self.mCheck.IsOn())) {
+            engine_context.mIsRunning = false;
+        },
         //dispatched synchronously, never queued, see OnEvent
         .SceneLoaded => {},
     }

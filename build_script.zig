@@ -195,13 +195,17 @@ fn FindStockScripts(b: *std.Build, folder: []const u8) ![]const []const u8 {
 ///   only reads from a compile step in the build.zig above a file
 /// - `zig build game`, or just `zig build`: the game in zig-out/<name>/, a folder that runs with no zig or engine source,
 ///   holding only what ProjectWalk finds it needs. Anything else in that folder is deleted, so it's no place to keep files
-/// - `zig build rungame`: builds the game and runs it
+/// - `zig build rungame`: builds the game and runs it. With `-Dcheckruns` it plays itself twice with the same made up input,
+///   and says what came out differently the second time (Programs/RunCheck.zig)
 pub fn ProjectBuild(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     //a project's build is for playing unless asked for something else
     const optimize = b.option(std.builtin.OptimizeMode, "optimize", "Build mode, fast if not given") orelse .fast;
     //the stats window, Ctrl+Shift+F12 in the game (Programs/GameStats.zig)
     const stats = b.option(bool, "stats", "Build the stats window in: Ctrl+Shift+F12 in the game shows the profiler's time and memory trees") orelse false;
+    //the game played twice with the same made up input, to see that it comes out the same (Programs/RunCheck.zig)
+    const check_ticks = b.option(u32, "checkticks", "How many ticks -Dcheckruns plays, 60 a second (3600 if not given)") orelse 3600;
+    const check_runs: ?u32 = if (b.option(bool, "checkruns", "Have rungame play the game twice with the same input and say what came out differently") orelse false) check_ticks else null;
     //a -Dstats game writes the engine's measured baseline back into its project
     const project_path = if (stats) b.root.root_dir.handle.realPathFileAlloc(b.graph.io, ".", b.allocator) catch "" else "";
     //the platform whose memory budgets the game is held to, crashing if it goes over (Core/MemoryLimits.zig)
@@ -212,6 +216,7 @@ pub fn ProjectBuild(b: *std.Build) void {
         .optimize = optimize,
         .@"packaged-game" = true,
         .stats = stats,
+        .checkruns = check_runs != null,
         .stats_project = project_path,
         .budget_platform = budget.Name,
         .budget_cpu_mb = budget.CPUMemoryMB,
@@ -224,7 +229,7 @@ pub fn ProjectBuild(b: *std.Build) void {
     const run_step = b.step("rungame", "Build the game and run it");
     b.getInstallStep().dependOn(game_step);
 
-    AddProjectSteps(b, engine, check_step, game_step, run_step, target, optimize, stats) catch |err| {
+    AddProjectSteps(b, engine, check_step, game_step, run_step, target, optimize, stats, check_runs) catch |err| {
         const fail = b.addFail(b.fmt("couldn't read the project's files: {s}", .{@errorName(err)}));
         check_step.dependOn(&fail.step);
         game_step.dependOn(&fail.step);
@@ -245,7 +250,7 @@ fn PickBudget(b: *std.Build, wanted: ?[]const u8) PlatformBudgets.Platform {
     return platform;
 }
 
-fn AddProjectSteps(b: *std.Build, engine: *std.Build.Dependency, check_step: *std.Build.Step, game_step: *std.Build.Step, run_step: *std.Build.Step, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, stats: bool) !void {
+fn AddProjectSteps(b: *std.Build, engine: *std.Build.Dependency, check_step: *std.Build.Step, game_step: *std.Build.Step, run_step: *std.Build.Step, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, stats: bool, check_runs: ?u32) !void {
     const engine_module = engine.module("ImaginEngionScript");
     const project = try b.root.root_dir.handle.realPathFileAlloc(b.graph.io, ".", b.allocator);
     const files = try ScriptImports.FindProjectFiles(b.allocator, b.graph.io, project);
@@ -338,11 +343,23 @@ fn AddProjectSteps(b: *std.Build, engine: *std.Build.Dependency, check_step: *st
 
     game.AddReport(engine, project);
 
+    const project_file = b.fmt("{s}/{s}.imprj", .{ game_name, game_name });
     const run = b.addRunArtifact(exe);
     run.setCwd(b.graph.path(.install_prefix, game_name));
-    run.addArg(b.fmt("{s}/{s}.imprj", .{ game_name, game_name }));
+    run.addArg(project_file);
     run.step.dependOn(game_step);
     run_step.dependOn(&run.step);
+    if (check_runs) |ticks| {
+        const run_file = "checkruns.log";
+        run.addArgs(&.{ "record", run_file, b.fmt("{d}", .{ticks}) });
+        run.has_side_effects = true;
+        const again = b.addRunArtifact(exe);
+        again.setCwd(b.graph.path(.install_prefix, game_name));
+        again.addArgs(&.{ project_file, "compare", run_file });
+        again.has_side_effects = true;
+        again.step.dependOn(&run.step);
+        run_step.dependOn(&again.step);
+    }
 }
 
 /// The name, without its extension, of the .imprj at the top of the project's folder. Null if it has none

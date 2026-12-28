@@ -34,6 +34,8 @@ test {
     _ = @import("Tests/ECSObjects/ComponentAddedTests.zig");
     _ = @import("Tests/Physics/TransformPassTests.zig");
     _ = @import("Tests/Core/DrawBlendTests.zig");
+    _ = @import("Tests/Core/WorldHashTests.zig");
+    _ = @import("Tests/Core/RunLogTests.zig");
     _ = @import("Tests/Physics/BodyTagTests.zig");
     _ = @import("Tests/Physics/CollisionsTests.zig");
     _ = @import("Tests/Physics/SolverTests.zig");

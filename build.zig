@@ -64,6 +64,8 @@ pub fn build(b: *std.Build) void {
     //a game's stats window (Programs/GameStats.zig), shown with Ctrl+Shift+F12: `zig build game -Dstats` in the project
     const stats = b.option(bool, "stats", "build a game's stats window in, shown with Ctrl+Shift+F12") orelse false;
     game_build_options.addOption(bool, "stats", stats);
+    //playing a game twice to see that it comes out the same (Programs/RunCheck.zig): `zig build rungame -Dcheckruns`
+    game_build_options.addOption(bool, "checkruns", b.option(bool, "checkruns", "build in the check that a game plays out the same twice") orelse false);
     //the project a -Dstats game was built from, which it writes the engine's measured baseline into (GameMemory)
     game_build_options.addOption([]const u8, "stats_project", b.option([]const u8, "stats_project", "the project a -Dstats game was built from") orelse "");
     //a game's hard memory limits, its target platform's budgets (Core/MemoryLimits.zig), which a project's build reads
@@ -76,6 +78,7 @@ pub fn build(b: *std.Build) void {
     var script_build_options = b.addOptions();
     script_build_options.addOption(bool, "packaged_game", false);
     script_build_options.addOption(bool, "stats", false);
+    script_build_options.addOption(bool, "checkruns", false);
     script_build_options.addOption([]const u8, "stats_project", "");
     script_build_options.addOption([]const u8, "budget_platform", "");
     script_build_options.addOption(u32, "budget_cpu_mb", 0);
