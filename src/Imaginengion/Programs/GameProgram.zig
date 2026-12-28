@@ -179,14 +179,17 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         const input_zone = Tracy.ZoneInit("Inputs Section", @src());
         defer input_zone.Deinit();
         try engine_context.mAppWindow.PollInputEvents(engine_context);
-        //what the pointer is over, found in the world as it is now, before anything in the tick changes it
+        //what the pointer is over, found in the world as it is now, before anything in a tick changes it
         try GameTick.BuildTree(.Game, engine_context);
         try self.mInput.Gather(engine_context, .{ .mAt = try PointerInput(engine_context), .mOverGame = true }, true);
-        try GameTick.Tick(.Game, engine_context, self, &self.mInput);
     }
     //---------------Inputs End-------------------
 
-    try GameTick.GameStep(.Game, engine_context);
+    //-------------Game Begin--------------
+    //the ticks that are due, none on many passes: the input gathered waits for the next one
+    try GameTick.Run(.Game, engine_context, self, &self.mInput);
+    if (game_world.mActionInput.mLocksMouse) engine_context.mInputManager.RequestRelativeMouse();
+    //-------------Game End----------------
 
     //-------------Assets Update Begin---------------
     //what loaded in the background since the last pass, before the layout, rendering and sound that show it. A game's
@@ -262,6 +265,7 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         callback_list.first = null;
         callback_list.last = null;
 
+        //what was deleted outside a tick: by the UI after layout
         try game_world.ProcessDeletes(engine_context);
 
         try engine_context.mAssetManager.ProcessDestroyedAssets(engine_context);
@@ -277,6 +281,11 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         engine_context.mSystemEventManager.ClearCategory(keep_allocator, .WindowEvent, .ClearRetainingCapacity);
     }
     //-----------------End End of Frame-------------------
+}
+
+/// Whether the game goes on after its input (GameTick.Run): always, quitting closes the window at the end of the pass
+pub fn IsPlaying(_: *const GameProgram) bool {
+    return true;
 }
 
 /// Hands out what the player did, as part of the game world's tick (GameTick.Tick): where the pointer is and the window's
@@ -314,7 +323,6 @@ pub fn OnEvent(_: *GameProgram, engine_context: *EngineContext, event: anytype) 
 
     if (T == PhysicsEvent) {
         switch (event.*) {
-            .StepBegin => |e| try ScriptsProcessor.RunPhysicsUpdateScripts(engine_context, e),
             .PreSolve => |e| try ScriptsProcessor.RunPreSolveScripts(engine_context, e),
             else => {},
         }

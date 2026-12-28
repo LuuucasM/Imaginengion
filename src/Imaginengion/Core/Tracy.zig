@@ -55,7 +55,7 @@ pub fn ZoneInit(comptime name: [*:0]const u8, comptime src: std.builtin.SourceLo
     return .{ .mContext = {}, .mProfiled = profiled };
 }
 
-/// The last component of @typeName(T), e.g. "OnUpdateScript" rather than the full module path.
+/// The last component of @typeName(T), e.g. "OnGameTickScript" rather than the full module path.
 /// Zone source locations are built at compile time, so every instantiation of a generic function
 /// shares one zone unless its name says which instantiation it is; this keeps those names short.
 pub fn ShortTypeName(comptime T: type) [:0]const u8 {

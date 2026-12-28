@@ -148,9 +148,10 @@ pub fn SetMouseReleased(self: *InputManager, button: InputEnums.MouseCodes, posi
     return down_position.Distance(position) < CLICK_DRAG_THRESHOLD;
 }
 
-/// Makes the mouse relative for the next frame: the cursor is hidden and held in place, and GetMousePositionDelta keeps
-/// counting however far it goes, for turning a camera by dragging or a game's mouse look. Call it every frame it is
-/// wanted; the frame after the last call the cursor comes back where it was
+/// Makes the mouse relative: the cursor is hidden and held in place, and how far it moves keeps counting however far it
+/// goes, for turning a camera by dragging or a game's mouse look. Asked for as long as it is wanted: a game's script each
+/// time its OnGameTick runs (the game keeps it in between, ActionInput.mLocksMouse), anything else every pass of the loop.
+/// Once nothing asks, the cursor comes back where it was
 pub fn RequestRelativeMouse(self: *InputManager) void {
     self.mRelativeMouseRequested = true;
 }

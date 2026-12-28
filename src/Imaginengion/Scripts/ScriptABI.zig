@@ -1,5 +1,5 @@
 //! What the engine and a script's DLL agree on. A script is a plain struct (its variables) with hook functions
-//! (OnUpdate, OnCollisionBegin, ...). Its DLL is built around it by ScriptExport.Exports, which hands the engine one
+//! (OnGameTick, OnCollisionBegin, ...). Its DLL is built around it by ScriptExport.Exports, which hands the engine one
 //! ScriptInfo: which object type the script goes on, its hooks, and a table of its variables (FieldDesc) that the
 //! engine shows in the editor, saves and copies without knowing the script's type. Everything here crosses the DLL
 //! boundary, so it is extern or a pointer
@@ -67,18 +67,17 @@ pub const OwnerKind = enum(u8) {
 /// The functions a script can have, each run by the engine at its own time. A script has any of them its owner type
 /// takes (see Takes): the name is what says when it runs
 pub const Hook = enum(u8) {
-    /// once a frame, before the physics step
-    OnUpdate,
-    /// once a frame, after the physics step and the animations: where everything is this frame
-    OnLateUpdate,
+    /// once a game step, before the physics: 60 times a second of game time (TickRates), less often in slow motion and never
+    /// while the game is paused
+    OnGameTick,
+    /// once a game step, after the physics and the animations: where everything ended up
+    OnLateGameTick,
     /// the owner's collider started touching another
     OnCollisionBegin,
     /// the owner's collider stopped touching another
     OnCollisionEnd,
     /// from the middle of the physics step, before the solver acts on a solid contact
     OnPreSolve,
-    /// at the start of every physics step
-    OnPhysicsUpdate,
     /// every pointer event sent to the owner
     OnPointerEvent,
     /// every UI event sent to the owner
@@ -88,26 +87,26 @@ pub const Hook = enum(u8) {
     /// once, when the game starts
     OnGameStart,
     /// once, when the owner comes into the running game: spawned, or already in the scene when the game starts. Before
-    /// its first OnUpdate
+    /// its first OnGameTick
     OnSpawn,
 
     /// Whether a script on an object of type `owner` can have this hook
     pub fn Takes(self: Hook, owner: OwnerKind) bool {
         return switch (owner) {
             .Entity => switch (self) {
-                .OnUpdate, .OnLateUpdate, .OnCollisionBegin, .OnCollisionEnd, .OnPreSolve, .OnPhysicsUpdate, .OnPointerEvent, .OnUIEvent, .OnSpawn => true,
+                .OnGameTick, .OnLateGameTick, .OnCollisionBegin, .OnCollisionEnd, .OnPreSolve, .OnPointerEvent, .OnUIEvent, .OnSpawn => true,
                 else => false,
             },
             .Scene => switch (self) {
-                .OnUpdate, .OnLateUpdate, .OnSceneStart, .OnPhysicsUpdate => true,
+                .OnGameTick, .OnLateGameTick, .OnSceneStart => true,
                 else => false,
             },
             .Player => switch (self) {
-                .OnUpdate, .OnLateUpdate => true,
+                .OnGameTick, .OnLateGameTick => true,
                 else => false,
             },
             .GameContext => switch (self) {
-                .OnUpdate, .OnLateUpdate, .OnGameStart => true,
+                .OnGameTick, .OnLateGameTick, .OnGameStart => true,
                 else => false,
             },
         };
@@ -116,13 +115,11 @@ pub const Hook = enum(u8) {
     /// What the hook is handed after (self, engine context, owner), as the script writes it
     pub fn Params(comptime self: Hook) []const type {
         return switch (self) {
-            .OnUpdate, .OnLateUpdate, .OnSceneStart, .OnGameStart, .OnSpawn => &.{},
+            .OnGameTick, .OnLateGameTick, .OnSceneStart, .OnGameStart, .OnSpawn => &.{},
             //the other entity, and the contact as the owner sees it
             .OnCollisionBegin, .OnCollisionEnd => &.{ Entity, *const CollisionInfo },
             //the contact can be switched off through the info
             .OnPreSolve => &.{ Entity, *PreSolveInfo },
-            //the length of the step in seconds
-            .OnPhysicsUpdate => &.{f32},
             .OnPointerEvent => &.{*const PointerEvent},
             .OnUIEvent => &.{*const UIEvent},
         };

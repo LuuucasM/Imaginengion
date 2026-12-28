@@ -16,17 +16,17 @@ pub fn OnGameStart(self: *Script, engine_context: *IM.EngineContext, owner: IM.G
     return .Continue;
 }
 
-//every frame, before every other OnUpdate and the physics step
-//owner.GameStep() is how long the frame was in game time, in seconds (0 while the game is paused): move gameplay by it
+//every game step, 60 times a second of game time, before every other OnGameTick and the physics: not while the game is paused
+//owner.GameStep() is how long a game step is, in seconds, always the same: move gameplay by it
 //owner.Random(engine_context) gives random numbers: .float(f32) from 0 to 1, .intRangeAtMost(i32, 1, 6)
 //owner.IsKeyHeld(.W), .IsMouseHeld(.BUTTON_LEFT) and .MouseMoved() read the keys and mouse; for keys the player can pick, use an action port
-//pub fn OnUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.GameContext) !IM.ScriptResult {
+//pub fn OnGameTick(self: *Script, engine_context: *IM.EngineContext, owner: IM.GameContext) !IM.ScriptResult {
 //    _ = .{ self, engine_context, owner };
 //    return .Continue;
 //}
 
-//every frame, after the physics step and the animations, before every other OnLateUpdate
-//pub fn OnLateUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.GameContext) !IM.ScriptResult {
+//every game step, after the physics and the animations, before every other OnLateGameTick
+//pub fn OnLateGameTick(self: *Script, engine_context: *IM.EngineContext, owner: IM.GameContext) !IM.ScriptResult {
 //    _ = .{ self, engine_context, owner };
 //    return .Continue;
 //}

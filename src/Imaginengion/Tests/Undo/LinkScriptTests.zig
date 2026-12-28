@@ -22,7 +22,7 @@ const Chaser = struct {
     mTarget: Entity = .uninit,
     mSpeed: f32 = 7.0,
 
-    pub fn OnUpdate(_: *Chaser, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *Chaser, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
         return .Continue;
     }
 };

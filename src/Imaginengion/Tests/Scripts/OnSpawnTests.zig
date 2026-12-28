@@ -1,5 +1,5 @@
 //! An entity script's OnSpawn (ScriptsProcessor.RunSpawnHooks): run once for each script child, when its entity comes
-//! into the running game, before its first OnUpdate, never again (a new build of the script included), and for what
+//! into the running game, before its first OnGameTick, never again (a new build of the script included), and for what
 //! another OnSpawn spawns in the same pass. No DLL is built: the scripts here are exported in-process
 //! (ScriptExport.Exports) and put straight onto an asset, as in CodeTimerScriptTests. Run with `zig build test-engine`.
 const std = @import("std");
@@ -14,7 +14,7 @@ const ScriptAsset = Assets.ScriptAsset;
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const OnSpawnScript = EntityComponents.OnSpawnScript;
 const SpawnedScript = EntityComponents.SpawnedScript;
-const OnUpdateScript = EntityComponents.OnUpdateScript;
+const OnGameTickScript = EntityComponents.OnGameTickScript;
 const ScriptABI = @import("../../Scripts/ScriptABI.zig");
 const ScriptExport = @import("../../Scripts/ScriptExport.zig");
 const ScriptsProcessor = @import("../../Scripts/ScriptsProcessor.zig");
@@ -28,7 +28,7 @@ var failed_spawns: u32 = 0;
 var hatchling_handle: AssetHandle = undefined;
 var spawn_scene: Scene = .uninit;
 
-/// Counts its OnSpawn, and any OnUpdate that came before it
+/// Counts its OnSpawn, and any OnGameTick that came before it
 const Hatchling = struct {
     mSpawned: bool = false,
 
@@ -38,7 +38,7 @@ const Hatchling = struct {
         return .Continue;
     }
 
-    pub fn OnUpdate(self: *Hatchling, _: *EngineContext, _: Entity) !ScriptABI.ScriptResult {
+    pub fn OnGameTick(self: *Hatchling, _: *EngineContext, _: Entity) !ScriptABI.ScriptResult {
         if (!self.mSpawned) updates_before_spawn += 1;
         updates += 1;
         return .Continue;
@@ -129,15 +129,15 @@ const TestWorld = struct {
         return .{ entity, script };
     }
 
-    /// One pass's entity scripts, as the game's loop runs them: OnSpawn, then OnUpdate
+    /// One pass's entity scripts, as the game's loop runs them: OnSpawn, then OnGameTick
     fn Pass(self: *TestWorld) !void {
         const engine_context = self.mEngineContext;
         try ScriptsProcessor.RunSpawnHooks(engine_context, &engine_context.mGameWorld);
-        _ = try ScriptsProcessor.RunScript(Entity, OnUpdateScript, .Game, engine_context, .{});
+        _ = try ScriptsProcessor.RunScript(Entity, OnGameTickScript, .Game, engine_context, .{});
     }
 };
 
-test "OnSpawn runs once, before the entity's first OnUpdate, and marks the script child" {
+test "OnSpawn runs once, before the entity's first OnGameTick, and marks the script child" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     var handle = try world.ScriptAssetFor(&HatchlingExports.info);
@@ -149,7 +149,7 @@ test "OnSpawn runs once, before the entity's first OnUpdate, and marks the scrip
     try world.Pass();
     try std.testing.expectEqual(@as(u32, 1), spawns);
     try std.testing.expectEqual(@as(u32, 0), updates_before_spawn);
-    //and its OnUpdate still runs, every pass
+    //and its OnGameTick still runs, every pass
     try std.testing.expectEqual(@as(u32, 1), updates);
     try std.testing.expect(script.HasComponent(SpawnedScript));
 
@@ -180,7 +180,7 @@ test "a script built again, which gets its hook tags anew, doesn't run OnSpawn a
     try std.testing.expectEqual(@as(u32, 1), spawns);
 }
 
-test "what an OnSpawn spawns runs its own OnSpawn in the same pass, before its first OnUpdate" {
+test "what an OnSpawn spawns runs its own OnSpawn in the same pass, before its first OnGameTick" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     spawn_scene = world.mScene;

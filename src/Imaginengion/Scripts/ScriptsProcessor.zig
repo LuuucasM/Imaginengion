@@ -198,7 +198,7 @@ fn ScriptLoop(comptime ObjectType: type, comptime script_type: type, comptime wo
 /// step, in no order anything relies on. The rest (keys, pointer, UI, collisions, game events, starts) run one after
 /// another, since they rely on .Handled stopping the line and on order. In a batch .Handled stops nothing
 fn IsBatched(comptime script_type: type) bool {
-    return script_type.Hook == .OnUpdate or script_type.Hook == .OnLateUpdate or script_type.Hook == .OnPhysicsUpdate;
+    return script_type.Hook == .OnGameTick or script_type.Hook == .OnLateGameTick;
 }
 
 /// A loop over one object's own script children of one type, until one hands back .Handled: what it reads is their
@@ -375,20 +375,13 @@ pub fn RunPreSolveScripts(engine_context: *EngineContext, event: PreSolveEvent) 
     event.mEnabled.* = target_info.mEnabled;
 }
 
-/// A physics step is about to start on e.mWorld: the world's OnPhysicsUpdate scripts run now, at the step's own rate.
-/// A scene's first, the rules, then its entities'
-pub fn RunPhysicsUpdateScripts(engine_context: *EngineContext, e: PhysicsEventData.StepBeginEvent) !void {
-    _ = try RunScriptInWorld(Scene, SComponents.OnPhysicsUpdateScript, e.mWorld, engine_context, .{e.mDT});
-    _ = try RunScriptInWorld(Entity, EComponents.OnPhysicsUpdateScript, e.mWorld, engine_context, .{e.mDT});
-}
-
 /// What a physics step had to report, see PhysicsEventData: the callback a program processes a world's PostPhysics
 /// category with. No else, so a new physics event has to be given an arm here
 pub fn OnPhysicsEvent(_: *anyopaque, engine_context: *EngineContext, event: *const PhysicsEvent) anyerror!EventResult {
     switch (event.*) {
         .Default => {},
         //dispatched synchronously, never queued, see the programs' OnEvent
-        .StepBegin, .PreSolve => {},
+        .PreSolve => {},
         .CollisionBegin => |e| try RunCollisionBeginScripts(engine_context, e),
         .CollisionEnd => |e| try RunCollisionEndScripts(engine_context, e),
     }
@@ -734,13 +727,13 @@ fn RunEndedLinks(comptime ObjectType: type, engine_context: *EngineContext, worl
 /// any more. One whose script stopped (a build that failed) runs nothing while it is stopped, so one that ends once while
 /// it is goes without running. Nothing at all in a world with no code timers
 /// How many times RunSpawnHooks looks again for scripts to run: an OnSpawn that spawns something has that run in the
-/// next round, so a chain of spawns this deep all run before their first OnUpdate. Deeper ones wait for the next pass
+/// next round, so a chain of spawns this deep all run before their first OnGameTick. Deeper ones wait for the next pass
 const SPAWN_ROUNDS = 8;
 
 /// Runs OnSpawn once for every entity script child in `world` that hasn't run it yet (EntityOnSpawnScript without
 /// SpawnedScript): the entities spawned since the last pass, and on the first pass every entity in the scenes. Each
 /// is marked SpawnedScript before its hook runs, so it never runs again, even when the hook fails. Once a pass, right
-/// before the entities' OnUpdate, so anything spawned by the game context, the players, the scenes or a timer this pass
+/// before the entities' OnGameTick, so anything spawned by the game context, the players, the scenes or a timer this pass
 /// runs OnSpawn first. One after another, top scene first, like the start hooks
 pub fn RunSpawnHooks(engine_context: *EngineContext, world: *WorldManager) !void {
     if (comptime !ScriptAsset.HookIsUsed(Entity, .OnSpawn)) return;

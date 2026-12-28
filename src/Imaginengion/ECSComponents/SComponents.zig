@@ -20,9 +20,8 @@ pub const OverlayLayerTag = @import("Shared/TagComponents.zig").OverlayLayerTag;
 
 const ScriptTags = @import("Shared/ScriptTags.zig");
 pub const OnSceneStartScript = ScriptTags.OnSceneStartScript;
-pub const OnUpdateScript = ScriptTags.SceneOnUpdateScript;
-pub const OnLateUpdateScript = ScriptTags.SceneOnLateUpdateScript;
-pub const OnPhysicsUpdateScript = ScriptTags.SceneOnPhysicsUpdateScript;
+pub const OnGameTickScript = ScriptTags.SceneOnGameTickScript;
+pub const OnLateGameTickScript = ScriptTags.SceneOnLateGameTickScript;
 pub const UntypedScriptTag = ScriptTags.UntypedScriptTag;
 pub const GameEventScript = ScriptTags.GameEventScript;
 pub const TimerLinkScript = ScriptTags.TimerLinkScript;
@@ -49,9 +48,8 @@ pub const ComponentsList = [_]type{
     //Scripts
     ScriptComponent,
     OnSceneStartScript,
-    OnUpdateScript,
-    OnLateUpdateScript,
-    OnPhysicsUpdateScript,
+    OnGameTickScript,
+    OnLateGameTickScript,
     UntypedScriptTag,
     GameEventScript,
     TimerLinkScript,
@@ -94,9 +92,8 @@ pub const SerializeList = [_]type{
 
 pub const ScriptsList = [_]type{
     OnSceneStartScript,
-    OnUpdateScript,
-    OnLateUpdateScript,
-    OnPhysicsUpdateScript,
+    OnGameTickScript,
+    OnLateGameTickScript,
 };
 
 pub const EComponents = enum(u16) {
@@ -118,9 +115,8 @@ pub const EComponents = enum(u16) {
     OverlayLayerTag = ListInd(&ComponentsList, OverlayLayerTag),
 
     OnSceneStartScript = ListInd(&ComponentsList, OnSceneStartScript),
-    OnUpdateScript = ListInd(&ComponentsList, OnUpdateScript),
-    OnLateUpdateScript = ListInd(&ComponentsList, OnLateUpdateScript),
-    OnPhysicsUpdateScript = ListInd(&ComponentsList, OnPhysicsUpdateScript),
+    OnGameTickScript = ListInd(&ComponentsList, OnGameTickScript),
+    OnLateGameTickScript = ListInd(&ComponentsList, OnLateGameTickScript),
     UntypedScriptTag = ListInd(&ComponentsList, UntypedScriptTag),
     GameEventScript = ListInd(&ComponentsList, GameEventScript),
     TimerLinkScript = ListInd(&ComponentsList, TimerLinkScript),

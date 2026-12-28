@@ -1,9 +1,7 @@
 //! What a physics step has to report. The events are queued on the PhysicsManager of the world that was
 //! stepped (see Physics/CollisionManager.zig, which sends them), and the entities in them are that world's.
-//! StepBegin and PreSolve are the exceptions: dispatched synchronously, at the start of each step and before each
-//! substep's solver, and never queued.
+//! PreSolve is the exception: dispatched synchronously, before each substep's solver, and never queued.
 const Entity = @import("../ECSObjects/Entity.zig");
-const WorldManager = @import("../Core/WorldManager.zig");
 const Vec3 = @import("../Math/MathTypes.zig").Vec3;
 
 pub const EventCategories = enum {
@@ -17,24 +15,13 @@ pub const EventT = union(enum) {
     Default: DefaultEvent,
     CollisionBegin: CollisionBeginEvent,
     CollisionEnd: CollisionEndEvent,
-    StepBegin: StepBeginEvent,
     PreSolve: PreSolveEvent,
 };
 
 pub const DefaultEvent = struct {};
 
-/// A fixed physics step is about to start on mWorld. Dispatched synchronously (EventManager.Dispatch), never
-/// queued: what listens runs right then, before the step and once per step, at the physics' own fixed rate
-/// rather than once a frame. The program runs the world's OnPhysicsUpdate scripts on it. A force applied while
-/// handling it pushes for the whole step
-pub const StepBeginEvent = struct {
-    mWorld: *WorldManager,
-    //the length of the step in seconds, the same every step
-    mDT: f32,
-};
-
 /// The solver is about to act on a solid contact, one of whose colliders asked for this (ColliderComponent
-/// mPreSolveEvents). Dispatched synchronously like StepBegin, never queued, once per such contact every substep, and
+/// mPreSolveEvents). Dispatched synchronously (EventManager.Dispatch), never queued, once per such contact every substep, and
 /// from the middle of the step: the contact lists are live, so whatever listens may only read the world and decide
 /// mEnabled. It must not create, delete or move anything. The program runs the two main objects' OnPreSolve scripts
 /// on it. Trigger contacts are never handed over, nothing solves them

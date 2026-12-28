@@ -16,7 +16,7 @@ const ColliderComponent = EntityComponents.ColliderComponent;
 const RigidBodyComponent = EntityComponents.RigidBodyComponent;
 const TransformComponent = EntityComponents.TransformComponent;
 const OnCollisionBeginScript = EntityComponents.OnCollisionBeginScript;
-const OnUpdateScript = EntityComponents.OnUpdateScript;
+const OnGameTickScript = EntityComponents.OnGameTickScript;
 const StaticBodyTag = EntityComponents.StaticBodyTag;
 const KinematicBodyTag = EntityComponents.KinematicBodyTag;
 const MainObjectComponent = EntityComponents.MainObjectComponent;
@@ -85,12 +85,10 @@ fn MakeBall(engine_context: *EngineContext, scene: Scene, position: Vec3(f32), v
 /// One physics substep's worth of time, the dt the passes below are run with
 const SUBSTEP_DT: f32 = 1.0 / 120.0;
 
-/// One frame's physics as the loop runs it: the world's tree built over what is in it now (the top of the frame),
-/// then the world's physics step
+/// One game step's physics: the world's tree built over what is in it now, then the world's physics step
 fn PhysicsFrame(engine_context: *EngineContext) !void {
     try engine_context.mEditorWorld.BuildBVH(engine_context);
-    engine_context.mScheduler.BeginLoop(engine_context, 0, &.{.Editor});
-    try engine_context.mEditorWorld.OnPhysicsUpdate(engine_context);
+    try engine_context.mEditorWorld.StepPhysics(engine_context);
 }
 
 /// The collision half of one physics substep, in the order PhysicsManager.OnUpdate runs it, with the bodies left
@@ -729,8 +727,7 @@ fn DistanceSlidOnSlope(degrees: f32, rates: TickRates.Rates, slippery: bool) !f3
     const scene = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
     _ = try scene.AddComponent(engine_context, ScenePhysicsComponent{});
 
-    engine_context.mTickRates.mRates = rates;
-    engine_context.mDT = rates.StepSeconds();
+    engine_context.mEditorWorld.mClocks.Start(rates);
 
     const slope = Quat(f32).FromAxisAngle(.{ .x = 0, .y = 0, .z = 1 }, std.math.degreesToRadians(degrees));
 
@@ -877,7 +874,7 @@ test "handing a collision to scripts that have nothing to run is skipped" {
     const collision_script = try ECSObject.Core(Entity).AddScript(pair.ball, engine_context, .uninit);
     _ = try collision_script.AddComponent(engine_context, OnCollisionBeginScript{});
     const update_script = try ECSObject.Core(Entity).AddScript(pair.ball, engine_context, .uninit);
-    _ = try update_script.AddComponent(engine_context, OnUpdateScript{});
+    _ = try update_script.AddComponent(engine_context, OnGameTickScript{});
 
     //the update script is passed over for not being a collision script, the collision script for
     //having no asset, and the wall for having no scripts at all
@@ -1495,25 +1492,6 @@ test "a child tagged MainObjectComponent is a main object of its own" {
     try std.testing.expectEqual(parts.collider.mID, contact.mTargetBody.mID);
 }
 
-/// Stands in for the program running OnPhysicsUpdate scripts, which tests can't build: it listens for each physics
-/// step beginning, the way the program does, counts them, and pushes `mBody` with `mForce` on each one
-const StepListener = struct {
-    mSteps: usize = 0,
-    mBody: ?Entity = null,
-    mForce: Vec3(f32) = .{ .x = 0, .y = 0, .z = 0 },
-
-    fn OnEvent(self: *StepListener, _: *EngineContext, event: *const PhysicsEvent) anyerror!EventResult {
-        switch (event.*) {
-            .StepBegin => {
-                self.mSteps += 1;
-                if (self.mBody) |body| body.GetComponentMut(RigidBodyComponent).?.ApplyForce(self.mForce);
-            },
-            else => {},
-        }
-        return .Continue;
-    }
-};
-
 /// Stands in for the program's pre-solve handler, which runs OnPreSolve scripts: counts the contacts it is handed and
 /// decides them by one rule
 const PreSolveListener = struct {
@@ -1657,31 +1635,7 @@ test "handing a contact to pre-solve scripts that have nothing to run keeps it" 
     try std.testing.expect(enabled);
 }
 
-test "the physics update runs once at the start of every fixed step" {
-    const world = try TestWorld.Init();
-    defer world.Deinit();
-    const engine_context = world.mEngineContext;
-
-    var listener: StepListener = .{};
-    engine_context.mEditorWorld.mPhysicsManager.SetSyncCallback(&listener, StepListener.OnEvent);
-
-    //a frame of exactly one step
-    engine_context.mDT = 1.0 / 60.0;
-    try PhysicsFrame(engine_context);
-    try std.testing.expectEqual(@as(usize, 1), listener.mSteps);
-
-    //a slow frame two and a half steps long: two steps, half a step left over
-    engine_context.mDT = 2.5 / 60.0;
-    try PhysicsFrame(engine_context);
-    try std.testing.expectEqual(@as(usize, 3), listener.mSteps);
-
-    //a fast frame a quarter of a step long: still short of one
-    engine_context.mDT = 0.25 / 60.0;
-    try PhysicsFrame(engine_context);
-    try std.testing.expectEqual(@as(usize, 3), listener.mSteps);
-}
-
-test "a force applied as a step begins pushes for the whole step" {
+test "a force applied before a step pushes for the whole step" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
@@ -1690,14 +1644,14 @@ test "a force applied as a step begins pushes for the whole step" {
     const body = try MakeMovingBody(engine_context, scene, EntityComponents.DynamicBodyTag, .{ .x = 0, .y = 0, .z = 0 });
     try body.SetMass(engine_context, 2);
 
-    var listener: StepListener = .{ .mBody = body, .mForce = .{ .x = 12, .y = 0, .z = 0 } };
-    engine_context.mEditorWorld.mPhysicsManager.SetSyncCallback(&listener, StepListener.OnEvent);
-
+    const force = Vec3(f32){ .x = 12, .y = 0, .z = 0 };
     //12 / 2 for the whole 1/60 of a step is 0.1, both substeps. Let go of after each substep, it was half that
+    body.GetComponentMut(RigidBodyComponent).?.ApplyForce(force);
     try PhysicsFrame(engine_context);
     try std.testing.expectApproxEqAbs(@as(f32, 0.1), VelocityOf(body).x, eps);
 
     //pushed again on the next step, because it was applied again
+    body.GetComponentMut(RigidBodyComponent).?.ApplyForce(force);
     try PhysicsFrame(engine_context);
     try std.testing.expectApproxEqAbs(@as(f32, 0.2), VelocityOf(body).x, eps);
 }
@@ -1711,7 +1665,7 @@ test "a force lasts only for the step it was applied in" {
     const body = try MakeMovingBody(engine_context, scene, EntityComponents.DynamicBodyTag, .{ .x = 0, .y = 0, .z = 0 });
     try body.SetMass(engine_context, 2);
 
-    //applied once, the way a once a frame script would: it reaches the next step, and no step after that
+    //applied once: it reaches the next step, and no step after that
     body.GetComponentMut(RigidBodyComponent).?.ApplyForce(.{ .x = 12, .y = 0, .z = 0 });
 
     try PhysicsFrame(engine_context);
@@ -1756,9 +1710,8 @@ test "a constant force adds up with gravity and with the forces applied for the 
     try body.SetMass(engine_context, 2);
     _ = try body.AddComponent(engine_context, ConstantForceComponent{ .mForce = .{ .x = 0, .y = 30, .z = 0 } });
 
-    //the step's own force, the way an OnPhysicsUpdate script would apply it
-    var listener: StepListener = .{ .mBody = body, .mForce = .{ .x = 0, .y = 6, .z = 0 } };
-    engine_context.mEditorWorld.mPhysicsManager.SetSyncCallback(&listener, StepListener.OnEvent);
+    //the step's own force, the way an OnGameTick script would apply it
+    body.GetComponentMut(RigidBodyComponent).?.ApplyForce(.{ .x = 0, .y = 6, .z = 0 });
 
     //-10 from gravity, 30 / 2 = 15 from the constant force, 6 / 2 = 3 from the step's: 8 a second, for 1/60 of one
     try PhysicsFrame(engine_context);

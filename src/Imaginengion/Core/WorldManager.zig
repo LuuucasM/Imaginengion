@@ -183,9 +183,9 @@ fn _ECSs(self: *WorldManager) struct { *EManager.ECSManagerT, *GCManager.ECSMana
     return .{ &self.mEManager.mECSManager, &self.mGCManager.mECSManager, &self.mPManager.mECSManager, &self.mSManager.mECSManager, &self.mCodeTimers.mECSManager };
 }
 
-/// Steps this world's physics by the frame's time
-pub fn OnPhysicsUpdate(self: *WorldManager, engine_context: *EngineContext) !void {
-    try self.mPhysicsManager.OnUpdate(engine_context, self);
+/// One step of this world's physics, in each of its game steps
+pub fn StepPhysics(self: *WorldManager, engine_context: *EngineContext) !void {
+    try self.mPhysicsManager.Step(engine_context, self);
 }
 
 /// Points every event manager under this world at the engine-wide synchronous listener.

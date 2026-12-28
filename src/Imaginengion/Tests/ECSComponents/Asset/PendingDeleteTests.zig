@@ -108,7 +108,7 @@ test "a mark can come off again, for a file that was only briefly missing" {
         .mTime = std.Io.Timestamp.now(engine_context.Io(), .awake),
     });
 
-    //the sweep clears the mark synchronously, so the same OnUpdate no longer sees the asset as
+    //the sweep clears the mark synchronously, so the same OnGameTick no longer sees the asset as
     //pending rather than it lingering until end of frame
     try asset_manager.mECSManager.RemoveComponentSync(engine_context, asset_id, @TypeOf(asset_manager.mECSManager).ComponentInd(PendingDelete));
 
@@ -123,7 +123,7 @@ test "a mark can come off again, for a file that was only briefly missing" {
     try std.testing.expect(asset_manager.mECSManager.HasComponent(PendingDelete, asset_id));
 }
 
-test "OnUpdate stats every file on the job pool: a missing one is marked, a changed one is caught up, the rest stay" {
+test "OnGameTick stats every file on the job pool: a missing one is marked, a changed one is caught up, the rest stay" {
     const test_context = try TestContext.Init();
     defer test_context.Deinit();
     const engine_context = test_context.mEngineContext;

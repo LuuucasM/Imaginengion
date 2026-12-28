@@ -409,7 +409,7 @@ test "a script's code gives its owner, variables and hooks, whatever it calls it
         \\Bird: IM.Tmpl(Layer) = .uninit,
         \\//Old: IM.Entity = .uninit,
         \\//pub fn OnKeyPressed(self: *@This(), engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult {}
-        \\pub fn OnUpdate(self: *@This(), _: *IM.EngineContext, _: Layer) !IM.ScriptResult { _ = self; return .Continue; }
+        \\pub fn OnGameTick(self: *@This(), _: *IM.EngineContext, _: Layer) !IM.ScriptResult { _ = self; return .Continue; }
         \\fn Helper(self: *@This(), a: u32, owner: IM.Entity) void { _ = .{ self, a, owner }; }
     );
     //a local type called what an object type is called is its own type
@@ -428,7 +428,7 @@ test "a script's code gives its owner, variables and hooks, whatever it calls it
 
     const on_scene = FindScriptFile(&result, "scripts/OnScene.zig");
     try std.testing.expectEqual(.Scene, on_scene.mOwner.?);
-    try ExpectPaths(&.{"OnUpdate"}, on_scene.mFunctions.items);
+    try ExpectPaths(&.{"OnGameTick"}, on_scene.mFunctions.items);
     try std.testing.expectEqual(5, on_scene.mVariables.items.len);
     try std.testing.expectEqualStrings("Speed", on_scene.mVariables.items[0].mName);
     try std.testing.expectEqual(null, on_scene.mVariables.items[0].mObject);
@@ -509,7 +509,7 @@ test "UUID links find their objects in any file, however the UUID is saved" {
         \\Score: IM.GameContext = .uninit,
         \\Speed: f32 = 1.0,
         \\Next: IM.ObjectFile(IM.SceneLayer) = .uninit,
-        \\pub fn OnUpdate(self: *@This(), engine_context: *IM.EngineContext, owner: IM.SceneLayer) !IM.ScriptResult { _ = .{ self, engine_context, owner }; return .Continue; }
+        \\pub fn OnGameTick(self: *@This(), engine_context: *IM.EngineContext, owner: IM.SceneLayer) !IM.ScriptResult { _ = .{ self, engine_context, owner }; return .Continue; }
     );
 
     const result = try game.Walk();
@@ -561,21 +561,21 @@ test "the checks say which saved values, refs, owners and links are wrong" {
     try game.Write("scripts/Good.zig",
         \\const IM = @import("IM");
         \\Next: IM.ObjectFile(IM.SceneLayer) = .uninit,
-        \\pub fn OnUpdate(self: *@This(), engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult { _ = .{ self, engine_context, owner }; return .Continue; }
+        \\pub fn OnGameTick(self: *@This(), engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult { _ = .{ self, engine_context, owner }; return .Continue; }
     );
     //object variables left empty are fine: code can set those, unlike file variables
     try game.Write("scripts/Links.zig",
         \\const IM = @import("IM");
         \\Dangling: IM.Entity = .uninit,
         \\WrongKind: IM.Entity = .uninit,
-        \\pub fn OnUpdate(self: *@This(), engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult { _ = .{ self, engine_context, owner }; return .Continue; }
+        \\pub fn OnGameTick(self: *@This(), engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult { _ = .{ self, engine_context, owner }; return .Continue; }
     );
     try game.Write("scripts/OnPlayer.zig",
         \\const IM = @import("IM");
-        \\pub fn OnUpdate(self: *@This(), engine_context: *IM.EngineContext, _: IM.Player) !IM.ScriptResult { _ = .{ self, engine_context }; return .Continue; }
+        \\pub fn OnGameTick(self: *@This(), engine_context: *IM.EngineContext, _: IM.Player) !IM.ScriptResult { _ = .{ self, engine_context }; return .Continue; }
     );
     try game.Write("scripts/Event.zig", "pub const Phase = 0;");
-    try game.Write("scripts/Broken.zig", "pub fn OnUpdate(self: *@This() {");
+    try game.Write("scripts/Broken.zig", "pub fn OnGameTick(self: *@This() {");
 
     const result = try game.Walk();
     const checks = try ForestChecks.Run(game.mArena.allocator(), &result, &.{});
@@ -642,7 +642,7 @@ test "the whole forest and the checks are printed as the report shows them" {
         \\Self: IM.Entity = .uninit,
         \\Lost: IM.Entity = .uninit,
         \\Next: IM.ObjectFile(IM.SceneLayer) = .uninit,
-        \\pub fn OnUpdate(self: *@This(), engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult { _ = .{ self, engine_context, owner }; return .Continue; }
+        \\pub fn OnGameTick(self: *@This(), engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult { _ = .{ self, engine_context, owner }; return .Continue; }
     );
 
     const result = try game.Walk();
@@ -668,7 +668,7 @@ test "the whole forest and the checks are printed as the report shows them" {
         \\        Next: IM.ObjectFile(IM.SceneLayer) = scenes/Main.imsc
         \\        Old: (not in the script) = true
         \\Code files:
-        \\  scripts/Ball.zig: goes on Entity, OnUpdate
+        \\  scripts/Ball.zig: goes on Entity, OnGameTick
         \\    Speed: f32
         \\    Self: IM.Entity
         \\    Lost: IM.Entity

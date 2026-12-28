@@ -2,9 +2,9 @@
 //! when it comes into the world, saves only its settings, and TimerSystem lists it on the pass it ends. No window,
 //! renderer or asset manager needed. Run with `zig build test-engine`.
 const std = @import("std");
+const TestClocks = @import("TestClocks.zig");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
-const WorldClocks = @import("../../Core/WorldClocks.zig");
 const Timer = @import("../../Core/Timer.zig");
 const TextSerializer = @import("../../Serializer/TextSerializer.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
@@ -52,8 +52,8 @@ const TestWorld = struct {
 
     /// Runs the world's game for `seconds`, in passes no longer than its clocks take at once
     fn RunFor(self: *TestWorld, seconds: i64) void {
-        const pass = WorldClocks.MAX_STEP_NS;
-        for (0..@intCast(@divExact(seconds * S, pass))) |_| self.mEngineContext.mEditorWorld.mClocks.Advance(pass);
+        const pass = TestClocks.QUARTER;
+        for (0..@intCast(@divExact(seconds * S, pass))) |_| TestClocks.Advance(&self.mEngineContext.mEditorWorld.mClocks, pass);
     }
 
     /// A new object of type obj_t, made the way the editor makes one (`blank` for one to load a file into)
@@ -135,7 +135,7 @@ test "TimerSystem lists the objects whose timer ended this pass, by type" {
 
     //two seconds in quarter-second passes: the spawner every other pass, the rules at 1 s, the level at 2 s
     for (1..9) |pass| {
-        world_manager.mClocks.Advance(WorldClocks.MAX_STEP_NS);
+        TestClocks.Advance(&world_manager.mClocks, TestClocks.QUARTER);
         var ended = try TimerSystem.Run(engine_context, world_manager);
         const spawner_ended = pass % 2 == 0;
         try std.testing.expectEqual(@as(usize, @intFromBool(spawner_ended)), ended.Of(Entity).items.len);
@@ -146,8 +146,8 @@ test "TimerSystem lists the objects whose timer ended this pass, by type" {
         try std.testing.expectEqual(pass % 2 == 1, ended.IsEmpty());
     }
 
-    //a pass the world's game doesn't run: nothing ends, though the spawner is due on the next one
-    world_manager.mClocks.Hold();
+    //the start of the next tick, before its game step: the Game clock stands still, so nothing ends
+    world_manager.mClocks.BeginTick();
     var held = try TimerSystem.Run(engine_context, world_manager);
     try std.testing.expect(held.IsEmpty());
 }

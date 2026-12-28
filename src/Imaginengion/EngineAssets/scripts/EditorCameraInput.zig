@@ -65,7 +65,7 @@ _SlideTime: f32 = FRAME_SLIDE_TIME,
 /// (.claude/notes/editor-controls-plan.md). A drag only starts with a press over its view (InputManager.mEditorCamera,
 /// which the editor fills in), and keeps going wherever the mouse goes until its button comes up, the mouse hidden and
 /// held in place meanwhile. The wheel over the view zooms toward the mouse
-pub fn OnUpdate(self: *EditorCameraInput, engine_context: *EngineContext, owner: Entity) ScriptResult {
+pub fn OnGameTick(self: *EditorCameraInput, engine_context: *EngineContext, owner: Entity) ScriptResult {
     const input = &engine_context.mInputManager;
     const state = &input.mEditorCamera;
 

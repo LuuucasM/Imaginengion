@@ -9,7 +9,7 @@
 //! both with a BirdActions.Jump port share one binding. It holds no keys (those are the player's) and no script (a
 //! script reaches it through a link to its object).
 //!
-//! It says when it counts as having fired (FiresOn): the pass it was pressed, the pass it was released, or every pass
+//! It says when it counts as having fired (FiresOn): when it was pressed, when it was released, or every tick
 //! it is held. Whatever that is set to, anything can still read whether it is held and for how long.
 //!
 //! Only which action it is and when it fires are saved. Whether it is held, and since when, is only while running.
@@ -44,11 +44,11 @@ pub const ActionId = enum(u64) {
 
 /// When it counts as having fired
 pub const FiresOn = enum {
-    /// the pass it went down
+    /// when it went down
     Pressed,
-    /// the pass it came up
+    /// when it came up
     Released,
-    /// every pass it is down, and the pass of a tap that went down and up inside it
+    /// every tick it is down, and once for a tap that went down and up inside one
     WhileHeld,
 };
 
@@ -59,10 +59,13 @@ mFiresOn: FiresOn = .Pressed,
 //while running, never saved
 /// Whether it is held now
 mOn: bool = false,
-/// Whether it went down this pass
+/// Whether it went down since the scripts last ran (OnGameTick, for a game's): a press between two game steps waits for the
+/// next, and is over once that has run
 mStarted: bool = false,
-/// Whether it came up this pass
+/// Whether it came up since then
 mEnded: bool = false,
+/// Whether it went down in this tick: its links have run for it already (ActionInput.RunHeldLinks)
+mDownThisTick: bool = false,
 /// When it last went down, on its world's Unscaled clock (WorldClocks, ns), so input keeps time while the game is paused
 mStartTime: i64 = 0,
 /// The player whose input pushed it last, none when it was something else (an AI, a UI button)
@@ -95,14 +98,15 @@ pub fn Push(self: *ActionComponent, on: bool, now: i64, driver: Player) void {
     self.mOn = on;
     if (on) {
         self.mStarted = true;
+        self.mDownThisTick = true;
         self.mStartTime = now;
     } else {
         self.mEnded = true;
     }
 }
 
-/// Forgets what happened last pass, before this pass's pushes: whether it went down or came up. Held stays held
-pub fn NewPass(self: *ActionComponent) void {
+/// Forgets that it went down or came up, once the scripts have had their chance to read it. Held stays held
+pub fn Forget(self: *ActionComponent) void {
     self.mStarted = false;
     self.mEnded = false;
 }

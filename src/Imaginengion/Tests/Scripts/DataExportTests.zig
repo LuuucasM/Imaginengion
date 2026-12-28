@@ -93,7 +93,7 @@ test "a data file's instances start at its defaults or as a copy, kept apart fro
     //the same struct as a script's variables has instances of its own, so id 0 isn't the data file's
     const AsScript = struct {
         Damage: f32 = 1,
-        pub fn OnUpdate(_: *@This(), _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
+        pub fn OnGameTick(_: *@This(), _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
             return .Continue;
         }
     };

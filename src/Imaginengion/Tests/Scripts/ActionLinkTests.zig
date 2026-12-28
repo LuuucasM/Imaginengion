@@ -1,7 +1,7 @@
 //! Action links (Scripts/ActionLink.zig): a script variable naming one of the script's functions, listed in the script's
 //! table with a callable wrapper that also takes the player, and run when the port it points at fires: Pressed at its
 //! turn in the walk (where .Handled keeps the press from the ports after it), While Held on the press and then each later
-//! pass, Released when it comes up; and for pushes from code (PushAction) after the OnUpdate scripts, for no player. No
+//! pass, Released when it comes up; and for pushes from code (PushAction) after the OnGameTick scripts, for no player. No
 //! DLL is built: the script here is exported in-process (ScriptExport.Exports) and put straight onto an asset, as in
 //! TimerLinkTests. Run with `zig build test-engine`.
 const std = @import("std");
@@ -149,7 +149,8 @@ const TestWorld = struct {
     }
 
     fn NewPass(self: *TestWorld) !void {
-        try self.mEngineContext.mSystems.RunSystem(ActionInput.NewPass, self.mEngineContext, .{self.World()});
+        try self.mEngineContext.mSystems.RunSystem(ActionInput.Forget, self.mEngineContext, .{self.World()});
+        try self.mEngineContext.mSystems.RunSystem(ActionInput.NewTick, self.mEngineContext, .{self.World()});
     }
 
     fn Key(self: *TestWorld, key: ScanCodes, down: bool) !void {
@@ -164,7 +165,7 @@ const TestWorld = struct {
         try self.mEngineContext.mSystems.RunSystem(ActionInput.RunPushedLinks, self.mEngineContext, .{self.World()});
     }
 
-    /// A pass the way the game loop runs one with no keys: new pass, held links, (OnUpdate), pushed links
+    /// A pass the way the game loop runs one with no keys: new pass, held links, (OnGameTick), pushed links
     fn Pass(self: *TestWorld) !void {
         try self.NewPass();
         try self.HeldLinks();
@@ -304,7 +305,7 @@ test "a Released port's link runs when it comes up, a While Held one on the pres
     try std.testing.expectEqual(fire_key.mID, paddle.mPlayer.mID);
 }
 
-test "a push from code holds the port until code lets it up, its links running after the OnUpdate scripts for no player" {
+test "a push from code holds the port until code lets it up, its links running after the OnGameTick scripts for no player" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;

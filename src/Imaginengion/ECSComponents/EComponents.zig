@@ -58,14 +58,13 @@ pub const TmplRefComponent = @import("Shared/TmplRefComponent.zig");
 pub const MainObjectComponent = @import("../ECS/Components.zig").MainObjectComponent;
 
 const ScriptTags = @import("Shared/ScriptTags.zig");
-pub const OnUpdateScript = ScriptTags.EntityOnUpdateScript;
-pub const OnLateUpdateScript = ScriptTags.EntityOnLateUpdateScript;
+pub const OnGameTickScript = ScriptTags.EntityOnGameTickScript;
+pub const OnLateGameTickScript = ScriptTags.EntityOnLateGameTickScript;
 pub const OnCollisionBeginScript = ScriptTags.OnCollisionBeginScript;
 pub const OnPointerEventScript = ScriptTags.OnPointerEventScript;
 pub const OnUIEventScript = ScriptTags.OnUIEventScript;
 pub const OnCollisionEndScript = ScriptTags.OnCollisionEndScript;
 pub const OnPreSolveScript = ScriptTags.OnPreSolveScript;
-pub const OnPhysicsUpdateScript = ScriptTags.EntityOnPhysicsUpdateScript;
 pub const UntypedScriptTag = ScriptTags.UntypedScriptTag;
 pub const GameEventScript = ScriptTags.GameEventScript;
 pub const TimerLinkScript = ScriptTags.TimerLinkScript;
@@ -131,14 +130,13 @@ pub const ComponentsList = [_]type{
 
     //scripts
     ScriptComponent,
-    OnUpdateScript,
-    OnLateUpdateScript,
+    OnGameTickScript,
+    OnLateGameTickScript,
     OnCollisionBeginScript,
     OnPointerEventScript,
     OnUIEventScript,
     OnCollisionEndScript,
     OnPreSolveScript,
-    OnPhysicsUpdateScript,
     UntypedScriptTag,
     GameEventScript,
     TimerLinkScript,
@@ -226,14 +224,13 @@ pub const ComponentPanelList = [_]type{
 
 ///A list of all the scripts
 pub const ScriptsList = [_]type{
-    OnUpdateScript,
-    OnLateUpdateScript,
+    OnGameTickScript,
+    OnLateGameTickScript,
     OnCollisionBeginScript,
     OnPointerEventScript,
     OnUIEventScript,
     OnCollisionEndScript,
     OnPreSolveScript,
-    OnPhysicsUpdateScript,
     OnSpawnScript,
 };
 
@@ -265,14 +262,13 @@ pub const EComponents = enum(u16) {
     TransformDirtyTag = ListInd(&ComponentsList, TransformDirtyTag),
     ShouldRenderTag = ListInd(&ComponentsList, ShouldRenderTag),
     ScriptComponent = ListInd(&ComponentsList, ScriptComponent),
-    OnUpdateScript = ListInd(&ComponentsList, OnUpdateScript),
-    OnLateUpdateScript = ListInd(&ComponentsList, OnLateUpdateScript),
+    OnGameTickScript = ListInd(&ComponentsList, OnGameTickScript),
+    OnLateGameTickScript = ListInd(&ComponentsList, OnLateGameTickScript),
     OnCollisionBeginScript = ListInd(&ComponentsList, OnCollisionBeginScript),
     OnPointerEventScript = ListInd(&ComponentsList, OnPointerEventScript),
     OnUIEventScript = ListInd(&ComponentsList, OnUIEventScript),
     OnCollisionEndScript = ListInd(&ComponentsList, OnCollisionEndScript),
     OnPreSolveScript = ListInd(&ComponentsList, OnPreSolveScript),
-    OnPhysicsUpdateScript = ListInd(&ComponentsList, OnPhysicsUpdateScript),
     UntypedScriptTag = ListInd(&ComponentsList, UntypedScriptTag),
     GameEventScript = ListInd(&ComponentsList, GameEventScript),
     TimerLinkScript = ListInd(&ComponentsList, TimerLinkScript),

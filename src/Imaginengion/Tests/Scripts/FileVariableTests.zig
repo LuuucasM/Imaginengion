@@ -55,7 +55,7 @@ const Menu = struct {
     mGameContext: GameContextFile = .uninit,
     mPipe: EntityTmpl = .uninit,
 
-    pub fn OnUpdate(_: *Menu, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *Menu, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
         return .Continue;
     }
 };
@@ -67,7 +67,7 @@ const MenuEdited = struct {
     mPlayer: f32 = 0.5,
     mPipe: EntityTmpl = .uninit,
 
-    pub fn OnUpdate(_: *MenuEdited, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *MenuEdited, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
         return .Continue;
     }
 };

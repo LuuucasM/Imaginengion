@@ -11,7 +11,7 @@ pub const Name: []const u8 = "ConstantForceComponent";
 /// A push that stays on a body: physics applies it at the start of every step, alongside gravity and whatever
 /// scripts apply, until it is changed. For a fixed push that is either on or off (a thruster, wind, a jetpack
 /// set on press and cleared on release). A push that has to be worked out each step from the body's state (a
-/// spring, steering, drag) belongs in an OnPhysicsUpdate script instead.
+/// spring, steering, drag) belongs in an OnGameTick script instead.
 /// On the entity with the RigidBodyComponent, and only a dynamic body is moved by it. In newtons, the same as
 /// RigidBodyComponent.ApplyForce. Both fields apply at once, so one body can have wind and a thruster
 //in world space: the same direction however the body is turned, e.g. wind

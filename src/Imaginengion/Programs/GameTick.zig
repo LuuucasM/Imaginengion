@@ -1,16 +1,17 @@
-//! What a world being played does each pass of the loop, written once for a built game (GameProgram, on mGameWorld) and
-//! for the editor's Play (EditorProgram, on mSimulateWorld). In two parts:
-//!   - Tick: its input. The ports, and what the player did (Inputs/TickInput.zig) handed out to its scripts
-//!   - GameStep: its game. Timers, OnUpdate, physics, animation, late update
-//! A program calls each once a pass, the step after the tick, and at the end of the pass handles what the game asked to
-//! have deleted (WorldManager.ProcessDeletes). Both are to run by the scheduler's count instead, 0 or more times a pass
-//! (.claude/notes/timeline-plan.md, build step 4).
+//! What a world being played does, written once for a built game (GameProgram, on mGameWorld) and for the editor's Play
+//! (EditorProgram, on mSimulateWorld). It goes by fixed ticks, not by passes of the loop: a pass runs the ones that are due
+//! (Run), often none on a fast machine, and draws whatever they left.
+//!   - A tick (Tick) is a fixed length of real time: the player's input, the ports, the UI, timers on the Unscaled clock,
+//!     and the deletes asked for. They keep coming while the game is paused or slowed, so a pause menu works
+//!   - A game step (GameStep) is a fixed length of game time, inside a tick: timers, OnGameTick, physics, animation,
+//!     OnLateGameTick. One a tick at normal speed, fewer in slow motion, more sped up, none while paused (WorldClocks)
 //!
-//! What is this machine's own rather than the game's stays with the programs: reading the window's events, assets,
-//! layout, drawing, sound.
+//! What is this machine's own rather than the game's stays with the programs, once a pass: reading the window's events,
+//! assets, layout, drawing, sound.
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
+const WorldManager = @import("../Core/WorldManager.zig");
 const WorldType = EngineContext.WorldType;
 const TimerSystem = @import("../Core/TimerSystem.zig");
 const ActionInput = @import("../Inputs/ActionInput.zig");
@@ -29,8 +30,9 @@ const SceneComponents = @import("../ECSComponents/SComponents.zig");
 const PlayerComponents = @import("../ECSComponents/PComponents.zig");
 const GameContextComponents = @import("../ECSComponents/GCComponents.zig");
 
-/// The world's tree of what takes up space, which finding what the pointer is over walks: before the input is gathered.
-/// Right after the last pass's deletes, so what is in the world can't change until the next ones
+/// The world's tree of what takes up space, for finding what the pointer is over, physics and drawing. Right after the
+/// deletes, so what is in the world can't change until the next ones. Once a pass before the input is gathered, and again
+/// between two ticks of one pass
 pub fn BuildTree(comptime world_type: WorldType, engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("Build BVH", @src());
     defer zone.Deinit();
@@ -39,27 +41,77 @@ pub fn BuildTree(comptime world_type: WorldType, engine_context: *EngineContext)
     @field(engine_context.mEngineStats, @tagName(world_type) ++ "WorldStats").mBVHStats.Collect(world.mBVH);
 }
 
-/// The world's input. Takes all of `input`, leaving it empty: `program.HandOutInput(engine_context, input)` hands it out,
-/// what the pointer is over, the presses, the clicks and what the UI makes of them, to the ports, the UI and the scripts
-/// they are for. Nothing in here looks at the window or the mouse as they are now, only at `input`
+/// Runs the world's ticks that are due this pass (Scheduler). The first takes all of `input`; with none due it stays, for
+/// the next pass to add to. `program` has HandOutInput (see Tick) and IsPlaying(): false once the input or a script has
+/// ended the game, when nothing more of it runs
+pub fn Run(comptime world_type: WorldType, engine_context: *EngineContext, program: anytype, input: *TickInput) !void {
+    const zone = Tracy.ZoneInit("GameTick::Run(" ++ @tagName(world_type) ++ ")", @src());
+    defer zone.Deinit();
+    const ticks = engine_context.mScheduler.HowMany(.Tick, world_type);
+    //normally 0 or 1, and climbing means the game is falling behind real time
+    Tracy.Plot("Game/Ticks Per Pass", .{ .color = 0xF44336 }, ticks);
+    for (0..ticks) |i| {
+        if (i > 0) try BuildTree(world_type, engine_context);
+        try Tick(world_type, engine_context, program, input);
+        if (!program.IsPlaying()) return;
+    }
+}
+
+/// One tick. Takes all of `input`, leaving it empty: `program.HandOutInput(engine_context, input)` hands it out, what the
+/// pointer is over, the presses, the clicks and what the UI makes of them, to the ports, the UI and the scripts they are
+/// for. Nothing in here looks at the window, the mouse or the real clock as they are now, only at `input`
 pub fn Tick(comptime world_type: WorldType, engine_context: *EngineContext, program: anytype, input: *TickInput) !void {
     const zone = Tracy.ZoneInit("GameTick::Tick(" ++ @tagName(world_type) ++ ")", @src());
     defer zone.Deinit();
     const world = engine_context.World(world_type);
+    const clocks = &world.mClocks;
+    const action_input = &world.mActionInput;
+    clocks.BeginTick();
+    engine_context.mInputManager.mRelativeMouseRequested = false;
 
-    defer input.Clear();
-
-    //the action ports pressed last tick forget it, before this tick's presses
-    try engine_context.mSystems.RunSystem(ActionInput.NewPass, engine_context, .{world});
-    world.mActionInput.mMouse = input.mMouse;
-    try program.HandOutInput(engine_context, input);
+    //before this tick's presses
+    try engine_context.mSystems.RunSystem(ActionInput.NewTick, engine_context, .{world});
+    action_input.AddMouse(input.mMouse);
+    {
+        defer input.Clear();
+        try program.HandOutInput(engine_context, input);
+    }
+    if (!program.IsPlaying()) return;
     //the links of the action ports still held from an earlier tick, after this tick's presses
     try engine_context.mSystems.RunSystem(ActionInput.RunHeldLinks, engine_context, .{world});
+    //the timers on the Unscaled clock: only that one has moved
+    try RunTimers(engine_context, world);
+
+    var steps: u32 = 0;
+    clocks.AddGameTime();
+    while (clocks.NextStep()) : (steps += 1) try GameStep(world_type, engine_context);
+    if (steps == 0) {
+        //what the input and the timers set off is still seen to: a menu that opened, an event its button sent
+        try ScriptsProcessor.RunSpawnHooks(engine_context, world);
+        try RunSentThings(engine_context, world);
+        try ScriptsProcessor.ProcessGameEvents(engine_context, world, .AfterPhysics);
+        //in slow motion a press waits for the OnGameTick that reads it. Paused, it isn't kept for when the game goes on
+        if (clocks.IsPaused()) try engine_context.mSystems.RunSystem(ActionInput.Forget, engine_context, .{world});
+    }
+
+    //whether the game wants the mouse locked: asked for each time its scripts run, so it holds until they run and don't
+    const asked = engine_context.mInputManager.mRelativeMouseRequested;
+    if (asked or steps > 0 or clocks.IsPaused()) action_input.mLocksMouse = asked;
+    engine_context.mInputManager.mRelativeMouseRequested = false;
+
+    try world.ProcessDeletes(engine_context);
 }
 
-/// The world's game moved on by its Game clock's step. After the tick, so what the scripts do with its input is
-/// simulated in the same pass
-pub fn GameStep(comptime world_type: WorldType, engine_context: *EngineContext) !void {
+/// The timers that ended, on whichever clock moved last, and what is linked to them: the script functions listening to a
+/// timer, then the functions of the timers started from code
+fn RunTimers(engine_context: *EngineContext, world: *WorldManager) !void {
+    const ended_timers = try engine_context.mSystems.RunSystem(TimerSystem, engine_context, .{world});
+    try ScriptsProcessor.RunTimerLinks(engine_context, world, ended_timers);
+    try ScriptsProcessor.RunCodeTimers(engine_context, world);
+}
+
+/// One game step, which the Game clock has just moved on by
+fn GameStep(comptime world_type: WorldType, engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("GameTick::GameStep(" ++ @tagName(world_type) ++ ")", @src());
     defer zone.Deinit();
     const world = engine_context.World(world_type);
@@ -67,23 +119,17 @@ pub fn GameStep(comptime world_type: WorldType, engine_context: *EngineContext) 
     {
         const game_logic_zone = Tracy.ZoneInit("Game Logic Section", @src());
         defer game_logic_zone.Deinit();
-
-        //the timers that ended this step, and the script functions linked to them, before the OnUpdate scripts
-        const ended_timers = try engine_context.mSystems.RunSystem(TimerSystem, engine_context, .{world});
-        try ScriptsProcessor.RunTimerLinks(engine_context, world, ended_timers);
-        //then the functions of the timers started from code that ended
-        try ScriptsProcessor.RunCodeTimers(engine_context, world);
-
+        try RunTimers(engine_context, world);
         //before physics, so what reacts is simulated this step too
-        try RunUpdateScripts(world_type, engine_context);
+        try RunGameTickScripts(world_type, engine_context);
     }
     {
         const physics_zone = Tracy.ZoneInit("Physics Section", @src());
         defer physics_zone.Deinit();
-        try world.OnPhysicsUpdate(engine_context);
+        try world.StepPhysics(engine_context);
 
         //what the step queued. processed here and not inside the step, so whatever reacts is free to move or delete
-        //what it hit, and before the animations and late updates so they see the result
+        //what it hit, and before the animations and late scripts so they see the result
         var callback_list: std.DoublyLinkedList = .{};
         var physics_event_callback = PhysicsManager.EventManagerT.EventCallback{ .mCtx = engine_context, .mCallbackFn = ScriptsProcessor.OnPhysicsEvent };
         callback_list.append(&physics_event_callback.mNode);
@@ -98,33 +144,39 @@ pub fn GameStep(comptime world_type: WorldType, engine_context: *EngineContext) 
         try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{world});
     }
     {
-        const late_update_zone = Tracy.ZoneInit("Late Update Section", @src());
-        defer late_update_zone.Deinit();
-        try RunLateUpdateScripts(world_type, engine_context);
+        const late_zone = Tracy.ZoneInit("Late Game Tick Section", @src());
+        defer late_zone.Deinit();
+        try RunLateGameTickScripts(world_type, engine_context);
     }
+    //the scripts have had their chance at what was pressed: a second step in this tick isn't a second press
+    try engine_context.mSystems.RunSystem(ActionInput.Forget, engine_context, .{world});
 }
 
-/// The world's OnUpdate scripts, the links of the ports they and other code pushed, and the game events all of that sent.
-/// The editor's own world has its scripts run with this too, though it isn't a game: no timers, no physics
-pub fn RunUpdateScripts(comptime world_type: WorldType, engine_context: *EngineContext) !void {
+/// The world's OnGameTick scripts, the links of the ports they and other code pushed, and the game events all of that sent.
+/// The editor's own world has its scripts run with this too, once a pass, though it isn't a game: no timers, no physics
+pub fn RunGameTickScripts(comptime world_type: WorldType, engine_context: *EngineContext) !void {
     const world = engine_context.World(world_type);
     //the game's rules first, then each player, each scene, and what is in them
-    _ = try ScriptsProcessor.RunScript(GameContext, GameContextComponents.OnUpdateScript, world_type, engine_context, .{});
-    _ = try ScriptsProcessor.RunScript(Player, PlayerComponents.OnUpdateScript, world_type, engine_context, .{});
-    _ = try ScriptsProcessor.RunScript(Scene, SceneComponents.OnUpdateScript, world_type, engine_context, .{});
-    //entities spawned since the last time, every one on the first: OnSpawn before their first OnUpdate
+    _ = try ScriptsProcessor.RunScript(GameContext, GameContextComponents.OnGameTickScript, world_type, engine_context, .{});
+    _ = try ScriptsProcessor.RunScript(Player, PlayerComponents.OnGameTickScript, world_type, engine_context, .{});
+    _ = try ScriptsProcessor.RunScript(Scene, SceneComponents.OnGameTickScript, world_type, engine_context, .{});
+    //entities spawned since the last time, every one on the first: OnSpawn before their first OnGameTick
     try ScriptsProcessor.RunSpawnHooks(engine_context, world);
-    _ = try ScriptsProcessor.RunScript(Entity, EntityComponents.OnUpdateScript, world_type, engine_context, .{});
-    //the links of the action ports code pushed, the OnUpdate scripts' pushes among them
+    _ = try ScriptsProcessor.RunScript(Entity, EntityComponents.OnGameTickScript, world_type, engine_context, .{});
+    try RunSentThings(engine_context, world);
+}
+
+/// The links of the ports code pushed, then the game events sent
+fn RunSentThings(engine_context: *EngineContext, world: *WorldManager) !void {
     try engine_context.mSystems.RunSystem(ActionInput.RunPushedLinks, engine_context, .{world});
     try ScriptsProcessor.ProcessGameEvents(engine_context, world, .AfterUpdate);
 }
 
-/// The world's OnLateUpdate scripts. Everything is where physics and the animations left it: what follows something else
+/// The world's OnLateGameTick scripts. Everything is where physics and the animations left it: what follows something else
 /// (a camera) reads it here
-pub fn RunLateUpdateScripts(comptime world_type: WorldType, engine_context: *EngineContext) !void {
-    _ = try ScriptsProcessor.RunScript(GameContext, GameContextComponents.OnLateUpdateScript, world_type, engine_context, .{});
-    _ = try ScriptsProcessor.RunScript(Player, PlayerComponents.OnLateUpdateScript, world_type, engine_context, .{});
-    _ = try ScriptsProcessor.RunScript(Scene, SceneComponents.OnLateUpdateScript, world_type, engine_context, .{});
-    _ = try ScriptsProcessor.RunScript(Entity, EntityComponents.OnLateUpdateScript, world_type, engine_context, .{});
+pub fn RunLateGameTickScripts(comptime world_type: WorldType, engine_context: *EngineContext) !void {
+    _ = try ScriptsProcessor.RunScript(GameContext, GameContextComponents.OnLateGameTickScript, world_type, engine_context, .{});
+    _ = try ScriptsProcessor.RunScript(Player, PlayerComponents.OnLateGameTickScript, world_type, engine_context, .{});
+    _ = try ScriptsProcessor.RunScript(Scene, SceneComponents.OnLateGameTickScript, world_type, engine_context, .{});
+    _ = try ScriptsProcessor.RunScript(Entity, EntityComponents.OnLateGameTickScript, world_type, engine_context, .{});
 }

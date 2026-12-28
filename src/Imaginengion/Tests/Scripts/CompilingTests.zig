@@ -15,7 +15,7 @@ const DataAsset = Assets.DataAsset;
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const ScriptComponent = EntityComponents.ScriptComponent;
 const DataComponent = EntityComponents.DataComponent;
-const OnUpdateScript = EntityComponents.OnUpdateScript;
+const OnGameTickScript = EntityComponents.OnGameTickScript;
 const UntypedScriptTag = EntityComponents.UntypedScriptTag;
 const ScriptABI = @import("../../Scripts/ScriptABI.zig");
 const ScriptExport = @import("../../Scripts/ScriptExport.zig");
@@ -30,7 +30,7 @@ const Chaser = struct {
     mTarget: Entity = .uninit,
     mSpeed: f32 = 7.0,
 
-    pub fn OnUpdate(_: *Chaser, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *Chaser, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
         return .Continue;
     }
 };
@@ -181,7 +181,7 @@ fn ExpectReady(entity: Entity, child: Entity) !void {
     const chaser = ChaserOf(entity).?;
     try std.testing.expectEqual(@as(f32, 3.5), chaser.mSpeed);
     try std.testing.expectEqual(child.mID, chaser.mTarget.mID);
-    try std.testing.expect(ScriptOf(entity).HasComponent(OnUpdateScript));
+    try std.testing.expect(ScriptOf(entity).HasComponent(OnGameTickScript));
     try std.testing.expect(!ScriptOf(entity).HasComponent(UntypedScriptTag));
     const looks = LooksOf(entity).?;
     try std.testing.expectEqual(@as(f32, 9), looks.Damage);
@@ -302,10 +302,10 @@ test "deleting an object while its script compiles, and undoing it, brings its s
     try ExpectReady(back, ChildOf(back));
 }
 
-/// A script whose OnUpdate is all there is to it, and the value it starts with
+/// A script whose OnGameTick is all there is to it, and the value it starts with
 fn RealScript(comptime speed: []const u8) []const u8 {
     return "const IM = @import(\"IM\");\nconst Self = @This();\nmSpeed: f32 = " ++ speed ++
-        ",\npub fn OnUpdate(_: *Self, _: *IM.EngineContext, _: IM.Entity) IM.ScriptResult {\n    return .Continue;\n}\n";
+        ",\npub fn OnGameTick(_: *Self, _: *IM.EngineContext, _: IM.Entity) IM.ScriptResult {\n    return .Continue;\n}\n";
 }
 
 test "two scripts of the same name in different folders are compiled for real, side by side, and one is waited for in a game being played" {
@@ -352,14 +352,14 @@ test "two scripts of the same name in different folders are compiled for real, s
     for (scripts, [_]f32{ 1.5, 2.5 }) |script, speed| {
         const instance = ScriptValues.InstanceOf(script.GetComponent(ScriptComponent).?).?;
         try std.testing.expectEqual(speed, @as(*const f32, @ptrCast(@alignCast(instance.mData))).*);
-        try std.testing.expect(script.HasComponent(OnUpdateScript));
+        try std.testing.expect(script.HasComponent(OnGameTickScript));
     }
 
     const played = try engine_context.mSimulateWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
     const entity = try played.CreateEntity(engine_context, Entity.DefaultConfig);
     handles[2].RetainAsset();
     const script = try @import("../../ECSObjects/ECSObject.zig").Core(Entity).AddScript(entity, engine_context, handles[2]);
-    try std.testing.expect(script.HasComponent(OnUpdateScript));
+    try std.testing.expect(script.HasComponent(OnGameTickScript));
 }
 
 /// A project of two scripts that both import the event Ping, compiled for real. Always in the same place, so only the first

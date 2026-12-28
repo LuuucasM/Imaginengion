@@ -1,8 +1,8 @@
-//! Which of a world's timers (TimerComponent) ended this pass: each one's EndedBetween over the stretch its clock moved
-//! this pass (WorldClocks). Nothing is written to the timers. Run once a pass for each world whose game runs, before its
-//! OnUpdate scripts:
+//! Which of a world's timers (TimerComponent) ended now: each one's EndedBetween over the stretch its clock last moved
+//! (WorldClocks). Nothing is written to the timers. Run at the start of each tick, for the ones on the Unscaled clock, and
+//! at the start of each game step, before the OnGameTick scripts, for the ones on the Game clock (Programs/GameTick.zig):
 //!     const ended = try engine_context.mSystems.RunSystem(TimerSystem, engine_context, .{world});
-//! What it hands back is in the world's Scratch, so it is gone by the next pass.
+//! What it hands back is in the world's Scratch, so it is gone by the next pass of the loop.
 const std = @import("std");
 const EngineContext = @import("EngineContext.zig");
 const WorldManager = @import("WorldManager.zig");
@@ -21,7 +21,7 @@ pub const Name = "TimerSystem";
 /// then each player, each scene, and what is in them
 pub const ObjectTypes = .{ GameContext, Player, Scene, Entity };
 
-/// The objects whose timer ended this pass, by type
+/// The objects whose timer ended now, by type
 pub const Ended = struct {
     mGameContexts: std.ArrayList(GameContext.Type) = .empty,
     mPlayers: std.ArrayList(Player.Type) = .empty,
@@ -39,12 +39,12 @@ pub const Ended = struct {
         };
     }
 
-    /// The ids of the objects of type obj_t whose timer ended this pass
+    /// The ids of the objects of type obj_t whose timer ended now
     pub fn Ids(self: *const Ended, comptime obj_t: type) []const obj_t.Type {
         return @constCast(self).Of(obj_t).items;
     }
 
-    /// Whether no timer ended this pass
+    /// Whether no timer ended now
     pub fn IsEmpty(self: *const Ended) bool {
         return self.mGameContexts.items.len == 0 and self.mPlayers.items.len == 0 and self.mScenes.items.len == 0 and self.mEntities.items.len == 0;
     }

@@ -13,7 +13,7 @@ const Assets = @import("../../ECSComponents/AComponents.zig");
 const ScriptAsset = Assets.ScriptAsset;
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const TransformComponent = EntityComponents.TransformComponent;
-const OnUpdateScript = EntityComponents.OnUpdateScript;
+const OnGameTickScript = EntityComponents.OnGameTickScript;
 const ScriptABI = @import("../../Scripts/ScriptABI.zig");
 const ScriptExport = @import("../../Scripts/ScriptExport.zig");
 const ScriptsProcessor = @import("../../Scripts/ScriptsProcessor.zig");
@@ -29,7 +29,7 @@ var gSeen: Seen = .{};
 
 /// Makes a new entity with a transform, and looks for it
 const Spawner = struct {
-    pub fn OnUpdate(_: *Spawner, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *Spawner, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
         const entity_ecs = &owner.mManager.mEManager.mECSManager;
         const transforms_before = entity_ecs.NumWithComponent(TransformComponent);
         const scene = owner.GetComponent(EntityComponents.EntitySceneComponent).?.mScene;
@@ -47,7 +47,7 @@ const SpawnerExports = ScriptExport.Exports(Spawner, "Spawner", &.{});
 
 /// Deletes the object it is on
 const SelfDeleter = struct {
-    pub fn OnUpdate(_: *SelfDeleter, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *SelfDeleter, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
         try owner.Delete(engine_context);
         gSeen.mOwnerAliveAfterDelete = owner.IsActive();
         return .Continue;
@@ -61,7 +61,7 @@ var gMoverResult: ScriptABI.ScriptResult = .Continue;
 /// Moves its owner to x = 7, then hands back gMoverResult. A hook's error becomes .Error before the runner sees it
 /// (ScriptExport.Finish), which logs it, so .Error is handed back as it is here to keep the test's log clean
 const Mover = struct {
-    pub fn OnUpdate(_: *Mover, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *Mover, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
         try owner.SetTranslation(engine_context, .{ .x = 7, .y = 0, .z = 0 });
         return gMoverResult;
     }
@@ -133,7 +133,7 @@ const TestWorld = struct {
     }
 
     fn RunUpdateScripts(self: *TestWorld) !void {
-        _ = try ScriptsProcessor.RunScript(Entity, OnUpdateScript, .Game, self.mEngineContext, .{});
+        _ = try ScriptsProcessor.RunScript(Entity, OnGameTickScript, .Game, self.mEngineContext, .{});
     }
 };
 
@@ -217,7 +217,7 @@ var gFailedSpawnUUID: u64 = 0;
 
 /// Makes a new entity in its owner's scene, then fails
 const SpawnsThenFails = struct {
-    pub fn OnUpdate(_: *SpawnsThenFails, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *SpawnsThenFails, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
         const scene = owner.GetComponent(EntityComponents.EntitySceneComponent).?.mScene;
         gFailedSpawn = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
         gFailedSpawnUUID = gFailedSpawn.GetComponent(EntityComponents.UUIDComponent).?.ID;
@@ -244,7 +244,7 @@ test "an object a failed hook made is gone after, out of the UUID map and its sc
 
 /// Deletes the object it is on, then fails
 const DeletesThenFails = struct {
-    pub fn OnUpdate(_: *DeletesThenFails, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *DeletesThenFails, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
         try owner.Delete(engine_context);
         return .Failed;
     }
@@ -266,7 +266,7 @@ test "an object a failed hook deleted is still there after the scripts are done"
 
 /// Gives the object it is on a UI element, which makes one in the UI manager, then fails
 const AddsUIThenFails = struct {
-    pub fn OnUpdate(_: *AddsUIThenFails, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *AddsUIThenFails, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
         _ = try owner.AddComponent(engine_context, EntityComponents.UIElementComponent{});
         return .Failed;
     }
@@ -302,7 +302,7 @@ var gCounted: u32 = 0;
 const Counter = struct {
     mCount: u32 = 0,
 
-    pub fn OnUpdate(self: *Counter, _: *EngineContext, _: Entity) !ScriptABI.ScriptResult {
+    pub fn OnGameTick(self: *Counter, _: *EngineContext, _: Entity) !ScriptABI.ScriptResult {
         self.mCount += 1;
         gCounted = self.mCount;
         return gCounterResult;
@@ -384,7 +384,7 @@ var gSenderResult: ScriptABI.ScriptResult = .Continue;
 
 /// Sends a game event and a UI event about the object it is on
 const Sender = struct {
-    pub fn OnUpdate(_: *Sender, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *Sender, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
         try owner.GetWorld().Emit(engine_context, Pinged{});
         try engine_context.mUIManager.Send(engine_context, owner, .{ .FocusGained = .{ .mTarget = owner } });
         return gSenderResult;
@@ -424,7 +424,7 @@ test "events a kept hook sends arrive, and events a failed hook sends never do" 
 
 /// Moves its owner, does something that can't be taken back, then fails
 const IrrevocableThenFails = struct {
-    pub fn OnUpdate(_: *IrrevocableThenFails, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *IrrevocableThenFails, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
         try owner.SetTranslation(engine_context, .{ .x = 7, .y = 0, .z = 0 });
         try engine_context.mTransactions.MarkIrrevocable("the test said so");
         return .Failed;
@@ -452,7 +452,7 @@ var gScoreboard: Entity = .uninit;
 
 /// Changes the scoreboard's AttribComponent, the way two Pong scripts would both change the game state
 const ScoreBumper = struct {
-    pub fn OnUpdate(_: *ScoreBumper, _: *EngineContext, _: Entity) !ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *ScoreBumper, _: *EngineContext, _: Entity) !ScriptABI.ScriptResult {
         const attrib = gScoreboard.GetComponentMut(EntityComponents.AttribComponent).?;
         attrib.mData = .default;
         return .Continue;
@@ -498,7 +498,7 @@ var gFirstLoadError: ?anyerror = null;
 
 /// Asks for an asset that isn't loaded yet on its first run. A per-frame hook, so it runs in a batch
 const LoadsAsset = struct {
-    pub fn OnUpdate(_: *LoadsAsset, engine_context: *EngineContext, _: Entity) !ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *LoadsAsset, engine_context: *EngineContext, _: Entity) !ScriptABI.ScriptResult {
         gLoadRuns += 1;
         //only the first run asks: run again on its own, it would really load, and there is no file
         if (gLoadRuns == 1) {

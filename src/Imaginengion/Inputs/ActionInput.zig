@@ -15,18 +15,20 @@
 //! click on a widget) goes only to the scenes above that one (Reach).
 //! The script functions linked to a port (Scripts/ActionLink.zig) run when it fires, by its Fires On: Pressed at its
 //! turn in the walk, where one handing back .Handled keeps the press from the ports after it (they are neither pushed
-//! nor held by it); While Held the same, then once each later pass while it is held (RunHeldLinks); Released when it
+//! nor held by it); While Held the same, then once each later tick while it is held (RunHeldLinks); Released when it
 //! comes up, in the order the press reached the ports, where .Handled changes nothing. Only when the port changes: a port
 //! another press already holds doesn't run its links again, nor keep the press from going on.
 //! Code pushes a port too (PushAction: AI, an on-screen button), holding it until code lets it up; its links run once
-//! the OnUpdate scripts are done (RunPushedLinks), for no player.
-//! Run for each world whose scripts run, in its inputs, before the timers and OnUpdate scripts that read the ports:
-//!     try engine_context.mSystems.RunSystem(ActionInput.NewPass, engine_context, .{world});
+//! the OnGameTick scripts are done (RunPushedLinks), for no player.
+//! Run for each world whose scripts run, in its inputs, before the timers and OnGameTick scripts that read the ports:
+//!     try engine_context.mSystems.RunSystem(ActionInput.NewTick, engine_context, .{world});
 //!     //then for each key or mouse button that went down or up, in order (only the world being played)
 //!     try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ world, button, down, reach });
 //!     try engine_context.mSystems.RunSystem(ActionInput.RunHeldLinks, engine_context, .{world});
-//!     //after the OnUpdate scripts, before the game events handled after them
+//!     //after the OnGameTick scripts, before the game events handled after them
 //!     try engine_context.mSystems.RunSystem(ActionInput.RunPushedLinks, engine_context, .{world});
+//!     //once the scripts that could read what was pressed have run
+//!     try engine_context.mSystems.RunSystem(ActionInput.Forget, engine_context, .{world});
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
@@ -141,12 +143,17 @@ mMouseHeld: MouseSet = .empty,
 /// something outside the world
 mKeysRead: KeySet = .empty,
 mMouseRead: MouseSet = .empty,
-/// How the mouse moved for this tick (Core.MouseMoved, Core.MouseScrolled)
+/// How the mouse moved since the scripts last ran (Core.MouseMoved, Core.MouseScrolled)
 mMouse: Mouse = .{},
+/// The game wants the mouse locked, for a mouse look (InputManager.RequestRelativeMouse), as its scripts asked the last
+/// time they ran. The program has the window do it, each pass
+mLocksMouse: bool = false,
 /// Each press that reached ports and hasn't come up
 mPresses: std.ArrayList(Press) = .empty,
-/// The ports that went down or came up this pass, each once
+/// The ports that went down or came up since the scripts last ran (Forget), each once
 mChanged: std.ArrayList(PortRef) = .empty,
+/// The ports that went down in this tick (NewTick)
+mDownThisTick: std.ArrayList(PortRef) = .empty,
 /// The ports code holds down (PushAction), until it lets them up
 mCodeHeld: std.ArrayList(PortRef) = .empty,
 /// The ports code pushed down or let up whose links haven't run yet, in the order it did (RunPushedLinks)
@@ -162,6 +169,7 @@ pub fn Deinit(self: *ActionInput, keep_allocator: std.mem.Allocator) void {
     for (self.mPresses.items) |*press| press.mPorts.deinit(keep_allocator);
     self.mPresses.deinit(keep_allocator);
     self.mChanged.deinit(keep_allocator);
+    self.mDownThisTick.deinit(keep_allocator);
     self.mCodeHeld.deinit(keep_allocator);
     self.mPushed.deinit(keep_allocator);
     self.* = .empty;
@@ -172,6 +180,7 @@ pub fn Reset(self: *ActionInput, keep_allocator: std.mem.Allocator) void {
     for (self.mPresses.items) |*press| press.mPorts.deinit(keep_allocator);
     self.mPresses.clearRetainingCapacity();
     self.mChanged.clearRetainingCapacity();
+    self.mDownThisTick.clearRetainingCapacity();
     self.mCodeHeld.clearRetainingCapacity();
     self.mPushed.clearRetainingCapacity();
     self.mKeysHeld = .empty;
@@ -179,9 +188,10 @@ pub fn Reset(self: *ActionInput, keep_allocator: std.mem.Allocator) void {
     self.mKeysRead = .empty;
     self.mMouseRead = .empty;
     self.mMouse = .{};
+    self.mLocksMouse = false;
 }
 
-/// The ports that went down or came up this pass, for what reacts to them
+/// The ports that went down or came up since the scripts last ran, for what reacts to them
 pub fn Changed(self: *const ActionInput) []const PortRef {
     return self.mChanged.items;
 }
@@ -212,19 +222,25 @@ fn SetRead(self: *ActionInput, button: Button, read: bool) void {
     }
 }
 
-/// The start of a pass, before its presses: the ports that went down or came up last pass forget it. Held stays held
-pub const NewPass = struct {
-    pub const Name = "ActionInputNewPass";
+/// Adds how the mouse moved for this tick, for the scripts to read
+pub fn AddMouse(self: *ActionInput, mouse: Mouse) void {
+    self.mMouse.Add(mouse);
+}
+
+/// The start of a tick, before its presses: the ports that went down in the last one were pressed in an earlier tick now,
+/// so the links of the ones still held run each tick from here (RunHeldLinks)
+pub const NewTick = struct {
+    pub const Name = "ActionInputNewTick";
 
     pub fn Run(_: *EngineContext, world: *WorldManager) !void {
-        const zone = Tracy.ZoneInit("ActionInput::NewPass", @src());
+        const zone = Tracy.ZoneInit("ActionInput::NewTick", @src());
         defer zone.Deinit();
         const self = &world.mActionInput;
-        for (self.mChanged.items) |ref| {
+        for (self.mDownThisTick.items) |ref| {
             const port = ref.Port(world) orelse continue;
-            port.NewPass();
+            port.mDownThisTick = false;
         }
-        self.mChanged.clearRetainingCapacity();
+        self.mDownThisTick.clearRetainingCapacity();
         //code can't let go of a port that has gone
         var i: usize = 0;
         while (i < self.mCodeHeld.items.len) {
@@ -232,6 +248,25 @@ pub const NewPass = struct {
                 _ = self.mCodeHeld.swapRemove(i);
             } else i += 1;
         }
+    }
+};
+
+/// The scripts have run, so what they could read is over: the ports that went down or came up forget it, and the mouse
+/// hasn't moved. Held stays held. After each game step rather than each tick, since in slow motion a tick may have none, and
+/// sped up it may have two
+pub const Forget = struct {
+    pub const Name = "ActionInputForget";
+
+    pub fn Run(_: *EngineContext, world: *WorldManager) !void {
+        const zone = Tracy.ZoneInit("ActionInput::Forget", @src());
+        defer zone.Deinit();
+        const self = &world.mActionInput;
+        for (self.mChanged.items) |ref| {
+            const port = ref.Port(world) orelse continue;
+            port.Forget();
+        }
+        self.mChanged.clearRetainingCapacity();
+        self.mMouse = .{};
     }
 };
 
@@ -263,7 +298,7 @@ pub const OnButton = struct {
 
 /// The links of the While Held ports held down, each once a pass after it went down (the pass it went down they ran in
 /// its walk, or run with the pushes), for the player who pushed it last. After this pass's presses, before the timers and
-/// OnUpdate scripts
+/// OnGameTick scripts
 pub const RunHeldLinks = struct {
     pub const Name = "ActionInputRunHeldLinks";
 
@@ -275,7 +310,7 @@ pub const RunHeldLinks = struct {
 };
 
 /// The links of the ports code pushed down or let up (PushAction) since the last run, by their Fires On, for no player:
-/// once a pass, after the OnUpdate scripts. A push their links make waits for the next pass's
+/// once a pass, after the OnGameTick scripts. A push their links make waits for the next pass's
 pub const RunPushedLinks = struct {
     pub const Name = "ActionInputRunPushedLinks";
 
@@ -375,7 +410,7 @@ const HeldLinks = struct {
 
     pub fn PlayerFor(self: HeldLinks, ref: PortRef) ?Player {
         const port = ref.Port(self.mWorld) orelse return null;
-        if (port.mFiresOn != .WhileHeld or !port.mOn or port.mStarted) return null;
+        if (port.mFiresOn != .WhileHeld or !port.mOn or port.mDownThisTick) return null;
         //pushed down by code after last pass's pushed links ran: they run with this pass's
         if (self.mInput.PushedDown(ref)) return null;
         return port.mDriver;
@@ -492,6 +527,9 @@ fn StillHeld(self: *const ActionInput, ref: PortRef) bool {
 }
 
 fn MarkChanged(self: *ActionInput, world: *WorldManager, ref: PortRef) !void {
+    if (ref.Port(world)) |port| {
+        if (port.mDownThisTick) try self.mDownThisTick.append(world.Keep(), ref);
+    }
     for (self.mChanged.items) |changed| {
         if (changed.Eql(ref)) return;
     }

@@ -15,7 +15,7 @@ const Assets = @import("../../ECSComponents/AComponents.zig");
 const ScriptAsset = Assets.ScriptAsset;
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const ScriptComponent = EntityComponents.ScriptComponent;
-const OnUpdateScript = EntityComponents.OnUpdateScript;
+const OnGameTickScript = EntityComponents.OnGameTickScript;
 const OnCollisionBeginScript = EntityComponents.OnCollisionBeginScript;
 const UntypedScriptTag = EntityComponents.UntypedScriptTag;
 const ScriptABI = @import("../../Scripts/ScriptABI.zig");
@@ -33,7 +33,7 @@ const Chaser = struct {
     mMode: enum { Chase, Wait } = .Chase,
     mOffset: Vec3(f32) = .{ .x = 0, .y = 1, .z = 0 },
 
-    pub fn OnUpdate(_: *Chaser, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *Chaser, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
         return .Continue;
     }
 };
@@ -47,7 +47,7 @@ const ChaserEdited = struct {
     mOffset: f32 = 0.5,
     mJumps: u32 = 3,
 
-    pub fn OnUpdate(_: *ChaserEdited, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *ChaserEdited, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
         return .Continue;
     }
     pub fn OnCollisionBegin(_: *ChaserEdited, _: *EngineContext, _: Entity, _: Entity, _: *const CollisionInfo) ScriptABI.ScriptResult {
@@ -140,7 +140,7 @@ test "a script gets its own variables and a tag for each of its hooks, or none f
     var handle = try worlds.ScriptAssetFor(&ChaserExports.info);
     defer handle.ReleaseAsset();
     _, const script = try worlds.EntityWithScript(handle);
-    try std.testing.expect(script.HasComponent(OnUpdateScript));
+    try std.testing.expect(script.HasComponent(OnGameTickScript));
     try std.testing.expect(!script.HasComponent(OnCollisionBeginScript));
     try std.testing.expectEqual(@as(f32, 7.0), ChaserOf(script).mSpeed);
 
@@ -507,7 +507,7 @@ const Picker = struct {
     mTeams: std.EnumSet(Team) = .initOne(.Blue),
     mHits: CollisionMask = .empty,
 
-    pub fn OnUpdate(_: *Picker, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *Picker, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
         return .Continue;
     }
 };
@@ -519,7 +519,7 @@ const PickerEdited = struct {
     mTeams: std.EnumSet(enum { Neutral, Green, Red }) = .empty,
     mHits: CollisionMask = .initOne(0),
 
-    pub fn OnUpdate(_: *PickerEdited, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *PickerEdited, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
         return .Continue;
     }
 };
@@ -624,7 +624,7 @@ const Spawner = struct {
     _mSpawned: Entity = .uninit,
     _mCount: u32 = 0,
 
-    pub fn OnUpdate(_: *Spawner, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *Spawner, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
         return .Continue;
     }
 };

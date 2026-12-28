@@ -12,17 +12,17 @@ const Script = @This();
 
 //Hooks: take the // off any you want. Return .Continue to let the next script have its turn, .Handled to stop it here, .Failed when what it was for couldn't happen. An error (try) is logged and hands back .Error. After .Failed or .Error, what the hook changed is dropped
 
-//every frame, before the physics step
-//owner.GameStep() is how long the frame was in game time, in seconds (0 while the game is paused): move gameplay by it
+//every game step, 60 times a second of game time, before the physics: not while the game is paused
+//owner.GameStep() is how long a game step is, in seconds, always the same: move gameplay by it
 //owner.Random(engine_context) gives random numbers: .float(f32) from 0 to 1, .intRangeAtMost(i32, 1, 6)
 //owner.IsKeyHeld(.W), .IsMouseHeld(.BUTTON_LEFT) and .MouseMoved() read the keys and mouse; for keys the player can pick, use an action port
-pub fn OnUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.Player) !IM.ScriptResult {
+pub fn OnGameTick(self: *Script, engine_context: *IM.EngineContext, owner: IM.Player) !IM.ScriptResult {
     _ = .{ self, engine_context, owner };
     return .Continue;
 }
 
-//every frame, after the physics step and the animations
-//pub fn OnLateUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.Player) !IM.ScriptResult {
+//every game step, after the physics and the animations
+//pub fn OnLateGameTick(self: *Script, engine_context: *IM.EngineContext, owner: IM.Player) !IM.ScriptResult {
 //    _ = .{ self, engine_context, owner };
 //    return .Continue;
 //}

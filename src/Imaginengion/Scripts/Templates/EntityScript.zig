@@ -13,23 +13,23 @@ const Script = @This();
 
 //Hooks: take the // off any you want. Return .Continue to let the next script have its turn, .Handled to stop it here, .Failed when what it was for couldn't happen. An error (try) is logged and hands back .Error. After .Failed or .Error, what the hook changed is dropped
 
-//once, when it comes into the running game (spawned, or in the scene when the game starts), before its first OnUpdate
+//once, when it comes into the running game (spawned, or in the scene when the game starts), before its first OnGameTick
 //pub fn OnSpawn(self: *Script, engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult {
 //    _ = .{ self, engine_context, owner };
 //    return .Continue;
 //}
 
-//every frame, before the physics step
-//owner.GameStep() is how long the frame was in game time, in seconds (0 while the game is paused): move gameplay by it
+//every game step, 60 times a second of game time, before the physics: not while the game is paused
+//owner.GameStep() is how long a game step is, in seconds, always the same: move gameplay by it
 //owner.Random(engine_context) gives random numbers: .float(f32) from 0 to 1, .intRangeAtMost(i32, 1, 6)
 //owner.IsKeyHeld(.W), .IsMouseHeld(.BUTTON_LEFT) and .MouseMoved() read the keys and mouse; for keys the player can pick, use an action port
-pub fn OnUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult {
+pub fn OnGameTick(self: *Script, engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult {
     _ = .{ self, engine_context, owner };
     return .Continue;
 }
 
-//every frame, after the physics step and the animations: follow something here, like a camera
-//pub fn OnLateUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult {
+//every game step, after the physics and the animations: follow something here, like a camera
+//pub fn OnLateGameTick(self: *Script, engine_context: *IM.EngineContext, owner: IM.Entity) !IM.ScriptResult {
 //    _ = .{ self, engine_context, owner };
 //    return .Continue;
 //}
@@ -38,12 +38,6 @@ pub fn OnUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.Enti
 //from code). .Handled keeps a press from the ports after this one
 //pub fn Jump(self: *Script, engine_context: *IM.EngineContext, owner: IM.Entity, player: IM.Player) !IM.ScriptResult {
 //    _ = .{ self, engine_context, owner, player };
-//    return .Continue;
-//}
-
-//every physics step, dt seconds long: apply forces here
-//pub fn OnPhysicsUpdate(self: *Script, engine_context: *IM.EngineContext, owner: IM.Entity, dt: f32) !IM.ScriptResult {
-//    _ = .{ self, engine_context, owner, dt };
 //    return .Continue;
 //}
 

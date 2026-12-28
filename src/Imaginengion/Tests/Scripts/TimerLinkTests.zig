@@ -3,6 +3,7 @@
 //! exported in-process (ScriptExport.Exports) and put straight onto an asset, as in ScriptValuesTests.
 //! Run with `zig build test-engine`.
 const std = @import("std");
+const TestClocks = @import("../Core/TestClocks.zig");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
@@ -19,7 +20,6 @@ const ScriptValues = @import("../../Scripts/ScriptValues.zig");
 const TimerLink = @import("../../Scripts/TimerLink.zig").TimerLink;
 const ScriptsProcessor = @import("../../Scripts/ScriptsProcessor.zig");
 const TimerSystem = @import("../../Core/TimerSystem.zig");
-const WorldClocks = @import("../../Core/WorldClocks.zig");
 const Timer = @import("../../Core/Timer.zig");
 const TimerLinkScript = @import("../../ECSComponents/EComponents.zig").TimerLinkScript;
 
@@ -186,7 +186,7 @@ test "a linked function runs on each pass its timer ends, and only for the timer
 
     //two and a half seconds in quarter-second passes: the spawn timer ends twice, the slow one not at all
     for (0..10) |_| {
-        world_manager.mClocks.Advance(WorldClocks.MAX_STEP_NS);
+        TestClocks.Advance(&world_manager.mClocks, TestClocks.QUARTER);
         const ended = try engine_context.mSystems.RunSystem(TimerSystem, engine_context, .{world_manager});
         try ScriptsProcessor.RunTimerLinks(engine_context, world_manager, ended);
     }

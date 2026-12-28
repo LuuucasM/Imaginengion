@@ -31,7 +31,7 @@ const Spawner = struct {
     mLevel: ObjectFile(Scene) = .uninit,
     mHit: Audio = .none,
 
-    pub fn OnUpdate(_: *Spawner, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *Spawner, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
         return .Continue;
     }
 };

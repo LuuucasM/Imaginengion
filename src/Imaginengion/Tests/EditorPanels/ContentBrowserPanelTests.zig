@@ -109,9 +109,9 @@ test "a .zig file's icon is read off what the engine's templates write in it" {
 
     //an enum named after another file is not this file's enum, and comments don't count
     try std.testing.expectEqual(ContentBrowserPanel.Icon.Script, ZigIcon("pub const Other = enum { A };\n", "Color"));
-    try std.testing.expectEqual(ContentBrowserPanel.Icon.Script, ZigIcon("// fn OnUpdate(owner: IM.Entity)\nconst x = 1;\n", "Mover"));
+    try std.testing.expectEqual(ContentBrowserPanel.Icon.Script, ZigIcon("// fn OnGameTick(owner: IM.Entity)\nconst x = 1;\n", "Mover"));
     //the owner type alone, and only its whole name
-    try std.testing.expectEqual(ContentBrowserPanel.Icon.PlayerScript, ZigIcon("pub fn OnUpdate(self: *S, ec: *EC, owner: Player) !R {}\n", "Mover"));
+    try std.testing.expectEqual(ContentBrowserPanel.Icon.PlayerScript, ZigIcon("pub fn OnGameTick(self: *S, ec: *EC, owner: Player) !R {}\n", "Mover"));
     try std.testing.expectEqual(ContentBrowserPanel.Icon.Script, ZigIcon("pub fn Run(owner: EntityList) void {}\n", "Mover"));
     try std.testing.expectEqual(ContentBrowserPanel.Icon.Script, ZigIcon("", "Empty"));
 }

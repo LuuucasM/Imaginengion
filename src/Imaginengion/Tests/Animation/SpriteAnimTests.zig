@@ -2,6 +2,7 @@
 //! SpriteAnimComponent's timer on its world's clocks (Update), its playing by name hash and saving, and turning an Aseprite sheet into a .flip file (Animation/AsepriteImport.zig).
 //! Run with `zig build test-engine`.
 const std = @import("std");
+const TestClocks = @import("../Core/TestClocks.zig");
 
 const SpriteAnimAsset = @import("../../ECSComponents/Asset/SpriteAnimAsset.zig");
 const SpriteAnimComponent = @import("../../ECSComponents/Entity/SpriteAnimComponent.zig");
@@ -89,19 +90,19 @@ test "an animation goes by its world's clock: one that loops wraps round, one th
     var looping: SpriteAnimComponent = .{};
     //starts the first pass it is seen
     try std.testing.expectEqual(@as(u32, 0), looping.Update(&clocks, 300));
-    clocks.Advance(250 * ms);
+    TestClocks.Advance(&clocks, 250 * ms);
     try std.testing.expectEqual(@as(u32, 250), looping.Update(&clocks, 300));
-    clocks.Advance(100 * ms);
+    TestClocks.Advance(&clocks, 100 * ms);
     try std.testing.expectEqual(@as(u32, 50), looping.Update(&clocks, 300));
     try std.testing.expect(!looping.IsStopped());
 
     var once: SpriteAnimComponent = .{ .mLoop = false, .mSpeed = 2 };
     try std.testing.expectEqual(@as(u32, 0), once.Update(&clocks, 300));
-    clocks.Advance(200 * ms);
+    TestClocks.Advance(&clocks, 200 * ms);
     try std.testing.expectEqual(@as(u32, 300), once.Update(&clocks, 300));
     try std.testing.expect(once.IsStopped());
     //stopped: stays on its last frame
-    clocks.Advance(200 * ms);
+    TestClocks.Advance(&clocks, 200 * ms);
     try std.testing.expectEqual(@as(u32, 300), once.Update(&clocks, 300));
 
     once.Restart();
@@ -117,14 +118,14 @@ test "pausing the game holds an animation on the Game clock, one on the Unscaled
     _ = unscaled.Update(&clocks, 1000);
 
     clocks.SetPaused(true);
-    clocks.Advance(100 * ms);
+    TestClocks.Advance(&clocks, 100 * ms);
     try std.testing.expectEqual(@as(u32, 0), game.Update(&clocks, 1000));
     try std.testing.expectEqual(@as(u32, 100), unscaled.Update(&clocks, 1000));
 
     //slow motion
     clocks.SetPaused(false);
     clocks.SetScale(0.5);
-    clocks.Advance(100 * ms);
+    TestClocks.Advance(&clocks, 100 * ms);
     try std.testing.expectEqual(@as(u32, 50), game.Update(&clocks, 1000));
     try std.testing.expectEqual(@as(u32, 200), unscaled.Update(&clocks, 1000));
 }
@@ -133,31 +134,31 @@ test "a speed change, a stop or another clock carries on from the frame it is on
     var clocks: WorldClocks = .{};
     var anim: SpriteAnimComponent = .{};
     _ = anim.Update(&clocks, 1000);
-    clocks.Advance(100 * ms);
+    TestClocks.Advance(&clocks, 100 * ms);
     try std.testing.expectEqual(@as(u32, 100), anim.Update(&clocks, 1000));
 
     anim.mSpeed = 2;
     try std.testing.expectEqual(@as(u32, 100), anim.Update(&clocks, 1000));
-    clocks.Advance(100 * ms);
+    TestClocks.Advance(&clocks, 100 * ms);
     try std.testing.expectEqual(@as(u32, 300), anim.Update(&clocks, 1000));
 
     //stopped by a script, then the pass the same frame
     anim.Stop();
     try std.testing.expectEqual(@as(u32, 300), anim.Update(&clocks, 1000));
-    clocks.Advance(100 * ms);
+    TestClocks.Advance(&clocks, 100 * ms);
     try std.testing.expectEqual(@as(u32, 300), anim.Update(&clocks, 1000));
     anim.mPlaying = true;
     try std.testing.expectEqual(@as(u32, 300), anim.Update(&clocks, 1000));
-    clocks.Advance(100 * ms);
+    TestClocks.Advance(&clocks, 100 * ms);
     try std.testing.expectEqual(@as(u32, 500), anim.Update(&clocks, 1000));
 
     //the game paused, so the two clocks read differently: onto the Unscaled one, from the same point
     clocks.SetPaused(true);
-    clocks.Advance(100 * ms);
+    TestClocks.Advance(&clocks, 100 * ms);
     try std.testing.expectEqual(@as(u32, 500), anim.Update(&clocks, 1000));
     anim.mClock = .Unscaled;
     try std.testing.expectEqual(@as(u32, 500), anim.Update(&clocks, 1000));
-    clocks.Advance(100 * ms);
+    TestClocks.Advance(&clocks, 100 * ms);
     try std.testing.expectEqual(@as(u32, 700), anim.Update(&clocks, 1000));
 }
 
@@ -165,16 +166,16 @@ test "played backwards, it starts at its end: one that loops wraps round to its 
     var clocks: WorldClocks = .{};
     var looping: SpriteAnimComponent = .{ .mSpeed = -1 };
     try std.testing.expectEqual(@as(u32, 300), looping.Update(&clocks, 300));
-    clocks.Advance(100 * ms);
+    TestClocks.Advance(&clocks, 100 * ms);
     try std.testing.expectEqual(@as(u32, 200), looping.Update(&clocks, 300));
-    clocks.Advance(250 * ms);
+    TestClocks.Advance(&clocks, 250 * ms);
     try std.testing.expectEqual(@as(u32, 250), looping.Update(&clocks, 300));
 
     var once: SpriteAnimComponent = .{ .mSpeed = -1, .mLoop = false };
     try std.testing.expectEqual(@as(u32, 300), once.Update(&clocks, 300));
-    clocks.Advance(250 * ms);
+    TestClocks.Advance(&clocks, 250 * ms);
     try std.testing.expectEqual(@as(u32, 50), once.Update(&clocks, 300));
-    clocks.Advance(100 * ms);
+    TestClocks.Advance(&clocks, 100 * ms);
     try std.testing.expectEqual(@as(u32, 0), once.Update(&clocks, 300));
     try std.testing.expect(once.IsStopped());
 }

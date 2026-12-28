@@ -6,23 +6,23 @@ const EngineContext = @import("../../Core/EngineContext.zig");
 const ScriptHook = @import("../../Scripts/ScriptABI.zig").Hook;
 
 //ENTITY SCRIPTS
-pub const EntityOnUpdateScript = struct {
+pub const EntityOnGameTickScript = struct {
     pub const Editable: bool = false;
-    pub const Name: []const u8 = "EntityOnUpdateScript";
-    pub const Hook: ScriptHook = .OnUpdate;
-    pub fn Deinit(_: *EntityOnUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
+    pub const Name: []const u8 = "EntityOnGameTickScript";
+    pub const Hook: ScriptHook = .OnGameTick;
+    pub fn Deinit(_: *EntityOnGameTickScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
-/// Runs once a frame after the physics step, its collision scripts and the animations, so it sees where everything
-/// ended up this frame: the place for what follows something else, like a camera. After the scenes' late updates
-pub const EntityOnLateUpdateScript = struct {
+/// Runs once a game step after the physics step, its collision scripts and the animations, so it sees where everything
+/// ended up: the place for what follows something else, like a camera. After the scenes' late game ticks
+pub const EntityOnLateGameTickScript = struct {
     pub const Editable: bool = false;
-    pub const Name: []const u8 = "EntityOnLateUpdateScript";
-    pub const Hook: ScriptHook = .OnLateUpdate;
-    pub fn Deinit(_: *EntityOnLateUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
+    pub const Name: []const u8 = "EntityOnLateGameTickScript";
+    pub const Hook: ScriptHook = .OnLateGameTick;
+    pub fn Deinit(_: *EntityOnLateGameTickScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
-/// Runs once for the owner when it comes into the running game, before its first OnUpdate: when it is spawned (a
+/// Runs once for the owner when it comes into the running game, before its first OnGameTick: when it is spawned (a
 /// template's copy, an entity made from code), and for every entity already in the scenes when the game starts. See
 /// ScriptsProcessor.RunSpawnHooks, which marks each script child it has run with SpawnedScript
 pub const EntityOnSpawnScript = struct {
@@ -71,16 +71,6 @@ pub const OnPreSolveScript = struct {
     pub const Name: []const u8 = "OnPreSolveScript";
     pub const Hook: ScriptHook = .OnPreSolve;
     pub fn Deinit(_: *OnPreSolveScript, _: *EngineContext, _: std.mem.Allocator) void {}
-};
-
-/// Runs at the start of every physics step, at the physics' own fixed rate rather than once a frame (see
-/// PhysicsEventData.StepBeginEvent): the place for anything the physics should feel, like forces. A force
-/// applied here pushes for the whole step and is let go of after it. Handed the length of the step in seconds
-pub const EntityOnPhysicsUpdateScript = struct {
-    pub const Editable: bool = false;
-    pub const Name: []const u8 = "EntityOnPhysicsUpdateScript";
-    pub const Hook: ScriptHook = .OnPhysicsUpdate;
-    pub fn Deinit(_: *EntityOnPhysicsUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
 /// Runs for every pointer event sent to the owner (see Events/PointerEventData.zig): entered, exited, pressed,
@@ -146,46 +136,37 @@ pub const OnSceneStartScript = struct {
     pub fn Deinit(_: *OnSceneStartScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
-/// Runs once a frame for each scene, after the players' OnUpdate scripts and before the entities'
-pub const SceneOnUpdateScript = struct {
+/// Runs once a game step for each scene, after the players' OnGameTick scripts and before the entities'
+pub const SceneOnGameTickScript = struct {
     pub const Editable: bool = false;
-    pub const Name: []const u8 = "SceneOnUpdateScript";
-    pub const Hook: ScriptHook = .OnUpdate;
-    pub fn Deinit(_: *SceneOnUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
+    pub const Name: []const u8 = "SceneOnGameTickScript";
+    pub const Hook: ScriptHook = .OnGameTick;
+    pub fn Deinit(_: *SceneOnGameTickScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
-/// EntityOnLateUpdateScript for a scene: after the players' late updates and before the entities'
-pub const SceneOnLateUpdateScript = struct {
+/// EntityOnLateGameTickScript for a scene: after the players' late game ticks and before the entities'
+pub const SceneOnLateGameTickScript = struct {
     pub const Editable: bool = false;
-    pub const Name: []const u8 = "SceneOnLateUpdateScript";
-    pub const Hook: ScriptHook = .OnLateUpdate;
-    pub fn Deinit(_: *SceneOnLateUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
-};
-
-/// EntityOnPhysicsUpdateScript for a scene, e.g. a rule that pushes on every body in it. A scene's run before its
-/// entities' on each step
-pub const SceneOnPhysicsUpdateScript = struct {
-    pub const Editable: bool = false;
-    pub const Name: []const u8 = "SceneOnPhysicsUpdateScript";
-    pub const Hook: ScriptHook = .OnPhysicsUpdate;
-    pub fn Deinit(_: *SceneOnPhysicsUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
+    pub const Name: []const u8 = "SceneOnLateGameTickScript";
+    pub const Hook: ScriptHook = .OnLateGameTick;
+    pub fn Deinit(_: *SceneOnLateGameTickScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
 //PLAYER SCRIPTS
-/// Runs once a frame for each player, after the game context's OnUpdate scripts and before the scenes'
-pub const PlayerOnUpdateScript = struct {
+/// Runs once a game step for each player, after the game context's OnGameTick scripts and before the scenes'
+pub const PlayerOnGameTickScript = struct {
     pub const Editable: bool = false;
-    pub const Name: []const u8 = "PlayerOnUpdateScript";
-    pub const Hook: ScriptHook = .OnUpdate;
-    pub fn Deinit(_: *PlayerOnUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
+    pub const Name: []const u8 = "PlayerOnGameTickScript";
+    pub const Hook: ScriptHook = .OnGameTick;
+    pub fn Deinit(_: *PlayerOnGameTickScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
-/// EntityOnLateUpdateScript for a player: after the game context's late updates and before the scenes'
-pub const PlayerOnLateUpdateScript = struct {
+/// EntityOnLateGameTickScript for a player: after the game context's late game ticks and before the scenes'
+pub const PlayerOnLateGameTickScript = struct {
     pub const Editable: bool = false;
-    pub const Name: []const u8 = "PlayerOnLateUpdateScript";
-    pub const Hook: ScriptHook = .OnLateUpdate;
-    pub fn Deinit(_: *PlayerOnLateUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
+    pub const Name: []const u8 = "PlayerOnLateGameTickScript";
+    pub const Hook: ScriptHook = .OnLateGameTick;
+    pub fn Deinit(_: *PlayerOnLateGameTickScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
 //GAME CONTEXT SCRIPTS
@@ -198,18 +179,18 @@ pub const OnGameStartScript = struct {
     pub fn Deinit(_: *OnGameStartScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
-/// Runs once a frame for the game context, first of all the OnUpdate scripts
-pub const GameContextOnUpdateScript = struct {
+/// Runs once a game step for the game context, first of all the OnGameTick scripts
+pub const GameContextOnGameTickScript = struct {
     pub const Editable: bool = false;
-    pub const Name: []const u8 = "GameContextOnUpdateScript";
-    pub const Hook: ScriptHook = .OnUpdate;
-    pub fn Deinit(_: *GameContextOnUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
+    pub const Name: []const u8 = "GameContextOnGameTickScript";
+    pub const Hook: ScriptHook = .OnGameTick;
+    pub fn Deinit(_: *GameContextOnGameTickScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
-/// EntityOnLateUpdateScript for the game context, first of all the late updates
-pub const GameContextOnLateUpdateScript = struct {
+/// EntityOnLateGameTickScript for the game context, first of all the late game ticks
+pub const GameContextOnLateGameTickScript = struct {
     pub const Editable: bool = false;
-    pub const Name: []const u8 = "GameContextOnLateUpdateScript";
-    pub const Hook: ScriptHook = .OnLateUpdate;
-    pub fn Deinit(_: *GameContextOnLateUpdateScript, _: *EngineContext, _: std.mem.Allocator) void {}
+    pub const Name: []const u8 = "GameContextOnLateGameTickScript";
+    pub const Hook: ScriptHook = .OnLateGameTick;
+    pub fn Deinit(_: *GameContextOnLateGameTickScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };

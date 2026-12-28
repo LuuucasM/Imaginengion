@@ -295,10 +295,8 @@ mPointerOverGame: bool = false,
 /// rather than the editor. Given by a click in a view of the game or the game locking the mouse, taken back by the combo
 /// or a click on the editor's UI while the mouse isn't locked
 mGameHasKeys: bool = false,
-/// Whether the game's scripts asked for the mouse locked (InputManager.RequestRelativeMouse) this pass, and the pass
-/// before: a new ask gives the game the keyboard
+/// Whether the game had the mouse locked as of the last pass: a new lock gives it the keyboard (UpdateMouseLock)
 mGameLocksMouse: bool = false,
-mGameLockedMouseBefore: bool = false,
 /// F2 was pressed: the Components panel's Name field gets the keyboard once the panel is built for the selection
 mRenameWanted: bool = false,
 mRunPlayer: ?Player = null,
@@ -529,35 +527,37 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         //Human Inputs
         try engine_context.mAppWindow.PollInputEvents(engine_context);
 
-        //the played game's input and the editor's come in together: a click can land on either
+        //the editor's own ports, which only code pushes, forget what was pressed last pass
+        try engine_context.mSystems.RunSystem(ActionInput.NewTick, engine_context, .{&engine_context.mEditorWorld});
+        try engine_context.mSystems.RunSystem(ActionInput.Forget, engine_context, .{&engine_context.mEditorWorld});
+
+        //what the user does to the played game and to the editor comes in together: a click can land on either
         if (self.mEditorState == .Play) try GameTick.BuildTree(.Simulate, engine_context);
         const pointer = try self.PointerInput(engine_context);
         try self.mInput.Gather(engine_context, pointer, self.mEditorState == .Play and (pointer.mOverGame or self.mGameHasKeys));
-        if (self.mEditorState == .Play) {
-            try GameTick.Tick(.Simulate, engine_context, self, &self.mInput);
-        } else {
+
+        //for the editor camera's script this pass, set again below by what is handed out
+        engine_context.mInputManager.mEditorCamera.PressHit = null;
+        //while playing it is handed out by the game's ticks, so everything stays in the order it happened: the editor's
+        //own UI goes by them too then
+        if (self.mEditorState != .Play) {
             defer self.mInput.Clear();
             try self.HandOutInput(engine_context, &self.mInput);
-        }
-        //after the game's, the editor's own ports still held from an earlier pass
-        try engine_context.mSystems.RunSystem(ActionInput.RunHeldLinks, engine_context, .{&engine_context.mEditorWorld});
-
-        //AI Inputs
-        try self.StartPlayWhenLoaded(engine_context);
+        } else if (engine_context.mScheduler.HowMany(.Tick, .Simulate) == 0) try self.UpdateEditorCameraState(engine_context);
     }
     //---------------Inputs End-------------------
 
     //-------------Game Begin--------------
+    //the ticks that are due, none on many passes. None on the pass Play was pressed, the world only just made
     if (self.mEditorState == .Play) {
-        self.mGameLockedMouseBefore = self.mGameLocksMouse;
-        self.mGameLocksMouse = false;
-        try GameTick.GameStep(.Simulate, engine_context);
-        //whether its scripts asked for the mouse locked, before the editor's own scripts can ask for it
-        self.NoteGameMouseLock(engine_context);
-        //the game locking the mouse (an FPS's mouse look) gives it the keyboard: the editor's UI can't be used with the
-        //mouse locked anyway. Only a new lock, so taking the keyboard back while the game still asks for one keeps it,
-        //the mouse free
-        if (self.mGameLocksMouse and !self.mGameLockedMouseBefore) try self.GiveGameKeys(engine_context);
+        try GameTick.Run(.Simulate, engine_context, self, &self.mInput);
+        try self.UpdateMouseLock(engine_context);
+    }
+    {
+        //the editor's own ports still held from an earlier pass
+        try engine_context.mSystems.RunSystem(ActionInput.RunHeldLinks, engine_context, .{&engine_context.mEditorWorld});
+        //AI Inputs
+        try self.StartPlayWhenLoaded(engine_context);
     }
     //-------------Game End----------------
 
@@ -566,9 +566,9 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         const editor_scripts_zone = Tracy.ZoneInit("Editor Scripts Section", @src());
         defer editor_scripts_zone.Deinit();
         //the editor world has no physics, but its scripts can still send events for after it
-        try GameTick.RunUpdateScripts(.Editor, engine_context);
+        try GameTick.RunGameTickScripts(.Editor, engine_context);
         try ScriptsProcessor.ProcessGameEvents(engine_context, &engine_context.mEditorWorld, .AfterPhysics);
-        try GameTick.RunLateUpdateScripts(.Editor, engine_context);
+        try GameTick.RunLateGameTickScripts(.Editor, engine_context);
         //what is being edited only shows the frame its clip starts on, so a sheet picked shows a frame, not the whole image
         try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{&engine_context.mGameWorld});
         try engine_context.mSystems.RunSystem(SpriteAnimSystem, engine_context, .{&engine_context.mTmplEditWorld});
@@ -731,17 +731,17 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
     //-----------------End Frame Cleanup-------------------
 }
 
+/// Whether the game still plays after its input (GameTick.Run): a press can stop it, and its world is gone then
+pub fn IsPlaying(self: *const EditorProgram) bool {
+    return self.mEditorState == .Play;
+}
+
 /// Hands out what the user did, part of the played game's tick while there is one (GameTick.Tick): where the pointer is
 /// and the window's input events, in the order they happened, then what the pointer and the UI made of them, to the editor
 /// and to the game
 pub fn HandOutInput(self: *EditorProgram, engine_context: *EngineContext, input: *const TickInput) !void {
     var callback_list: std.DoublyLinkedList = .{};
 
-    //the editor's own action ports, which only code pushes, forget what was pressed last pass
-    try engine_context.mSystems.RunSystem(ActionInput.NewPass, engine_context, .{&engine_context.mEditorWorld});
-
-    //set by a press below, for the editor camera's script this pass
-    engine_context.mInputManager.mEditorCamera.PressHit = null;
     for (input.mEntries.items) |*entry| switch (entry.*) {
         .Pointer => |pointer| {
             self.mPointerOverGame = pointer.mOverGame;
@@ -810,7 +810,6 @@ pub fn OnEvent(self: *EditorProgram, engine_context: *EngineContext, event: anyt
         return .Continue;
     } else if (T == PhysicsEvent) {
         switch (event.*) {
-            .StepBegin => |e| try ScriptsProcessor.RunPhysicsUpdateScripts(engine_context, e),
             .PreSolve => |e| try ScriptsProcessor.RunPreSolveScripts(engine_context, e),
             else => {},
         }
@@ -1497,14 +1496,14 @@ fn TakeBackKeys(self: *EditorProgram, engine_context: *EngineContext) void {
     engine_context.mInputManager.mEditorCamera.Off = false;
 }
 
-/// After the game's scripts of a pass: whether they asked for the mouse locked (InputManager.RequestRelativeMouse). The
-/// editor's own scripts run after them, so an ask by then is the game's. While the editor has the keyboard the ask is
-/// dropped, keeping the mouse free for the editor
-fn NoteGameMouseLock(self: *EditorProgram, engine_context: *EngineContext) void {
-    const input = &engine_context.mInputManager;
-    if (!input.mRelativeMouseRequested) return;
-    self.mGameLocksMouse = true;
-    if (!self.mGameHasKeys) input.mRelativeMouseRequested = false;
+/// After the game's ticks: has the window lock the mouse for as long as the game wants it (ActionInput.mLocksMouse). A game
+/// newly locking it (an FPS's mouse look) gets the keyboard too: the editor's UI can't be used with the mouse locked
+/// anyway. Only a new lock, so taking the keyboard back while the game still wants one keeps it, the mouse free
+fn UpdateMouseLock(self: *EditorProgram, engine_context: *EngineContext) !void {
+    const locks = self.mEditorState == .Play and engine_context.mSimulateWorld.mActionInput.mLocksMouse;
+    if (locks and !self.mGameLocksMouse) try self.GiveGameKeys(engine_context);
+    self.mGameLocksMouse = locks;
+    if (locks and self.mGameHasKeys) engine_context.mInputManager.RequestRelativeMouse();
 }
 
 /// What an editor shortcut (EditorShortcuts) does: what its menu item does, for the ones that have one
@@ -1685,7 +1684,6 @@ pub fn OnChangeEditorStateEvent(self: *EditorProgram, engine_context: *EngineCon
         //a scene of the world that's about to go
         self.mWorkingScene = null;
         self.mGameLocksMouse = false;
-        self.mGameLockedMouseBefore = false;
         engine_context.mSimulateWorld.clearAndFree(engine_context, .All);
     } else {
         //pressed again while it waits to start: not after all

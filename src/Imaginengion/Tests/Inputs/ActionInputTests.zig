@@ -96,7 +96,8 @@ const TestWorld = struct {
     }
 
     fn NewPass(self: *TestWorld) !void {
-        try self.mEngineContext.mSystems.RunSystem(ActionInput.NewPass, self.mEngineContext, .{self.World()});
+        try self.mEngineContext.mSystems.RunSystem(ActionInput.Forget, self.mEngineContext, .{self.World()});
+        try self.mEngineContext.mSystems.RunSystem(ActionInput.NewTick, self.mEngineContext, .{self.World()});
     }
 
     fn Down(self: *TestWorld, key: ScanCodes) !void {

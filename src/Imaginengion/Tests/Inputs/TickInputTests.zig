@@ -109,10 +109,12 @@ test "passes with no tick add up: the events in order, where the pointer was for
     //taken off the window's queue, so the next pass doesn't have them again
     try std.testing.expectEqual(@as(usize, 0), engine_context.mSystemEventManager.mEventsArray.get(.InputEvent).items.len);
 
+    //at half speed the first tick has no game step, so the scripts haven't read it yet
+    engine_context.mGameWorld.mClocks.SetScale(0.5);
     try game.Tick();
     try std.testing.expectEqual(@as(usize, 0), input.mEntries.items.len);
     try std.testing.expectEqual(@as(f32, 0), input.mMouse.mMoved.x);
-    //what the scripts read is the tick's
+    //what the scripts read, until they have
     try std.testing.expectEqual(@as(f32, 3), game.mText.MouseMoved().x);
     try game.Tick();
     try std.testing.expectEqual(@as(f32, 0), game.mText.MouseMoved().x);

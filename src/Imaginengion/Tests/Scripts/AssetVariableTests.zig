@@ -28,7 +28,7 @@ const Looks = struct {
     mIcon: AssetVar.Texture = .none,
     mPickup: AssetVar.Audio = .none,
 
-    pub fn OnUpdate(_: *Looks, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *Looks, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
         return .Continue;
     }
 };
@@ -39,7 +39,7 @@ const LooksEdited = struct {
     mIcon: AssetVar.Texture = .none,
     mPickup: f32 = 0.5,
 
-    pub fn OnUpdate(_: *LooksEdited, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *LooksEdited, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
         return .Continue;
     }
 };

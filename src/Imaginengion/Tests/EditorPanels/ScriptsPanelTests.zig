@@ -242,7 +242,7 @@ test "a script's row says it is compiling, doesn't compile, or is for another ki
 /// A script that goes on an entity
 const Mover = struct {
     mSpeed: f32 = 3,
-    pub fn OnUpdate(_: *Mover, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *Mover, _: *EngineContext, _: Entity) ScriptABI.ScriptResult {
         return .Continue;
     }
 };

@@ -48,6 +48,14 @@ fn MakeMovingBody(engine_context: *EngineContext, scene: Scene, velocity_x: f32)
     return body;
 }
 
+/// One tick of the world's game: its physics in each game step the tick has
+fn Tick(engine_context: *EngineContext) !void {
+    const clocks = &engine_context.mEditorWorld.mClocks;
+    clocks.BeginTick();
+    clocks.AddGameTime();
+    while (clocks.NextStep()) try engine_context.mEditorWorld.StepPhysics(engine_context);
+}
+
 fn PositionOf(entity: Entity) Vec3(f32) {
     return entity.GetComponent(TransformComponent).?.GetTranslation();
 }
@@ -59,10 +67,9 @@ test "a paused world's bodies stand still, and carry on without catching up on t
     const clocks = &engine_context.mEditorWorld.mClocks;
     const scene = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
 
-    //6 units a second is 0.1 a step, and every frame here is one step long
+    //6 units a second is 0.1 a step, and every tick here has one
     const body = try MakeMovingBody(engine_context, scene, 6);
-    engine_context.mScheduler.BeginLoop(engine_context, 0, &.{.Editor});
-    try engine_context.mEditorWorld.OnPhysicsUpdate(engine_context);
+    try Tick(engine_context);
     try std.testing.expectApproxEqAbs(@as(f32, 0.1), PositionOf(body).x, eps);
     const before = PositionOf(body);
     const velocity_before = body.GetComponent(RigidBodyComponent).?.GetVelocity();
@@ -70,17 +77,15 @@ test "a paused world's bodies stand still, and carry on without catching up on t
     clocks.SetPaused(true);
     try std.testing.expect(clocks.IsPaused());
     for (0..30) |_| {
-        engine_context.mScheduler.BeginLoop(engine_context, 0, &.{.Editor});
-        try engine_context.mEditorWorld.OnPhysicsUpdate(engine_context);
+        try Tick(engine_context);
     }
     //not moved, and not even pulled on by gravity
     try std.testing.expectEqual(before, PositionOf(body));
     try std.testing.expectEqual(velocity_before, body.GetComponent(RigidBodyComponent).?.GetVelocity());
 
-    //one frame after carrying on is one step, not the 30 paused ones as well
+    //one tick after carrying on is one step, not the 30 paused ones as well
     clocks.SetPaused(false);
-    engine_context.mScheduler.BeginLoop(engine_context, 0, &.{.Editor});
-    try engine_context.mEditorWorld.OnPhysicsUpdate(engine_context);
+    try Tick(engine_context);
     try std.testing.expectApproxEqAbs(@as(f32, 0.2), PositionOf(body).x, eps);
 }
 
@@ -105,11 +110,8 @@ test "the project's rates are how long a physics step is and how many substeps i
     _ = try scene.AddComponent(engine_context, ScenePhysicsComponent{});
     const body = try MakeMovingBody(engine_context, scene, 6);
 
-    engine_context.mTickRates.SetTicksPerSecond(16);
-    engine_context.mTickRates.SetSubSteps(4);
-    engine_context.mDT = 0.0625;
-    engine_context.mScheduler.BeginLoop(engine_context, 0, &.{.Editor});
-    try engine_context.mEditorWorld.OnPhysicsUpdate(engine_context);
+    engine_context.mEditorWorld.mClocks.Start(.{ .mTicksPerSecond = 16, .mSubSteps = 4 });
+    try Tick(engine_context);
     //one step of a sixteenth of a second
     try std.testing.expectApproxEqAbs(@as(f32, 6.0 / 16.0), PositionOf(body).x, eps);
     //velocity first, then position, each substep: falls g dt^2 (1 + 2 + 3 + 4) over the four

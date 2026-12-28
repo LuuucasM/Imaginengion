@@ -33,13 +33,13 @@ test "pushing down and up marks when it went down and came up, and who pushed it
     try std.testing.expectEqual(player_1.mID, port.mDriver.mID);
 
     //down again changes nothing but who pushed it: an AI now
-    port.NewPass();
+    port.Forget();
     port.Push(true, 200, .uninit);
     try std.testing.expect(!port.mStarted);
     try std.testing.expectEqual(@as(i64, 100), port.mStartTime);
     try std.testing.expectEqual(Player.NullObject, port.mDriver.mID);
 
-    port.NewPass();
+    port.Forget();
     port.Push(false, 300, player_1);
     try std.testing.expect(!port.IsHeld());
     try std.testing.expect(port.mEnded);
@@ -49,7 +49,7 @@ test "pushing down and up marks when it went down and came up, and who pushed it
 test "a new pass forgets going down and coming up, but held stays held" {
     var port = try Port("Jump", "Pressed");
     port.Push(true, 0, player_1);
-    port.NewPass();
+    port.Forget();
     try std.testing.expect(!port.mStarted);
     try std.testing.expect(!port.mEnded);
     try std.testing.expect(port.IsHeld());
@@ -71,14 +71,14 @@ test "Pressed fires the pass it went down, Released the pass it came up, While H
     try std.testing.expect(held.Fired());
 
     //pass 2: still down
-    for (ports) |port| port.NewPass();
+    for (ports) |port| port.Forget();
     try std.testing.expect(!pressed.Fired());
     try std.testing.expect(!released.Fired());
     try std.testing.expect(held.Fired());
 
     //pass 3: up
     for (ports) |port| {
-        port.NewPass();
+        port.Forget();
         port.Push(false, 10, player_1);
     }
     try std.testing.expect(!pressed.Fired());
@@ -86,7 +86,7 @@ test "Pressed fires the pass it went down, Released the pass it came up, While H
     try std.testing.expect(!held.Fired());
 
     //pass 4: nothing
-    for (ports) |port| port.NewPass();
+    for (ports) |port| port.Forget();
     for (ports) |port| try std.testing.expect(!port.Fired());
 }
 

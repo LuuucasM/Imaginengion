@@ -437,7 +437,7 @@ fn OwnerOf(comptime Script: type, comptime script_name: []const u8) OwnerKind {
             if (result != ScriptResult) @compileError(message);
         }
     }
-    return owner orelse @compileError(script_name ++ ": has none of the hooks or game event handlers, so nothing would ever run it. Add one, e.g. pub fn OnUpdate(self: *<the script>, engine_context: *EngineContext, owner: Entity) !ScriptResult { ... }");
+    return owner orelse @compileError(script_name ++ ": has none of the hooks or game event handlers, so nothing would ever run it. Add one, e.g. pub fn OnGameTick(self: *<the script>, engine_context: *EngineContext, owner: Entity) !ScriptResult { ... }");
 }
 
 /// The kinds of link variable: an object handle and the script's function it runs

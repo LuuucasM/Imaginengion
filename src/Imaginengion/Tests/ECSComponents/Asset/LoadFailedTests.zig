@@ -87,7 +87,7 @@ test "a change to the file clears the mark so the next GetAsset tries again" {
     const asset_id = try CreateMissingFileAsset(engine_context);
     try asset_manager.MarkLoadFailed(engine_context, EnumAsset, asset_id);
 
-    //what OnUpdate queues when it sees the file's mtime or size change
+    //what OnGameTick queues when it sees the file's mtime or size change
     try asset_manager.mEventManager.Insert(keep_allocator, .EndOfFrame, .{ .FileUpdate = .{ .mAssetID = asset_id } });
     try asset_manager.ProcessDestroyedAssets(engine_context);
 
@@ -113,7 +113,7 @@ test "a change to the file marks it changed until the next update clears it" {
     try std.testing.expect(asset_manager.AnyFileChanged());
     try std.testing.expect(asset_manager.FileChanged(asset_id));
 
-    //what the start of OnUpdate does
+    //what the start of OnGameTick does
     try asset_manager.ClearFileChanged(engine_context);
     try std.testing.expect(!asset_manager.AnyFileChanged());
     try std.testing.expect(!asset_manager.FileChanged(asset_id));

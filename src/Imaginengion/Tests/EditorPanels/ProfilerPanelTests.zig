@@ -314,7 +314,7 @@ test "ticking Measure turns conflict measuring on from fresh counts, and the sec
     //a batch found by measuring: 4 hooks of a loop, 1 of which would conflict, on a transform
     {
         const allocator = engine_context.Keep();
-        const entry = try conflicts.mSystems.getOrPut(allocator, "ScriptsProcessor::RunScript(Entity, OnUpdateScript, Game)");
+        const entry = try conflicts.mSystems.getOrPut(allocator, "ScriptsProcessor::RunScript(Entity, OnGameTickScript, Game)");
         entry.key_ptr.* = try allocator.dupe(u8, entry.key_ptr.*);
         entry.value_ptr.* = .{ .mBatches = 2, .mHooks = 4, .mConflicts = 1 };
         try entry.value_ptr.mTypes.put(allocator, try allocator.dupe(u8, "ECSComponents.Shared.TransformComponent"), 1);
@@ -323,7 +323,7 @@ test "ticking Measure turns conflict measuring on from fresh counts, and the sec
     engine_context.mScheduler.BeginLoop(engine_context, 0, &.{});
     try panel.Update(engine_context, &profiler);
     try std.testing.expectEqualStrings("1 of 4 hooks would conflict (25.0%), 0 would run on their own", TextOf(panel.mConflictTotal));
-    try std.testing.expectEqualStrings("RunScript(Entity, OnUpdateScript, Game): 1 of 4 would conflict, 0 on their own, 2 runs, mostly on TransformComponent", TextOf(panel.mConflictLines[0]));
+    try std.testing.expectEqualStrings("RunScript(Entity, OnGameTickScript, Game): 1 of 4 would conflict, 0 on their own, 2 runs, mostly on TransformComponent", TextOf(panel.mConflictLines[0]));
 
     //folded, the box goes but measuring stays on; opened again, the box is made ticked
     try OpenFold(engine_context, panel.mConflicts.Fold);

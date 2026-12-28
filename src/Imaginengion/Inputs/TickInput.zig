@@ -7,7 +7,7 @@
 //! checkbox ticked, a slider's value, a text field's text) isn't kept: the widget does it again inside the tick.
 //!
 //!     try input.Gather(engine_context, pointer, true);
-//!     try GameTick.Tick(.Game, engine_context, program, &input);
+//!     try GameTick.Run(.Game, engine_context, program, &input);
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
@@ -39,6 +39,11 @@ pub const Mouse = struct {
     /// in window pixels. Keeps counting while the mouse is locked
     mMoved: Vec2(f32) = .{ .x = 0, .y = 0 },
     mScrolled: Vec2(f32) = .{ .x = 0, .y = 0 },
+
+    pub fn Add(self: *Mouse, more: Mouse) void {
+        self.mMoved = Sum(self.mMoved, more.mMoved);
+        self.mScrolled = Sum(self.mScrolled, more.mScrolled);
+    }
 };
 
 pub const empty: TickInput = .{};
@@ -76,8 +81,7 @@ pub fn Gather(self: *TickInput, engine_context: *EngineContext, pointer: Pointer
 
     if (!games_mouse) return;
     const input_manager = &engine_context.mInputManager;
-    self.mMouse.mMoved = Sum(self.mMouse.mMoved, input_manager.GetMousePositionDelta());
-    self.mMouse.mScrolled = Sum(self.mMouse.mScrolled, input_manager.GetMouseScrolled());
+    self.mMouse.Add(.{ .mMoved = input_manager.GetMousePositionDelta(), .mScrolled = input_manager.GetMouseScrolled() });
 }
 
 fn Sum(a: Vec2(f32), b: Vec2(f32)) Vec2(f32) {

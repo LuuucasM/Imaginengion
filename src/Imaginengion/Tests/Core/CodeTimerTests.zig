@@ -3,16 +3,16 @@
 //! handle never reaches a new timer in its slot), and they go with the world's game: cleared with it, and a copy of the
 //! world starts with none. No window and no GPU. Run with `zig build test-engine`.
 const std = @import("std");
+const TestClocks = @import("TestClocks.zig");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
-const WorldClocks = @import("../../Core/WorldClocks.zig");
 const Timer = @import("../../Core/Timer.zig");
 const CodeTimers = @import("../../Core/CodeTimers.zig");
 const CodeTimer = @import("../../ECSObjects/CodeTimer.zig");
 const FieldKind = @import("../../Scripts/ScriptABI.zig").FieldKind;
 
 const S = std.time.ns_per_s;
-const STEP = WorldClocks.MAX_STEP_NS;
+const STEP = TestClocks.QUARTER;
 
 const TestWorld = struct {
     mEngineContext: *EngineContext,
@@ -44,22 +44,22 @@ test "a code timer counts down on its world's clock from when it starts" {
     const world = &engine_context.mEditorWorld;
 
     //started a second into the game: its 2 s count from then
-    world.mClocks.Advance(STEP);
-    world.mClocks.Advance(STEP);
-    world.mClocks.Advance(STEP);
-    world.mClocks.Advance(STEP);
+    TestClocks.Advance(&world.mClocks, STEP);
+    TestClocks.Advance(&world.mClocks, STEP);
+    TestClocks.Advance(&world.mClocks, STEP);
+    TestClocks.Advance(&world.mClocks, STEP);
     const fuse = try CodeTimers.Start(world, engine_context, .{ .mLength = 2 * S }, null);
     try std.testing.expect(fuse.IsActive());
     try std.testing.expectEqual(@as(usize, 1), world.mCodeTimers.Count());
     try std.testing.expectEqual(@as(i64, 2 * S), fuse.Left());
 
-    world.mClocks.Advance(STEP);
-    world.mClocks.Advance(STEP);
+    TestClocks.Advance(&world.mClocks, STEP);
+    TestClocks.Advance(&world.mClocks, STEP);
     try std.testing.expectEqual(@as(i64, 3 * S / 2), fuse.Left());
     try std.testing.expectApproxEqAbs(@as(f32, 1.5), fuse.LeftSeconds(), 0.0001);
     try std.testing.expect(!fuse.Get().?.Done(world.mClocks.Now(.Game)));
 
-    for (0..6) |_| world.mClocks.Advance(STEP);
+    for (0..6) |_| TestClocks.Advance(&world.mClocks, STEP);
     try std.testing.expectEqual(@as(i64, 0), fuse.Left());
     try std.testing.expect(fuse.Get().?.Done(world.mClocks.Now(.Game)));
 }
@@ -71,24 +71,24 @@ test "a code timer's handle pauses it, resumes it and changes its speed" {
     const world = &engine_context.mEditorWorld;
 
     const timer = try CodeTimers.Start(world, engine_context, .{ .mLength = 4 * S }, null);
-    world.mClocks.Advance(STEP);
+    TestClocks.Advance(&world.mClocks, STEP);
     timer.Pause();
     try std.testing.expect(timer.IsPaused());
-    for (0..4) |_| world.mClocks.Advance(STEP);
+    for (0..4) |_| TestClocks.Advance(&world.mClocks, STEP);
     try std.testing.expectEqual(@as(i64, 4 * S - STEP), timer.Left());
 
     timer.Resume();
     try std.testing.expect(!timer.IsPaused());
     timer.SetSpeed(2);
-    world.mClocks.Advance(STEP);
+    TestClocks.Advance(&world.mClocks, STEP);
     try std.testing.expectEqual(@as(i64, 4 * S - 3 * STEP), timer.Left());
 
     //started paused, it holds still until resumed
     const held = try CodeTimers.Start(world, engine_context, .{ .mLength = S, .mPaused = true }, null);
-    world.mClocks.Advance(STEP);
+    TestClocks.Advance(&world.mClocks, STEP);
     try std.testing.expectEqual(@as(i64, S), held.Left());
     held.Resume();
-    world.mClocks.Advance(STEP);
+    TestClocks.Advance(&world.mClocks, STEP);
     try std.testing.expectEqual(@as(i64, S - STEP), held.Left());
 }
 
@@ -101,7 +101,7 @@ test "a code timer on the unscaled clock keeps going while the game is paused" {
     const game = try CodeTimers.Start(world, engine_context, .{ .mLength = S }, null);
     const unscaled = try CodeTimers.Start(world, engine_context, .{ .mLength = S, .mClock = .Unscaled }, null);
     world.mClocks.SetPaused(true);
-    world.mClocks.Advance(STEP);
+    TestClocks.Advance(&world.mClocks, STEP);
     try std.testing.expectEqual(@as(i64, S), game.Left());
     try std.testing.expectEqual(@as(i64, S - STEP), unscaled.Left());
 }

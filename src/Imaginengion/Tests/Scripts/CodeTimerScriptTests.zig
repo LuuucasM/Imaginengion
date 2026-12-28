@@ -4,6 +4,7 @@
 //! script here is exported in-process (ScriptExport.Exports) and put straight onto an asset, as in TimerLinkTests.
 //! Run with `zig build test-engine`.
 const std = @import("std");
+const TestClocks = @import("../Core/TestClocks.zig");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
@@ -20,7 +21,6 @@ const ScriptExport = @import("../../Scripts/ScriptExport.zig");
 const ScriptValues = @import("../../Scripts/ScriptValues.zig");
 const CodeTimerFns = @import("../../Scripts/CodeTimerFns.zig");
 const Timer = @import("../../Core/Timer.zig");
-const WorldClocks = @import("../../Core/WorldClocks.zig");
 const ScriptsProcessor = @import("../../Scripts/ScriptsProcessor.zig");
 
 /// A script with a hook, two functions a code timer can run, and some it can't
@@ -29,7 +29,7 @@ const Bomb = struct {
     mBooms: u32 = 0,
     mTicks: u32 = 0,
 
-    pub fn OnUpdate(_: *Bomb, _: *EngineContext, _: Entity) !ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *Bomb, _: *EngineContext, _: Entity) !ScriptABI.ScriptResult {
         return .Continue;
     }
 
@@ -61,7 +61,7 @@ const NewBomb = struct {
     mBooms: u32 = 0,
     mTicks: u32 = 0,
 
-    pub fn OnUpdate(_: *NewBomb, _: *EngineContext, _: Entity) !ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *NewBomb, _: *EngineContext, _: Entity) !ScriptABI.ScriptResult {
         return .Continue;
     }
 
@@ -77,7 +77,7 @@ const Chain = struct {
     mLinks: u32 = 0,
     mFailed: u32 = 0,
 
-    pub fn OnUpdate(_: *Chain, _: *EngineContext, _: Entity) !ScriptABI.ScriptResult {
+    pub fn OnGameTick(_: *Chain, _: *EngineContext, _: Entity) !ScriptABI.ScriptResult {
         return .Continue;
     }
 
@@ -166,9 +166,9 @@ fn CallOf(timer: CodeTimer) CodeTimerComponent.Call {
 test "a script's table lists every function of a hook's shape, by its name's hash, and each runs its own" {
     const info = &BombExports.info;
     const table = info.CodeTimerFns();
-    //OnUpdate has the shape too: a code timer may run it like any other
+    //OnGameTick has the shape too: a code timer may run it like any other
     try std.testing.expectEqual(@as(usize, 3), table.len);
-    try std.testing.expect(info.CodeTimerFnFor(CodeTimerFns.NameHash("OnUpdate")) != null);
+    try std.testing.expect(info.CodeTimerFnFor(CodeTimerFns.NameHash("OnGameTick")) != null);
     try std.testing.expect(info.CodeTimerFnFor(CodeTimerFns.NameHash("Helper")) == null);
     try std.testing.expect(info.CodeTimerFnFor(CodeTimerFns.NameHash("Reset")) == null);
 
@@ -241,12 +241,12 @@ test "a script can't start a timer through an object it isn't on" {
     try std.testing.expectEqual(@as(usize, 0), engine_context.mGameWorld.mCodeTimers.Count());
 }
 
-/// Runs `world`'s game for `seconds` in passes no longer than its clocks take at once, running its code timers each pass
+/// Runs the game world's ticks for `seconds`, and its code timers in each
 fn RunFor(engine_context: *EngineContext, seconds: f64) !void {
     const world = &engine_context.mGameWorld;
-    const passes: usize = @intFromFloat(@round(seconds * std.time.ns_per_s / @as(f64, @floatFromInt(WorldClocks.MAX_STEP_NS))));
-    for (0..passes) |_| {
-        world.mClocks.Advance(WorldClocks.MAX_STEP_NS);
+    const ticks: usize = @intFromFloat(@round(seconds * @as(f64, @floatFromInt(world.mClocks.Rates().mTicksPerSecond))));
+    for (0..ticks) |_| {
+        TestClocks.Tick(&world.mClocks);
         try ScriptsProcessor.RunCodeTimers(engine_context, world);
     }
 }
@@ -290,7 +290,7 @@ test "a timer started with After runs its function once when it ends, and then g
     try std.testing.expectEqual(@as(u32, 1), bomb.mBooms);
 }
 
-test "a timer started with Every runs its function each time it ends until it is cancelled, once a pass at most" {
+test "a timer started with Every runs its function each time it ends until it is cancelled, once a game step at most" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
@@ -308,10 +308,10 @@ test "a timer started with Every runs its function each time it ends until it is
     try RunFor(engine_context, 1);
     try std.testing.expectEqual(@as(u32, 5), bomb.mTicks);
 
-    //ten times shorter than a pass: still once a pass
-    _ = try entity.Every(engine_context, bomb, Timer.Seconds(0.025), .Tick, .{});
+    //shorter than a game step: still once a step
+    _ = try entity.Every(engine_context, bomb, Timer.Seconds(0.001), .Tick, .{});
     try RunFor(engine_context, 1);
-    try std.testing.expectEqual(@as(u32, 9), bomb.mTicks);
+    try std.testing.expectEqual(@as(u32, 5 + 60), bomb.mTicks);
 }
 
 test "a timer whose script is gone goes without running" {

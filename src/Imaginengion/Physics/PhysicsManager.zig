@@ -12,20 +12,11 @@ const Tracy = @import("../Core/Tracy.zig");
 
 const PhysicsManager = @This();
 
-const InternalData = struct {
-    pub const empty: InternalData = .{
-        .Accumulator = 0,
-    };
-
-    Accumulator: f32,
-};
-
 /// What the steps have to report, e.g. the collisions that began. Nothing in here listens to it:
 /// whoever steps the world processes it afterwards, see ProcessEvents
 mEventManager: EventManagerT = .empty,
 
 _CollisionManager: CollisionManager = .empty,
-_InternalData: InternalData = .empty,
 
 pub fn Init(self: *PhysicsManager, keep_allocator: std.mem.Allocator) !void {
     try self._CollisionManager.Init(keep_allocator);
@@ -51,48 +42,22 @@ pub fn ProcessEvents(self: *PhysicsManager, comptime event_category: EventData.E
     self.mEventManager.ClearCategory(world.Keep(), event_category, .ClearRetainingCapacity);
 }
 
-/// Drops everything carried from one step to the next: the leftover time, which pairs were touching,
+/// Drops everything carried from one step to the next: which pairs were touching,
 /// and any events not processed yet. For when the owning world's entities are cleared out or replaced,
 /// since their ids then mean different objects
 pub fn Reset(self: *PhysicsManager, keep_allocator: std.mem.Allocator) void {
-    self._InternalData = .empty;
     self._CollisionManager.Reset(keep_allocator);
     self.mEventManager.EventsReset(keep_allocator, .ClearRetainingCapacity);
 }
 
-/// How many fixed steps of `step_seconds` (the world's TickRates) are due once `dt` more seconds have passed, taken off
-/// the leftover time. Asked by the scheduler at the start of a pass of the loop (Scheduler.BeginLoop), with the Game clock's step: a paused game (WorldClocks)
-/// hands it 0, so there are no steps and no time builds up to catch up on later
-pub fn TakeDueSteps(self: *PhysicsManager, dt: f32, step_seconds: f32) u32 {
-    self._InternalData.Accumulator += dt;
-    var steps: u32 = 0;
-    while (self._InternalData.Accumulator >= step_seconds) : (self._InternalData.Accumulator -= step_seconds) steps += 1;
-    return steps;
-}
-
-/// Runs the steps the scheduler gave this world for this pass (Scheduler.HowMany). world_manager is the world that
-/// owns this PhysicsManager, see WorldManager.OnPhysicsUpdate
-pub fn OnUpdate(self: *PhysicsManager, engine_context: *EngineContext, world_manager: *WorldManager) !void {
-    const zone = Tracy.ZoneInit("PhysicsManager::OnUpdate", @src());
+/// One fixed step, as long as the world's rates say (WorldClocks.Rates): the substeps, then the forces applied for the step
+/// are let go of. Once a game step, after the scripts that push things (WorldManager.StepPhysics). world_manager is the
+/// world that owns this PhysicsManager
+pub fn Step(self: *PhysicsManager, engine_context: *EngineContext, world_manager: *WorldManager) !void {
+    const zone = Tracy.ZoneInit("PhysicsManager::Step", @src());
     defer zone.Deinit();
-
-    const world_type = engine_context.TypeOfWorld(world_manager) orelse return;
-
-    //fixed steps run this frame: normally 0 or 1, and climbing means physics is falling behind real time
-    const steps = engine_context.mScheduler.HowMany(.Physics, world_type);
-    Tracy.Plot("Physics/Steps Per Frame", .{ .color = 0xF44336 }, steps);
-
-    for (0..steps) |_| try self.Step(engine_context, world_manager);
-}
-
-/// One fixed step, as long as the world's rates say (WorldClocks.Rates). Whatever acts at the physics' own rate does so
-/// first (StepBeginEvent, which
-/// runs OnPhysicsUpdate scripts), then the substeps, then the forces applied for the step are let go of.
-fn Step(self: *PhysicsManager, engine_context: *EngineContext, world_manager: *WorldManager) !void {
-    //synchronous, so everything listening is done before the step goes on
-    _ = try self.mEventManager.Dispatch(engine_context, .{ .StepBegin = .{ .mWorld = world_manager, .mDT = world_manager.mClocks.Rates().StepSeconds() } });
-    //what the listeners moved or turned, so the step starts from it. A local constant force reads the rotation
+    std.debug.assert(self == &world_manager.mPhysicsManager);
+    //what the scripts moved or turned, so the step starts from it. A local constant force reads the rotation
     try engine_context.mSystems.RunSystem(TransformSystem, engine_context, .{world_manager});
-
     try engine_context.mSystems.RunSystem(PhysicsStepSystem, engine_context, .{world_manager});
 }

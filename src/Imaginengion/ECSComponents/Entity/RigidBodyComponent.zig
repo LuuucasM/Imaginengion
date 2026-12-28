@@ -46,8 +46,8 @@ pub fn GetMass(self: *const RigidBodyComponent) f32 {
 
 /// Applies continuous force to the rigid body physically accurate
 /// Force must be in newtons form. It pushes until the end of the current physics step and is let go of after
-/// it, so a force that should go on pushing is applied again every step: from an OnPhysicsUpdate script, which
-/// runs at the start of each one. Applied from a once a frame script it only reaches the next step.
+/// it, so a force that should go on pushing is applied again every step: from an OnGameTick script, which
+/// runs once before each one.
 /// Only a dynamic body is moved by it, it is lost on a static or kinematic one
 ///
 /// INPUT:
@@ -84,8 +84,7 @@ pub fn SetVelocity(self: *RigidBodyComponent, velocity: Vec3(f32)) void {
 
 /// Moves a kinematic body to a position by the end of the next physics step, then stops it. The step gives it the
 /// velocity that gets it there, so what it hits or carries on the way feels that speed, which setting its translation
-/// does not give them. To follow a path, call it every step from an OnPhysicsUpdate script. From a once a frame script
-/// it reaches the next step. It is lost on a dynamic or static body, and when asked for during the step's own substeps
+/// does not give them. To follow a path, call it every step from an OnGameTick script. It is lost on a dynamic or static body, and when asked for during the step's own substeps
 /// (an OnPreSolve script). A static or kinematic body its collision filter blocks stops it short of the position
 ///
 /// INPUT:

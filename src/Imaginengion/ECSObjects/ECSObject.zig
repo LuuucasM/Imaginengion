@@ -292,9 +292,10 @@ pub fn Core(comptime Self: type) type {
             return self.mManager;
         }
 
-        /// How long this pass was in its world's game time, in seconds: the dt for moving gameplay in OnUpdate. 0 while
-        /// the game is paused, shorter in slow motion (WorldClocks). engine_context.mDT is the real loop time, which
-        /// keeps going while the game is paused
+        /// How long a game step is, in seconds of game time: the dt for moving gameplay in OnGameTick, always the same.
+        /// In a function run by a held action port, which goes on in slow motion and while paused, it is the game time the
+        /// tick covers: shorter in slow motion, 0 while paused. engine_context.mDT is how long the last pass of the loop
+        /// took, which a game mustn't go by
         pub fn GameStep(self: Self) f32 {
             return self.GetWorld().mClocks.StepSeconds(.Game);
         }
@@ -312,7 +313,7 @@ pub fn Core(comptime Self: type) type {
         }
 
         /// How far the mouse moved for this tick, in window pixels, for a mouse look. Keeps counting while the mouse is
-        /// locked (engine_context.mInputManager.RequestRelativeMouse, asked for each time OnUpdate runs)
+        /// locked (engine_context.mInputManager.RequestRelativeMouse, asked for each time OnGameTick runs)
         pub fn MouseMoved(self: Self) Vec2(f32) {
             return self.GetWorld().mActionInput.mMouse.mMoved;
         }
@@ -623,7 +624,7 @@ pub fn Core(comptime Self: type) type {
 
         /// Pushes this object's action port (its ActionComponent) down (`on`) or lets it up from code: an AI, an
         /// on-screen button, a replay, a test. It stays down until code lets it up, and its links run once this pass's
-        /// OnUpdate scripts are done, for no player (ActionInput.PushAction). Nothing for an object with no port
+        /// OnGameTick scripts are done, for no player (ActionInput.PushAction). Nothing for an object with no port
         pub fn PushAction(self: Self, engine_context: *EngineContext, on: bool) !void {
             try ActionInput.PushAction(engine_context, self, on);
         }
