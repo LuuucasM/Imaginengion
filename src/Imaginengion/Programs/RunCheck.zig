@@ -76,7 +76,9 @@ pub fn Start(self: *RunCheck, engine_context: *EngineContext, args: []const []co
     const keep_allocator = engine_context.Keep();
     self.mMode = if (std.mem.eql(u8, args[0], "record")) .Record else if (std.mem.eql(u8, args[0], "compare")) .Compare else return;
     self.mFile = try keep_allocator.dupe(u8, args[1]);
-    engine_context.mGameWorld.SeedRandom(SEED);
+    //before the game starts, which then keeps it
+    const world = &engine_context.mGameWorld;
+    world.mRandom.Start(SEED, &world.mClocks);
     if (self.mMode == .Record) {
         if (args.len > 2) self.mTicks = try std.fmt.parseInt(u32, args[2], 10);
         return;

@@ -1716,6 +1716,7 @@ fn StartPlay(self: *EditorProgram, engine_context: *EngineContext) !void {
     }
 
     try engine_context.mGameWorld.Copy(engine_context, &engine_context.mSimulateWorld);
+    engine_context.mSimulateWorld.StartRandom(engine_context);
     self.mActiveWorld = &engine_context.mSimulateWorld;
     self.mActiveWorldType = .Simulate;
     self.mEditorState = .Play;

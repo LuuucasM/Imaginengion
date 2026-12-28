@@ -10,6 +10,7 @@ const OverlayCanvas = @import("../Math/OverlayCanvas.zig");
 const WorldBVH = @import("WorldBVH.zig");
 const DrawBlend = @import("DrawBlend.zig");
 const WorldClocks = @import("WorldClocks.zig");
+const WorldRandom = @import("WorldRandom.zig");
 const CodeTimers = @import("CodeTimers.zig");
 const ActionInput = @import("../Inputs/ActionInput.zig");
 const MemoryNode = @import("Allocators.zig").MemoryNode;
@@ -84,11 +85,10 @@ mClocks: WorldClocks = .{},
 /// live and are cleared with them
 mCodeTimers: CodeTimers = .{},
 
-/// This world's random numbers for gameplay (Random): one seeded generator, cheap to draw from, and the same numbers
-/// again from the same seed (SeedRandom), for repeating a run. Null until first asked for, when it is seeded from the
-/// OS. A world copied (pressing Play) or cleared out starts unseeded again, so each play gets numbers of its own.
-/// Numbers drawn by a hook that fails are not given back: the hook's transaction doesn't cover it
-mRandom: ?std.Random.DefaultPrng = null,
+/// This world's random numbers for gameplay (Random) and the seed they come from (Core/WorldRandom.zig). A world copied
+/// (pressing Play) or cleared out has no seed again, so each play gets numbers of its own. Numbers drawn by a hook that
+/// fails are not given back: the hook's transaction doesn't cover it
+mRandom: WorldRandom = .{},
 
 /// What this world asks the program to do about the whole world, like quitting the game (Events/WorldEventData.zig)
 mEventManager: EventManagerT = .empty,
@@ -299,19 +299,28 @@ pub fn Dispatch(self: *WorldManager, engine_context: *EngineContext, event: anyt
 }
 
 /// This world's random numbers: `random.float(f32)` from 0 to 1, `random.intRangeAtMost(i32, 1, 6)` and the rest of
-/// std.Random. Seeded from the OS the first time it is asked for, unless SeedRandom seeded it
+/// std.Random. Asked for each time it is needed, not kept: the numbers start over every tick and game step (WorldRandom).
+/// A world no game was started in (the editor's) gets a seed here
 pub fn Random(self: *WorldManager, engine_context: *EngineContext) std.Random {
-    if (self.mRandom == null) {
-        var seed: u64 = undefined;
-        engine_context.Io().random(std.mem.asBytes(&seed));
-        self.mRandom = .init(seed);
-    }
-    return self.mRandom.?.random();
+    self.StartRandom(engine_context);
+    return self.mRandom.mGenerator.random();
 }
 
-/// Starts this world's random numbers over from `seed`: the same seed gives the same numbers in the same order
-pub fn SeedRandom(self: *WorldManager, seed: u64) void {
-    self.mRandom = .init(seed);
+/// Gives this world its seed, from the OS, unless it has one: as its game starts, before its first start script
+pub fn StartRandom(self: *WorldManager, engine_context: *EngineContext) void {
+    if (self.mRandom.mStartSeed != null) return;
+    var seed: u64 = undefined;
+    engine_context.Io().random(std.mem.asBytes(&seed));
+    self.mRandom.Start(seed, &self.mClocks);
+}
+
+/// Has this world's random numbers come from `seed` from here on, for a level that is the same for everyone or a run to
+/// play again: the same seed gives the same numbers so many game steps later, whenever it is set. Not for one of a
+/// batch's hooks to do while the others run: it is run again on its own (error.RunSerially)
+pub fn SeedRandom(self: *WorldManager, engine_context: *EngineContext, seed: u64) !void {
+    if (engine_context.mTransactions.RefuseSpeculative()) |err| return err;
+    self.StartRandom(engine_context);
+    self.mRandom.SetSeed(seed, &self.mClocks);
 }
 
 pub fn clearAndFree(self: *WorldManager, engine_context: *EngineContext, options: ClearAndFreeOptions) void {
@@ -327,8 +336,8 @@ pub fn clearAndFree(self: *WorldManager, engine_context: *EngineContext, options
     //and its timers from code, which go by those clocks
     if (options == .All) self.mCodeTimers.clearAndFree(engine_context);
     if (options == .All) self.mActionInput.Reset(self.Keep());
-    //and its random numbers, seeded anew when next asked for
-    if (options == .All) self.mRandom = null;
+    //and its random numbers, from another seed
+    if (options == .All) self.mRandom = .{};
     //so does the tree
     if (options == .All or options == .EManager) self.mBVH.Clear();
     if (options == .All or options == .EManager) self.mDrawBlend.Reset();
@@ -382,8 +391,8 @@ pub fn Copy(self: *WorldManager, engine_context: *EngineContext, other_world: *W
     //nor what is pressed: nothing in the copy has been
     other_world.mActionInput.Reset(other_world.Keep());
     other_world.mDrawBlend.Reset();
-    //nor where its random numbers had got to: the copy's are seeded anew, so each play gets its own
-    other_world.mRandom = null;
+    //nor its seed: each play gets its own
+    other_world.mRandom = .{};
 }
 
 /// Points every object handle (Entity, GameContext, Player, Scene) held in this world's components at

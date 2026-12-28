@@ -144,6 +144,7 @@ pub fn StartGame(self: *GameProgram, engine_context: *EngineContext) !void {
 
     //all three are the files themselves, UUIDs and all, as in the editor's Play, so scripts can find them by UUID
     engine_context.mGameWorld.mPlayed = true;
+    engine_context.mGameWorld.StartRandom(engine_context);
     _ = try engine_context.mGameWorld.Load(Scene, engine_context, project.GetEntry(.Scene), .Prj);
     _ = try engine_context.mGameWorld.Load(Player, engine_context, project.GetEntry(.Player), .Prj);
     _ = try engine_context.mGameWorld.Load(GameContext, engine_context, project.GetEntry(.GameContext), .Prj);

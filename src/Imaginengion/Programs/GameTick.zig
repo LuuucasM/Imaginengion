@@ -73,6 +73,7 @@ pub fn Tick(comptime world_type: WorldType, engine_context: *EngineContext, prog
     const clocks = &world.mClocks;
     const action_input = &world.mActionInput;
     clocks.BeginTick();
+    world.mRandom.BeginTick(clocks);
     engine_context.mInputManager.mRelativeMouseRequested = false;
 
     //before this tick's presses
@@ -91,6 +92,7 @@ pub fn Tick(comptime world_type: WorldType, engine_context: *EngineContext, prog
     var steps: u32 = 0;
     clocks.AddGameTime();
     while (clocks.NextStep()) : (steps += 1) {
+        world.mRandom.BeginStep(clocks);
         if (steps == 0) DrawBlend.BeforeSteps(world);
         try GameStep(world_type, engine_context);
     }
