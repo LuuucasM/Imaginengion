@@ -787,8 +787,7 @@ pub fn Core(comptime Self: type) type {
             inline for (comptime _SerializeList()) |component_type| {
                 if (component_type == UUIDComponent) {
                     if (uuids == .Fresh and !HasComponent(target, UUIDComponent) and HasComponent(tmpl, UUIDComponent)) {
-                        const io_source = std.Random.IoSource{ .io = engine_context.Io() };
-                        const new_uuid = try AddComponent(target, engine_context, UUIDComponent{ .ID = io_source.interface().int(u64) });
+                        const new_uuid = try AddComponent(target, engine_context, UUIDComponent{ .ID = target.GetWorld().NewUUID(engine_context) });
                         try new_uuid.PostParse(engine_context, target);
                     }
                 } else if (!HasComponent(target, component_type)) {

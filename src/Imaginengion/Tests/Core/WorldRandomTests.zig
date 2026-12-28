@@ -1,12 +1,14 @@
 //! WorldManager.Random, each world's random numbers for gameplay (Core/WorldRandom.zig): the same numbers again from the same
 //! seed, started over every tick and game step, whenever the seed was set and whatever was drawn or paused in between, and
-//! another seed in a copy (pressing Play) or a cleared world.
+//! another seed in a copy (pressing Play) or a cleared world. And the UUIDs of objects made during play, from the same seed.
 //! No window or renderer needed. Run with `zig build test-engine`.
 const std = @import("std");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
 const Scene = @import("../../ECSObjects/Scene.zig");
+const Player = @import("../../ECSObjects/Player.zig");
+const GameContext = @import("../../ECSObjects/GameContext.zig");
 const GameTick = @import("../../Programs/GameTick.zig");
 const TickInput = @import("../../Inputs/TickInput.zig");
 
@@ -224,4 +226,91 @@ test "a hook of a batch that sets the seed is run on its own" {
     try std.testing.expectEqual(@as(u32, 1), Hook.gRefused.load(.monotonic));
     try std.testing.expectEqual(@as(u32, 1), Hook.gSet);
     try std.testing.expectEqual(@as(u64, 1234), world.mRandom.mSeed);
+}
+
+/// Makes objects with UUIDs in every tick's input and after its game step, one of each kind before the first tick and a
+/// copy of one, and sets the same seed again and again
+const Maker = struct {
+    mEngineContext: *EngineContext,
+    mInput: TickInput = .empty,
+    mScene: Scene,
+    mUUIDs: std.ArrayList(u64) = .empty,
+
+    fn Make(self: *Maker) !void {
+        for (0..3) |_| {
+            const entity = try self.mScene.CreateEntity(self.mEngineContext, Entity.DefaultConfig);
+            const uuid = entity.GetUUID();
+            try std.testing.expectEqual(entity.mID, self.mEngineContext.mGameWorld.GetObjectByUUID(Entity, uuid).?.mID);
+            try self.mUUIDs.append(std.testing.allocator, uuid);
+        }
+    }
+
+    pub fn HandOutInput(self: *Maker, _: *EngineContext, _: *const TickInput) !void {
+        try self.Make();
+    }
+
+    pub fn IsPlaying(_: *const Maker) bool {
+        return true;
+    }
+
+    fn Play(self: *Maker) !void {
+        const engine_context = self.mEngineContext;
+        const world = &engine_context.mGameWorld;
+        try self.mUUIDs.append(std.testing.allocator, self.mScene.GetUUID());
+        var player_config = Player.BlankConfig;
+        player_config.bAddUUIDComponent = true;
+        const player = try world.mPManager.CreatePlayer(engine_context, player_config);
+        try self.mUUIDs.append(std.testing.allocator, player.GetUUID());
+        const game_context = try world.mGCManager.CreateGameContext(engine_context, GameContext.DefaultConfig);
+        try self.mUUIDs.append(std.testing.allocator, game_context.GetUUID());
+        const entity = try self.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
+        try self.mUUIDs.append(std.testing.allocator, entity.GetUUID());
+        const child = try entity.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
+        try self.mUUIDs.append(std.testing.allocator, child.GetUUID());
+        const copy = try entity.Duplicate(engine_context);
+        try self.mUUIDs.append(std.testing.allocator, copy.GetUUID());
+
+        for (0..12) |tick| {
+            if (tick % 3 == 0) try world.SeedRandom(engine_context, 77);
+            try GameTick.Tick(.Game, engine_context, self, &self.mInput);
+            try self.Make();
+            //in the middle of a step's too
+            try world.SeedRandom(engine_context, 77);
+            try self.Make();
+        }
+    }
+};
+
+/// The UUIDs of what a game starting with `seed` makes. The caller frees them
+fn UUIDsOf(seed: u64, played: bool) ![]u64 {
+    const worlds = try TestWorlds.Init();
+    defer worlds.Deinit();
+    const engine_context = worlds.mEngineContext;
+    const world = &engine_context.mGameWorld;
+    world.mPlayed = played;
+    world.mRandom.Start(seed, &world.mClocks);
+    var maker = Maker{ .mEngineContext = engine_context, .mScene = try world.NewScene(engine_context, .GameLayer, Scene.DefaultConfig) };
+    defer maker.mInput.Deinit(engine_context.Keep());
+    defer maker.mUUIDs.deinit(std.testing.allocator);
+    try maker.Play();
+    return try maker.mUUIDs.toOwnedSlice(std.testing.allocator);
+}
+
+test "objects made during play get the same UUIDs when it is played again, never one twice" {
+    const allocator = std.testing.allocator;
+    const first = try UUIDsOf(1234, true);
+    defer allocator.free(first);
+    const again = try UUIDsOf(1234, true);
+    defer allocator.free(again);
+    try std.testing.expectEqualSlices(u64, first, again);
+
+    //though the same seed was set over and over
+    std.mem.sort(u64, again, {}, std.sort.asc(u64));
+    for (again[0 .. again.len - 1], again[1..]) |uuid, next| try std.testing.expect(uuid != next);
+
+    //a game that started with another seed has others, and so has anything that isn't being played
+    for ([_][]u64{ try UUIDsOf(1235, true), try UUIDsOf(1234, false) }) |others| {
+        defer allocator.free(others);
+        for (others) |uuid| try std.testing.expect(std.mem.indexOfScalar(u64, first, uuid) == null);
+    }
 }

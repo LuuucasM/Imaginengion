@@ -318,6 +318,18 @@ pub fn StartRandom(self: *WorldManager, engine_context: *EngineContext) void {
     self.mRandom.Start(seed, &self.mClocks);
 }
 
+/// A UUID for a new object in this world. In a game being played it comes from the seed the game started with
+/// (WorldRandom.NewUUID), so playing it again gives the object the same one. Anywhere else it is from the OS: what the
+/// editor makes is saved, and must never have one that was given before
+pub fn NewUUID(self: *WorldManager, engine_context: *EngineContext) u64 {
+    if (self.mPlayed) {
+        self.StartRandom(engine_context);
+        return self.mRandom.NewUUID(&self.mClocks);
+    }
+    const io_source = std.Random.IoSource{ .io = engine_context.Io() };
+    return io_source.interface().int(u64);
+}
+
 /// Has this world's random numbers come from `seed` from here on, for a level that is the same for everyone or a run to
 /// play again: the same seed gives the same numbers so many game steps later, whenever it is set. Not for one of a
 /// batch's hooks to do while the others run: it is run again on its own (error.RunSerially)

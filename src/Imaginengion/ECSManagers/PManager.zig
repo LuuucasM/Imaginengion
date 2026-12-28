@@ -17,6 +17,7 @@ const ECSCore = @import("Manager.zig").Core;
 const UUIDMap = @import("Manager.zig").UUIDMap;
 
 const EngineContext = @import("../Core/EngineContext.zig");
+const WorldManager = @import("../Core/WorldManager.zig");
 
 pub const ECSManagerT = ECSManager(Player.Type, &PComponentsList, "PlayerECS");
 pub const EventManagerT = EventManager.EventManager(EventData);
@@ -124,10 +125,10 @@ pub fn ApplyConfig(self: *PManager, engine_context: *EngineContext, player_id: P
         _ = try self.AddComponent(engine_context, player_id, name_component);
     }
     if (config.bAddUUIDComponent) {
-        const io_source = std.Random.IoSource{ .io = engine_context.Io() };
-        const new_random = io_source.interface();
-        const new_uuid_component = try self.AddComponent(engine_context, player_id, UUIDComponent{ .ID = new_random.int(u64) });
-        try self.AddUUID(self.mECSManager.Keep(), new_uuid_component.ID, player_id);
+        const world: *WorldManager = @fieldParentPtr("mPManager", self);
+        const uuid = world.NewUUID(engine_context);
+        _ = try self.AddComponent(engine_context, player_id, UUIDComponent{ .ID = uuid });
+        try self.AddUUID(self.mECSManager.Keep(), uuid, player_id);
     }
     if (config.bAddScreenComponent) {
         //with no texture yet: the first fit to the size it is drawn at makes one

@@ -15,6 +15,7 @@ const ECSCore = @import("Manager.zig").Core;
 const UUIDMap = @import("Manager.zig").UUIDMap;
 
 const EngineContext = @import("../Core/EngineContext.zig");
+const WorldManager = @import("../Core/WorldManager.zig");
 
 pub const ECSManagerT = ECSManager(GameContext.Type, &GCComponentsList, "GameContextECS");
 pub const EventManagerT = EventManager.EventManager(EventData);
@@ -122,9 +123,9 @@ pub fn ApplyConfig(self: *GCManager, engine_context: *EngineContext, gamecontext
         _ = try self.AddComponent(engine_context, gamecontext_id, name_component);
     }
     if (config.bAddUUIDComponent) {
-        const io_source = std.Random.IoSource{ .io = engine_context.Io() };
-        const new_random = io_source.interface();
-        const new_uuid_component = try self.AddComponent(engine_context, gamecontext_id, UUIDComponent{ .ID = new_random.int(u64) });
-        try self.AddUUID(self.mECSManager.Keep(), new_uuid_component.ID, gamecontext_id);
+        const world: *WorldManager = @fieldParentPtr("mGCManager", self);
+        const uuid = world.NewUUID(engine_context);
+        _ = try self.AddComponent(engine_context, gamecontext_id, UUIDComponent{ .ID = uuid });
+        try self.AddUUID(self.mECSManager.Keep(), uuid, gamecontext_id);
     }
 }

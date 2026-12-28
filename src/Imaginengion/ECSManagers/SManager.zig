@@ -307,9 +307,9 @@ pub fn ApplyConfig(self: *SManager, engine_context: *EngineContext, player_id: S
         _ = try self.AddComponent(engine_context, player_id, name_component);
     }
     if (config.bAddSceneUUID) {
-        const io_source = std.Random.IoSource{ .io = engine_context.Io() };
-        const new_random = io_source.interface();
-        const new_uuid_component = try self.AddComponent(engine_context, player_id, UUIDComponent{ .ID = new_random.int(u64) });
-        try self.AddUUID(self.mECSManager.Keep(), new_uuid_component.ID, player_id);
+        const world: *WorldManager = @fieldParentPtr("mSManager", self);
+        const uuid = world.NewUUID(engine_context);
+        _ = try self.AddComponent(engine_context, player_id, UUIDComponent{ .ID = uuid });
+        try self.AddUUID(self.mECSManager.Keep(), uuid, player_id);
     }
 }

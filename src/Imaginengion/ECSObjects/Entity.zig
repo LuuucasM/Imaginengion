@@ -382,23 +382,6 @@ pub fn _CalculateWorldTransform(self: Entity) void {
     }
 }
 
-pub fn CreateEntityConfig(self: Entity, engine_context: *EngineContext, config: CreateConfig) !void {
-    if (config.bAddUUID) {
-        const io_source = std.Random.IoSource{ .io = engine_context.Io() };
-        const new_random = io_source.interface();
-        const new_uuid_component = try self.AddComponent(engine_context, UUIDComponent{ .ID = new_random.int(u64) });
-        try self.mManager.mEManager.AddUUID(self.mManager.mEManager.mECSManager.Keep(), new_uuid_component.ID, self.mID);
-    }
-    if (config.bAddName) {
-        var new_name_component: NameComponent = .empty;
-        _ = try new_name_component.mName.print(self.KeepFor(NameComponent), "New Entity", .{});
-        _ = try self.AddComponent(engine_context, new_name_component);
-    }
-    if (config.bAddTransform) {
-        _ = try self.AddComponent(engine_context, TransformComponent{});
-    }
-}
-
 pub const AddComponentScript = Core.AddComponentScript;
 
 pub const IsActive = Core.IsActive;
