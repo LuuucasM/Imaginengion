@@ -509,13 +509,19 @@ pub fn Core(comptime Self: type) type {
         }
 
         pub fn AddScript(self: Self, engine_context: *EngineContext, new_script_handle: AssetHandle) !Self {
-            // Create the script component with the asset handle
-            const new_script_component = ScriptComponent{
-                .mScriptAssetHandle = new_script_handle,
-            };
+            return try AddNumberedScript(self, engine_context, new_script_handle, null);
+        }
 
+        /// AddScript, for a script read from a file: `number` is what it has from there (ScriptComponent.mNumber). Null has
+        /// it get one, in a game being played
+        pub fn AddNumberedScript(self: Self, engine_context: *EngineContext, new_script_handle: AssetHandle, number: ?u64) !Self {
             //call Core's CreateChild directly: Entity's wrapper takes a config, the others don't
             const new_script_entity = try CreateChild(self, engine_context, .Script, Self.ScriptConfig);
+            const world = self.GetWorld();
+            const new_script_component = ScriptComponent{
+                .mScriptAssetHandle = new_script_handle,
+                .mNumber = number orelse if (world.mPlayed) world.mRandom.NumberScript() else 0,
+            };
             //AddComponent deliberately rejects ScriptComponent to push callers here, so
             //this is the one place that goes straight to the manager
             _ = try _AddScriptComponent(new_script_entity, engine_context, new_script_component);

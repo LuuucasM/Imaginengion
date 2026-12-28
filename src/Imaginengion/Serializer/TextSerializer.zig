@@ -13,6 +13,7 @@ const VComponents = @import("../ECSComponents/VComponents.zig");
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
 const UUIDComponent = EntityComponents.UUIDComponent;
+const WorldRandom = @import("../Core/WorldRandom.zig");
 const TransformComponent = EntityComponents.TransformComponent;
 const EntityChildComponent = @import("../ECS/Components.zig").ChildComponent(Entity.Type);
 const SceneComponents = @import("../ECSComponents/SComponents.zig");
@@ -245,11 +246,14 @@ const ScriptEntry = struct {
 
 fn DeserializeScripts(engine_context: *EngineContext, scanner: *std.json.Scanner, object: anytype) !void {
     if (.array_begin != try scanner.next()) return error.UnexpectedToken;
-    while (try scanner.peekNextTokenType() != .array_end) {
+    //the components come first in the file, so it has its UUID already
+    const uuid: ?u64 = if (object.GetComponent(UUIDComponent)) |saved| saved.ID else null;
+    var nth: u64 = 0;
+    while (try scanner.peekNextTokenType() != .array_end) : (nth += 1) {
         const entry = try std.json.innerParse(ScriptEntry, engine_context.Scratch(), scanner, PARSE_OPTIONS);
         if (!entry.Script.IsIDValid()) continue; //the script asset could not be found
         //AddScript creates the script child, its variables and the tags for its hooks from the asset
-        const script = try ECSObject.Core(@TypeOf(object)).AddScript(object, engine_context, entry.Script);
+        const script = try ECSObject.Core(@TypeOf(object)).AddNumberedScript(object, engine_context, entry.Script, if (uuid) |id| WorldRandom.SavedNumber(id, nth) else null);
         if (entry.Values) |values| try ScriptValues.ReadOrWait(engine_context, script, values);
     }
     _ = try scanner.next();

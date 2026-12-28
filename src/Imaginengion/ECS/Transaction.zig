@@ -30,6 +30,7 @@ const Transaction = @This();
 
 const std = @import("std");
 const EngineContext = @import("../Core/EngineContext.zig");
+const WorldRandom = @import("../Core/WorldRandom.zig");
 const Tracy = @import("../Core/Tracy.zig");
 
 /// The copies, in the order they were first made
@@ -64,6 +65,9 @@ mFailed: bool = false,
 /// While speculating, the hook asked for something that can't be speculative (an object made, an irrevocable action):
 /// it is dropped whatever it hands back, and run again on its own after the batch
 mRunSerially: bool = false,
+/// The random numbers of the batch's hook running in it now, its own (WorldManager.Random). Null outside one: what runs
+/// one at a time shares its world's
+mHookRandom: ?WorldRandom.OfHook = null,
 
 /// Whether this transaction writes down what it reads and writes: for a batch's conflict check, and for the conflict
 /// report (Transactions.mConflicts). Set by Open

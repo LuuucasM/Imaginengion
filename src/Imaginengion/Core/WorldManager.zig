@@ -300,8 +300,12 @@ pub fn Dispatch(self: *WorldManager, engine_context: *EngineContext, event: anyt
 
 /// This world's random numbers: `random.float(f32)` from 0 to 1, `random.intRangeAtMost(i32, 1, 6)` and the rest of
 /// std.Random. Asked for each time it is needed, not kept: the numbers start over every tick and game step (WorldRandom).
-/// A world no game was started in (the editor's) gets a seed here
+/// A world no game was started in (the editor's) gets a seed here. An OnGameTick or OnLateGameTick hook has numbers of its
+/// own, the same whatever the other scripts draw
 pub fn Random(self: *WorldManager, engine_context: *EngineContext) std.Random {
+    if (engine_context.mTransactions.OpenTransaction()) |transaction| {
+        if (transaction.mHookRandom) |*own| return own.Random();
+    }
     self.StartRandom(engine_context);
     return self.mRandom.mGenerator.random();
 }
@@ -321,6 +325,10 @@ pub fn SeedRandom(self: *WorldManager, engine_context: *EngineContext, seed: u64
     if (engine_context.mTransactions.RefuseSpeculative()) |err| return err;
     self.StartRandom(engine_context);
     self.mRandom.SetSeed(seed, &self.mClocks);
+    //a hook's own numbers start over with it
+    if (engine_context.mTransactions.OpenTransaction()) |transaction| {
+        if (transaction.mHookRandom) |*own| own.mGenerator = null;
+    }
 }
 
 pub fn clearAndFree(self: *WorldManager, engine_context: *EngineContext, options: ClearAndFreeOptions) void {

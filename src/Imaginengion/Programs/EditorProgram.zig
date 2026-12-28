@@ -568,6 +568,8 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         const editor_scripts_zone = Tracy.ZoneInit("Editor Scripts Section", @src());
         defer editor_scripts_zone.Deinit();
         //the editor world has no physics, but its scripts can still send events for after it
+        //its random numbers go on too, with no ticks to start them over
+        engine_context.mEditorWorld.mRandom.NextPass(&engine_context.mEditorWorld.mClocks);
         try GameTick.RunGameTickScripts(.Editor, engine_context);
         try ScriptsProcessor.ProcessGameEvents(engine_context, &engine_context.mEditorWorld, .AfterPhysics);
         try GameTick.RunLateGameTickScripts(.Editor, engine_context);

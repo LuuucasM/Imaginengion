@@ -155,8 +155,11 @@ fn ScriptLoop(comptime ObjectType: type, comptime script_type: type, comptime wo
                     try hooks.append(scratch_allocator, .{
                         .mPrepared = prepared,
                         .mOwner = .{ .mID = OwnerOf(ObjectType, world_manager, script_id), .mManager = world_manager },
+                        .mScriptID = script_id,
                     });
                 }
+                //the hooks' own random numbers come from it: here, not by whichever asks first
+                if (hooks.items.len > 0) world_manager.StartRandom(engine_context);
                 //every hook a task of one group on the AriaIo: queued here, run as a batch of transactions by await
                 const aria = engine_context.AriaIo();
                 var group: std.Io.Group = .init;
@@ -184,10 +187,21 @@ fn ScriptLoop(comptime ObjectType: type, comptime script_type: type, comptime wo
         const Batched = struct {
             mPrepared: Prepared,
             mOwner: ObjectType,
+            mScriptID: ObjectType.Type,
         };
 
         // one hook of the batch: a task hands nothing back, so one that failed says so (Transactions.MarkFailed)
         fn RunBatched(engine_context: *EngineContext, hook: *const Batched, args: Args) void {
+            //random numbers of its own, the same ones if it is run again. Its transaction can be one that was open already
+            const transaction = engine_context.mTransactions.OpenTransaction().?;
+            const outer_random = transaction.mHookRandom;
+            defer transaction.mHookRandom = outer_random;
+            const number = hook.mPrepared.mScriptComponent.mNumber;
+            transaction.mHookRandom = .{
+                .mWorld = &hook.mOwner.GetWorld().mRandom,
+                .mScript = if (number != 0) number else hook.mScriptID,
+                .mHook = @intFromEnum(script_type.Hook),
+            };
             const result = RunPrepared(ObjectType, script_type, engine_context, hook.mPrepared, &hook.mOwner, args);
             if (!KeepsChanges(result)) engine_context.mTransactions.MarkFailed();
         }

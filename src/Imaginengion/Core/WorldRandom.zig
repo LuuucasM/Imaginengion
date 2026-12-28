@@ -5,6 +5,10 @@
 //! The numbers start over at the start of every tick and of every game step (BeginTick, BeginStep, by Programs/GameTick.zig), from the
 //! seed and how long ago it was set. So what was drawn earlier changes nothing later, and going back to a tick needs no
 //! more than its number. A game step goes by its own number, not its tick's: a pause and slow motion change nothing in it.
+//!
+//! What runs one at a time shares the world's generator. The OnGameTick and OnLateGameTick hooks run several at a time, in no
+//! order, and some are run again, so each has numbers of its own (OfHook), which come from the script's own number too
+//! (ScriptComponent.mNumber).
 const std = @import("std");
 const WorldClocks = @import("WorldClocks.zig");
 
@@ -26,6 +30,26 @@ mSeed: u64 = 0,
 mSeedTick: u64 = 0,
 mSeedStep: u64 = 0,
 mGenerator: std.Random.DefaultPrng = .init(0),
+/// What the numbers were last started over for, and how many ticks or steps after the seed that was
+mPart: Part = .Seed,
+mSinceSeed: u64 = 0,
+/// How many numbers were given to scripts since (NumberScript)
+mNumbered: u64 = 0,
+
+/// The random numbers of one hook run in a batch, kept in its transaction (Transaction.mHookRandom)
+pub const OfHook = struct {
+    mWorld: *const WorldRandom,
+    /// its script's own number, and which hook it is
+    mScript: u64,
+    mHook: u64,
+    /// null until it first asks for a number
+    mGenerator: ?std.Random.DefaultPrng = null,
+
+    pub fn Random(self: *OfHook) std.Random {
+        if (self.mGenerator == null) self.mGenerator = .init(self.mWorld._Hash(.{ self.mScript, self.mHook }));
+        return self.mGenerator.?.random();
+    }
+};
 
 /// The game starts, with `seed`
 pub fn Start(self: *WorldRandom, seed: u64, clocks: *const WorldClocks) void {
@@ -51,7 +75,33 @@ pub fn BeginStep(self: *WorldRandom, clocks: *const WorldClocks) void {
     self._StartOver(.Step, clocks.mGameStep - self.mSeedStep);
 }
 
+/// The own number (ScriptComponent.mNumber) of a script that has just been put on an object in the game: by how many have
+/// been in this tick or step, so it doesn't matter how many there were earlier
+pub fn NumberScript(self: *WorldRandom) u64 {
+    self.mNumbered += 1;
+    return self._Hash(.{self.mNumbered});
+}
+
+/// The own number of the `nth` script of an object read from a file, by the UUID the object has in it: the same in every
+/// game, whatever its seed and whatever was made before
+pub fn SavedNumber(uuid: u64, nth: u64) u64 {
+    return std.hash.Wyhash.hash(uuid, std.mem.asBytes(&nth));
+}
+
+/// Changes the numbers of a world that has no ticks to start them over, for what it runs next: the editor's own
+pub fn NextPass(self: *WorldRandom, clocks: *const WorldClocks) void {
+    self.SetSeed(self.mGenerator.next(), clocks);
+}
+
 fn _StartOver(self: *WorldRandom, part: Part, since_seed: u64) void {
-    const from = [_]u64{ @intFromEnum(part), since_seed };
-    self.mGenerator = .init(std.hash.Wyhash.hash(self.mSeed, std.mem.sliceAsBytes(&from)));
+    self.mPart = part;
+    self.mSinceSeed = since_seed;
+    self.mNumbered = 0;
+    self.mGenerator = .init(self._Hash(.{}));
+}
+
+// from the seed, the time and `what` (a tuple of u64s): other for another count of them too
+fn _Hash(self: *const WorldRandom, what: anytype) u64 {
+    const from = [_]u64{ @intFromEnum(self.mPart), self.mSinceSeed } ++ @as([what.len]u64, what);
+    return std.hash.Wyhash.hash(self.mSeed, std.mem.sliceAsBytes(&from));
 }
