@@ -585,8 +585,8 @@ const HandlerList = struct {
         return .{ .mVersion = world.mEventHandlersVersion, .mWorld = world, .mAll = all };
     }
 
-    /// The scripts of one object type with GameEventScript, top of the stack first, scripts on the same level in the
-    /// order the ECS hands them back. Each owner's place is looked up once, then sorted
+    /// The scripts of one object type with GameEventScript, top of the stack first, scripts on the same level by
+    /// id, as the ECS hands them back. Each owner's place is looked up once, then sorted
     fn Ordered(comptime ObjectType: type, allocator: std.mem.Allocator, world: *WorldManager) ![]const Script(ObjectType) {
         const script_ids = try world.GetManager(ObjectType).GetGroup(allocator, GroupQuery{ .Component = GameEventScript });
         const scripts = try allocator.alloc(Script(ObjectType), script_ids.items.len);
@@ -850,7 +850,7 @@ fn IsScriptChild(world: *WorldManager, call: CodeTimerComponent.Call) bool {
     };
 }
 
-/// Top of the scene stack first, as SortByOwnerStackPos; the order they were started in where that is the same
+/// Top of the scene stack first, as SortByOwnerStackPos; by the timers' ids where that is the same
 fn SortCallsByStackPos(comptime ObjectType: type, world: *WorldManager, calls: []EndedCall) void {
     if (ObjectType != Entity and ObjectType != Scene) return;
     const Sorter = struct {
@@ -1116,7 +1116,7 @@ pub fn SetUpScript(comptime ObjectType: type, script: ObjectType, engine_context
 }
 
 /// Scripts run top layer first, matching the order scenes are drawn in. The sort is
-/// stable, so scripts sharing a layer keep the order the ECS handed them back, and for
+/// stable, so scripts sharing a layer stay in order of their ids, as the ECS handed them back, and for
 /// object types with no place in the scene stack it leaves the list alone.
 fn SortByOwnerStackPos(comptime ObjectType: type, world_manager: *WorldManager, script_ids: []ObjectType.Type) void {
     if (ObjectType != Entity and ObjectType != Scene) return;

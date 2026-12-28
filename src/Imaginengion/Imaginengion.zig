@@ -35,11 +35,14 @@ test {
     _ = @import("Tests/Physics/TransformPassTests.zig");
     _ = @import("Tests/Core/DrawBlendTests.zig");
     _ = @import("Tests/Core/WorldHashTests.zig");
+    _ = @import("Tests/Core/RadixSortTests.zig");
     _ = @import("Tests/Core/RunLogTests.zig");
     _ = @import("Tests/Physics/BodyTagTests.zig");
     _ = @import("Tests/Physics/CollisionsTests.zig");
     _ = @import("Tests/Physics/SolverTests.zig");
     _ = @import("Tests/Physics/BroadPhaseTests.zig");
+    _ = @import("Tests/Physics/ContactOrderTests.zig");
+    _ = @import("Tests/ECS/GroupOrderTests.zig");
     _ = @import("Tests/Physics/PauseTests.zig");
     _ = @import("Tests/Physics/RayCastTests.zig");
     _ = @import("Tests/Physics/PhysicsQueriesTests.zig");

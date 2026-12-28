@@ -232,7 +232,17 @@ pub fn BroadPass(self: *CollisionManager, world_manager: *WorldManager, groups: 
     for (groups.mDynamic) |origin| try self.PairNearby(world_manager, &pairables, origin, .Dynamic);
     for (groups.mKinematic) |origin| try self.PairNearby(world_manager, &pairables, origin, .Kinematic);
 
+    //the solver goes through them one after another, so their order is part of what comes out. The tree's isn't kept: it
+    //goes by everything else in it too, what is only drawn included
+    std.sort.pdq(Contact, self._BlockingContacts.items, {}, LowerPair);
+    std.sort.pdq(Contact, self._OverlapContacts.items, {}, LowerPair);
+
     Tracy.Plot("Physics/Broad Pairs", .{ .color = 0x795548 }, self._BlockingContacts.items.len + self._OverlapContacts.items.len);
+}
+
+/// The order of contacts: by the ids of their two colliders
+fn LowerPair(_: void, a: Contact, b: Contact) bool {
+    return PairKey(a.mOrigin.mID, a.mTarget.mID) < PairKey(b.mOrigin.mID, b.mTarget.mID);
 }
 
 /// Pairs one moving collider with the colliders in its layer's tree whose boxes overlap its own

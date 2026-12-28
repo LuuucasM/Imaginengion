@@ -3,6 +3,7 @@ const ComponentManager = @import("ComponentManager.zig").ComponentManager;
 const Transaction = @import("Transaction.zig");
 const Transactions = @import("Transactions.zig");
 const Tracy = @import("../Core/Tracy.zig");
+const RadixSort = @import("../Core/RadixSort.zig");
 const MemoryNode = @import("../Core/Allocators.zig").MemoryNode;
 const EngineContext = @import("../Core/EngineContext.zig");
 const ECSEventData = @import("../Events/ECSEventData.zig");
@@ -417,7 +418,8 @@ pub fn ECSManager(entity_t: type, comptime components_types: []const type, compt
             return self.mComponentManager.GetComponentSlice(component_type);
         }
 
-        //for getting groups of entities
+        /// Every entity matching `query`, by id: the same entities come in the same order whatever was added and removed
+        /// before, which the component lists themselves are free not to
         pub fn GetGroup(self: Self, allocator: std.mem.Allocator, comptime query: GroupQuery) !std.ArrayList(entity_t) {
             _ValidateGroupQuery(query);
             if (self._Measuring()) |transaction| self._NoteQueryReads(transaction, query);
@@ -425,8 +427,10 @@ pub fn ECSManager(entity_t: type, comptime components_types: []const type, compt
             defer zone.Deinit();
 
             var result = try self.mComponentManager.GetGroup(query, allocator);
+            errdefer result.deinit(allocator);
             const holds = if (self._OpenTransaction()) |transaction| transaction.mPresence.count() > 0 else false;
             if (self.mStaged.count() > 0 or holds) try self._AddStagedToGroup(allocator, query, &result);
+            try RadixSort.Sort(entity_t, allocator, result.items);
             return result;
         }
 

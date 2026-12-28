@@ -61,7 +61,12 @@ pub fn Run(engine_context: *EngineContext, world: *WorldManager, shape: CastShap
                 const entity = self.mWorld.GetEntity(self.mTree.mItems.items[item_ind].Entity);
                 if (self.mFilter.Hittable(entity)) |hittable| {
                     const hit = CastAgainst(self.mShape, self.mRay, self.mOptions.MaxDistance, hittable.Transform, hittable.Collider);
-                    self.mNearest.Consider(entity, hit, self.mOptions.MaxDistance, self.mOptions.SkipStartedInside);
+                    //of two as near, the lower id, not the one the tree has first: that goes by all that is in it
+                    const counts = !(hit.StartedInside and self.mOptions.SkipStartedInside);
+                    const wins_tie = if (self.mNearest.mBest) |best| counts and hit.T == best.Hit.T and entity.mID < best.Payload.mID else false;
+                    if (wins_tie) {
+                        self.mNearest.mBest = .{ .Payload = entity, .Hit = hit };
+                    } else self.mNearest.Consider(entity, hit, self.mOptions.MaxDistance, self.mOptions.SkipStartedInside);
                 }
             }
             return if (self.mNearest.mBest) |best| best.Hit.T else self.mOptions.MaxDistance;

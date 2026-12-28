@@ -81,6 +81,21 @@ test "a ray hits the nearest collider, with no camera" {
     try std.testing.expectApproxEqAbs(@as(f32, -1), hit.Normal.x, eps);
 }
 
+test "of colliders hit at the same distance it is the one with the lowest id, wherever the tree has it" {
+    for ([_]f32{ 1, -1 }) |way| {
+        const world = try TestWorld.Init();
+        defer world.Deinit();
+        //boxes side by side with their fronts in one plane, all of them in the ray's way
+        var first: ?Entity = null;
+        for (0..9) |i| {
+            const box = try world.Collider(.Box, .{ .x = 0, .y = way * (@as(f32, @floatFromInt((i * 4) % 9)) * 0.1 - 0.4), .z = 0 });
+            if (first == null) first = box;
+        }
+        const hit = (try world.RayCast(ALONG_X, .{})).?;
+        try std.testing.expectEqual(first.?.mID, hit.Collider.mID);
+    }
+}
+
 test "a ray only looks as far as its max distance" {
     const world = try TestWorld.Init();
     defer world.Deinit();
