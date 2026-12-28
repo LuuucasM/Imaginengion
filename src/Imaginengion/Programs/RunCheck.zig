@@ -4,7 +4,8 @@
 //!     what has a script for them. It writes that and what the world was after each tick into a file
 //!   - the second plays that input back, with its passes of the loop falling differently against the ticks as they would
 //!     on a faster or slower machine, and says what came out differently first
-//! Both start the world's random numbers from the same seed, which is part of what a run starts from, like its scene.
+//! The game's random numbers start from the first run's seed in both (WorldRandom), which is written in the file: it is part
+//! of what a run starts from, like its scene.
 //! Both go as fast as the machine can. The real keyboard and mouse do nothing meanwhile, and the game can't quit itself.
 //! Without -Dcheckruns none of this is compiled in, and a game built with it but started without `record` or `compare`
 //! plays as always.
@@ -28,7 +29,7 @@ const RunCheck = @This();
 pub const enabled = @import("game_build_options").checkruns;
 
 const DEFAULT_TICKS: u32 = 3600;
-/// What the made up input and the game's own random numbers start from
+/// What the made up input and the game's own random numbers start from, if the first run isn't given another
 const SEED: u64 = 0x1A6E;
 /// How long the second run's passes are, over and over: about 240, 100, 37 and 61 a second
 const UNEVEN_PASSES = [_]f32{ 1.0 / 240.0, 1.0 / 240.0, 1.0 / 100.0, 1.0 / 37.0, 1.0 / 61.0 };
@@ -49,10 +50,11 @@ const Act = extern struct {
 };
 
 const Header = extern struct {
-    mMagic: [8]u8 = "IMRUNS01".*,
+    mMagic: [8]u8 = "IMRUNS02".*,
     mTicks: u32,
     mActs: u32,
     mRecords: u64,
+    mSeed: u64,
 };
 
 mMode: Mode = .Off,
@@ -60,6 +62,8 @@ mFile: []const u8 = "",
 mTicks: u32 = DEFAULT_TICKS,
 mPass: usize = 0,
 mDone: bool = false,
+mSeed: u64 = SEED,
+/// What the input is made up with
 mRandom: std.Random.DefaultPrng = .init(SEED),
 /// What the player does over the run, and how much of it has been done
 mActs: std.ArrayList(Act) = .empty,
@@ -69,18 +73,19 @@ mHeld: std.ArrayList(Act) = .empty,
 mInput: TickInput = .empty,
 mLog: RunLog = .empty,
 
-/// Before the game starts. `args` are the game's after its project file: `record <file> [ticks]`, or `compare <file>`. Anything else is a game
-/// played as always
+/// Before the game starts, which then keeps the seed it gets here. `args` are the game's after its project file:
+/// `record <file> [ticks] [seed]`, or `compare <file>`. Anything else is a game played as always
 pub fn Start(self: *RunCheck, engine_context: *EngineContext, args: []const []const u8) !void {
     if (args.len < 2) return;
     const keep_allocator = engine_context.Keep();
     self.mMode = if (std.mem.eql(u8, args[0], "record")) .Record else if (std.mem.eql(u8, args[0], "compare")) .Compare else return;
     self.mFile = try keep_allocator.dupe(u8, args[1]);
-    //before the game starts, which then keeps it
     const world = &engine_context.mGameWorld;
-    world.mRandom.Start(SEED, &world.mClocks);
     if (self.mMode == .Record) {
         if (args.len > 2) self.mTicks = try std.fmt.parseInt(u32, args[2], 10);
+        if (args.len > 3) self.mSeed = try std.fmt.parseInt(u64, args[3], 10);
+        self.mRandom = .init(self.mSeed);
+        world.mRandom.Start(self.mSeed, &world.mClocks);
         return;
     }
     const bytes = try std.Io.Dir.cwd().readFileAlloc(engine_context.Io(), self.mFile, keep_allocator, .unlimited);
@@ -88,9 +93,11 @@ pub fn Start(self: *RunCheck, engine_context: *EngineContext, args: []const []co
     if (bytes.len < @sizeOf(Header)) return error.NotARunFile;
     const header = std.mem.bytesToValue(Header, bytes[0..@sizeOf(Header)]);
     const acts_len = header.mActs * @sizeOf(Act);
-    if (!std.mem.eql(u8, &header.mMagic, &(Header{ .mTicks = 0, .mActs = 0, .mRecords = 0 }).mMagic) or
+    if (!std.mem.eql(u8, &header.mMagic, &(Header{ .mTicks = 0, .mActs = 0, .mRecords = 0, .mSeed = 0 }).mMagic) or
         bytes.len != @sizeOf(Header) + acts_len + header.mRecords * @sizeOf(RunLog.Record)) return error.NotARunFile;
     self.mTicks = header.mTicks;
+    self.mSeed = header.mSeed;
+    world.mRandom.Start(self.mSeed, &world.mClocks);
     try self.mActs.resize(keep_allocator, header.mActs);
     @memcpy(std.mem.sliceAsBytes(self.mActs.items), bytes[@sizeOf(Header)..][0..acts_len]);
     try self.mLog.mRecords.resize(keep_allocator, @intCast(header.mRecords));
@@ -203,7 +210,7 @@ fn WriteFile(self: *const RunCheck, engine_context: *EngineContext) !void {
     var bytes: std.ArrayList(u8) = .empty;
     const keep_allocator = engine_context.Keep();
     defer bytes.deinit(keep_allocator);
-    const header = Header{ .mTicks = self.mTicks, .mActs = @intCast(self.mActs.items.len), .mRecords = self.mLog.mRecords.items.len };
+    const header = Header{ .mTicks = self.mTicks, .mActs = @intCast(self.mActs.items.len), .mRecords = self.mLog.mRecords.items.len, .mSeed = self.mSeed };
     try bytes.appendSlice(keep_allocator, std.mem.asBytes(&header));
     try bytes.appendSlice(keep_allocator, std.mem.sliceAsBytes(self.mActs.items));
     try bytes.appendSlice(keep_allocator, std.mem.sliceAsBytes(self.mLog.mRecords.items));
