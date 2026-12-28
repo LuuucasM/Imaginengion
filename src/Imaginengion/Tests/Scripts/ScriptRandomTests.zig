@@ -1,11 +1,12 @@
-//! The random numbers OnGameTick and OnLateGameTick hooks draw, which run several at a time (WorldRandom.OfHook): each hook
-//! has its own, the same on any number of threads, when it is run again, and whatever was in the game before. No window or
+//! The random numbers scripts draw (WorldRandom.OfFunction): each function of each script has its own, the same on any
+//! number of threads, when it is run again, whichever script runs first, and whatever was in the game before. No window or
 //! renderer needed, and no DLL is built: the script here is exported in-process (ScriptExport.Exports) and put straight
 //! onto an asset. Run with `zig build test-engine`.
 const std = @import("std");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const WorldManager = @import("../../Core/WorldManager.zig");
+const Timer = @import("../../Core/Timer.zig");
 const GameTick = @import("../../Programs/GameTick.zig");
 const TickInput = @import("../../Inputs/TickInput.zig");
 const TextSerializer = @import("../../Serializer/TextSerializer.zig");
@@ -20,6 +21,7 @@ const TransformComponent = EntityComponents.TransformComponent;
 const ScriptABI = @import("../../Scripts/ScriptABI.zig");
 const ScriptExport = @import("../../Scripts/ScriptExport.zig");
 const ScriptValues = @import("../../Scripts/ScriptValues.zig");
+const GameEvents = @import("../../Scripts/GameEvents.zig");
 
 const allocator = std.testing.allocator;
 
@@ -28,10 +30,49 @@ var gRuns: std.atomic.Value(u32) = .init(0);
 /// What every OnGameTick moves, so that they get in each other's way. Null for none
 var gShared: ?Entity = null;
 
-/// Keeps what each of its hooks drew last
+/// What a Ring makes a Drawer in and of, null for nothing
+var gMakes: ?struct { Scene: Scene, Script: AssetHandle } = null;
+
+/// Sent by a Ring in between its two numbers, when gAsks says so
+const Asked = struct {
+    pub const Phase: GameEvents.GamePhase = .AfterUpdate;
+};
+var gAsks: bool = false;
+
+/// Keeps what each of its functions drew last
 const Drawer = struct {
     _InTick: u32 = 0,
     _InLate: u32 = 0,
+    /// what Ring drew the first time it ran and the second, and the own number of the script it put on what it made
+    _Ring1: u32 = 0,
+    _Ring2: u32 = 0,
+    _RingCount: u32 = 0,
+    _Made: u32 = 0,
+    /// what it drew after sending Asked, and what its handler for that drew
+    _AfterAsked: u32 = 0,
+    _InAsked: u32 = 0,
+
+    /// Run by timers started from code, one at a time in the order they were started
+    pub fn Ring(self: *Drawer, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
+        const random = owner.Random(engine_context);
+        const number = random.int(u32);
+        if (self._RingCount == 0) self._Ring1 = number else self._Ring2 = number;
+        self._RingCount += 1;
+        if (gAsks) _ = try owner.GetWorld().Dispatch(engine_context, Asked{});
+        self._AfterAsked = random.int(u32);
+        if (gMakes) |makes| {
+            const made = try makes.Scene.CreateEntity(engine_context, .{ .bAddUUID = false, .bAddName = false, .bAddTransform = true });
+            makes.Script.RetainAsset();
+            const script = try ECSObject.Core(Entity).AddScript(made, engine_context, makes.Script);
+            self._Made = @truncate(script.GetComponent(ScriptComponent).?.mNumber);
+        }
+        return .Continue;
+    }
+
+    pub fn OnAsked(self: *Drawer, engine_context: *EngineContext, owner: Entity, _: *const Asked) !ScriptABI.ScriptResult {
+        self._InAsked = owner.Random(engine_context).int(u32);
+        return .Continue;
+    }
 
     pub fn OnGameTick(self: *Drawer, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
         _ = gRuns.fetchAdd(1, .monotonic);
@@ -80,6 +121,7 @@ const Game = struct {
         self.mScene = try world.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
         gRuns.store(0, .monotonic);
         gShared = null;
+        gMakes = null;
         return self;
     }
 
@@ -133,7 +175,7 @@ const Game = struct {
     }
 };
 
-fn DrawerOf(script: Entity) *const Drawer {
+fn DrawerOf(script: Entity) *Drawer {
     return @ptrCast(@alignCast(ScriptValues.InstanceOf(script.GetComponent(ScriptComponent).?).?.mData));
 }
 
@@ -223,4 +265,55 @@ test "a script from a file goes by its object's saved UUID and its place there, 
     try std.testing.expectEqual(numbers[0], numbers[1]);
     try std.testing.expect(numbers[0][0] != numbers[0][1]);
     try std.testing.expect(numbers[0][0] != 0);
+}
+
+/// Two objects of a level, whose scripts have numbers from its file, made in the order `reversed` says and with a timer each
+/// that ends in the same step. What each drew, and the numbers of the scripts they put on what they made
+fn RingTwo(reversed: bool) ![2]Drawer {
+    const game = try Game.Init(0);
+    defer game.Deinit();
+    const engine_context = game.mEngineContext;
+    gMakes = .{ .Scene = game.mScene, .Script = game.mHandle };
+    defer gMakes = null;
+    var scripts: [2]Entity = undefined;
+    for (0..2) |n| {
+        const i = if (reversed) 1 - n else n;
+        const entity = try game.mScene.CreateEntity(engine_context, .{ .bAddUUID = false, .bAddName = false, .bAddTransform = true });
+        game.mHandle.RetainAsset();
+        scripts[i] = try ECSObject.Core(Entity).AddNumberedScript(entity, engine_context, game.mHandle, 1000 + i);
+        _ = try entity.After(engine_context, DrawerOf(scripts[i]), Timer.Seconds(0.001), .Ring, .{});
+        //and the first of them has two that end at once
+        if (i == 0) _ = try entity.After(engine_context, DrawerOf(scripts[i]), Timer.Seconds(0.001), .Ring, .{});
+    }
+    try game.Tick();
+    return .{ DrawerOf(scripts[0]).*, DrawerOf(scripts[1]).* };
+}
+
+test "what runs one at a time draws the same whichever script is first, and so does what it makes" {
+    const drawers = try RingTwo(false);
+    const reversed = try RingTwo(true);
+    for (drawers, reversed) |one, other| {
+        try std.testing.expectEqual(one._Ring1, other._Ring1);
+        try std.testing.expectEqual(one._Ring2, other._Ring2);
+        try std.testing.expectEqual(one._Made, other._Made);
+        try std.testing.expect(one._Made != 0);
+    }
+    //the function that ran twice drew something else the second time, and so did the other script
+    try std.testing.expectEqual(@as(u32, 2), drawers[0]._RingCount);
+    try std.testing.expectEqual(@as(u32, 1), drawers[1]._RingCount);
+    try std.testing.expect(drawers[0]._Ring1 != drawers[0]._Ring2);
+    try std.testing.expect(drawers[0]._Ring1 != drawers[1]._Ring1);
+    try std.testing.expect(drawers[0]._Made != drawers[1]._Made);
+}
+
+test "a function's numbers go on after an event it sent, whatever the handlers drew" {
+    const quiet = try RingTwo(false);
+    gAsks = true;
+    defer gAsks = false;
+    const asking = try RingTwo(false);
+    for (quiet, asking) |one, other| {
+        try std.testing.expectEqual(one._AfterAsked, other._AfterAsked);
+        try std.testing.expect(other._InAsked != 0);
+        try std.testing.expect(other._InAsked != other._AfterAsked);
+    }
 }

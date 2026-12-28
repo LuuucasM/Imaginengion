@@ -323,8 +323,8 @@ pub fn Core(comptime Self: type) type {
             return self.GetWorld().mActionInput.mMouse.mScrolled;
         }
 
-        /// Its world's random numbers for gameplay (WorldManager.Random), shared by everything in that world. Asked for each
-        /// time, not kept for later ticks:
+        /// Its world's random numbers for gameplay (WorldManager.Random), each script function's its own. Asked for
+        /// each time, not kept for later ticks:
         ///     const gap = std.math.lerp(MIN_GAP, MAX_GAP, owner.Random(engine_context).float(f32));
         pub fn Random(self: Self, engine_context: *EngineContext) std.Random {
             return self.GetWorld().Random(engine_context);
@@ -517,10 +517,9 @@ pub fn Core(comptime Self: type) type {
         pub fn AddNumberedScript(self: Self, engine_context: *EngineContext, new_script_handle: AssetHandle, number: ?u64) !Self {
             //call Core's CreateChild directly: Entity's wrapper takes a config, the others don't
             const new_script_entity = try CreateChild(self, engine_context, .Script, Self.ScriptConfig);
-            const world = self.GetWorld();
             const new_script_component = ScriptComponent{
                 .mScriptAssetHandle = new_script_handle,
-                .mNumber = number orelse if (world.mPlayed) world.mRandom.NumberScript() else 0,
+                .mNumber = number orelse self.GetWorld().NumberScript(engine_context),
             };
             //AddComponent deliberately rejects ScriptComponent to push callers here, so
             //this is the one place that goes straight to the manager

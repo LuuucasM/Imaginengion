@@ -18,9 +18,10 @@ mInstance: ?u32 = null,
 mLinks: std.ArrayList(Link) = .empty,
 /// Its variables' saved values, while the script is compiling or doesn't compile. None once it has an instance
 mWaiting: WaitingValues = .{},
-/// What tells this script from every other for the random numbers its OnGameTick and OnLateGameTick draw, the same each time
-/// the game is played the same way, unlike an entity id: from its object's file (WorldRandom.SavedNumber), or for one added
-/// during play from the seed (WorldRandom.NumberScript). Not saved. 0 for one added in the editor since its scene was opened
+/// What tells this script from every other for the random numbers its functions draw, the same each time the game is played
+/// the same way, unlike an entity id: from its object's file (WorldRandom.SavedNumber), or for one added during play from
+/// the seed and what added it (WorldManager.NumberScript). Not saved. 0 for one added in the editor since its scene was
+/// opened (OwnNumber)
 mNumber: u64 = 0,
 
 pub const Link = struct {
@@ -92,6 +93,13 @@ pub fn LinkFns(comptime Holder: type) type {
             try self.mLinks.appendSlice(keep_allocator, from.mLinks.items);
         }
     };
+}
+
+/// mNumber, or for a script without one something else no other script has
+pub fn OwnNumber(self: *const ScriptComponent) u64 {
+    if (self.mNumber != 0) return self.mNumber;
+    const instance: u64 = self.mInstance orelse 0;
+    return std.hash.Wyhash.hash(self.mScriptAssetHandle.mID, std.mem.asBytes(&instance));
 }
 
 pub fn Clone(self: *const ScriptComponent, engine_context: *EngineContext, keep_allocator: std.mem.Allocator) !ScriptComponent {

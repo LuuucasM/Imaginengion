@@ -7,6 +7,7 @@
 const std = @import("std");
 const EngineContext = @import("../Core/EngineContext.zig");
 const WorldManager = @import("../Core/WorldManager.zig");
+const WorldRandom = @import("../Core/WorldRandom.zig");
 const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 const Systems = @import("../ECS/Systems.zig");
 const SManager = @import("../ECSManagers/SManager.zig");
@@ -155,7 +156,6 @@ fn ScriptLoop(comptime ObjectType: type, comptime script_type: type, comptime wo
                     try hooks.append(scratch_allocator, .{
                         .mPrepared = prepared,
                         .mOwner = .{ .mID = OwnerOf(ObjectType, world_manager, script_id), .mManager = world_manager },
-                        .mScriptID = script_id,
                     });
                 }
                 //the hooks' own random numbers come from it: here, not by whichever asks first
@@ -187,22 +187,14 @@ fn ScriptLoop(comptime ObjectType: type, comptime script_type: type, comptime wo
         const Batched = struct {
             mPrepared: Prepared,
             mOwner: ObjectType,
-            mScriptID: ObjectType.Type,
         };
 
         // one hook of the batch: a task hands nothing back, so one that failed says so (Transactions.MarkFailed)
         fn RunBatched(engine_context: *EngineContext, hook: *const Batched, args: Args) void {
-            //random numbers of its own, the same ones if it is run again. Its transaction can be one that was open already
-            const transaction = engine_context.mTransactions.OpenTransaction().?;
-            const outer_random = transaction.mHookRandom;
-            defer transaction.mHookRandom = outer_random;
-            const number = hook.mPrepared.mScriptComponent.mNumber;
-            transaction.mHookRandom = .{
-                .mWorld = &hook.mOwner.GetWorld().mRandom,
-                .mScript = if (number != 0) number else hook.mScriptID,
-                .mHook = @intFromEnum(script_type.Hook),
-            };
-            const result = RunPrepared(ObjectType, script_type, engine_context, hook.mPrepared, &hook.mOwner, args);
+            //the same ones if it is run again
+            var random = OwnRandom(hook.mOwner.GetWorld(), hook.mPrepared.mScriptComponent, .Hook, @intFromEnum(script_type.Hook));
+            random.mKeepAllocator = null;
+            const result = WithRandom(engine_context, random, RunPreparedCall(ObjectType, script_type, Args), .{ engine_context, hook.mPrepared, &hook.mOwner, args });
             if (!KeepsChanges(result)) engine_context.mTransactions.MarkFailed();
         }
     };
@@ -240,12 +232,47 @@ fn OwnScriptsLoop(comptime ObjectType: type, comptime script_type: type, comptim
 /// object type (retagged by SyncScripts)
 fn RunHook(comptime ObjectType: type, comptime script_type: type, engine_context: *EngineContext, script_component: *const ScriptComponent, owner: *const ObjectType, args: anytype) ScriptResult {
     const prepared = Prepare(ObjectType, script_type, script_component) orelse return .Continue;
+    const random = OwnRandom(owner.GetWorld(), script_component, .Hook, @intFromEnum(script_type.Hook));
+    return RunFunction(engine_context, random, RunPreparedCall(ObjectType, script_type, @TypeOf(args)), .{ engine_context, prepared, owner, args });
+}
+
+/// RunPrepared as a function of its own for these types, to hand to WithRandom
+fn RunPreparedCall(comptime ObjectType: type, comptime script_type: type, comptime Args: type) fn (*EngineContext, Prepared, *const ObjectType, Args) ScriptResult {
+    return struct {
+        fn Run(engine_context: *EngineContext, prepared: Prepared, owner: *const ObjectType, args: Args) ScriptResult {
+            return RunPrepared(ObjectType, script_type, engine_context, prepared, owner, args);
+        }
+    }.Run;
+}
+
+/// The random numbers for running one function of a script (WorldRandom.OfFunction), `id` saying which of its `kind`
+fn OwnRandom(world: *WorldManager, script_component: *const ScriptComponent, kind: WorldRandom.ScriptFunction.Kind, id: u64) WorldRandom.OfFunction {
+    return .{
+        .mWorld = &world.mRandom,
+        .mFunction = .{ .mScript = script_component.OwnNumber(), .mKind = kind, .mID = id },
+        .mKeepAllocator = world.Keep(),
+    };
+}
+
+/// Runs `func`, which runs a script's function, in a transaction of its own and with random numbers of its own. Every way
+/// a script's function is run by the engine one at a time goes through here
+fn RunFunction(engine_context: *EngineContext, random: WorldRandom.OfFunction, comptime func: anytype, args: anytype) ScriptResult {
     const Call = struct {
-        fn Run(context: *EngineContext, call_prepared: Prepared, call_owner: *const ObjectType, call_args: @TypeOf(args)) ScriptResult {
-            return RunPrepared(ObjectType, script_type, context, call_prepared, call_owner, call_args);
+        fn Run(context: *EngineContext, call_random: WorldRandom.OfFunction, call_args: @TypeOf(args)) ScriptResult {
+            return WithRandom(context, call_random, func, call_args);
         }
     };
-    return engine_context.mTransactions.RunTransaction(engine_context, Call.Run, .{ engine_context, prepared, owner, args }, KeepsChanges);
+    return engine_context.mTransactions.RunTransaction(engine_context, Call.Run, .{ engine_context, random, args }, KeepsChanges);
+}
+
+/// Calls `func` with `random` as what it draws from. The open transaction can be another function's this one is run by (an
+/// event sent right away), whose numbers go on after
+fn WithRandom(engine_context: *EngineContext, random: WorldRandom.OfFunction, comptime func: anytype, args: anytype) ScriptResult {
+    const transaction = engine_context.mTransactions.OpenTransaction().?;
+    const outer = transaction.mOwnRandom;
+    defer transaction.mOwnRandom = outer;
+    transaction.mOwnRandom = random;
+    return @call(.auto, func, args);
 }
 
 /// What a script child needs to run one of its hooks, found before it runs (Prepare)
@@ -665,7 +692,7 @@ fn RunHandler(comptime ObjectType: type, engine_context: *EngineContext, script_
             return ScriptAsset.RunHandler(ObjectType, handler_ptr, context, handler_owner, handler_instance, handler_event);
         }
     };
-    return engine_context.mTransactions.RunTransaction(engine_context, Call.Run, .{ engine_context, script_asset, handler, owner, instance, event }, KeepsChanges);
+    return RunFunction(engine_context, OwnRandom(owner.GetWorld(), script_component, .EventHandler, id), Call.Run, .{ engine_context, script_asset, handler, owner, instance, event });
 }
 
 /// Runs the function of every timer link in `world` whose timer ended this pass (`ended`, from TimerSystem): a script
@@ -728,7 +755,7 @@ fn RunEndedLinks(comptime ObjectType: type, engine_context: *EngineContext, worl
                 return ScriptAsset.RunTimerLink(ObjectType, link_ptr, context, link_owner, link_instance);
             }
         };
-        _ = engine_context.mTransactions.RunTransaction(engine_context, Call.Run, .{ engine_context, link, info, owner, instance }, KeepsChanges);
+        _ = RunFunction(engine_context, OwnRandom(world, script_component, .TimerLink, link.mField), Call.Run, .{ engine_context, link, info, owner, instance });
     }
 }
 
@@ -896,7 +923,7 @@ fn RunEndedCodeTimer(comptime ObjectType: type, engine_context: *EngineContext, 
             return run(context, call_owner, call_instance);
         }
     };
-    _ = engine_context.mTransactions.RunTransaction(engine_context, Call.Run, .{ engine_context, timer_fn.mFn, info, &owner, instance }, KeepsChanges);
+    _ = RunFunction(engine_context, OwnRandom(world, script_component, .CodeTimer, ended_call.mFnHash), Call.Run, .{ engine_context, timer_fn.mFn, info, &owner, instance });
 }
 
 /// Runs the function of every action link in `world` that `pick` picks (Scripts/ActionLink.zig): `pick.PlayerFor(port)`
@@ -951,7 +978,7 @@ fn RunPickedLinks(comptime ObjectType: type, engine_context: *EngineContext, wor
                 return ScriptAsset.RunActionLink(ObjectType, link_ptr, context, link_owner, link_instance, link_player);
             }
         };
-        if (engine_context.mTransactions.RunTransaction(engine_context, Call.Run, .{ engine_context, link, info, owner, instance, &player }, KeepsChanges) == .Handled) result = .Handled;
+        if (RunFunction(engine_context, OwnRandom(world, script_component, .ActionLink, link.mField), Call.Run, .{ engine_context, link, info, owner, instance, &player }) == .Handled) result = .Handled;
     }
     return result;
 }

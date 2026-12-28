@@ -9,6 +9,7 @@
 const std = @import("std");
 const Tracy = @import("Tracy.zig");
 const WorldManager = @import("WorldManager.zig");
+const WorldRandom = @import("WorldRandom.zig");
 const ScriptValues = @import("../Scripts/ScriptValues.zig");
 
 const LayoutSystem = @import("../UI/LayoutSystem.zig");
@@ -68,6 +69,7 @@ fn IsSkippedField(comptime T: type, comptime field: []const u8) bool {
         SceneComponents.SceneComponent => &.{"mLayoutArea"},
         //what is being heard: that goes by the sound device's time
         EntityComponents.AudioComponent => &.{"mFirstVoice"},
+        WorldRandom => &.{"mRuns"},
         else => return false,
     };
     for (skipped) |name| {

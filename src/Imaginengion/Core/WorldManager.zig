@@ -246,6 +246,7 @@ pub fn Deinit(self: *WorldManager, engine_context: *EngineContext) void {
     self.mPManager.Deinit(engine_context);
     self.mSManager.Deinit(engine_context);
     self.mCodeTimers.Deinit(engine_context);
+    self.mRandom.Deinit(self.Keep());
     self.mPhysicsManager.Deinit(self.Keep());
     self.mEventManager.Deinit(self.Keep());
     self.mGameEventManager.Deinit(self.Keep());
@@ -300,14 +301,26 @@ pub fn Dispatch(self: *WorldManager, engine_context: *EngineContext, event: anyt
 
 /// This world's random numbers: `random.float(f32)` from 0 to 1, `random.intRangeAtMost(i32, 1, 6)` and the rest of
 /// std.Random. Asked for each time it is needed, not kept: the numbers start over every tick and game step (WorldRandom).
-/// A world no game was started in (the editor's) gets a seed here. An OnGameTick or OnLateGameTick hook has numbers of its
-/// own, the same whatever the other scripts draw
+/// A world no game was started in (the editor's) gets a seed here. A script's function has numbers of its own, the
+/// same whatever other scripts draw and whichever runs first
 pub fn Random(self: *WorldManager, engine_context: *EngineContext) std.Random {
-    if (engine_context.mTransactions.OpenTransaction()) |transaction| {
-        if (transaction.mHookRandom) |*own| return own.Random();
-    }
     self.StartRandom(engine_context);
+    if (OwnRandom(engine_context)) |own| return own.Random();
     return self.mRandom.mGenerator.random();
+}
+
+/// A number of its own for a script just put on an object in this world (ScriptComponent.mNumber), 0 where no game is
+/// played
+pub fn NumberScript(self: *WorldManager, engine_context: *EngineContext) u64 {
+    if (!self.mPlayed) return 0;
+    if (OwnRandom(engine_context)) |own| return own.NumberScript();
+    return self.mRandom.NumberScript();
+}
+
+/// The random numbers of the script function running on this thread, null outside one
+fn OwnRandom(engine_context: *EngineContext) ?*WorldRandom.OfFunction {
+    const transaction = engine_context.mTransactions.OpenTransaction() orelse return null;
+    return if (transaction.mOwnRandom) |*own| own else null;
 }
 
 /// Gives this world its seed, from the OS, unless it has one: as its game starts, before its first start script
@@ -337,10 +350,7 @@ pub fn SeedRandom(self: *WorldManager, engine_context: *EngineContext, seed: u64
     if (engine_context.mTransactions.RefuseSpeculative()) |err| return err;
     self.StartRandom(engine_context);
     self.mRandom.SetSeed(seed, &self.mClocks);
-    //a hook's own numbers start over with it
-    if (engine_context.mTransactions.OpenTransaction()) |transaction| {
-        if (transaction.mHookRandom) |*own| own.mGenerator = null;
-    }
+    if (OwnRandom(engine_context)) |own| own.StartOver();
 }
 
 pub fn clearAndFree(self: *WorldManager, engine_context: *EngineContext, options: ClearAndFreeOptions) void {
@@ -357,7 +367,7 @@ pub fn clearAndFree(self: *WorldManager, engine_context: *EngineContext, options
     if (options == .All) self.mCodeTimers.clearAndFree(engine_context);
     if (options == .All) self.mActionInput.Reset(self.Keep());
     //and its random numbers, from another seed
-    if (options == .All) self.mRandom = .{};
+    if (options == .All) self.mRandom.Reset();
     //so does the tree
     if (options == .All or options == .EManager) self.mBVH.Clear();
     if (options == .All or options == .EManager) self.mDrawBlend.Reset();
@@ -412,7 +422,7 @@ pub fn Copy(self: *WorldManager, engine_context: *EngineContext, other_world: *W
     other_world.mActionInput.Reset(other_world.Keep());
     other_world.mDrawBlend.Reset();
     //nor its seed: each play gets its own
-    other_world.mRandom = .{};
+    other_world.mRandom.Reset();
 }
 
 /// Points every object handle (Entity, GameContext, Player, Scene) held in this world's components at

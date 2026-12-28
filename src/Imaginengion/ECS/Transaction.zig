@@ -65,9 +65,8 @@ mFailed: bool = false,
 /// While speculating, the hook asked for something that can't be speculative (an object made, an irrevocable action):
 /// it is dropped whatever it hands back, and run again on its own after the batch
 mRunSerially: bool = false,
-/// The random numbers of the batch's hook running in it now, its own (WorldManager.Random). Null outside one: what runs
-/// one at a time shares its world's
-mHookRandom: ?WorldRandom.OfHook = null,
+/// The random numbers of the script function running in it now, its own (WorldManager.Random). Null outside one
+mOwnRandom: ?WorldRandom.OfFunction = null,
 
 /// Whether this transaction writes down what it reads and writes: for a batch's conflict check, and for the conflict
 /// report (Transactions.mConflicts). Set by Open

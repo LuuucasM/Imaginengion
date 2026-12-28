@@ -6,9 +6,10 @@
 //! from the seed and how long ago it was set. So what was drawn earlier changes nothing later, and going back to a tick needs
 //! no more than its number. A game step goes by its own number, not its tick's: a pause and slow motion change nothing in it.
 //!
-//! What runs one at a time shares the world's generator. The OnGameTick and OnLateGameTick hooks run several at a time, in no
-//! order, and some are run again, so each has numbers of its own (OfHook), which come from the script's own number too
-//! (ScriptComponent.mNumber).
+//! Every function of a script that the engine runs has numbers of its own (OfFunction), which come from the script's own
+//! number too (ScriptComponent.mNumber), and so have the scripts on what it makes. So it doesn't matter which runs first:
+//! OnGameTick hooks run several at a time and some are run again, and the order of the others goes by entity ids, which
+//! come out differently in a game that was played differently before. The world's own generator is for the rest.
 //!
 //! The UUIDs of objects made during play are worked out here too (NewUUID), but always from the seed the game started with.
 const std = @import("std");
@@ -37,25 +38,69 @@ mPart: Part = .Seed,
 mSinceSeed: u64 = 0,
 /// How many numbers were given to scripts since (NumberScript)
 mNumbered: u64 = 0,
+/// How many times each script function that wanted numbers has run since (OfFunction). Only looked up, never walked
+mRuns: std.AutoHashMapUnmanaged(ScriptFunction, u64) = .empty,
 /// Whether a game step has started since the last tick did, and how many UUIDs were given out since the later of them
 /// (NewUUID). Not started over by a seed
 mInStep: bool = false,
 mUUIDs: u64 = 0,
 
-/// The random numbers of one hook run in a batch, kept in its transaction (Transaction.mHookRandom)
-pub const OfHook = struct {
-    mWorld: *const WorldRandom,
-    /// its script's own number, and which hook it is
+/// One of a script's functions: a hook, a game event's handler, what a link or a timer started from code runs
+pub const ScriptFunction = struct {
+    /// the script's own number
     mScript: u64,
-    mHook: u64,
-    /// null until it first asks for a number
-    mGenerator: ?std.Random.DefaultPrng = null,
+    mKind: Kind,
+    /// which of its functions of that kind
+    mID: u64,
 
-    pub fn Random(self: *OfHook) std.Random {
-        if (self.mGenerator == null) self.mGenerator = .init(self.mWorld._Hash(.{ self.mScript, self.mHook }));
+    pub const Kind = enum(u64) { Hook, EventHandler, TimerLink, ActionLink, CodeTimer };
+};
+
+/// The random numbers of one run of a script's function, kept in its transaction while it runs (Transaction.mOwnRandom)
+pub const OfFunction = struct {
+    mWorld: *WorldRandom,
+    mFunction: ScriptFunction,
+    /// Where its runs are counted from, null for a hook of a batch: that runs once a step, and mustn't count while others run
+    mKeepAllocator: ?std.mem.Allocator,
+    /// Which of the function's runs in this tick or step this is, of those that wanted numbers. Null until it does
+    mRun: ?u64 = null,
+    mGenerator: ?std.Random.DefaultPrng = null,
+    /// How many scripts it has put on objects
+    mNumbered: u64 = 0,
+
+    pub fn Random(self: *OfFunction) std.Random {
+        if (self.mGenerator == null) self.mGenerator = .init(self._Hash(.{}));
         return self.mGenerator.?.random();
     }
+
+    /// WorldRandom.NumberScript, for a script it puts on an object
+    pub fn NumberScript(self: *OfFunction) u64 {
+        self.mNumbered += 1;
+        return self._Hash(.{self.mNumbered});
+    }
+
+    /// The world's seed was set while it ran: its numbers start over with it
+    pub fn StartOver(self: *OfFunction) void {
+        self.* = .{ .mWorld = self.mWorld, .mFunction = self.mFunction, .mKeepAllocator = self.mKeepAllocator };
+    }
+
+    fn _Hash(self: *OfFunction, what: anytype) u64 {
+        if (self.mRun == null) self.mRun = if (self.mKeepAllocator) |keep_allocator| self.mWorld._CountRun(keep_allocator, self.mFunction) else 0;
+        return self.mWorld._Hash(.{ self.mFunction.mScript, @intFromEnum(self.mFunction.mKind), self.mFunction.mID, self.mRun.? } ++ what);
+    }
 };
+
+pub fn Deinit(self: *WorldRandom, keep_allocator: std.mem.Allocator) void {
+    self.mRuns.deinit(keep_allocator);
+    self.* = .{};
+}
+
+/// As before a game: no seed
+pub fn Reset(self: *WorldRandom) void {
+    var runs = self.mRuns;
+    runs.clearRetainingCapacity();
+    self.* = .{ .mRuns = runs };
+}
 
 /// The game starts, with `seed`
 pub fn Start(self: *WorldRandom, seed: u64, clocks: *const WorldClocks) void {
@@ -85,8 +130,9 @@ pub fn BeginStep(self: *WorldRandom, clocks: *const WorldClocks) void {
     self.mUUIDs = 0;
 }
 
-/// The own number (ScriptComponent.mNumber) of a script that has just been put on an object in the game: by how many have
-/// been in this tick or step, so it doesn't matter how many there were earlier
+/// The own number (ScriptComponent.mNumber) of a script that has just been put on an object in the game by something other
+/// than a script (OfFunction.NumberScript): by how many have been in this tick or step, so it doesn't matter how many there
+/// were earlier
 pub fn NumberScript(self: *WorldRandom) u64 {
     self.mNumbered += 1;
     return self._Hash(.{self.mNumbered});
@@ -116,7 +162,15 @@ fn _StartOver(self: *WorldRandom, part: Part, since_seed: u64) void {
     self.mPart = part;
     self.mSinceSeed = since_seed;
     self.mNumbered = 0;
+    self.mRuns.clearRetainingCapacity();
     self.mGenerator = .init(self._Hash(.{}));
+}
+
+// the number of this run of `function`, from 0. Out of memory it is the first again, and has that one's numbers
+fn _CountRun(self: *WorldRandom, keep_allocator: std.mem.Allocator, function: ScriptFunction) u64 {
+    const runs = self.mRuns.getOrPutValue(keep_allocator, function, 0) catch return 0;
+    defer runs.value_ptr.* += 1;
+    return runs.value_ptr.*;
 }
 
 // from the seed, the time and `what` (a tuple of u64s): other for another count of them too
