@@ -531,7 +531,7 @@ test "UUID links find their objects in any file, however the UUID is saved" {
     const player = FindObjectFile(&result, "players/Main.impl").mObject;
     try std.testing.expectEqualStrings("Main", player.mLinks.items[0].mTarget.?.mName);
 
-    const checks = try ForestChecks.Run(game.mArena.allocator(), &result);
+    const checks = try ForestChecks.Run(game.mArena.allocator(), &result, &.{});
     try ExpectPaths(&.{}, checks.mProblems.items);
 }
 
@@ -578,19 +578,53 @@ test "the checks say which saved values, refs, owners and links are wrong" {
     try game.Write("scripts/Broken.zig", "pub fn OnUpdate(self: *@This() {");
 
     const result = try game.Walk();
-    const checks = try ForestChecks.Run(game.mArena.allocator(), &result);
+    const checks = try ForestChecks.Run(game.mArena.allocator(), &result, &.{});
     try ExpectPaths(&.{
-        "players/Main.impl: \"One\" Overlay.Scene wants Scene 404, which no needed file has",
+        "players/Main.impl: \"One\" Overlay.Scene wants Scene 404, which no file in the project has",
         "scenes/Main.imsc: \"Stale\" Good.zig: saves Gone, which the script no longer has",
         "scenes/Main.imsc: \"NoValues\" Good.zig: Next (IM.ObjectFile(IM.SceneLayer)) has no file set",
         "scenes/Main.imsc: \"BadFile\" Good.zig: Next (IM.ObjectFile(IM.SceneLayer)) names a.png, which isn't that kind of file",
-        "scenes/Main.imsc: \"BadLinks\" Links.zig: Dangling wants Entity 404, which no needed file has",
+        "scenes/Main.imsc: \"BadLinks\" Links.zig: Dangling wants Entity 404, which no file in the project has",
         "scenes/Main.imsc: \"BadLinks\" Links.zig: WrongKind wants Entity, but 1 is the Scene \"Main\" in scenes/Main.imsc",
         "scenes/Main.imsc: Entity \"OnWrong\" has OnPlayer.zig, whose hooks are for Player",
         "scenes/Main.imsc: \"NotScript\" has Event.zig, which has no hooks or event handlers",
         "scenes/Main.imsc: \"Broken\" has Broken.zig, which has no hooks or event handlers",
         "scripts/Broken.zig: has syntax errors",
     }, checks.mProblems.items);
+}
+
+test "a link to an object in a file the game leaves out says which file, and how to load it" {
+    var game = try TestGame.Init();
+    defer game.Deinit();
+    try game.WriteEntries();
+    try game.Write("players/Main.impl",
+        \\{"NameComponent": {"Name": "One"}, "OverlayComponent": {"Scene": 11458502199759248617}}
+    );
+    try game.Write("scenes/Main.imsc",
+        \\{"Entities": [{"NameComponent": {"Name": "Ball"}, "SpawnPossComponent": {"EntityRef": 7}}]}
+    );
+    try game.Write("ui/Score.imsc",
+        \\{"UUIDComponent": {"UUID": 11458502199759248617}, "NameComponent": {"Name": "ScoreUI"}, "Entities": [
+        \\  {"NameComponent": {"Name": "Panel"}, "Children": [{"UUIDComponent": {"UUID": 7}, "NameComponent": {"Name": "Text"}}]}
+        \\]}
+    );
+    //left out too, and not a reason for the report to fail
+    try game.Write("ui/Broken.imsc", "not JSON");
+
+    const result = try game.Walk();
+    const not_needed = try game.FindNotNeeded(&result);
+    const checks = try ForestChecks.Run(game.mArena.allocator(), &result, &not_needed);
+
+    var buffer: [1024]u8 = undefined;
+    var out: std.Io.Writer = .fixed(&buffer);
+    try ForestChecks.WriteChecks(&out, &checks);
+    try std.testing.expectEqualStrings(
+        \\Problems (2):
+        \\  players/Main.impl: "One" Overlay.Scene wants the Scene "ScoreUI", but nothing in the game loads its file, ui/Score.imsc
+        \\  scenes/Main.imsc: "Ball" SpawnPoss.EntityRef wants the Entity "Text", but nothing in the game loads its file, ui/Score.imsc
+        \\  A link to an object doesn't load the file it is in. To load it, give a script an IM.ObjectFile variable, set it to the file and call its Get
+        \\
+    , out.buffered());
 }
 
 test "the whole forest and the checks are printed as the report shows them" {
@@ -648,13 +682,13 @@ test "the whole forest and the checks are printed as the report shows them" {
     try std.testing.expect(std.mem.indexOf(u8, forest, "scenes/Main.imsc (Next of Ball.zig on \"Ball\")") != null);
     try std.testing.expect(std.mem.indexOf(u8, forest, "  the engine\n") != null);
 
-    const checks = try ForestChecks.Run(game.mArena.allocator(), &result);
+    const checks = try ForestChecks.Run(game.mArena.allocator(), &result, &.{});
     out = .fixed(&buffer);
     try ForestChecks.WriteChecks(&out, &checks);
     try std.testing.expectEqualStrings(
         \\Problems (2):
         \\  scenes/Main.imsc: "Ball" Ball.zig: saves Old, which the script no longer has
-        \\  scenes/Main.imsc: "Ball" Ball.zig: Lost wants Entity 404, which no needed file has
+        \\  scenes/Main.imsc: "Ball" Ball.zig: Lost wants Entity 404, which no file in the project has
         \\
     , out.buffered());
 

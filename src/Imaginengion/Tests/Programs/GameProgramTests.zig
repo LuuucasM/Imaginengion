@@ -114,7 +114,8 @@ test "starting a game loads the entry scene, player and game context into the ga
     try SetName(engine_context, game_context, GCNameComponent, "Rules");
     try engine.SaveEntry(game_context, .GameContext, "Rules.imgc");
 
-    try GameProgram.StartGame(engine_context);
+    var program: GameProgram = .{};
+    try program.StartGame(engine_context);
     const game_world = &engine_context.mGameWorld;
 
     const scene_ids = try game_world.GetSceneGroup(scratch_allocator, .{ .Component = SceneComponent });

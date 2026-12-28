@@ -76,7 +76,6 @@ mStats: if (GameStats.enabled) GameStats else void = if (GameStats.enabled) .{} 
 pub fn Init(self: *GameProgram, engine_context: *EngineContext, args: std.process.Args) !void {
     const zone = Tracy.ZoneInit("GameProgram::Init", @src());
     defer zone.Deinit();
-    _ = self;
 
     const scratch_allocator = engine_context.Scratch();
     const arg_list = try args.toSlice(scratch_allocator);
@@ -94,7 +93,7 @@ pub fn Init(self: *GameProgram, engine_context: *EngineContext, args: std.proces
     engine_context.mUIManager.LoadTheme(engine_context);
     if (GameStats.enabled) try GameStats.Start(engine_context);
 
-    try StartGame(engine_context);
+    try self.StartGame(engine_context);
 }
 
 pub fn Deinit(self: *GameProgram, engine_context: *EngineContext) void {
@@ -122,7 +121,7 @@ fn SetUpWindow(engine_context: *EngineContext) void {
 
 /// Loads the entry scene, player and game context, and runs the game context's then the scenes' start
 /// scripts. The project is already open
-pub fn StartGame(engine_context: *EngineContext) !void {
+pub fn StartGame(self: *GameProgram, engine_context: *EngineContext) !void {
     const project = &engine_context.mProject;
     var missing = false;
     for (std.enums.values(Project.Entry)) |entry| {
@@ -142,10 +141,13 @@ pub fn StartGame(engine_context: *EngineContext) !void {
     //all of what they use, so the game doesn't start with things missing
     try AssetsUsed.LoadNow(engine_context, &engine_context.mGameWorld, .{});
 
+    //from here on a scene one of the start scripts loads starts as it loads (SceneLoaded), as it would later in the game.
+    //Not before: the entry scene starts below, once the player and game context its scripts set up are in. The rest of
+    //the engine's events are heard once the program is made (Application.Init)
+    engine_context.mGameWorld.SetSyncCallback(self, OnEvent);
+
     //the game context's start scripts set up the game's rules first
     _ = try ScriptsProcessor.RunScript(GameContext, OnGameStartScript, .Game, engine_context, .{});
-    //the program isn't listening yet while it starts (Application.Init), so loading the entry scene didn't start it
-    //(SceneLoaded): it starts here, once the player and game context its scripts set up are in
     _ = try ScriptsProcessor.RunScript(Scene, OnSceneStartScript, .Game, engine_context, .{});
 }
 

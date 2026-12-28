@@ -32,7 +32,7 @@ fn Report(arena: std.mem.Allocator, io: std.Io, project_path: []const u8, engine
     const project_file = try std.fmt.allocPrint(arena, "{s}.imprj", .{game_name});
     const result = try ProjectWalk.WalkProject(arena, io, project_path, engine_path, project_file, stats);
     const not_needed = try ProjectWalk.FindNotNeeded(arena, io, project_path, engine_path, &result);
-    const checks = try ForestChecks.Run(arena, &result);
+    const checks = try ForestChecks.Run(arena, &result, &not_needed);
     if (trees) try ProjectWalk.WriteForest(out, &result);
     try ProjectWalk.WriteReport(out, game_name, &result, &not_needed);
     try ForestChecks.WriteChecks(out, &checks);

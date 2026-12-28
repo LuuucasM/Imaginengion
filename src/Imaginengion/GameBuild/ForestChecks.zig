@@ -6,6 +6,7 @@ const std = @import("std");
 const ProjectWalk = @import("ProjectWalk.zig");
 
 const FileId = ProjectWalk.FileId;
+const NotNeeded = ProjectWalk.NotNeeded;
 const ObjectLink = ProjectWalk.ObjectLink;
 const ObjectNode = ProjectWalk.ObjectNode;
 const Result = ProjectWalk.Result;
@@ -15,11 +16,14 @@ const ScriptUse = ProjectWalk.ScriptUse;
 pub const Checks = struct {
     /// each one a line of the report saying what's wrong and where
     mProblems: std.ArrayList([]const u8) = .empty,
+    /// whether one of them is a link to an object in a file the game leaves out
+    mWantsLeftOut: bool = false,
 };
 
-/// Everything wrong in `result`, in order of its files. Memory from `arena`
-pub fn Run(arena: std.mem.Allocator, result: *const Result) !Checks {
-    var checker: Checker = .{ .mArena = arena, .mResult = result };
+/// Everything wrong in `result`, in order of its files. `not_needed` is what it leaves out (ProjectWalk.FindNotNeeded), to
+/// say which of those files has an object that's wanted. Memory from `arena`
+pub fn Run(arena: std.mem.Allocator, result: *const Result, not_needed: *const NotNeeded) !Checks {
+    var checker: Checker = .{ .mArena = arena, .mResult = result, .mNotNeeded = not_needed };
     for (result.mObjectFiles.items) |*file| try checker.CheckObject(file.mFile, &file.mObject);
     for (std.enums.values(ProjectWalk.FileRoot)) |root| {
         var iter = result.mScriptFiles.getPtrConst(root).iterator();
@@ -35,6 +39,7 @@ pub fn Run(arena: std.mem.Allocator, result: *const Result) !Checks {
 const Checker = struct {
     mArena: std.mem.Allocator,
     mResult: *const Result,
+    mNotNeeded: *const NotNeeded,
     mChecks: Checks = .{},
 
     fn Add(self: *Checker, file: FileId, comptime format: []const u8, args: anytype) !void {
@@ -93,7 +98,19 @@ const Checker = struct {
     fn CheckLink(self: *Checker, file: FileId, object: *const ObjectNode, script_name: []const u8, link: *const ObjectLink) !void {
         const separator = if (script_name.len > 0) ": " else "";
         const target = link.mTarget orelse {
-            return self.Add(file, "\"{s}\" {s}{s}{s} wants {s} {d}, which no needed file has", .{ object.mName, script_name, separator, link.mField, @tagName(link.mWants), link.mUUID });
+            const left_out = self.mNotNeeded.mSymbols.get(link.mUUID) orelse {
+                return self.Add(file, "\"{s}\" {s}{s}{s} wants {s} {d}, which no file in the project has", .{ object.mName, script_name, separator, link.mField, @tagName(link.mWants), link.mUUID });
+            };
+            self.mChecks.mWantsLeftOut = true;
+            return self.Add(file, "\"{s}\" {s}{s}{s} wants the {s} \"{s}\", but nothing in the game loads its file, {s}", .{
+                object.mName,
+                script_name,
+                separator,
+                link.mField,
+                @tagName(left_out.mKind),
+                left_out.mName,
+                left_out.mFile.mPath,
+            });
         };
         if (target.mKind != link.mWants) {
             try self.Add(file, "\"{s}\" {s}{s}{s} wants {s}, but {d} is the {s} \"{s}\" in {s}", .{
@@ -128,4 +145,7 @@ pub fn WriteChecks(out: *std.Io.Writer, checks: *const Checks) !void {
     }
     try out.print("Problems ({d}):\n", .{checks.mProblems.items.len});
     for (checks.mProblems.items) |problem| try out.print("  {s}\n", .{problem});
+    if (checks.mWantsLeftOut) {
+        try out.writeAll("  A link to an object doesn't load the file it is in. To load it, give a script an IM.ObjectFile variable, set it to the file and call its Get\n");
+    }
 }

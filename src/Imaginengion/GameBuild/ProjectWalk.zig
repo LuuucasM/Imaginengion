@@ -188,6 +188,9 @@ pub const Result = struct {
 pub const NotNeeded = struct {
     mProject: std.ArrayList([]const u8) = .empty,
     mEngine: std.ArrayList([]const u8) = .empty,
+    /// every object with a UUID saved in those files of the project's, by that UUID: what a link nothing in the game answers to
+    /// may have wanted
+    mSymbols: std.AutoHashMapUnmanaged(u64, ObjectSymbol) = .empty,
 };
 
 /// The fields of a project file (Project.ProjectFile) that name a file
@@ -676,6 +679,19 @@ fn AddSymbols(arena: std.mem.Allocator, result: *Result, file: FileId, object: *
     for (object.mChildren.items) |*child| try AddSymbols(arena, result, file, child);
 }
 
+/// AddSymbols for an object as saved, from a file that isn't in the forest
+fn AddSavedSymbols(arena: std.mem.Allocator, symbols: *std.AutoHashMapUnmanaged(u64, ObjectSymbol), file: FileId, saved: std.json.Value, kind: ObjectKind) anyerror!void {
+    if (saved != .object) return;
+    if (SavedUUIDOf(saved.object.get("UUIDComponent") orelse .null)) |uuid| {
+        try symbols.put(arena, uuid, .{ .mFile = file, .mKind = kind, .mName = NameOf(saved.object.get("NameComponent") orelse .null) });
+    }
+    for ([_]struct { []const u8, ObjectKind }{ .{ "Children", kind }, .{ "Entities", .Entity } }) |list| {
+        const children = saved.object.get(list[0]) orelse continue;
+        if (children != .array) continue;
+        for (children.array.items) |child| try AddSavedSymbols(arena, symbols, file, child, list[1]);
+    }
+}
+
 /// Finds what's saved on `object` and everything under it that points at another object
 fn BindLinks(arena: std.mem.Allocator, result: *const Result, object: *ObjectNode) anyerror!void {
     for (COMPONENT_LINKS) |row| {
@@ -791,7 +807,14 @@ pub fn FindNotNeeded(arena: std.mem.Allocator, io: std.Io, project_path: []const
                 if (at_top and IsBuildOnlyFile(entry.basename)) continue;
                 const path = try arena.dupe(u8, entry.path);
                 std.mem.replaceScalar(u8, path, '\\', '/');
-                if (!result.mProject.contains(path) and !result.mFonts.getPtrConst(.Prj).contains(path) and !result.mCode.getPtrConst(.Prj).contains(path)) try not_needed.mProject.append(arena, path);
+                if (!result.mProject.contains(path) and !result.mFonts.getPtrConst(.Prj).contains(path) and !result.mCode.getPtrConst(.Prj).contains(path)) {
+                    try not_needed.mProject.append(arena, path);
+                    const kind = ObjectKindOfFile(path) orelse continue;
+                    //one that can't be read has no objects to tell of, and the game doesn't miss it
+                    const contents = project_dir.readFileAlloc(io, path, arena, .unlimited) catch continue;
+                    const saved = std.json.parseFromSliceLeaky(std.json.Value, arena, contents, .{}) catch continue;
+                    try AddSavedSymbols(arena, &not_needed.mSymbols, .{ .mRoot = .Prj, .mPath = path }, saved, kind);
+                }
             },
             else => {},
         }
