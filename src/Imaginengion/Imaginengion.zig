@@ -107,6 +107,7 @@ test {
     _ = @import("Tests/EditorPanels/HierarchyPanelTests.zig");
     _ = @import("Tests/EditorPanels/ReferenceFieldsTests.zig");
     _ = @import("Tests/EditorPanels/TmplPiecesTests.zig");
+    _ = @import("Tests/EditorPanels/TmplWindowsTests.zig");
     _ = @import("Tests/EditorPanels/PlayPreviewTests.zig");
     _ = @import("Tests/EditorPanels/AssetHandlesPanelTests.zig");
     _ = @import("Tests/Core/WorldCopyTests.zig");

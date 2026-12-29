@@ -496,7 +496,7 @@ pub fn HierarchyPanel(comptime T: type) type {
         }
 
         /// A drop on a row of a template's tree (BuildForRoots): a template file nests a copy of that template under the
-        /// row's object (NewTmplShell), which is handed back to be selected. Null for anything else, and for `own`, the
+        /// row's object (NewTmplShell) as an undo step, which is handed back to be selected. Null for anything else, and for `own`, the
         /// template the tree is of, which can't go inside itself
         pub fn OnTmplDrop(self: *const Self, engine_context: *EngineContext, on: Entity, dropped: PointerDroppedEvent, own: AssetHandle) !?SelectedObject {
             if (self.mMode != .Roots) return null;
@@ -510,14 +510,20 @@ pub fn HierarchyPanel(comptime T: type) type {
                 std.log.warn("{s} can't go inside itself", .{rel_path});
                 return null;
             }
-            const shell: ?SelectedObject = switch (kind) {
+            const name = std.fmt.allocPrint(engine_context.ProgramScratch(), "Put {s} in {s}", .{ std.fs.path.stem(rel_path), NameOf(object) }) catch "Put Template In";
+            const shell = try Histories.Record(engine_context, object, name, NewShell, .{ engine_context, object, kind, tmpl });
+            if (shell == null) std.log.warn("{s} can't go under {s}", .{ rel_path, NameOf(object) });
+            return shell;
+        }
+
+        // null for a kind of template that can't go under the object
+        fn NewShell(engine_context: *EngineContext, object: T, kind: Serializer.ObjectKind, tmpl: AssetHandle) !?SelectedObject {
+            return switch (kind) {
                 .Entity => if (T == Entity or T == Scene) .{ .entity = try object.NewTmplShell(Entity, engine_context, tmpl) } else null,
                 .Scene => if (T == Scene) .{ .scene_layer = try object.NewTmplShell(Scene, engine_context, tmpl) } else null,
                 .Player => if (T == Player) .{ .player = try object.NewTmplShell(Player, engine_context, tmpl) } else null,
                 .GameContext => if (T == GameContext) .{ .gamecontext = try object.NewTmplShell(GameContext, engine_context, tmpl) } else null,
             };
-            if (shell == null) std.log.warn("{s} can't go under {s}", .{ rel_path, NameOf(object) });
-            return shell;
         }
 
         /// The object of the row whose header is `header`, null for none of this panel's

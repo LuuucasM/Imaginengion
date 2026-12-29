@@ -1,6 +1,6 @@
 //! A window for editing one template, in the editor's own UI: a Save button, then the template's tree, a preview of it
 //! and the selected object's components over its scripts side by side, with dividers to drag. Closing the window saves
-//! it and takes it away. The template is loaded from its file into its own scene in EngineContext.mTmplEditWorld, where nothing runs,
+//! it and takes it away (TmplWindows.zig, which keeps the open ones). The template is loaded from its file into its own scene in EngineContext.mTmplEditWorld, where nothing runs,
 //! and written back to the same file. The selection is the window's own, not the editor's. A scene template's tree is
 //! the scene, then its entities; players and game contexts have no preview. A template file dragged onto a row of the
 //! tree nests a copy of that template there. The editor keeps one per open template
@@ -25,6 +25,8 @@ const HierarchyPanel = @import("HierarchyPanel.zig").HierarchyPanel;
 const ComponentsPanel = @import("ComponentsPanel.zig");
 const ScriptsPanel = @import("ScriptsPanel.zig");
 const TmplPreview = @import("TmplPreview.zig");
+const Histories = @import("../Undo/Histories.zig");
+const Objects = Histories.TmplWindow.Objects;
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
 const LayoutComponent = EntityComponents.LayoutComponent;
@@ -75,24 +77,32 @@ mPreview: ?TmplPreview = null,
 pub fn Open(engine_context: *EngineContext, tmpl: AssetHandle, camera_scene: Scene, ui_scene: Scene) !TmplEditPanel {
     const zone = Tracy.ZoneInit("TmplEditPanel::Open", @src());
     defer zone.Deinit();
+    const objects = try LoadObjects(engine_context, tmpl);
+    errdefer DeleteLoaded(engine_context, objects) catch |err| std.log.err("Failed to delete a template that didn't open: {s}", .{@errorName(err)});
+    return try Build(engine_context, tmpl, objects, camera_scene, ui_scene);
+}
+
+/// The template's objects, loaded from its file into the template editing world: what a window is built on (Build)
+pub fn LoadObjects(engine_context: *EngineContext, tmpl: AssetHandle) !Objects {
     const rel_path = tmpl.GetFileMetaData().mRelPath.items;
     const kind = Serializer.ObjectKindOf(std.fs.path.extension(rel_path)) orelse return error.NotATmplFile;
-
-    var self: TmplEditPanel = .{ .mTmpl = tmpl, .mRoot = undefined };
     switch (kind) {
         .Entity => {
             //with a UUID, which is what its entities' changes are written down for (Histories.IsModified)
             const entity_scene = try engine_context.mTmplEditWorld.NewScene(engine_context, .GameLayer, .{ .bAddSceneName = false, .bAddSceneUUID = true });
             errdefer entity_scene.Delete(engine_context) catch {};
-            self.mRoot = .{ .entity = try Load(Entity, engine_context, tmpl, entity_scene) };
-            self.mEntityScene = entity_scene;
+            return .{ .mRoot = .{ .entity = try Load(Entity, engine_context, tmpl, entity_scene) }, .mEntityScene = entity_scene };
         },
-        .Scene => self.mRoot = .{ .scene_layer = try Load(Scene, engine_context, tmpl, null) },
-        .Player => self.mRoot = .{ .player = try Load(Player, engine_context, tmpl, null) },
-        .GameContext => self.mRoot = .{ .gamecontext = try Load(GameContext, engine_context, tmpl, null) },
+        .Scene => return .{ .mRoot = .{ .scene_layer = try Load(Scene, engine_context, tmpl, null) } },
+        .Player => return .{ .mRoot = .{ .player = try Load(Player, engine_context, tmpl, null) } },
+        .GameContext => return .{ .mRoot = .{ .gamecontext = try Load(GameContext, engine_context, tmpl, null) } },
     }
-    errdefer self.DeleteObjects(engine_context);
-    self.mSelected = self.mRoot;
+}
+
+/// Builds the window of a template whose objects are there already, its root selected, at the top of `ui_scene` (see Open).
+/// Takes over the caller's reference on tmpl
+pub fn Build(engine_context: *EngineContext, tmpl: AssetHandle, objects: Objects, camera_scene: Scene, ui_scene: Scene) !TmplEditPanel {
+    var self: TmplEditPanel = .{ .mTmpl = tmpl, .mRoot = objects.mRoot, .mSelected = objects.mRoot, .mEntityScene = objects.mEntityScene };
     try self.BuildWindow(engine_context, camera_scene, ui_scene);
     return self;
 }
@@ -198,6 +208,16 @@ pub fn RenderPreview(self: *TmplEditPanel, engine_context: *EngineContext, ui_vi
     if (self.mPreview) |*preview| try preview.Render(engine_context, self.PreviewScene().?, ui_view);
 }
 
+/// The template it is of, as its steps name it (Histories.TmplRoot)
+pub fn Root(self: TmplEditPanel) Histories.TmplRoot {
+    return switch (self.mRoot) {
+        .entity => .{ .Scene = self.mEntityScene.? },
+        .scene_layer => |scene| .{ .Scene = scene },
+        .player => |player| .{ .Player = player },
+        .gamecontext => |gamecontext| .{ .GameContext = gamecontext },
+    };
+}
+
 /// Whether `entity` is the window's Save button. The editor saves it, so it can say whether the save worked
 pub fn IsSaveButton(self: TmplEditPanel, entity: Entity) bool {
     return entity.mID == self.mSave.mID and entity.mManager == self.mSave.mManager;
@@ -269,7 +289,12 @@ pub fn Save(self: TmplEditPanel, engine_context: *EngineContext) !void {
 /// handle. If the save fails nothing else happens, so the edits are still there to try again
 pub fn Close(self: *TmplEditPanel, engine_context: *EngineContext) !void {
     try self.Save(engine_context);
-    self.DeleteObjects(engine_context);
+    self.DeleteObjects(engine_context) catch |err| std.log.err("Failed to delete a closed template: {s}", .{@errorName(err)});
+    try self.TakeAway(engine_context);
+}
+
+/// Takes its preview and its window away, and lets go of the handle. What is in the template is left as it is
+pub fn TakeAway(self: *TmplEditPanel, engine_context: *EngineContext) !void {
     if (self.mPreview) |preview| try preview.Delete(engine_context);
     //everything in the window, and the menus and lists it opens, which live at the top of the scene
     try Widgets.Remove(engine_context, self.mWindow, &.{});
@@ -288,13 +313,15 @@ fn PreviewScene(self: TmplEditPanel) ?Scene {
 }
 
 /// Deletes (at the end of the frame) the template. An entity template goes with its own scene
-fn DeleteObjects(self: TmplEditPanel, engine_context: *EngineContext) void {
-    const result = if (self.mEntityScene) |entity_scene|
-        entity_scene.Delete(engine_context)
-    else switch (self.mRoot) {
-        inline else => |root| root.Delete(engine_context),
-    };
-    result catch |err| std.log.err("Failed to delete a closed template: {s}", .{@errorName(err)});
+pub fn DeleteObjects(self: TmplEditPanel, engine_context: *EngineContext) !void {
+    try DeleteLoaded(engine_context, .{ .mRoot = self.mRoot, .mEntityScene = self.mEntityScene });
+}
+
+fn DeleteLoaded(engine_context: *EngineContext, objects: Objects) !void {
+    if (objects.mEntityScene) |entity_scene| return try entity_scene.Delete(engine_context);
+    switch (objects.mRoot) {
+        inline else => |root| try root.Delete(engine_context),
+    }
 }
 
 /// A blank object in the template editing world, filled from the template's file. An entity goes in entity_scene

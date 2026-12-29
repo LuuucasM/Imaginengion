@@ -109,7 +109,7 @@ const LightChannelsPanel = @import("../EditorPanels/LayerNamesPanel.zig").LightC
 const ProjectSettingsPanel = @import("../EditorPanels/ProjectSettingsPanel.zig");
 const ComponentsPanel = @import("../EditorPanels/ComponentsPanel.zig");
 const ContentBrowserPanel = @import("../EditorPanels/ContentBrowserPanel.zig");
-const TmplEditPanel = @import("../EditorPanels/TmplEditPanel.zig");
+const TmplWindows = @import("../EditorPanels/TmplWindows.zig");
 const ScriptsPanel = @import("../EditorPanels/ScriptsPanel.zig");
 const ProfilerPanel = @import("../EditorPanels/ProfilerPanel.zig");
 const Profiler = @import("../Core/Profiler.zig");
@@ -120,6 +120,7 @@ const PickingDebugPanel = @import("../EditorPanels/PickingDebugPanel.zig");
 const UIElementPanel = @import("../EditorPanels/UIElementPanel.zig");
 const UVEditorPanel = @import("../EditorPanels/UVEditorPanel.zig");
 const UIManager = @import("../UI/UIManager.zig");
+const PopupComponent = @import("../ECSComponents/UIComponents.zig").PopupComponent;
 const UIECSEvent = UIManager.ECSManagerT.ECSEventManager.EventType;
 const HierarchyPanel = @import("../EditorPanels/HierarchyPanel.zig").HierarchyPanel;
 
@@ -236,8 +237,8 @@ mProjectSettingsPanel: ProjectSettingsPanel = .{},
 mComponentsPanel: ComponentsPanel = .{},
 /// The Content Browser pane, in the editor UI
 mContentBrowserPanel: ContentBrowserPanel = .{},
-/// One per template open for editing, see OpenTmpl
-mTmplEditPanels: std.ArrayList(TmplEditPanel) = .empty,
+/// The templates open for editing, each in a window of its own
+mTmplWindows: TmplWindows = .{},
 /// The Scripts tab, in the editor UI
 mScriptsPanel: ScriptsPanel = .{},
 /// The Profiler window, in the editor UI: how long each zone takes, as a tree of where it was called from
@@ -321,9 +322,9 @@ mMenuBar: EditorMenuBar = .{},
 /// The undo histories: the main editor's, for the scenes being edited (the game world), and the template windows'.
 /// engine_context.mHistories points here
 mHistories: Histories = .{},
-/// The template window Ctrl+Z and the Edit menu work on, by its window: the one last pressed in. Null for the main
-/// editor's history, pressing anywhere outside the template windows
-mUndoWindow: ?Entity = null,
+/// Whether Ctrl+Z and the Edit menu work on the template windows' history: the last press was in one of them, rather than
+/// anywhere else. A press on a menu leaves it as it was (NotePress)
+mUndoesTmpls: bool = false,
 /// One viewport quad per view the main viewport shows, in mViewportArea, in the order of the views
 mViewportQuads: std.ArrayList(Entity) = .empty,
 /// The play preview's viewport quads, one per view it shows
@@ -422,6 +423,8 @@ pub fn Init(self: *EditorProgram, engine_context: *EngineContext, _: std.process
 
     //EDITOR VIEWPORT STUFF==================================================
     self.mEditorViewportScene = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    self.mTmplWindows.mCameraScene = self.mEditorViewportScene;
+    self.mTmplWindows.mUIScene = self.mEditorUIScene;
     self.mEditorViewportEntity = try self.mEditorViewportScene.CreateEntity(engine_context, Entity.DefaultConfig);
     self.mEditorViewportPlayer = try engine_context.mEditorWorld.CreatePlayer(engine_context, .{
         .bAddNameComponent = true,
@@ -454,12 +457,7 @@ pub fn Deinit(self: *EditorProgram, engine_context: *EngineContext) void {
     self.mProfilerPanel.Deinit(engine_context.ProgramKeep());
     self.mAssetHandlesPanel.Deinit(engine_context.ProgramKeep());
     //open template windows save on the way out, the same as their X does
-    for (self.mTmplEditPanels.items) |*panel| {
-        panel.Close(engine_context) catch |err| {
-            std.log.err("Failed to save a template window while closing the editor: {s}", .{@errorName(err)});
-        };
-    }
-    self.mTmplEditPanels.deinit(engine_context.ProgramKeep());
+    self.mTmplWindows.Deinit(engine_context);
     self.mContentBrowserPanel.Deinit(engine_context.ProgramKeep());
     self.mPlayQuads.deinit(engine_context.ProgramKeep());
     self.mViewportQuads.deinit(engine_context.ProgramKeep());
@@ -926,7 +924,7 @@ fn OnInputEvent(self: *EditorProgram, engine_context: *EngineContext, event: *co
                 }
             }
             if (e._ButtonCode == .BUTTON_LEFT) {
-                self.mUndoWindow = self.TmplWindowUnderPointer(engine_context);
+                self.NotePress(engine_context);
                 try self.OnHandlePress(engine_context);
             }
             //an Alt + left drag over the editor camera's view orbits around what the press was on
@@ -989,13 +987,13 @@ pub fn OnPointerEvent(editor_program: *anyopaque, engine_context: *EngineContext
             if (self.mEntityPanel.ActionOf(entity, click.mTarget)) |action| try self.mEntityPanel.Run(engine_context, action, self.mActiveWorld, &self.mSelectedObj);
             if (self.mPlayerPanel.ActionOf(entity, click.mTarget)) |action| try self.mPlayerPanel.Run(engine_context, action, self.mActiveWorld, &self.mSelectedObj);
             if (self.mGameContextPanel.ActionOf(entity, click.mTarget)) |action| try self.mGameContextPanel.Run(engine_context, action, self.mActiveWorld, &self.mSelectedObj);
-            for (self.mTmplEditPanels.items) |*panel| {
+            for (self.mTmplWindows.mPanels.items) |*panel| {
                 if (panel.IsSaveButton(entity)) {
                     try self.NoticeSave(engine_context, panel.Name(), panel.Save(engine_context));
                 } else try panel.OnLeftClick(engine_context, entity, click.mTarget);
             }
         } else if (click.mButton == .BUTTON_RIGHT) {
-            for (self.mTmplEditPanels.items) |*panel| try panel.OnRightClick(engine_context, entity);
+            for (self.mTmplWindows.mPanels.items) |*panel| try panel.OnRightClick(engine_context, entity);
             //a hierarchy row's menu is one menu for every row: which row it opens on, before its script opens it
             try self.mScenePanel.OnRightClick(engine_context, entity);
             try self.mEntityPanel.OnRightClick(engine_context, entity);
@@ -1009,7 +1007,7 @@ pub fn OnPointerEvent(editor_program: *anyopaque, engine_context: *EngineContext
             try self.mEntityPanel.OnDrop(engine_context, entity, dropped, self.mActiveWorld, self.mSelectedObj);
             try self.mPlayerPanel.OnDrop(engine_context, entity, dropped, self.mActiveWorld, self.mSelectedObj);
             try self.mGameContextPanel.OnDrop(engine_context, entity, dropped, self.mActiveWorld, self.mSelectedObj);
-            for (self.mTmplEditPanels.items) |*panel| try panel.OnDrop(engine_context, entity, dropped);
+            for (self.mTmplWindows.mPanels.items) |*panel| try panel.OnDrop(engine_context, entity, dropped);
         },
         else => {},
     }
@@ -1036,7 +1034,7 @@ pub fn OnUIEvent(editor_program: *anyopaque, engine_context: *EngineContext, eve
     try self.mProjectSettingsPanel.OnUIEvent(engine_context, entity_event);
     //pixels typed into the UV editor
     try self.mUVEditorPanel.OnUIEvent(engine_context, entity_event);
-    for (self.mTmplEditPanels.items) |panel| try panel.OnUIEvent(engine_context, entity_event);
+    for (self.mTmplWindows.mPanels.items) |panel| try panel.OnUIEvent(engine_context, entity_event);
     try self.mEventScripts.OnUIEvent(engine_context, entity_event);
     return .Continue;
 }
@@ -1354,56 +1352,6 @@ fn OnViewportClick(self: *EditorProgram, engine_context: *EngineContext, click_p
     });
 }
 
-/// Opens the template in a window of its own, or brings its window forward if it is already open. Takes over the
-/// event's reference on the handle
-fn OpenTmpl(self: *EditorProgram, engine_context: *EngineContext, tmpl: AssetHandle) !void {
-    var handle = tmpl;
-    for (self.mTmplEditPanels.items) |panel| {
-        if (panel.IsTmpl(handle)) {
-            handle.ReleaseAsset();
-            try panel.BringForward(engine_context);
-            return;
-        }
-    }
-
-    const panel = TmplEditPanel.Open(engine_context, handle, self.mEditorViewportScene, self.mEditorUIScene) catch |err| {
-        handle.ReleaseAsset();
-        return err;
-    };
-    try self.mTmplEditPanels.append(engine_context.ProgramKeep(), panel);
-    //made without a step, so the template windows' steps before it can't be gone back over
-    self.mHistories.ClearTmpls(engine_context);
-}
-
-/// Saves and takes away the template windows that were closed, then updates the open ones
-fn UpdateTmplEditPanels(self: *EditorProgram, engine_context: *EngineContext) !void {
-    const zone = Tracy.ZoneInit("EditorProgram::UpdateTmplEditPanels", @src());
-    defer zone.Deinit();
-    var i: usize = 0;
-    while (i < self.mTmplEditPanels.items.len) {
-        const panel = &self.mTmplEditPanels.items[i];
-        if (panel.IsOpen()) {
-            try panel.Update(engine_context);
-            i += 1;
-            continue;
-        }
-        //the name is the template object's, which is still there until the end of the frame, but read before closing
-        const name = try engine_context.ProgramScratch().dupe(u8, panel.Name());
-        panel.Close(engine_context) catch |err| {
-            //nothing is lost: the window opens again with the edits still in it
-            std.log.err("Failed to save template, so its window stays open: {s}", .{@errorName(err)});
-            try self.mSaveNotice.Show(engine_context, "Failed to save {s}", .{name});
-            try panel.BringForward(engine_context);
-            i += 1;
-            continue;
-        };
-        try self.mSaveNotice.Show(engine_context, "Saved {s}", .{name});
-        //deleted without a step
-        self.mHistories.ClearTmpls(engine_context);
-        _ = self.mTmplEditPanels.orderedRemove(i);
-    }
-}
-
 /// Saves the object as a template named after it in the content browser's current folder, overwriting a file with that
 /// name, and deletes the object: the file is the template now (see Core.MakeTmpl). Undoable: undo brings the object
 /// back and parks the file in the root's undo folder (TmplFile), with the file it wrote over put back
@@ -1470,7 +1418,10 @@ pub fn OnEditorEvent(editor_program: *anyopaque, engine_context: *EngineContext,
                 try self.NoticeSave(engine_context, name, saved);
             },
         },
-        .OpenTmplEvent => |e| self.OpenTmpl(engine_context, e.mTmpl) catch |err| {
+        //one more window is a step, so the next undo is about it
+        .OpenTmplEvent => |e| if (self.mTmplWindows.Open(engine_context, e.mTmpl)) {
+            if (self.mTmplWindows.mPanels.items.len > 1) self.mUndoesTmpls = true;
+        } else |err| {
             //a file that can't be opened as a template shouldn't take the editor down with it
             std.log.err("Failed to open template: {s}", .{@errorName(err)});
         },
@@ -1670,20 +1621,20 @@ fn IsPointerOverEditing(self: *const EditorProgram, engine_context: *EngineConte
 /// while playing, when what is changed is the copy being played, which no history knows
 fn UndoTarget(self: *EditorProgram, engine_context: *EngineContext) ?Histories.Target {
     if (self.mEditorState != .Stop) return null;
-    if (self.mUndoWindow) |window| {
-        for (self.mTmplEditPanels.items) |panel| {
-            if (panel.mWindow.Eq(window)) return self.mHistories.Tmpls(engine_context);
-        }
-    }
+    if (self.mUndoesTmpls and self.mTmplWindows.mPanels.items.len > 0) return self.mHistories.Tmpls(engine_context);
     return self.mHistories.Main(engine_context);
 }
 
-/// The window of the template window the pointer is over, null when it is over none
-fn TmplWindowUnderPointer(self: *const EditorProgram, engine_context: *EngineContext) ?Entity {
-    for (self.mTmplEditPanels.items) |panel| {
-        if (panel.IsOpen() and self.IsPointerOver(engine_context, panel.mWindow)) return panel.mWindow;
+/// A press of the left mouse button: which history Ctrl+Z works on goes by what it was on. A menu isn't either's: the menu bar
+/// has Undo in it, and the lists a template window opens are at the top of the UI, not in the window
+fn NotePress(self: *EditorProgram, engine_context: *EngineContext) void {
+    if (self.IsPointerOver(engine_context, self.mShell.mMenuBar)) return;
+    for (engine_context.mEditorWorld.mPointerSystem.mHovered.items) |entity| {
+        if (UIManager.HasUIComponent(entity, PopupComponent)) return;
     }
-    return null;
+    self.mUndoesTmpls = for (self.mTmplWindows.mPanels.items) |panel| {
+        if (panel.IsOpen() and self.IsPointerOver(engine_context, panel.mWindow)) break true;
+    } else false;
 }
 
 /// Deletes the selected object, as its hierarchy row's Delete does, and selects nothing. One undo step
@@ -1814,7 +1765,7 @@ fn RenderRenderTargets(self: *EditorProgram, engine_context: *EngineContext) !vo
     }
     //the template windows' previews, sized to their panes as the editor UI's camera sees them
     if (self.EditorUIView(engine_context, .{ .x = 0, .y = 0 })) |ui_view| {
-        for (self.mTmplEditPanels.items) |*panel| try panel.RenderPreview(engine_context, ui_view.CameraView);
+        for (self.mTmplWindows.mPanels.items) |*panel| try panel.RenderPreview(engine_context, ui_view.CameraView);
     }
 }
 
@@ -2010,9 +1961,11 @@ fn RunMenuAction(self: *EditorProgram, engine_context: *EngineContext, action: E
             }
         },
         .Undo => if (self.UndoTarget(engine_context)) |target| {
+            if (target.mWorld == &engine_context.mTmplEditWorld) return self.mTmplWindows.Ask(-1);
             if (try Histories.Undo(engine_context, target)) try target.mWorld.BuildBVH(engine_context);
         },
         .Redo => if (self.UndoTarget(engine_context)) |target| {
+            if (target.mWorld == &engine_context.mTmplEditWorld) return self.mTmplWindows.Ask(1);
             if (try Histories.Redo(engine_context, target)) try target.mWorld.BuildBVH(engine_context);
         },
         .Save => try self.SaveSelected(engine_context, false),
@@ -2137,7 +2090,7 @@ fn UpdateShell(self: *EditorProgram, engine_context: *EngineContext) !void {
     try self.mEntityPanel.Update(engine_context, self.mActiveWorld, self.mSelectedObj);
     try self.mPlayerPanel.Update(engine_context, self.mActiveWorld, self.mSelectedObj);
     try self.mGameContextPanel.Update(engine_context, self.mActiveWorld, self.mSelectedObj);
-    try self.UpdateTmplEditPanels(engine_context);
+    try self.mTmplWindows.Update(engine_context, &self.mSaveNotice);
     try self.mContentBrowserPanel.Update(engine_context);
     //before this frame's views are drawn, so it reads last frame's view rects the way input picking will
     try self.mPickingDebugPanel.Update(engine_context, self);

@@ -562,8 +562,9 @@ pub fn Core(comptime Self: type) type {
             const extension = std.mem.span(@import("../Serializer/Serializer.zig").FileExtension(child_t));
             if (!std.ascii.eqlIgnoreCase(std.fs.path.extension(rel_path), extension)) return error.NotThatKindOfTmpl;
 
+            //the type's own CreateChild: an entity's puts it in the scene too
             const shell = if (child_t == Self)
-                try CreateChild(self, engine_context, .Entity, Self.DefaultConfig)
+                try self.CreateChild(engine_context, .Entity, Self.DefaultConfig)
             else if (Self == Scene and child_t == Entity)
                 try self.CreateEntity(engine_context, Entity.DefaultConfig)
             else

@@ -12,13 +12,21 @@
 const std = @import("std");
 const EngineContext = @import("../Core/EngineContext.zig");
 const WorldManager = @import("../Core/WorldManager.zig");
+const Scene = @import("../ECSObjects/Scene.zig");
+const Player = @import("../ECSObjects/Player.zig");
+const GameContext = @import("../ECSObjects/GameContext.zig");
 const ResolveReq = @import("../Serializer/Serializer.zig").ResolveReq;
 pub const TmplFile = @import("TmplFile.zig");
+pub const TmplWindow = @import("TmplWindow.zig");
 
 const HistoryBuffer = @This();
 
 /// How many steps a history keeps to start with. Past it the oldest is dropped
 pub const DEFAULT_LIMIT: usize = 50;
+
+/// Which of the templates being edited: an entity's by the scene of its own it is in, a scene, or the player or game context at
+/// the top
+pub const TmplRoot = union(enum) { Scene: Scene, Player: Player, GameContext: GameContext };
 
 /// One undoable action ("Move Player"). Its name and files belong to the history
 pub const Step = struct {
@@ -30,6 +38,9 @@ pub const Step = struct {
     mPress: ?u32 = null,
     /// The template file a Make Template step wrote, which undo parks and redo puts back (TmplFile)
     mFile: ?TmplFile = null,
+    /// The template window it opened or closed, and for any other step in the template editing world which template it changed
+    mWindow: ?TmplWindow = null,
+    mRoot: ?TmplRoot = null,
     /// Its number, a new one each time something is merged into it, for the files' versions
     mID: u64,
     /// The files it changed, each once
@@ -219,5 +230,6 @@ fn _DropStep(self: *HistoryBuffer, engine_context: *EngineContext, step: *Step) 
     step.mFiles.deinit(self.mKeep);
     step.mWaiting.deinit(self.mKeep);
     if (step.mFile) |*file| file.Drop(engine_context, self.mKeep);
+    if (step.mWindow) |*window| window.Drop();
     self.mKeep.free(step.mName);
 }

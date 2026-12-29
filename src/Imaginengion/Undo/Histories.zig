@@ -17,6 +17,8 @@ const Tracy = @import("../Core/Tracy.zig");
 const HistoryBuffer = @import("HistoryBuffer.zig");
 const StepFiles = @import("StepFiles.zig");
 pub const TmplFile = @import("TmplFile.zig");
+pub const TmplWindow = @import("TmplWindow.zig");
+pub const TmplRoot = HistoryBuffer.TmplRoot;
 
 const Entity = @import("../ECSObjects/Entity.zig");
 const Scene = @import("../ECSObjects/Scene.zig");
@@ -33,7 +35,12 @@ const Histories = @This();
 pub const Target = struct {
     mBuffer: *HistoryBuffer,
     mWorld: *WorldManager,
+    /// The template what is about to change is in (TargetOf), for the template windows' history
+    mRoot: ?TmplRoot = null,
 };
+
+/// What else goes with a step, the step's once it is one and then set to null
+const With = struct { mFile: ?*?TmplFile = null, mWindow: ?*?TmplWindow = null };
 
 /// The game world's
 mMain: HistoryBuffer = undefined,
@@ -115,7 +122,10 @@ pub fn TargetOf(self: *Histories, engine_context: *EngineContext, on: anytype) ?
         return if (on == &engine_context.mTmplEditWorld) self.Tmpls(engine_context) else null;
     }
     if (On == Entity or On == Scene or On == Player or On == GameContext) {
-        return if (on.IsActive()) self.TargetOf(engine_context, on.mManager) else null;
+        if (!on.IsActive()) return null;
+        var target = self.TargetOf(engine_context, on.mManager) orelse return null;
+        if (on.mManager == &engine_context.mTmplEditWorld) target.mRoot = RootOf(on);
+        return target;
     }
     if (On == UIElement) return if (on.IsActive()) self.TargetOf(engine_context, on.GetOwner()) else null;
     if (@typeInfo(On) == .optional) {
@@ -127,6 +137,25 @@ pub fn TargetOf(self: *Histories, engine_context: *EngineContext, on: anytype) ?
         };
     }
     return null;
+}
+
+/// The template an object in the template editing world is in
+fn RootOf(object: anytype) ?TmplRoot {
+    const Object = @TypeOf(object);
+    var top = object;
+    while (true) {
+        if (Object == Entity) {
+            if (top.GetComponent(EntitySceneComponent)) |in_scene| return .{ .Scene = in_scene.mScene };
+        }
+        top = top.GetParent() orelse break;
+    }
+    return switch (Object) {
+        Entity => null,
+        Scene => .{ .Scene = top },
+        Player => .{ .Player = top },
+        GameContext => .{ .GameContext = top },
+        else => comptime unreachable,
+    };
 }
 
 /// What `func` returns
@@ -143,20 +172,27 @@ pub fn Record(engine_context: *EngineContext, on: anytype, name: []const u8, com
 /// Record for one frame of a drag: the frames of one press (mPress) with the same name and objects are one step
 pub fn RecordDrag(engine_context: *EngineContext, on: anytype, name: []const u8, comptime func: anytype, args: anytype) ReturnOf(func) {
     const target = TargetFor(engine_context, on) orelse return @call(.auto, func, args);
-    return _Record(engine_context, target, name, engine_context.mHistories.?.mPress, null, func, args);
+    return _Record(engine_context, target, name, engine_context.mHistories.?.mPress, .{}, func, args);
 }
 
 /// Record into `target` (from TargetFor), or just running `func` for null: for an action whose history is worked out
 /// apart from it, the history to record in being different for each thing it can do
 pub fn RecordAt(engine_context: *EngineContext, target: ?Target, name: []const u8, comptime func: anytype, args: anytype) ReturnOf(func) {
     const known = target orelse return @call(.auto, func, args);
-    return _Record(engine_context, known, name, null, null, func, args);
+    return _Record(engine_context, known, name, null, .{}, func, args);
 }
 
 /// Record into `target` for Make Template, whose step also gets the template file `func` writes (TmplFile.Prepare'd for it):
 /// `file` is null after if the step has it, and the caller's to Abandon if not
 pub fn RecordTmpl(engine_context: *EngineContext, target: Target, name: []const u8, file: *?TmplFile, comptime func: anytype, args: anytype) ReturnOf(func) {
-    return _Record(engine_context, target, name, null, file, func, args);
+    return _Record(engine_context, target, name, null, .{ .mFile = file }, func, args);
+}
+
+/// Record for opening or closing a template window (EditorPanels/TmplWindows.zig), `func` loading or deleting the template's
+/// objects. The step gets `window`, which `func` can set: null after if it has it, and the caller's to Drop if not
+pub fn RecordTmplWindow(engine_context: *EngineContext, name: []const u8, window: *?TmplWindow, comptime func: anytype, args: anytype) ReturnOf(func) {
+    const target = TargetFor(engine_context, &engine_context.mTmplEditWorld) orelse return @call(.auto, func, args);
+    return _Record(engine_context, target, name, null, .{ .mWindow = window }, func, args);
 }
 
 /// The history what `on` changes goes in (TargetOf), null for none or outside the editor
@@ -165,11 +201,11 @@ pub fn TargetFor(engine_context: *EngineContext, on: anytype) ?Target {
     return self.TargetOf(engine_context, on);
 }
 
-fn _Record(engine_context: *EngineContext, target: Target, name: []const u8, press: ?u32, file: ?*?TmplFile, comptime func: anytype, args: anytype) ReturnOf(func) {
+fn _Record(engine_context: *EngineContext, target: Target, name: []const u8, press: ?u32, with: With, comptime func: anytype, args: anytype) ReturnOf(func) {
     //an action done by another is part of its step
     if (target.mWorld.mTimeline.mIsOpen or !Begin(engine_context, target, name)) return @call(.auto, func, args);
     const result = @call(.auto, func, args);
-    End(engine_context, target, name, press, file, IsError(result));
+    End(engine_context, target, name, press, with, IsError(result));
     return result;
 }
 
@@ -194,17 +230,17 @@ fn Begin(engine_context: *EngineContext, target: Target, name: []const u8) bool 
     return true;
 }
 
-fn End(engine_context: *EngineContext, target: Target, name: []const u8, press: ?u32, file: ?*?TmplFile, failed: bool) void {
+fn End(engine_context: *EngineContext, target: Target, name: []const u8, press: ?u32, with: With, failed: bool) void {
     const zone = Tracy.ZoneInit("Histories::End", @src());
     defer zone.Deinit();
-    EndOrErr(engine_context, target, name, press, file, failed) catch |err| {
+    EndOrErr(engine_context, target, name, press, with, failed) catch |err| {
         std.log.err("'{s}' can't be undone, nor what was done before it: {s}", .{ name, @errorName(err) });
         target.mBuffer.DropSteps(engine_context);
         target.mWorld.mTimeline.Stop(engine_context);
     };
 }
 
-fn EndOrErr(engine_context: *EngineContext, target: Target, name: []const u8, press: ?u32, file: ?*?TmplFile, failed: bool) !void {
+fn EndOrErr(engine_context: *EngineContext, target: Target, name: []const u8, press: ?u32, with: With, failed: bool) !void {
     const buffer = target.mBuffer;
     const timeline = &target.mWorld.mTimeline;
     defer buffer.mSavedInStep.clearRetainingCapacity();
@@ -216,32 +252,38 @@ fn EndOrErr(engine_context: *EngineContext, target: Target, name: []const u8, pr
         return engine_context.mSerializer.ResolveUUIDs();
     }
     const is_changed = try timeline.EndIfChanged(engine_context);
-    if (is_changed) try AddStep(engine_context, target, name, press, file);
+    if (is_changed) try AddStep(engine_context, target, name, press, with);
     for (buffer.mSavedInStep.items) |saved| try buffer.MarkSaved(saved);
 }
 
 // the Timeline's newest entry becomes a step, or part of the newest one
-fn AddStep(engine_context: *EngineContext, target: Target, name: []const u8, press: ?u32, file: ?*?TmplFile) !void {
+fn AddStep(engine_context: *EngineContext, target: Target, name: []const u8, press: ?u32, with: With) !void {
     const buffer = target.mBuffer;
     const timeline = &target.mWorld.mTimeline;
 
     const newest = timeline.mCount - 1;
     const files = try StepFiles.Of(engine_context.Scratch(), target.mWorld, newest);
-    if (file == null) {
+    if (with.mFile == null and with.mWindow == null) {
         if (buffer.MergeTarget(name, press)) |step| {
             //the steps' entries are the Timeline's: this one's are the last before the newest
             if (timeline.IsWithin(newest, newest - step.mEntries)) return try buffer.Merge(step, files);
         }
     }
-    if (file) |made| {
+    if (with.mFile) |made| {
         if (made.*) |*written| written.Wrote(engine_context) catch |err| {
             std.log.warn("Undo can't tell if {s} changes after Make Template, so undo will leave it there: {s}", .{ written.mPath, @errorName(err) });
         };
     }
-    timeline.DropOldest(engine_context, try buffer.Push(engine_context, name, files, press, if (file) |made| made.* else null));
+    timeline.DropOldest(engine_context, try buffer.Push(engine_context, name, files, press, if (with.mFile) |made| made.* else null));
     //the step's from here
-    if (file) |made| made.* = null;
-    try buffer.HoldWaiting(engine_context, target.mWorld, buffer.ToUndo().?);
+    if (with.mFile) |made| made.* = null;
+    const step = buffer.ToUndo().?;
+    step.mRoot = target.mRoot;
+    if (with.mWindow) |window| {
+        step.mWindow = window.*;
+        window.* = null;
+    }
+    try buffer.HoldWaiting(engine_context, target.mWorld, step);
 }
 
 /// Takes back the newest step of `target`'s history. False when there was nothing to undo. The tree of its world has to be
