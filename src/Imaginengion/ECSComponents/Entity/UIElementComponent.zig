@@ -3,6 +3,7 @@ const EngineContext = @import("../../Core/EngineContext.zig");
 const UIElement = @import("../../ECSObjects/UIElement.zig");
 const UIManager = @import("../../UI/UIManager.zig");
 const UIComponents = @import("../UIComponents.zig");
+const LeaveHow = @import("../../ECS/InternalComponentArray.zig").LeaveHow;
 const JsonUtils = @import("../../Serializer/JsonUtils.zig");
 const RefMap = @import("../../ECSObjects/ECSObject.zig").RefMap;
 const UIElementComponent = @This();
@@ -29,6 +30,12 @@ pub fn Deinit(self: *UIElementComponent, engine_context: *EngineContext, _: std.
     self.mElement.Delete(engine_context) catch |err| {
         std.log.err("A UI element could not be deleted with its entity's UIElementComponent: {s}", .{@errorName(err)});
     };
+}
+
+/// It goes to a Timeline's graveyard rather than being deinitialized. The element goes too when it is taken off, as in Deinit:
+/// the Timeline has it back for itself, under the same id. Going back and forward moves the element there and back too
+pub fn LeaveWorld(self: *UIElementComponent, engine_context: *EngineContext, how: LeaveHow) void {
+    if (how == .TakenOff) self.Deinit(engine_context, undefined);
 }
 
 /// A copy gets an element of its own with the same settings once it is on an entity (UIManager.Adopt): which world it goes

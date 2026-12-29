@@ -1198,6 +1198,8 @@ pub fn ECSManager(entity_t: type, comptime components_types: []const type, compt
                 if (self._OpenTransaction()) |transaction| return self._CopyInto(transaction, component_type, entity_id);
                 self.mComponentManager.KeepOld(component_type, entity_id);
             }
+            // links are changed right away, also while a transaction is open
+            if (comptime component_type == ParentComponent or component_type == ChildComponent) self.mComponentManager.KeepOld(component_type, entity_id);
             return self._FindComponent(component_type, entity_id);
         }
 

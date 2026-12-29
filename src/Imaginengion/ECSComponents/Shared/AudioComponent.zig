@@ -10,6 +10,7 @@ const BusNameComponent = @import("../VComponents.zig").NameComponent;
 const UUIDComponent = @import("../Shared/UUIDComponent.zig");
 const Serializer = @import("../../Serializer/Serializer.zig");
 const EngineContext = @import("../../Core/EngineContext.zig");
+const LeaveHow = @import("../../ECS/InternalComponentArray.zig").LeaveHow;
 
 
 const AudioComponent = @This();
@@ -60,6 +61,11 @@ pub fn StopVoices(self: *AudioComponent) void {
 pub fn Deinit(self: *AudioComponent, _: *EngineContext, _: std.mem.Allocator) void {
     self.StopVoices();
     self.mAudioAsset.ReleaseAsset();
+}
+
+/// It goes to a Timeline's graveyard rather than being deinitialized: its attached voices stop all the same
+pub fn LeaveWorld(self: *AudioComponent, _: *EngineContext, _: LeaveHow) void {
+    self.StopVoices();
 }
 
 pub fn Clone(self: *const AudioComponent, _: *EngineContext, _: std.mem.Allocator) !AudioComponent {

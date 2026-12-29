@@ -1,6 +1,7 @@
 const std = @import("std");
 const InternalComponentArray = @import("InternalComponentArray.zig").InternalComponentArray;
 const ComponentArray = @import("ComponentArray.zig").ComponentArray;
+const LeaveHow = @import("InternalComponentArray.zig").LeaveHow;
 const BuiltinComponentCount = @import("Components.zig").BuiltinComponentCount;
 const MainObjectComponent = @import("Components.zig").MainObjectComponent;
 const EntityTagComponent = @import("Components.zig").EntityTagComponent;
@@ -41,9 +42,22 @@ pub fn ComponentManager(entity_t: type, comptime components_types: []const type)
             .mKeep = undefined,
         };
 
+        /// Told of every entity made or destroyed and every component put on or taken off, while a Timeline records this ECS
+        /// (ECSTimeline). Its arrays tell of changed values themselves (InternalComponentArray.Recorder)
+        pub const Recorder = struct {
+            mCtx: *anyopaque,
+            mMade: *const fn (ctx: *anyopaque, entity_id: entity_t) void,
+            mDestroyed: *const fn (ctx: *anyopaque, entity_id: entity_t) void,
+            /// A component was put on
+            mAdded: *const fn (ctx: *anyopaque, entity_id: entity_t, component_ind: usize) void,
+            /// A component is to come off. True when it was moved out, so that there is nothing left to remove
+            mTakeOff: *const fn (ctx: *anyopaque, engine_context: *EngineContext, entity_id: entity_t, component_ind: usize) bool,
+        };
+
         mComponentsArrays: std.ArrayList(ComponentArray(entity_t)),
         /// The Keep of whoever owns this ECS (the engine, or one world), given to Init: every array is made with it
         mKeep: std.mem.Allocator,
+        mRecorder: ?Recorder = null,
 
         pub fn Init(self: *Self, keep_allocator: std.mem.Allocator) !void {
             self.mKeep = keep_allocator;
@@ -101,12 +115,58 @@ pub fn ComponentManager(entity_t: type, comptime components_types: []const type)
         /// Reuses the most recently destroyed id (generation already incremented) and gives it its SkipFieldComponent.
         /// Returns null if there are no destroyed ids to reuse. Never allocates, so it cannot fail halfway.
         pub fn ReuseFreeEntity(self: *Self) ?entity_t {
-            return self._SkipFieldArray().mComponents.AddValueToFreeID(_NewSkipField());
+            const entity_id = self._SkipFieldArray().mComponents.AddValueToFreeID(_NewSkipField()) orelse return null;
+            if (self.mRecorder) |recorder| recorder.mMade(recorder.mCtx, entity_id);
+            return entity_id;
         }
 
         /// Gives a never before used id its SkipFieldComponent. Only valid when ReuseFreeEntity returned null.
         pub fn CreateNewEntity(self: *Self, entity_id: entity_t) !void {
             _ = try self._SkipFieldArray().AddComponent(entity_id, _NewSkipField());
+            if (self.mRecorder) |recorder| recorder.mMade(recorder.mCtx, entity_id);
+        }
+
+        //for going back and forward over entities made and destroyed (ECSTimeline). Nothing is told of these
+
+        /// Takes back that the entity was made, the last thing done to any id. It has no components any more
+        pub fn UnmakeEntity(self: *Self, entity_id: entity_t) void {
+            self._SkipFieldArray().mComponents.UndoAdd(entity_id);
+        }
+        /// Makes it again, the first thing done to any id since UnmakeEntity
+        pub fn RemakeEntity(self: *Self, entity_id: entity_t) void {
+            const remade = self._SkipFieldArray().mComponents.AddValueToFreeID(_NewSkipField());
+            std.debug.assert(remade.? == entity_id);
+        }
+        /// Takes back that the entity was destroyed, the last thing done to any id. It comes back with no components
+        pub fn UndestroyEntity(self: *Self, entity_id: entity_t) void {
+            _ = self._SkipFieldArray().mComponents.UndoRemove(entity_id, _NewSkipField());
+        }
+        /// Destroys it again, once it has no components
+        pub fn RedestroyEntity(self: *Self, entity_id: entity_t) void {
+            self._SkipFieldArray().mComponents.Remove(entity_id);
+        }
+
+        /// Moves the entity's component onto `other_id` of `other`, an ECS of the same kind, which has none
+        pub fn MoveComponent(self: *Self, engine_context: *EngineContext, component_ind: usize, entity_id: entity_t, other: *Self, other_id: entity_t, how: LeaveHow) !void {
+            try self.mComponentsArrays.items[component_ind].MoveTo(engine_context, entity_id, other.mComponentsArrays.items[component_ind], other_id, how);
+            self.GetComponent(SkipFieldComponent, entity_id).?.mSkipField.ChangeToSkipped(component_ind);
+            other.GetComponent(SkipFieldComponent, other_id).?.mSkipField.ChangeToUnskipped(component_ind);
+        }
+
+        /// MoveComponent for every one it has
+        pub fn MoveAllComponents(self: *Self, engine_context: *EngineContext, entity_id: entity_t, other: *Self, other_id: entity_t, how: LeaveHow) !void {
+            //a copy: it changes as they go
+            var entity_skipfield = self.GetComponent(SkipFieldComponent, entity_id).?.mSkipField;
+            var field_iter = entity_skipfield.Iterator();
+            while (field_iter.next()) |component_ind| {
+                if (component_ind == SkipFieldComponent.Ind) continue;
+                try self.MoveComponent(engine_context, component_ind, entity_id, other, other_id, how);
+            }
+        }
+
+        /// Swaps the entity's component with `other_id`'s in `other`, an ECS of the same kind
+        pub fn SwapComponent(self: *Self, component_ind: usize, entity_id: entity_t, other: *Self, other_id: entity_t) void {
+            self.mComponentsArrays.items[component_ind].SwapWith(entity_id, other.mComponentsArrays.items[component_ind], other_id);
         }
 
         pub fn DestroyEntity(self: *Self, engine_context: *EngineContext, entity_id: entity_t) void {
@@ -117,12 +177,16 @@ pub fn ComponentManager(entity_t: type, comptime components_types: []const type)
             var field_iter = entity_skipfield.Iterator();
             while (field_iter.next()) |comp_arr_ind| {
                 if (comp_arr_ind == SkipFieldComponent.Ind) continue;
+                if (self.mRecorder) |recorder| {
+                    if (recorder.mTakeOff(recorder.mCtx, engine_context, entity_id, comp_arr_ind)) continue;
+                }
                 self.mComponentsArrays.items[comp_arr_ind].DestroyEntity(engine_context, entity_id);
             }
 
             // remove the skipfield last so the entity stays active while its other components deinit.
             // this also puts the id on the skipfield sparse set's free list for ReuseFreeEntity
             self.mComponentsArrays.items[SkipFieldComponent.Ind].DestroyEntity(engine_context, entity_id);
+            if (self.mRecorder) |recorder| recorder.mDestroyed(recorder.mCtx, entity_id);
         }
 
         /// An entity's slot: the same for every generation of its id, and below the number of ids ever made
@@ -189,13 +253,18 @@ pub fn ComponentManager(entity_t: type, comptime components_types: []const type)
 
             const internal_array: *InternalComponentArray(entity_t, component_t) = @ptrCast(@alignCast(self.mComponentsArrays.items[ComponentInd(component_t)].mPtr));
 
-            return try internal_array.AddComponent(entity_id, component);
+            const added = try internal_array.AddComponent(entity_id, component);
+            if (self.mRecorder) |recorder| recorder.mAdded(recorder.mCtx, entity_id, ComponentInd(component_t));
+            return added;
         }
 
         pub fn RemoveComponent(self: *Self, engine_context: *EngineContext, entity_id: entity_t, component_ind: usize) void {
             std.debug.assert(component_ind < components_types.len + BuiltinComponentCount);
             std.debug.assert(component_ind != SkipFieldComponent.Ind); // only removed through DestroyEntity
             std.debug.assert(self.mComponentsArrays.items[component_ind].HasComponent(entity_id));
+            if (self.mRecorder) |recorder| {
+                if (recorder.mTakeOff(recorder.mCtx, engine_context, entity_id, component_ind)) return;
+            }
 
             const entity_skipfield = self.GetComponent(SkipFieldComponent, entity_id).?;
             entity_skipfield.mSkipField.ChangeToSkipped(component_ind);
@@ -212,6 +281,7 @@ pub fn ComponentManager(entity_t: type, comptime components_types: []const type)
             // added before the skipfield bit is set, so a failed add leaves the entity as it was
             try self.mComponentsArrays.items[component_ind].AddStaged(entity_id, staged);
             self.GetComponent(SkipFieldComponent, entity_id).?.mSkipField.ChangeToUnskipped(component_ind);
+            if (self.mRecorder) |recorder| recorder.mAdded(recorder.mCtx, entity_id, component_ind);
         }
 
         /// Puts the tag in this slot on the entity: a tag has no value, so none is needed

@@ -258,8 +258,29 @@ pub fn SortScenesFunc(ecs_manager_sc: *ECSManagerT, a: Scene.Type, b: Scene.Type
     return (b_stack_pos_comp.mPosition < a_stack_pos_comp.mPosition);
 }
 
+/// How many scenes are in the stack, as they were before a hook changed it, for one that fails: the places on the scenes
+/// themselves are components, which its transaction puts back
+const SavedStack = struct {
+    mManager: *SManager,
+    mGameLayerInsertIndex: usize,
+    mNumofLayers: usize,
+
+    fn PutBack(_: *EngineContext, self: *SavedStack) void {
+        self.mManager.mGameLayerInsertIndex = self.mGameLayerInsertIndex;
+        self.mManager.mNumofLayers = self.mNumofLayers;
+        self.mManager.StackChanged();
+    }
+};
+
+/// Before the stack is changed
+fn KeepStackForDiscard(self: *SManager) !void {
+    const transaction = self.mECSManager.OpenTransaction() orelse return;
+    try transaction.OnDiscard(SavedStack{ .mManager = self, .mGameLayerInsertIndex = self.mGameLayerInsertIndex, .mNumofLayers = self.mNumofLayers }, SavedStack.PutBack);
+}
+
 /// Gives the scene its stack position from its layer
 pub fn InsertScene(self: *SManager, engine_context: *EngineContext, scene_layer: Scene) !void {
+    try self.KeepStackForDiscard();
     if (scene_layer.GetLayer() == .GameLayer) {
         //shift the overlays up before adding, otherwise the new scene is in the group too
         //and shifts itself past the slot it was just given
@@ -280,6 +301,7 @@ pub fn InsertScene(self: *SManager, engine_context: *EngineContext, scene_layer:
 }
 
 fn RemoveScene(self: *SManager, scratch_allocator: std.mem.Allocator, scene_layer: Scene) !void {
+    try self.KeepStackForDiscard();
     //next realign the scene stack so that everything is in the right position after this one is destroyed
     const destroy_stack_pos = scene_layer.GetComponent(SceneStackPos).?;
 

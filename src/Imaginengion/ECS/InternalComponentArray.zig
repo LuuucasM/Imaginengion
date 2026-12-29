@@ -11,6 +11,14 @@ pub const TakeHow = enum {
     Move,
 };
 
+/// Why a component goes to a Timeline's graveyard rather than being deinitialized (InternalComponentArray.MoveTo)
+pub const LeaveHow = enum {
+    /// it was taken off its object, or its object deleted
+    TakenOff,
+    /// the world went back to where it wasn't there, or forward to where it no longer is
+    Swapped,
+};
+
 pub fn InternalComponentArray(comptime entity_t: type, comptime component_type: type) type {
     return struct {
         const Self = @This();
@@ -46,6 +54,20 @@ pub fn InternalComponentArray(comptime entity_t: type, comptime component_type: 
         pub fn KeepOld(self: *const Self, entity_id: entity_t, component: *component_type, how: TakeHow) bool {
             const recorder = self.mRecorder orelse return false;
             return recorder.mTake(recorder.mCtx, entity_id, component, how);
+        }
+
+        /// Moves the entity's component, with what it owns, onto `other_id` of `other`, which has none. A type that something
+        /// outside its world goes by has a LeaveWorld, told of it first
+        pub fn MoveTo(self: *Self, engine_context: *EngineContext, entity_id: entity_t, other: *Self, other_id: entity_t, how: LeaveHow) !void {
+            const component = self.mComponents.GetValueBySparse(entity_id);
+            if (@hasDecl(component_type, "LeaveWorld")) component.LeaveWorld(engine_context, how);
+            _ = try other.mComponents.AddValue(other.mKeep, other_id, component.*);
+            self.mComponents.Remove(entity_id);
+        }
+
+        /// Swaps the entity's component with `other_id`'s in `other`
+        pub fn SwapWith(self: *Self, entity_id: entity_t, other: *Self, other_id: entity_t) void {
+            std.mem.swap(component_type, self.mComponents.GetValueBySparse(entity_id), other.mComponents.GetValueBySparse(other_id));
         }
 
         /// A copy of `source` with everything in it, to go on as it (a transaction's copy, an old value). A type whose Clone

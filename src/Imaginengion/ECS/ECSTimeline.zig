@@ -1,18 +1,24 @@
-//! One ECS's part of a world's Timeline (Core/Timeline.zig): what its components were before each entry changed them. The old
-//! values are components too, in an ECS of the same kind that nothing else knows, the graveyard: an object changed in an
-//! entry has a grave there, holding each of its components the entry changed, as it was. An entry itself is only a list of
-//! which grave is whose.
+//! One ECS's part of a world's Timeline (Core/Timeline.zig): what its objects were before each entry changed them. An object an
+//! entry touches has a row in it, and a grave: an object in an ECS of the same kind that nothing else knows, the graveyard,
+//! holding what the entry changed as it was on the other side of it. While the world is past the entry that is before it, and
+//! once gone back over, after.
 //!
-//! A value is kept at the first write to it in an entry (Take, which the component arrays call through their mRecorder):
-//! copied for code about to write in place (ECSManager.GetComponentMut), or taken over from code that puts another in its
-//! place (a transaction's commit, ResetComponent). Going back swaps the entry's values with the ones there are, so the
-//! same entry goes forward again, any number of times.
+//!   - A value is kept at the first write to it (Take, which the component arrays call through their mRecorder): copied for code
+//!     about to write in place (ECSManager.GetComponentMut), or taken over from code that puts another in its place (a
+//!     transaction's commit, ResetComponent)
+//!   - A component put on is only noted, one taken off moves to the grave whole (ComponentManager.mRecorder). A deleted object
+//!     is all of its components taken off. Parents and siblings are components too, so moving an object comes back with them
+//!   - Which ids were made and destroyed is noted in order. Taken back in reverse, every id comes back the same, generation and
+//!     all, and what is made after gets the ids it would have had (SparseSet.UndoAdd, UndoRemove)
+//!
+//! Going back swaps the entry's side with the world's, so the same entry goes forward again, any number of times.
 const std = @import("std");
 const EngineContext = @import("../Core/EngineContext.zig");
 const InternalComponentArray = @import("InternalComponentArray.zig");
+const BuiltinComponentCount = @import("Components.zig").BuiltinComponentCount;
 
 /// Whether a Timeline goes back over `component_type`'s values: not a tag's, which has none, nor a type's that says so
-/// (InTimeline)
+/// (InTimeline). One of those still goes and comes back whole when it is taken off, or its object deleted
 pub fn Records(comptime component_type: type) bool {
     if (@sizeOf(component_type) == 0) return false;
     return !@hasDecl(component_type, "InTimeline") or component_type.InTimeline;
@@ -20,24 +26,47 @@ pub fn Records(comptime component_type: type) bool {
 
 pub fn ECSTimeline(comptime ECS: type) type {
     const entity_t = ECS.EntityT;
+    //the tags the ECS puts on itself never change on an object, and the skip field goes with its id
+    const recorded_types = [_]type{ ECS.ParentComponent, ECS.ChildComponent } ++ ECS.ComponentTypes[0..ECS.ComponentTypes.len].*;
+    const COMPONENT_COUNT = ECS.ComponentTypes.len + BuiltinComponentCount;
     return struct {
         const Self = @This();
 
-        /// An object an entry changed, and its grave
-        const Row = struct { mEntity: entity_t, mGrave: entity_t };
+        const ComponentSet = std.StaticBitSet(COMPONENT_COUNT);
+
+        /// An object an entry touched, and its grave
+        pub const Row = struct {
+            mEntity: entity_t,
+            mGrave: entity_t,
+            /// The components the entry changed, put on or took off. One neither here nor there on the grave was put on by it.
+            /// Only for an object that is there on both sides: one made or deleted has all of its components go with it
+            mTouched: ComponentSet = .empty,
+            /// Whether the object is there before the entry, and after
+            mBefore: bool,
+            mAfter: bool = true,
+        };
+
+        /// An id given out, or freed
+        const IDChange = struct { mID: entity_t, mMade: bool };
+
+        const Entry = struct { mRows: []const Row, mIDs: []const IDChange };
 
         pub const empty: Self = .{};
 
         /// The ECS it records, null while it doesn't
         mECS: ?*ECS = null,
         mGraves: ECS = .empty,
-        /// The entries' rows, oldest first
-        mEntries: std.ArrayList([]const Row) = .empty,
-        /// The rows of the entry being recorded, and where each object's is among them
+        /// Oldest first
+        mEntries: std.ArrayList(Entry) = .empty,
+        /// The rows of the entry being recorded, where each object's is among them, and the ids it changed, in order
         mRows: std.ArrayList(Row) = .empty,
         mRowOf: std.AutoHashMapUnmanaged(entity_t, usize) = .empty,
+        mIDs: std.ArrayList(IDChange) = .empty,
         /// While an entry is being recorded: the context it was begun with, which GetComponentMut has none of its own of
         mEngineContext: ?*EngineContext = null,
+        /// Something was made or deleted while no entry was being recorded: the ids of the entries there are don't line up any
+        /// more, so they can't be gone back over (Timeline.DropCutOff)
+        mIsCutOff: bool = false,
 
         /// Starts recording `ecs`. This has to stay where it is until Stop. The graveyard's memory is taken from
         /// `keep_allocator`, but what a component owns stays its array's in `ecs`, which it can go back into any time
@@ -45,130 +74,222 @@ pub fn ECSTimeline(comptime ECS: type) type {
             std.debug.assert(self.mECS == null);
             try self.mGraves.Init(keep_allocator);
             self.mECS = ecs;
-            inline for (ECS.ComponentTypes) |component_type| {
+            inline for (recorded_types) |component_type| {
+                const array = ArrayOf(ecs, component_type);
+                ArrayOf(&self.mGraves, component_type).mValueKeep = array.mValueKeep;
                 if (comptime Records(component_type)) {
-                    const array = ArrayOf(ecs, component_type);
-                    ArrayOf(&self.mGraves, component_type).mValueKeep = array.mValueKeep;
                     std.debug.assert(array.mRecorder == null);
                     array.mRecorder = .{ .mCtx = self, .mTake = TakeFn(component_type) };
                 }
             }
+            ecs.mComponentManager.mRecorder = .{ .mCtx = self, .mMade = OnMade, .mDestroyed = OnDestroyed, .mAdded = OnAdded, .mTakeOff = OnTakeOff };
         }
 
         /// Stops recording and forgets every entry
         pub fn Stop(self: *Self, engine_context: *EngineContext) void {
             const ecs = self.mECS orelse return;
-            inline for (ECS.ComponentTypes) |component_type| {
+            ecs.mComponentManager.mRecorder = null;
+            inline for (recorded_types) |component_type| {
                 if (comptime Records(component_type)) ArrayOf(ecs, component_type).mRecorder = null;
             }
             const keep_allocator = self.mGraves.Keep();
-            for (self.mEntries.items) |rows| keep_allocator.free(rows);
+            for (self.mEntries.items) |entry| {
+                keep_allocator.free(entry.mRows);
+                keep_allocator.free(entry.mIDs);
+            }
             self.mEntries.deinit(keep_allocator);
             self.mRows.deinit(keep_allocator);
             self.mRowOf.deinit(keep_allocator);
+            self.mIDs.deinit(keep_allocator);
             self.mGraves.Deinit(engine_context);
             self.* = .empty;
         }
 
         pub fn Begin(self: *Self, engine_context: *EngineContext) void {
-            std.debug.assert(self.mEngineContext == null and self.mRows.items.len == 0);
+            std.debug.assert(self.mEngineContext == null and self.mRows.items.len == 0 and self.mIDs.items.len == 0);
             self.mEngineContext = engine_context;
         }
 
-        /// Ends the entry. What was handed out to be changed and is as it was after all is dropped from it
+        /// Ends the entry. What is as it was after all is dropped from it: a value handed out to be changed, a tag put on and
+        /// taken off again, an object made and deleted
         pub fn End(self: *Self, engine_context: *EngineContext) !void {
             self.mEngineContext = null;
+            const live = &self.mECS.?.mComponentManager;
             const keep_allocator = self.mGraves.Keep();
             var kept: usize = 0;
-            for (self.mRows.items) |row| {
-                if (self._DropUnchanged(engine_context, row)) {
+            for (self.mRows.items) |*row| {
+                row.mAfter = live.IsActiveEntity(row.mEntity);
+                if (row.mBefore and row.mAfter) self._DropUnchanged(engine_context, row);
+                const is_changed = if (row.mBefore and row.mAfter) row.mTouched.count() > 0 else row.mBefore != row.mAfter;
+                if (!is_changed) {
                     self.mGraves.mComponentManager.DestroyEntity(engine_context, row.mGrave);
                     continue;
                 }
-                self.mRows.items[kept] = row;
+                self.mRows.items[kept] = row.*;
                 kept += 1;
             }
             const rows = try keep_allocator.dupe(Row, self.mRows.items[0..kept]);
             errdefer keep_allocator.free(rows);
-            try self.mEntries.append(keep_allocator, rows);
+            const ids = try keep_allocator.dupe(IDChange, self.mIDs.items);
+            errdefer keep_allocator.free(ids);
+            try self.mEntries.append(keep_allocator, .{ .mRows = rows, .mIDs = ids });
             self.mRows.clearRetainingCapacity();
             self.mRowOf.clearRetainingCapacity();
+            self.mIDs.clearRetainingCapacity();
         }
 
-        /// Swaps entry `index`'s values with the ones the objects have now. One gone meanwhile is left out
-        pub fn Swap(self: *Self, index: usize) void {
+        /// Swaps entry `index`'s side with the world's: puts the ECS as it was before it (`back`), or after it. Out of memory
+        /// panics, as half of it can't be left
+        pub fn Swap(self: *Self, engine_context: *EngineContext, index: usize, back: bool) void {
+            self._Swap(engine_context, self.mEntries.items[index], back) catch |err| std.debug.panic("Going over a Timeline's entry: {s}", .{@errorName(err)});
+        }
+
+        fn _Swap(self: *Self, engine_context: *EngineContext, entry: Entry, back: bool) !void {
             const live = &self.mECS.?.mComponentManager;
             const graves = &self.mGraves.mComponentManager;
-            for (self.mEntries.items[index]) |row| {
-                if (!live.IsActiveEntity(row.mEntity)) continue;
-                inline for (ECS.ComponentTypes) |component_type| {
-                    if (comptime Records(component_type)) {
-                        if (graves.GetComponent(component_type, row.mGrave)) |kept| {
-                            if (live.GetComponent(component_type, row.mEntity)) |component| std.mem.swap(component_type, component, kept);
-                        }
-                    }
+            //what won't be there leaves its id first, so that it can go
+            for (entry.mRows) |row| {
+                const is_there = if (back) row.mAfter else row.mBefore;
+                const will_be = if (back) row.mBefore else row.mAfter;
+                std.debug.assert(live.IsActiveEntity(row.mEntity) == is_there);
+                if (!is_there) continue;
+                if (!will_be) {
+                    try live.MoveAllComponents(engine_context, row.mEntity, graves, row.mGrave, .Swapped);
+                    continue;
                 }
+                var touched = row.mTouched.iterator(.{});
+                while (touched.next()) |ind| {
+                    const has = live.HasComponentInd(ind, row.mEntity);
+                    const had = graves.HasComponentInd(ind, row.mGrave);
+                    if (has and had) {
+                        live.SwapComponent(ind, row.mEntity, graves, row.mGrave);
+                    } else if (has) {
+                        try live.MoveComponent(engine_context, ind, row.mEntity, graves, row.mGrave, .Swapped);
+                    } else if (had) try graves.MoveComponent(engine_context, ind, row.mGrave, live, row.mEntity, .Swapped);
+                }
+            }
+
+            if (back) {
+                var i = entry.mIDs.len;
+                while (i > 0) {
+                    i -= 1;
+                    const change = entry.mIDs[i];
+                    if (change.mMade) live.UnmakeEntity(change.mID) else live.UndestroyEntity(change.mID);
+                }
+            } else for (entry.mIDs) |change| {
+                if (change.mMade) live.RemakeEntity(change.mID) else live.RedestroyEntity(change.mID);
+            }
+
+            for (entry.mRows) |row| {
+                const was_there = if (back) row.mAfter else row.mBefore;
+                if (!was_there) try graves.MoveAllComponents(engine_context, row.mGrave, live, row.mEntity, .Swapped);
             }
         }
 
-        /// Forgets entries `from` up to `to`, freeing what their values own
+        /// Forgets entries `from` up to `to`, freeing what is in their graves
         pub fn Drop(self: *Self, engine_context: *EngineContext, from: usize, to: usize) void {
-            for (self.mEntries.items[from..to]) |rows| {
-                for (rows) |row| self.mGraves.mComponentManager.DestroyEntity(engine_context, row.mGrave);
-                self.mGraves.Keep().free(rows);
+            const keep_allocator = self.mGraves.Keep();
+            for (self.mEntries.items[from..to]) |entry| {
+                for (entry.mRows) |row| self.mGraves.mComponentManager.DestroyEntity(engine_context, row.mGrave);
+                keep_allocator.free(entry.mRows);
+                keep_allocator.free(entry.mIDs);
             }
             self.mEntries.replaceRangeAssumeCapacity(from, to - from, &.{});
         }
 
-        /// How many objects entry `index` changed
-        pub fn CountOf(self: *const Self, index: usize) usize {
-            return self.mEntries.items[index].len;
+        /// The objects entry `index` changed, made or deleted
+        pub fn RowsOf(self: *const Self, index: usize) []const Row {
+            return self.mEntries.items[index].mRows;
         }
 
-        // takes the components that didn't change off a row's grave, and says whether that was all of them
-        fn _DropUnchanged(self: *Self, engine_context: *EngineContext, row: Row) bool {
+        // takes what didn't change off an object that is there on both sides
+        fn _DropUnchanged(self: *Self, engine_context: *EngineContext, row: *Row) void {
             const live = &self.mECS.?.mComponentManager;
             const graves = &self.mGraves.mComponentManager;
-            var changed = false;
-            inline for (ECS.ComponentTypes) |component_type| {
+            var touched = row.mTouched.iterator(.{});
+            while (touched.next()) |ind| {
+                const has = live.HasComponentInd(ind, row.mEntity);
+                const had = graves.HasComponentInd(ind, row.mGrave);
+                if (has != had) continue;
+                if (has) {
+                    if (!live.IsTag(ind) and !self._IsSameAt(ind, row.*)) continue;
+                    graves.RemoveComponent(engine_context, row.mGrave, ind);
+                }
+                row.mTouched.unset(ind);
+            }
+        }
+
+        fn _IsSameAt(self: *Self, component_ind: usize, row: Row) bool {
+            inline for (recorded_types) |component_type| {
                 if (comptime Records(component_type)) {
-                    if (graves.GetComponent(component_type, row.mGrave)) |kept| {
-                        const component: ?*const component_type = if (live.IsActiveEntity(row.mEntity)) live.GetComponent(component_type, row.mEntity) else null;
-                        if (component != null and Same(component.?, kept)) {
-                            graves.RemoveComponent(engine_context, row.mGrave, ECS.ComponentInd(component_type));
-                        } else changed = true;
+                    if (component_ind == ECS.ComponentInd(component_type)) {
+                        const component: *const component_type = self.mECS.?.mComponentManager.GetComponent(component_type, row.mEntity).?;
+                        return Same(component, self.mGraves.mComponentManager.GetComponent(component_type, row.mGrave).?);
                     }
                 }
             }
-            return !changed;
+            //one whose value isn't gone back over: taken off and put on again
+            return false;
         }
 
-        // an array's mTake for `component_type`: see InternalComponentArray.Recorder. Failing is out of memory, which panics
-        // as it does for a transaction's copies
+        //----------------told by the ECS----------------
+        //failing is out of memory, which panics as it does for a transaction's copies
+
+        fn OnMade(ctx: *anyopaque, entity_id: entity_t) void {
+            const self: *Self = @ptrCast(@alignCast(ctx));
+            if (self.mEngineContext == null) {
+                self.mIsCutOff = true;
+                return;
+            }
+            self._NoteID(entity_id, true);
+            _ = self._RowFor(entity_id, false);
+        }
+
+        fn OnDestroyed(ctx: *anyopaque, entity_id: entity_t) void {
+            const self: *Self = @ptrCast(@alignCast(ctx));
+            if (self.mEngineContext == null) {
+                self.mIsCutOff = true;
+                return;
+            }
+            self._NoteID(entity_id, false);
+            _ = self._RowFor(entity_id, true);
+        }
+
+        fn OnAdded(ctx: *anyopaque, entity_id: entity_t, component_ind: usize) void {
+            const self: *Self = @ptrCast(@alignCast(ctx));
+            if (self.mEngineContext == null) return;
+            const row = self._RowFor(entity_id, true);
+            if (row.mBefore) row.mTouched.set(component_ind);
+        }
+
+        fn OnTakeOff(ctx: *anyopaque, engine_context: *EngineContext, entity_id: entity_t, component_ind: usize) bool {
+            const self: *Self = @ptrCast(@alignCast(ctx));
+            if (self.mEngineContext == null) return false;
+            const row = self._RowFor(entity_id, true);
+            //made in this entry, or touched before: what it was before the entry is kept already
+            if (!row.mBefore or row.mTouched.isSet(component_ind)) return false;
+            row.mTouched.set(component_ind);
+            const graves = &self.mGraves.mComponentManager;
+            self.mECS.?.mComponentManager.MoveComponent(engine_context, component_ind, entity_id, graves, row.mGrave, .TakenOff) catch |err| OutOfMemory(err);
+            return true;
+        }
+
+        // an array's mTake for `component_type`: see InternalComponentArray.Recorder
         fn TakeFn(comptime component_type: type) *const fn (*anyopaque, entity_t, *component_type, InternalComponentArray.TakeHow) bool {
             return &struct {
                 fn Take(ctx: *anyopaque, entity_id: entity_t, component: *component_type, how: InternalComponentArray.TakeHow) bool {
                     const self: *Self = @ptrCast(@alignCast(ctx));
                     const engine_context = self.mEngineContext orelse return false;
                     engine_context.mTransactions.CheckMainThread("Changing a component in place");
-                    return self._Take(engine_context, component_type, entity_id, component, how) catch |err| {
-                        std.debug.panic("Keeping an old {s} for the Timeline: {s}", .{ @typeName(component_type), @errorName(err) });
-                    };
+                    return self._Take(engine_context, component_type, entity_id, component, how) catch |err| OutOfMemory(err);
                 }
             }.Take;
         }
 
         fn _Take(self: *Self, engine_context: *EngineContext, comptime component_type: type, entity_id: entity_t, component: *component_type, how: InternalComponentArray.TakeHow) !bool {
-            const graves = &self.mGraves.mComponentManager;
-            const keep_allocator = self.mGraves.Keep();
-            const row = try self.mRowOf.getOrPut(keep_allocator, entity_id);
-            if (!row.found_existing) {
-                errdefer _ = self.mRowOf.remove(entity_id);
-                row.value_ptr.* = self.mRows.items.len;
-                try self.mRows.append(keep_allocator, .{ .mEntity = entity_id, .mGrave = try self.mGraves.CreateEntity() });
-            }
-            const grave = self.mRows.items[row.value_ptr.*].mGrave;
-            if (graves.HasComponent(component_type, grave)) return false;
+            const component_ind = ECS.ComponentInd(component_type);
+            const row = self._RowFor(entity_id, true);
+            if (!row.mBefore or row.mTouched.isSet(component_ind)) return false;
 
             const old = switch (how) {
                 .Move => component.*,
@@ -178,8 +299,34 @@ pub fn ECSTimeline(comptime ECS: type) type {
             if (std.debug.runtime_safety and how == .Copy and !Same(@as(*const component_type, component), &old)) {
                 std.debug.panic("A copy of {s} isn't all of it, so the Timeline can't go back to it. Give it a CloneExact", .{@typeName(component_type)});
             }
-            _ = try graves.AddComponent(grave, old);
+            _ = try self.mGraves.mComponentManager.AddComponent(row.mGrave, old);
+            row.mTouched.set(component_ind);
             return true;
+        }
+
+        // the entity's row in the entry being recorded, made now if it hasn't been touched yet. Good until the next one is
+        fn _RowFor(self: *Self, entity_id: entity_t, was_there: bool) *Row {
+            const keep_allocator = self.mGraves.Keep();
+            const row = self.mRowOf.getOrPut(keep_allocator, entity_id) catch |err| OutOfMemory(err);
+            if (!row.found_existing) {
+                row.value_ptr.* = self.mRows.items.len;
+                const grave = self.mGraves.mComponentManager.ReuseFreeEntity() orelse blk: {
+                    const next_id = self.mGraves.mNextID;
+                    self.mGraves.mComponentManager.CreateNewEntity(next_id) catch |err| OutOfMemory(err);
+                    self.mGraves.mNextID += 1;
+                    break :blk next_id;
+                };
+                self.mRows.append(keep_allocator, .{ .mEntity = entity_id, .mGrave = grave, .mBefore = was_there }) catch |err| OutOfMemory(err);
+            }
+            return &self.mRows.items[row.value_ptr.*];
+        }
+
+        fn _NoteID(self: *Self, entity_id: entity_t, made: bool) void {
+            self.mIDs.append(self.mGraves.Keep(), .{ .mID = entity_id, .mMade = made }) catch |err| OutOfMemory(err);
+        }
+
+        fn OutOfMemory(err: anyerror) noreturn {
+            std.debug.panic("Writing down a change for the Timeline: {s}", .{@errorName(err)});
         }
 
         fn ArrayOf(ecs: *ECS, comptime component_type: type) *InternalComponentArray.InternalComponentArray(entity_t, component_type) {

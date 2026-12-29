@@ -1,5 +1,6 @@
 const std = @import("std");
 const InternalComponentArray = @import("InternalComponentArray.zig").InternalComponentArray;
+const LeaveHow = @import("InternalComponentArray.zig").LeaveHow;
 const EngineContext = @import("../Core/EngineContext.zig");
 const Transaction = @import("Transaction.zig");
 const MemoryNode = @import("../Core/Allocators.zig").MemoryNode;
@@ -20,6 +21,8 @@ pub fn ComponentArray(entity_t: type) type {
         CopyExactStaged: *const fn (*anyopaque, *EngineContext, std.mem.Allocator, *const anyopaque) anyerror!*anyopaque,
         CommitCopy: *const fn (*anyopaque, *EngineContext, u64, *anyopaque) void,
         MoveStaged: *const fn (std.mem.Allocator, *const anyopaque) anyerror!*anyopaque,
+        MoveTo: *const fn (*anyopaque, *EngineContext, entity_t, *anyopaque, entity_t, LeaveHow) anyerror!void,
+        SwapWith: *const fn (*anyopaque, entity_t, *anyopaque, entity_t) void,
     };
     return struct {
         const Self = @This();
@@ -78,6 +81,14 @@ pub fn ComponentArray(entity_t: type) type {
                 fn CopyExactStaged(ptr: *anyopaque, engine_context: *EngineContext, arena: std.mem.Allocator, source: *const anyopaque) anyerror!*anyopaque {
                     return try internal_type.CopyExactStaged(ptr, engine_context, arena, source);
                 }
+                fn MoveTo(ptr: *anyopaque, engine_context: *EngineContext, entity_id: entity_t, other: *anyopaque, other_id: entity_t, how: LeaveHow) anyerror!void {
+                    const self = @as(*internal_type, @ptrCast(@alignCast(ptr)));
+                    try self.MoveTo(engine_context, entity_id, @ptrCast(@alignCast(other)), other_id, how);
+                }
+                fn SwapWith(ptr: *anyopaque, entity_id: entity_t, other: *anyopaque, other_id: entity_t) void {
+                    const self = @as(*internal_type, @ptrCast(@alignCast(ptr)));
+                    self.SwapWith(entity_id, @ptrCast(@alignCast(other)), other_id);
+                }
                 fn CloneStaged(ptr: *anyopaque, engine_context: *EngineContext, arena: std.mem.Allocator, source: *const anyopaque) anyerror!*anyopaque {
                     return try internal_type.CloneStaged(ptr, engine_context, arena, source);
                 }
@@ -112,6 +123,8 @@ pub fn ComponentArray(entity_t: type) type {
                     .CopyExactStaged = impl.CopyExactStaged,
                     .CommitCopy = internal_type.CommitCopy,
                     .MoveStaged = internal_type.MoveStaged,
+                    .MoveTo = impl.MoveTo,
+                    .SwapWith = impl.SwapWith,
                 },
             };
         }
@@ -135,6 +148,14 @@ pub fn ComponentArray(entity_t: type) type {
         }
         pub fn RemoveComponent(self: Self, engine_context: *EngineContext, entityID: entity_t) void {
             self.mVtable.RemoveComponent(self.mPtr, engine_context, entityID);
+        }
+        /// Moves the entity's component onto `other_id` of `other`, the array of the same type in an ECS of the same kind
+        pub fn MoveTo(self: Self, engine_context: *EngineContext, entity_id: entity_t, other: Self, other_id: entity_t, how: LeaveHow) anyerror!void {
+            try self.mVtable.MoveTo(self.mPtr, engine_context, entity_id, other.mPtr, other_id, how);
+        }
+        /// Swaps the entity's component with `other_id`'s in `other`, as MoveTo's
+        pub fn SwapWith(self: Self, entity_id: entity_t, other: Self, other_id: entity_t) void {
+            self.mVtable.SwapWith(self.mPtr, entity_id, other.mPtr, other_id);
         }
         pub fn HasComponent(self: Self, entityID: entity_t) bool {
             return self.mVtable.HasComponent(self.mPtr, entityID);
