@@ -330,6 +330,11 @@ pub fn ComponentManager(entity_t: type, comptime components_types: []const type)
             _ = internal_array.KeepOld(entity_id, component, .Copy);
         }
 
+        /// Whether a Timeline records changes to this type (KeepOld), entry or not
+        pub fn IsRecorded(self: Self, comptime component_type: type) bool {
+            return self._InternalArray(component_type).mRecorder != null;
+        }
+
         /// ArrayOf for a component known only by its slot
         pub fn ArrayOfInd(self: Self, component_ind: usize) *anyopaque {
             return self.mComponentsArrays.items[component_ind].mPtr;

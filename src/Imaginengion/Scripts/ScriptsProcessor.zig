@@ -152,7 +152,7 @@ fn ScriptLoop(comptime ObjectType: type, comptime script_type: type, comptime wo
                         if (OwnerStackPos(ObjectType, world_manager, OwnerOf(ObjectType, world_manager, script_id)) <= stack_pos) break;
                     }
                     const script_component = manager.GetComponent(ScriptComponent, script_id) orelse continue;
-                    const prepared = Prepare(ObjectType, script_type, script_component) orelse continue;
+                    const prepared = Prepare(ObjectType, script_type, script_id, script_component) orelse continue;
                     try hooks.append(scratch_allocator, .{
                         .mPrepared = prepared,
                         .mOwner = .{ .mID = OwnerOf(ObjectType, world_manager, script_id), .mManager = world_manager },
@@ -177,7 +177,7 @@ fn ScriptLoop(comptime ObjectType: type, comptime script_type: type, comptime wo
 
                 const script_component = manager.GetComponent(ScriptComponent, script_id) orelse continue;
                 const owner = ObjectType{ .mID = OwnerOf(ObjectType, world_manager, script_id), .mManager = world_manager };
-                if (RunHook(ObjectType, script_type, engine_context, script_component, &owner, args) == .Handled) return .Handled;
+                if (RunHook(ObjectType, script_type, engine_context, script_id, script_component, &owner, args) == .Handled) return .Handled;
             }
 
             return .Continue;
@@ -219,19 +219,19 @@ fn OwnScriptsLoop(comptime ObjectType: type, comptime script_type: type, comptim
                 if (!script.HasComponent(script_type)) continue;
 
                 const script_component = script.GetComponent(ScriptComponent) orelse continue;
-                if (RunHook(ObjectType, script_type, engine_context, script_component, &owner, args) == .Handled) return .Handled;
+                if (RunHook(ObjectType, script_type, engine_context, script.mID, script_component, &owner, args) == .Handled) return .Handled;
             }
             return .Continue;
         }
     };
 }
 
-/// Runs the hook `script_type` stands for (its Hook) of one script child, whose ScriptComponent is `script_component`,
-/// on `owner`. A script with nothing to run is skipped (.Continue): one that never loaded, one that is stopped (a file
+/// Runs the hook `script_type` stands for (its Hook) of script child `script_id`, whose ScriptComponent is
+/// `script_component`, on `owner`. A script with nothing to run is skipped (.Continue): one that never loaded, one that is stopped (a file
 /// it imports changed and it doesn't build), or one edited since it was tagged into one without the hook or for another
 /// object type (retagged by SyncScripts)
-fn RunHook(comptime ObjectType: type, comptime script_type: type, engine_context: *EngineContext, script_component: *const ScriptComponent, owner: *const ObjectType, args: anytype) ScriptResult {
-    const prepared = Prepare(ObjectType, script_type, script_component) orelse return .Continue;
+fn RunHook(comptime ObjectType: type, comptime script_type: type, engine_context: *EngineContext, script_id: ObjectType.Type, script_component: *const ScriptComponent, owner: *const ObjectType, args: anytype) ScriptResult {
+    const prepared = Prepare(ObjectType, script_type, script_id, script_component) orelse return .Continue;
     const random = OwnRandom(owner.GetWorld(), script_component, .Hook, @intFromEnum(script_type.Hook));
     return RunFunction(engine_context, random, RunPreparedCall(ObjectType, script_type, @TypeOf(args)), .{ engine_context, prepared, owner, args });
 }
@@ -277,19 +277,21 @@ fn WithRandom(engine_context: *EngineContext, random: WorldRandom.OfFunction, co
 
 /// What a script child needs to run one of its hooks, found before it runs (Prepare)
 const Prepared = struct {
+    /// The script child, in the ECS of its owner's type
+    mScript: u32,
     mAsset: *const ScriptAsset,
     mInstance: *anyopaque,
     mScriptComponent: *const ScriptComponent,
 };
 
 /// What a script child runs `script_type`'s hook with, null for one with nothing to run (see RunHook)
-fn Prepare(comptime ObjectType: type, comptime script_type: type, script_component: *const ScriptComponent) ?Prepared {
+fn Prepare(comptime ObjectType: type, comptime script_type: type, script_id: ObjectType.Type, script_component: *const ScriptComponent) ?Prepared {
     const id = script_component.mInstance orelse return null;
     const script_asset = ScriptValues.AssetOf(script_component) orelse return null;
     if (script_asset.mStopped) return null;
     if (script_asset.GetOwner() != ScriptABI.OwnerKind.Of(ObjectType) or !script_asset.HasHook(script_type.Hook)) return null;
     const instance = script_asset.GetInstance(id) orelse return null;
-    return .{ .mAsset = script_asset, .mInstance = instance, .mScriptComponent = script_component };
+    return .{ .mScript = script_id, .mAsset = script_asset, .mInstance = instance, .mScriptComponent = script_component };
 }
 
 /// Runs a prepared hook, inside the transaction it is to run in
@@ -299,16 +301,16 @@ fn RunPrepared(comptime ObjectType: type, comptime script_type: type, engine_con
     defer script_zone.Deinit();
     if (Tracy.enable_tracy) script_zone.Name(prepared.mScriptComponent.mScriptAssetHandle.GetFileMetaData().mRelPath.items);
 
-    if (!KeepForDiscard(engine_context, .{ .mInfo = prepared.mAsset.GetInfo(), .mData = prepared.mInstance }, args)) return .Error;
+    if (!KeepForDiscard(engine_context, ObjectType{ .mID = prepared.mScript, .mManager = owner.mManager }, .{ .mInfo = prepared.mAsset.GetInfo(), .mData = prepared.mInstance }, args)) return .Error;
     return prepared.mAsset.RunHook(ObjectType, script_type.Hook, .{ engine_context, owner, prepared.mInstance } ++ args);
 }
 
-/// Has what a hook can change outside the ECSs put back if its transaction is dropped: its script's variables, and
+/// Has what a hook of script child `script` can change outside the ECSs put back if its transaction is dropped: its variables, and
 /// what each pointer it is handed to change points at (OnPreSolve's PreSolveInfo). False, logged, when there was no
 /// room to keep them, and then the hook mustn't run
-fn KeepForDiscard(engine_context: *EngineContext, instance: ScriptValues.Instance, args: anytype) bool {
+fn KeepForDiscard(engine_context: *EngineContext, script: anytype, instance: ScriptValues.Instance, args: anytype) bool {
     const transaction = engine_context.mTransactions.OpenTransaction() orelse return true;
-    ScriptValues.KeepForDiscard(transaction, instance) catch |err| {
+    ScriptValues.KeepForDiscard(transaction, script, instance) catch |err| {
         std.log.err("A hook was skipped: its script's variables couldn't be kept to put back if it failed: {s}", .{@errorName(err)});
         return false;
     };
@@ -667,7 +669,7 @@ const EventHandlersLoop = struct {
                 if (!manager.mECSManager.IsActiveEntity(script.mScript)) continue;
                 const script_component = manager.GetComponent(ScriptComponent, script.mScript) orelse continue;
                 const owner = ObjectType{ .mID = script.mOwner, .mManager = world };
-                if (RunHandler(ObjectType, engine_context, script_component, &owner, id, event) == .Handled) return .Handled;
+                if (RunHandler(ObjectType, engine_context, script.mScript, script_component, &owner, id, event) == .Handled) return .Handled;
             }
         }
         return .Continue;
@@ -675,7 +677,7 @@ const EventHandlersLoop = struct {
 };
 
 /// Runs one script child's handler for the game event with id `id`, if it has one and can run (see RunHook)
-fn RunHandler(comptime ObjectType: type, engine_context: *EngineContext, script_component: *const ScriptComponent, owner: *const ObjectType, id: u64, event: *const anyopaque) ScriptResult {
+fn RunHandler(comptime ObjectType: type, engine_context: *EngineContext, script_id: ObjectType.Type, script_component: *const ScriptComponent, owner: *const ObjectType, id: u64, event: *const anyopaque) ScriptResult {
     const instance_id = script_component.mInstance orelse return .Continue;
     const script_asset = ScriptValues.AssetOf(script_component) orelse return .Continue;
     if (script_asset.mStopped or script_asset.GetOwner() != ScriptABI.OwnerKind.Of(ObjectType)) return .Continue;
@@ -687,12 +689,12 @@ fn RunHandler(comptime ObjectType: type, engine_context: *EngineContext, script_
     if (Tracy.enable_tracy) script_zone.Name(script_component.mScriptAssetHandle.GetFileMetaData().mRelPath.items);
 
     const Call = struct {
-        fn Run(context: *EngineContext, asset: *const ScriptAsset, handler_ptr: *const ScriptABI.EventHandler, handler_owner: *const ObjectType, handler_instance: *anyopaque, handler_event: *const anyopaque) ScriptResult {
-            if (!KeepForDiscard(context, .{ .mInfo = asset.GetInfo(), .mData = handler_instance }, .{})) return .Error;
+        fn Run(context: *EngineContext, script: ObjectType, asset: *const ScriptAsset, handler_ptr: *const ScriptABI.EventHandler, handler_owner: *const ObjectType, handler_instance: *anyopaque, handler_event: *const anyopaque) ScriptResult {
+            if (!KeepForDiscard(context, script, .{ .mInfo = asset.GetInfo(), .mData = handler_instance }, .{})) return .Error;
             return ScriptAsset.RunHandler(ObjectType, handler_ptr, context, handler_owner, handler_instance, handler_event);
         }
     };
-    return RunFunction(engine_context, OwnRandom(owner.GetWorld(), script_component, .EventHandler, id), Call.Run, .{ engine_context, script_asset, handler, owner, instance, event });
+    return RunFunction(engine_context, OwnRandom(owner.GetWorld(), script_component, .EventHandler, id), Call.Run, .{ engine_context, ObjectType{ .mID = script_id, .mManager = owner.mManager }, script_asset, handler, owner, instance, event });
 }
 
 /// Runs the function of every timer link in `world` whose timer ended this pass (`ended`, from TimerSystem): a script
@@ -718,7 +720,7 @@ const TimerLinksLoop = struct {
                 if (!manager.mECSManager.IsActiveEntity(script_id)) continue;
                 const script_component = manager.GetComponent(ScriptComponent, script_id) orelse continue;
                 const owner = ObjectType{ .mID = OwnerOf(ObjectType, world, script_id), .mManager = world };
-                RunEndedLinks(ObjectType, engine_context, world, script_component, &owner, &ended);
+                RunEndedLinks(ObjectType, engine_context, world, script_id, script_component, &owner, &ended);
             }
         }
     }
@@ -726,7 +728,7 @@ const TimerLinksLoop = struct {
 
 /// Runs the function of each of one script child's timer links whose timer is in `ended`, if its script can run (see
 /// RunHook). Each in a transaction of its own, like a hook
-fn RunEndedLinks(comptime ObjectType: type, engine_context: *EngineContext, world: *WorldManager, script_component: *const ScriptComponent, owner: *const ObjectType, ended: *const TimerSystem.Ended) void {
+fn RunEndedLinks(comptime ObjectType: type, engine_context: *EngineContext, world: *WorldManager, script_id: ObjectType.Type, script_component: *const ScriptComponent, owner: *const ObjectType, ended: *const TimerSystem.Ended) void {
     const instance_id = script_component.mInstance orelse return;
     const script_asset = ScriptValues.AssetOf(script_component) orelse return;
     if (script_asset.mStopped or script_asset.GetOwner() != ScriptABI.OwnerKind.Of(ObjectType)) return;
@@ -750,12 +752,12 @@ fn RunEndedLinks(comptime ObjectType: type, engine_context: *EngineContext, worl
         if (Tracy.enable_tracy) script_zone.Name(script_component.mScriptAssetHandle.GetFileMetaData().mRelPath.items);
 
         const Call = struct {
-            fn Run(context: *EngineContext, link_ptr: *const ScriptABI.LinkDesc, link_info: *const ScriptABI.ScriptInfo, link_owner: *const ObjectType, link_instance: *anyopaque) ScriptResult {
-                if (!KeepForDiscard(context, .{ .mInfo = link_info, .mData = link_instance }, .{})) return .Error;
+            fn Run(context: *EngineContext, script: ObjectType, link_ptr: *const ScriptABI.LinkDesc, link_info: *const ScriptABI.ScriptInfo, link_owner: *const ObjectType, link_instance: *anyopaque) ScriptResult {
+                if (!KeepForDiscard(context, script, .{ .mInfo = link_info, .mData = link_instance }, .{})) return .Error;
                 return ScriptAsset.RunTimerLink(ObjectType, link_ptr, context, link_owner, link_instance);
             }
         };
-        _ = RunFunction(engine_context, OwnRandom(world, script_component, .TimerLink, link.mField), Call.Run, .{ engine_context, link, info, owner, instance });
+        _ = RunFunction(engine_context, OwnRandom(world, script_component, .TimerLink, link.mField), Call.Run, .{ engine_context, ObjectType{ .mID = script_id, .mManager = world }, link, info, owner, instance });
     }
 }
 
@@ -809,7 +811,7 @@ const SpawnHooksLoop = struct {
 
             const script_component = manager.GetComponent(ScriptComponent, script_id) orelse continue;
             const owner = Entity{ .mID = OwnerOf(Entity, world, script_id), .mManager = world };
-            _ = RunHook(Entity, OnSpawnScript, engine_context, script_component, &owner, .{});
+            _ = RunHook(Entity, OnSpawnScript, engine_context, script_id, script_component, &owner, .{});
         }
         return count;
     }
@@ -917,13 +919,13 @@ fn RunEndedCodeTimer(comptime ObjectType: type, engine_context: *EngineContext, 
     if (Tracy.enable_tracy) script_zone.Name(rel_path);
 
     const Call = struct {
-        fn Run(context: *EngineContext, fn_ptr: *const anyopaque, call_info: *const ScriptABI.ScriptInfo, call_owner: *const ObjectType, call_instance: *anyopaque) ScriptResult {
-            if (!KeepForDiscard(context, .{ .mInfo = call_info, .mData = call_instance }, .{})) return .Error;
+        fn Run(context: *EngineContext, script: ObjectType, fn_ptr: *const anyopaque, call_info: *const ScriptABI.ScriptInfo, call_owner: *const ObjectType, call_instance: *anyopaque) ScriptResult {
+            if (!KeepForDiscard(context, script, .{ .mInfo = call_info, .mData = call_instance }, .{})) return .Error;
             const run: ScriptABI.TimerFn(ObjectType) = @ptrCast(@alignCast(fn_ptr));
             return run(context, call_owner, call_instance);
         }
     };
-    _ = RunFunction(engine_context, OwnRandom(world, script_component, .CodeTimer, ended_call.mFnHash), Call.Run, .{ engine_context, timer_fn.mFn, info, &owner, instance });
+    _ = RunFunction(engine_context, OwnRandom(world, script_component, .CodeTimer, ended_call.mFnHash), Call.Run, .{ engine_context, ObjectType{ .mID = ended_call.mScript, .mManager = world }, timer_fn.mFn, info, &owner, instance });
 }
 
 /// Runs the function of every action link in `world` that `pick` picks (Scripts/ActionLink.zig): `pick.PlayerFor(port)`
@@ -941,14 +943,14 @@ pub fn RunActionLinks(engine_context: *EngineContext, world: *WorldManager, pick
             if (!manager.mECSManager.IsActiveEntity(script_id)) continue;
             const script_component = manager.GetComponent(ScriptComponent, script_id) orelse continue;
             const owner = ObjectType{ .mID = OwnerOf(ObjectType, world, script_id), .mManager = world };
-            if (RunPickedLinks(ObjectType, engine_context, world, script_component, &owner, pick) == .Handled) result = .Handled;
+            if (RunPickedLinks(ObjectType, engine_context, world, script_id, script_component, &owner, pick) == .Handled) result = .Handled;
         }
     }
     return result;
 }
 
 /// Runs the function of each of one script child's action links that `pick` picks, if its script can run (see RunHook)
-fn RunPickedLinks(comptime ObjectType: type, engine_context: *EngineContext, world: *WorldManager, script_component: *const ScriptComponent, owner: *const ObjectType, pick: anytype) ScriptResult {
+fn RunPickedLinks(comptime ObjectType: type, engine_context: *EngineContext, world: *WorldManager, script_id: ObjectType.Type, script_component: *const ScriptComponent, owner: *const ObjectType, pick: anytype) ScriptResult {
     const instance_id = script_component.mInstance orelse return .Continue;
     const script_asset = ScriptValues.AssetOf(script_component) orelse return .Continue;
     if (script_asset.mStopped or script_asset.GetOwner() != ScriptABI.OwnerKind.Of(ObjectType)) return .Continue;
@@ -973,12 +975,12 @@ fn RunPickedLinks(comptime ObjectType: type, engine_context: *EngineContext, wor
         if (Tracy.enable_tracy) script_zone.Name(script_component.mScriptAssetHandle.GetFileMetaData().mRelPath.items);
 
         const Call = struct {
-            fn Run(context: *EngineContext, link_ptr: *const ScriptABI.LinkDesc, link_info: *const ScriptABI.ScriptInfo, link_owner: *const ObjectType, link_instance: *anyopaque, link_player: *const Player) ScriptResult {
-                if (!KeepForDiscard(context, .{ .mInfo = link_info, .mData = link_instance }, .{})) return .Error;
+            fn Run(context: *EngineContext, script: ObjectType, link_ptr: *const ScriptABI.LinkDesc, link_info: *const ScriptABI.ScriptInfo, link_owner: *const ObjectType, link_instance: *anyopaque, link_player: *const Player) ScriptResult {
+                if (!KeepForDiscard(context, script, .{ .mInfo = link_info, .mData = link_instance }, .{})) return .Error;
                 return ScriptAsset.RunActionLink(ObjectType, link_ptr, context, link_owner, link_instance, link_player);
             }
         };
-        if (RunFunction(engine_context, OwnRandom(world, script_component, .ActionLink, link.mField), Call.Run, .{ engine_context, link, info, owner, instance, &player }) == .Handled) result = .Handled;
+        if (RunFunction(engine_context, OwnRandom(world, script_component, .ActionLink, link.mField), Call.Run, .{ engine_context, ObjectType{ .mID = script_id, .mManager = world }, link, info, owner, instance, &player }) == .Handled) result = .Handled;
     }
     return result;
 }
@@ -1074,7 +1076,10 @@ fn SetUpLoaded(engine_context: *EngineContext, worlds: []const *WorldManager) !v
                 if (try DataComponent.CatchUp(engine_context, ObjectType{ .mID = id, .mManager = world_manager }, .WhenReady)) any = true;
             }
         }
-        if (any) try ScriptValues.Relink(engine_context, world_manager);
+        if (!any) continue;
+        try ScriptValues.Relink(engine_context, world_manager);
+        //another build has other variables and other functions: what came before it isn't gone back over
+        world_manager.mTimeline.DropAll(engine_context);
     }
     engine_context.mSerializer.ResolveUUIDs();
 }

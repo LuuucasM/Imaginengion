@@ -12,9 +12,14 @@
 //! pass (layout, what is drawn). Nothing may be made or deleted between them, which would give the ids out in another order:
 //! the entries there are by then are dropped (DropCutOff).
 //!
-//! What a world keeps beside its ECSs and goes by which objects there are comes along: the UUIDs, the scene stack. What it
-//! remembers of them otherwise is its user's to see to after going back or forward, the tree (BuildBVH) for one. Not yet:
-//! script variables, clocks, input and the rest (.claude/notes/timeline-plan.md, steps 3 and 4).
+//! What is part of the game beside the ECSs comes along: which objects have which UUID, the scene stack, and what is in
+//! WorldState.zig (clocks, random numbers, input, what touches, events still waiting, what is open and typed into). What is
+//! laid out and styled is marked to be worked out again. The tree isn't: whoever goes back or forward has it built again
+//! (WorldManager.BuildBVH) before anything looks in it. A sound goes on playing whichever way the world goes, one that stops
+//! with its source once that is gone.
+//!
+//! Scripts' variables and data files' values are gone back over too, though they are in DLLs. A script or data file built
+//! again while it is on drops the entries (ScriptsProcessor.SyncScripts).
 //!
 //!     try world.mTimeline.Start(engine_context);
 //!     world.mTimeline.Begin(engine_context);
@@ -27,6 +32,8 @@ const WorldManager = @import("WorldManager.zig");
 const CodeTimers = @import("CodeTimers.zig");
 const Tracy = @import("Tracy.zig");
 const DrawBlend = @import("DrawBlend.zig");
+const WorldState = @import("WorldState.zig");
+const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const UUIDComponent = @import("../ECSComponents/Shared/UUIDComponent.zig");
 const MemoryNode = @import("Allocators.zig").MemoryNode;
 const ECSTimeline = @import("../ECS/ECSTimeline.zig").ECSTimeline;
@@ -51,6 +58,9 @@ const Tracks = struct {
 /// How the scenes are stacked, beside each one's own place (SManager)
 const SceneStack = struct { mGameLayerInsertIndex: usize = 0, mNumofLayers: usize = 0 };
 
+const State = struct { mStack: SceneStack, mWorld: WorldState.Changed };
+const Before = struct { mStack: SceneStack, mWorld: WorldState.Copy };
+
 pub const empty: Timeline = .{};
 
 mTracks: Tracks = .{ .empty, .empty, .empty, .empty, .empty, .empty },
@@ -60,9 +70,9 @@ mIsOpen: bool = false,
 /// How many entries there are, and how many of them the world is past: the ones after were gone back over
 mCount: usize = 0,
 mDone: usize = 0,
-/// Each entry's side of the scene stack, and as it was when the one being recorded was begun
-mStacks: std.ArrayList(SceneStack) = .empty,
-mStackBefore: SceneStack = .{},
+/// What each entry changed outside the ECSs, and all of that as it was when the one being recorded was begun
+mStates: std.ArrayList(State) = .empty,
+mBefore: ?Before = null,
 /// What the old values take, on a node of its own under the world's
 mMemory: MemoryNode = .{},
 
@@ -81,7 +91,10 @@ pub fn Start(self: *Timeline, engine_context: *EngineContext) !void {
 pub fn Stop(self: *Timeline, engine_context: *EngineContext) void {
     if (!self.mIsOn) return;
     inline for (&self.mTracks) |*track| track.Stop(engine_context);
-    self.mStacks.deinit(self.mMemory.Keep());
+    const world = self.World();
+    for (self.mStates.items) |*state| WorldState.Free(&state.mWorld, world, self.mMemory.Keep());
+    self.mStates.deinit(self.mMemory.Keep());
+    if (self.mBefore) |*before| WorldState.FreeCopy(&before.mWorld, world);
     self.mMemory.Detach();
     self.* = .empty;
 }
@@ -94,7 +107,8 @@ pub fn Begin(self: *Timeline, engine_context: *EngineContext) void {
     self.DropCutOff(engine_context);
     self.DropAhead(engine_context);
     self.mIsOpen = true;
-    self.mStackBefore = StackOf(self.World());
+    const world = self.World();
+    self.mBefore = .{ .mStack = StackOf(world), .mWorld = WorldState.Take(world) catch |err| OutOfMemory(err) };
     inline for (&self.mTracks) |*track| track.Begin(engine_context);
 }
 
@@ -106,7 +120,10 @@ pub fn End(self: *Timeline, engine_context: *EngineContext) !void {
     std.debug.assert(engine_context.mSystems.mRunDepth == 0);
     self.mIsOpen = false;
     inline for (&self.mTracks) |*track| try track.End(engine_context);
-    try self.mStacks.append(self.mMemory.Keep(), self.mStackBefore);
+    var before = self.mBefore.?;
+    self.mBefore = null;
+    const keep_allocator = self.mMemory.Keep();
+    try self.mStates.append(keep_allocator, .{ .mStack = before.mStack, .mWorld = try WorldState.KeepChanged(&before.mWorld, self.World(), keep_allocator) });
     self.mCount += 1;
     self.mDone = self.mCount;
 }
@@ -152,16 +169,40 @@ fn SwapEntry(self: *Timeline, engine_context: *EngineContext, index: usize, back
             const uuid = UUIDOf(manager, row.mEntity) orelse continue;
             //another object with the same UUID keeps it
             if (manager.GetWorldID(uuid) != null) continue;
-            manager.AddUUID(manager.mECSManager.Keep(), uuid, row.mEntity) catch |err| std.debug.panic("Going over a Timeline's entry: {s}", .{@errorName(err)});
+            manager.AddUUID(manager.mECSManager.Keep(), uuid, row.mEntity) catch |err| OutOfMemory(err);
         }
     }
 
+    const state = &self.mStates.items[index];
     const stack = StackOf(world);
-    world.mSManager.mGameLayerInsertIndex = self.mStacks.items[index].mGameLayerInsertIndex;
-    world.mSManager.mNumofLayers = self.mStacks.items[index].mNumofLayers;
-    self.mStacks.items[index] = stack;
+    world.mSManager.mGameLayerInsertIndex = state.mStack.mGameLayerInsertIndex;
+    world.mSManager.mNumofLayers = state.mStack.mNumofLayers;
+    state.mStack = stack;
+    WorldState.Swap(&state.mWorld, world);
+
     //which scripts hear events, and in what order, may be another now
     world.mEventHandlersVersion +%= 1;
+    //so may who has the keyboard
+    UIManager.SyncKeyboardTaken(engine_context);
+    //nothing is drawn sliding from where it was before to where it is now
+    DrawBlend.StartOver(world);
+    self.MarkDirty(engine_context, index) catch |err| std.log.err("What is laid out and styled may not have caught up with going over a Timeline's entry: {s}", .{@errorName(err)});
+}
+
+/// What layout and styles work out between ticks isn't in the entries: for what entry `index` changed they do it again
+fn MarkDirty(self: *Timeline, engine_context: *EngineContext, index: usize) !void {
+    const world = self.World();
+    for (self.mTracks[0].RowsOf(index)) |row| {
+        const entity = world.GetEntity(row.mEntity);
+        if (!entity.IsActive()) continue;
+        if (entity.HasComponent(EntityComponents.LayoutComponent) or entity.HasComponent(EntityComponents.TextComponent)) try entity.MarkLayoutDirty(engine_context);
+        //what is inside it shows its being disabled too
+        try world.mUIManager.MarkStyleDirtyTree(engine_context, entity);
+    }
+}
+
+fn OutOfMemory(err: anyerror) noreturn {
+    std.debug.panic("Keeping what a Timeline goes back over: {s}", .{@errorName(err)});
 }
 
 fn UUIDOf(manager: anytype, id: anytype) ?u64 {
@@ -189,13 +230,20 @@ fn DropCutOff(self: *Timeline, engine_context: *EngineContext) void {
     }
     if (!is_cut_off or self.mCount == 0) return;
     std.log.warn("Something was made or deleted outside a Timeline's entries, so the {d} there are were dropped", .{self.mCount});
+    self.DropAll(engine_context);
+}
+
+/// Forgets every entry, back and forward: the world can only go on from here. Nothing when it isn't on
+pub fn DropAll(self: *Timeline, engine_context: *EngineContext) void {
+    std.debug.assert(!self.mIsOpen);
     self.DropEntries(engine_context, 0, self.mCount);
     self.mDone = 0;
 }
 
 fn DropEntries(self: *Timeline, engine_context: *EngineContext, from: usize, to: usize) void {
     inline for (&self.mTracks) |*track| track.Drop(engine_context, from, to);
-    self.mStacks.replaceRangeAssumeCapacity(from, to - from, &.{});
+    for (self.mStates.items[from..to]) |*state| WorldState.Free(&state.mWorld, self.World(), self.mMemory.Keep());
+    self.mStates.replaceRangeAssumeCapacity(from, to - from, &.{});
     self.mCount -= to - from;
 }
 

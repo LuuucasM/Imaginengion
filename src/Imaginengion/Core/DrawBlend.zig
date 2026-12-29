@@ -46,6 +46,13 @@ pub fn Reset(self: *DrawBlend) void {
     self.mExact.clearRetainingCapacity();
 }
 
+/// Everything is drawn where it is from here, not on its way from anywhere: the world went somewhere else at once
+/// (Timeline). Restore first
+pub fn StartOver(world: *WorldManager) void {
+    std.debug.assert(world.mDrawBlend.mExact.items.len == 0);
+    BeforeSteps(world);
+}
+
 /// As a tick's first game step starts: what moves from here on is drawn moving from where it is now
 pub fn BeforeSteps(world: *WorldManager) void {
     const zone = Tracy.ZoneInit("DrawBlend::BeforeSteps", @src());

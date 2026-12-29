@@ -106,7 +106,7 @@ test "the stand in font knows how far its glyphs go, as FontReach works it out" 
     try std.testing.expectEqualDeep(TEST_FONT.mReach.?, TextLayout.FontReach.Of(TestFont, &TEST_FONT));
 }
 
-const TestFonts = struct {
+pub const TestFonts = struct {
     pub fn Get(_: TestFonts, _: *const TextComponent) !*const TestFont {
         return &TEST_FONT;
     }

@@ -64,50 +64,51 @@ test "every object type plays its AudioComponent as an attached voice, and StopA
         };
         try std.testing.expectEqual(source.mID, source_id);
 
-        const audio_component = source.GetComponent(AudioComponent).?;
-        try std.testing.expectEqual(voice.mID, audio_component.mFirstVoice.mID);
         source.StopAudio();
-        try std.testing.expect(!audio_component.mFirstVoice.IsIDValid());
         try std.testing.expect(voice.GetComponent(VoiceComponent).?.mSource == null);
         try std.testing.expect(voice.GetComponent(VoiceComponent).?.mOrphaned);
     }
 }
 
-test "a voice that goes leaves its source's list, wherever in the list it is" {
+test "StopAudio stops every voice of its object and no other's" {
     const engine_context = try InitEngine();
     defer DeinitEngine(engine_context);
     const world = &engine_context.mEditorWorld;
-    const audio = &engine_context.mAudioManager;
 
     const scene = try world.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
     const source = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
-    _ = try source.AddComponent(engine_context, AudioComponent{});
-    const oldest = (try source.PlayAudio(engine_context)).?;
-    const middle = (try source.PlayAudio(engine_context)).?;
-    const newest = (try source.PlayAudio(engine_context)).?;
+    const other = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
+    for ([_]Entity{ source, other }) |entity| _ = try entity.AddComponent(engine_context, AudioComponent{});
+    const voices = [_]Voice{ (try source.PlayAudio(engine_context)).?, (try source.PlayAudio(engine_context)).? };
+    const others = (try other.PlayAudio(engine_context)).?;
 
-    //newest first
-    const audio_component = source.GetComponent(AudioComponent).?;
-    try std.testing.expectEqual(newest.mID, audio_component.mFirstVoice.mID);
-    try std.testing.expectEqual(middle.mID, newest.GetComponent(VoiceComponent).?.mNextVoice);
-    try std.testing.expectEqual(oldest.mID, middle.GetComponent(VoiceComponent).?.mNextVoice);
-    try std.testing.expectEqual(middle.mID, oldest.GetComponent(VoiceComponent).?.mPrevVoice);
-
-    try audio.mECSManager.DestroyEntity(engine_context, middle.mID);
-    try std.testing.expectEqual(oldest.mID, newest.GetComponent(VoiceComponent).?.mNextVoice);
-    try std.testing.expectEqual(newest.mID, oldest.GetComponent(VoiceComponent).?.mPrevVoice);
-
-    try audio.mECSManager.DestroyEntity(engine_context, newest.mID);
-    try std.testing.expectEqual(oldest.mID, audio_component.mFirstVoice.mID);
-    try std.testing.expectEqual(Voice.NullObject, oldest.GetComponent(VoiceComponent).?.mPrevVoice);
-
-    try audio.mECSManager.DestroyEntity(engine_context, oldest.mID);
-    try std.testing.expect(!audio_component.mFirstVoice.IsIDValid());
-
-    //an orphaned voice is on no list, so going touches nothing
-    const orphaned = (try source.PlayAudio(engine_context)).?;
     source.StopAudio();
-    try audio.mECSManager.DestroyEntity(engine_context, orphaned.mID);
+    for (voices) |voice| try std.testing.expect(voice.GetComponent(VoiceComponent).?.mOrphaned);
+    try std.testing.expect(!others.GetComponent(VoiceComponent).?.mOrphaned);
+}
+
+test "a hook changing how a sound is played while it plays doesn't stop it" {
+    const engine_context = try InitEngine();
+    defer DeinitEngine(engine_context);
+    const world = &engine_context.mEditorWorld;
+    const scene = try world.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const source = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
+    _ = try source.AddComponent(engine_context, AudioComponent{});
+    const voice = (try source.PlayAudio(engine_context)).?;
+
+    const Hook = struct {
+        fn Run(_: *EngineContext, entity: Entity) void {
+            entity.GetComponentMut(AudioComponent).?.mVolume = 0.25;
+        }
+        fn Always(_: void) bool {
+            return true;
+        }
+    };
+    engine_context.mTransactions.RunTransaction(engine_context, Hook.Run, .{ engine_context, source }, Hook.Always);
+    try std.testing.expectEqual(@as(f32, 0.25), source.GetComponent(AudioComponent).?.mVolume);
+    try std.testing.expect(voice.GetComponent(VoiceComponent).?.mSource != null);
+    source.StopAudio();
+    try std.testing.expect(voice.GetComponent(VoiceComponent).?.mOrphaned);
 }
 
 test "attached voices are orphaned however their source's AudioComponent goes" {
@@ -160,8 +161,6 @@ test "a copied AudioComponent has none of the original's voices" {
     const voice = (try source.PlayAudio(engine_context)).?;
 
     var copy = try source.GetComponent(AudioComponent).?.Clone(engine_context, source.KeepFor(AudioComponent));
-    try std.testing.expect(!copy.mFirstVoice.IsIDValid());
-
     //the copy going leaves the original's voice playing
     copy.Deinit(engine_context, source.KeepFor(AudioComponent));
     try std.testing.expect(voice.GetComponent(VoiceComponent).?.mSource != null);
@@ -249,10 +248,6 @@ test "voices played in the middle of a run are listed through their staged copie
     try engine_context.mSystems.RunSystem(PlaysTwiceInARun, engine_context, .{ source, &first, &second });
 
     //landed by now, with the links made while they were staged
-    try std.testing.expectEqual(second.mID, source.GetComponent(AudioComponent).?.mFirstVoice.mID);
-    try std.testing.expectEqual(first.mID, second.GetComponent(VoiceComponent).?.mNextVoice);
-    try std.testing.expectEqual(second.mID, first.GetComponent(VoiceComponent).?.mPrevVoice);
-
     source.StopAudio();
     try std.testing.expect(first.GetComponent(VoiceComponent).?.mOrphaned);
     try std.testing.expect(second.GetComponent(VoiceComponent).?.mOrphaned);

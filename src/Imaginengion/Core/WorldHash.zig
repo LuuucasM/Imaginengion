@@ -1,7 +1,7 @@
 //! A played world's state as a list of hashes, one for each field of each component of each object: what two runs of the
 //! same game are compared by (Core/RunLog.zig), so a difference can be named rather than only noticed. Also the state a
-//! world has outside its components: its clocks, random numbers, timers from code, held keys, which bodies touch, and in its
-//! UI what is open, typed into and scrolled.
+//! world has outside its components: its clocks, random numbers, timers from code, input, which bodies touch, the events still
+//! waiting, what the pointer holds, and in its UI what is open, typed into, dragged and scrolled.
 //!
 //! What a pointer points at isn't followed, only lists and text are: a handle counts as its object's id, an asset as its
 //! file. Left out is what is worked out again from the rest, and what is only this machine's (Skipped, IsSkippedField,
@@ -12,6 +12,7 @@ const Tracy = @import("Tracy.zig");
 const WorldManager = @import("WorldManager.zig");
 const WorldRandom = @import("WorldRandom.zig");
 const ScriptValues = @import("../Scripts/ScriptValues.zig");
+const GameEvents = @import("../Scripts/GameEvents.zig");
 
 const LayoutSystem = @import("../UI/LayoutSystem.zig");
 const UIManager = @import("../UI/UIManager.zig");
@@ -70,9 +71,9 @@ fn IsSkippedField(comptime T: type, comptime field: []const u8) bool {
         EntityComponents.LayoutComponent => &.{ "mComputedSize", "mFitsNothing", "mMeasuredText" },
         EntityComponents.ViewComponent => &.{ "mViewportWidth", "mViewportHeight", "mAspectRatio", "mProjection", "mFovScale", "mScreenShape" },
         SceneComponents.SceneComponent => &.{"mLayoutArea"},
-        //what is being heard: that goes by the sound device's time
-        EntityComponents.AudioComponent => &.{"mFirstVoice"},
         WorldRandom => &.{"mRuns"},
+        //their own bytes, which hold pointers: which events they are and how big, not what is in them
+        GameEvents.GameEventManager.Queue => &.{"mBytes"},
         else => return false,
     };
     for (skipped) |name| {
@@ -178,12 +179,17 @@ const Gatherer = struct {
     fn AddUI(self: *Gatherer, world: *WorldManager) !void {
         const ui_manager = &world.mUIManager;
         for (ui_manager.mPopupSystem.OpenPopups(), 0..) |open, i| {
-            try self.Add(.World, 4, @intCast(i), "UI", "open popups", HashOf(&open.mPopup));
+            try self.Add(.World, 4, @intCast(i), "UI", "open popups", HashOf(&open));
         }
         if (ui_manager.mFocusSystem.Focused()) |focused| {
             try self.Add(.World, 5, 0, "UI", "typed into", HashOf(&focused));
             try self.Add(.World, 5, 0, "UI", "caret", HashOf(&ui_manager.mFocusSystem.mCaret));
+            try self.Add(.World, 5, 0, "UI", "text before", HashOf(&ui_manager.mFocusSystem.mOriginal));
         }
+        try self.Add(.World, 9, 0, "UI", "number field dragged", HashOf(&ui_manager.mNumberFieldSystem));
+        try self.Add(.World, 9, 0, "UI", "rect picker dragged", HashOf(&ui_manager.mRectPickerSystem));
+        try self.Add(.World, 9, 0, "UI", "key waited for", HashOf(&ui_manager.mInputCaptureSystem));
+        try self.Add(.World, 9, 0, "UI", "events waiting", HashOf(ui_manager.mEventManager.mEventsArray.getPtr(.UI)));
         var scrolled = try ui_manager.Elements(self.mScratch, ScrollStateComponent);
         while (scrolled.Next()) |owned| {
             try self.Add(.World, 6, owned.Owner.mID, "UI", "scrolled", HashOf(&owned.Element.GetComponent(ScrollStateComponent).?.mOffset));
@@ -223,9 +229,15 @@ pub fn Gather(scratch_allocator: std.mem.Allocator, world: *WorldManager) ![]con
     try gatherer.Add(.World, 0, 0, "clocks", "game steps", HashOf(&clocks.mGameStep));
     try gatherer.Add(.World, 0, 0, "clocks", "pause and speed", HashOf(&.{ clocks.mPaused, clocks.mScale, clocks.mStepLeftover }));
     try gatherer.Add(.World, 1, 0, "random numbers", "state", HashOf(&world.mRandom));
-    try gatherer.Add(.World, 2, 0, "input", "held", HashOf(&.{ world.mActionInput.mKeysHeld, world.mActionInput.mMouseHeld }));
+    inline for (@typeInfo(@FieldType(WorldManager, "mActionInput")).@"struct".field_names) |field| {
+        try gatherer.Add(.World, 2, 0, "input", field, HashOf(&@field(world.mActionInput, field)));
+    }
     try gatherer.Add(.World, 3, 0, "physics", "touching pairs", HashOf(&world.mPhysicsManager._CollisionManager._TouchingLast));
     try gatherer.AddUI(world);
+    inline for (@typeInfo(@FieldType(WorldManager, "mPointerSystem")).@"struct".field_names) |field| {
+        try gatherer.Add(.World, 7, 0, "pointer", field, HashOf(&@field(world.mPointerSystem, field)));
+    }
+    try gatherer.Add(.World, 8, 0, "game events", "waiting", HashOf(&world.mGameEventManager));
     zone.Value(gatherer.mEntries.items.len);
     return gatherer.mEntries.items;
 }

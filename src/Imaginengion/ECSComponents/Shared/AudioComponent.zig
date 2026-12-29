@@ -5,12 +5,10 @@ const JsonUtils = @import("../../Serializer/JsonUtils.zig");
 const Assets = @import("../AComponents.zig");
 const FileMetaData = Assets.FileMetaData;
 const Bus = @import("../../ECSObjects/Bus.zig");
-const Voice = @import("../../ECSObjects/Voice.zig");
 const BusNameComponent = @import("../VComponents.zig").NameComponent;
 const UUIDComponent = @import("../Shared/UUIDComponent.zig");
 const Serializer = @import("../../Serializer/Serializer.zig");
 const EngineContext = @import("../../Core/EngineContext.zig");
-const LeaveHow = @import("../../ECS/InternalComponentArray.zig").LeaveHow;
 
 
 const AudioComponent = @This();
@@ -21,8 +19,6 @@ pub const AudioType = enum(u8) {
 };
 
 pub const Editable: bool = true;
-/// Not yet: it holds the first of the voices playing it (timeline plan, step 4)
-pub const InTimeline = false;
 pub const Name: []const u8 = "AudioComponent";
 
 /// What it holds, and what as (AssetsUsed)
@@ -42,30 +38,14 @@ mBus: Bus = .uninit,
 mWaitingBusUUID: ?u64 = null,
 
 /// true: the voices this plays are attached. They read the settings above live and stop with the component (its
-/// entity destroyed, it removed, or StopVoices). For sounds that belong to something: an engine hum, dialogue.
+/// entity destroyed, it removed, or StopAudio). For sounds that belong to something: an engine hum, dialogue.
 /// false: they are detached one-shots. They take a copy of the asset and volume when they start and play to the end
 /// even if the entity is gone. For death screams, pickups, impacts. Can not loop, since nothing could stop them
 mStopWithSource: bool = true,
 
-/// The first of the attached voices this component is playing, listed on from there through VoiceComponent.mNextVoice.
-/// Uninit while it plays none. Not saved, and a copy starts with none, since the voices are the original's
-mFirstVoice: Voice = .uninit,
-
-/// Stops every attached voice this component started. They fade out from the next mix on
-pub fn StopVoices(self: *AudioComponent) void {
-    if (self.mFirstVoice.IsIDValid()) self.mFirstVoice.mManager.OrphanVoices(self);
-}
-
-/// The ECS deinits a component however it goes: removed, its object deleted, or its whole world cleared, so this is
-/// where its attached voices find out
+/// Its attached voices find out on their own that it is gone (AudioManager.StopVoicesOf)
 pub fn Deinit(self: *AudioComponent, _: *EngineContext, _: std.mem.Allocator) void {
-    self.StopVoices();
     self.mAudioAsset.ReleaseAsset();
-}
-
-/// It goes to a Timeline's graveyard rather than being deinitialized: its attached voices stop all the same
-pub fn LeaveWorld(self: *AudioComponent, _: *EngineContext, _: LeaveHow) void {
-    self.StopVoices();
 }
 
 pub fn Clone(self: *const AudioComponent, _: *EngineContext, _: std.mem.Allocator) !AudioComponent {
@@ -73,9 +53,6 @@ pub fn Clone(self: *const AudioComponent, _: *EngineContext, _: std.mem.Allocato
 
     // the copy releases the asset itself, so it needs its own reference
     new_component.mAudioAsset.RetainAsset();
-
-    //the original's voices are not the copy's
-    new_component.mFirstVoice = .uninit;
 
     return new_component;
 }

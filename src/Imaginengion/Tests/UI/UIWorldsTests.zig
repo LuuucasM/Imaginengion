@@ -285,11 +285,11 @@ test "an open menu and a text field being typed into are part of what a world is
     const before = CountUI(try WorldHash.Gather(scratch_allocator, world));
     try worlds.mGame.Open(engine_context);
     try worlds.mGame.Type(engine_context);
-    //the menu, the field and its caret
-    try std.testing.expectEqual(before + 3, CountUI(try WorldHash.Gather(scratch_allocator, world)));
+    //the menu, the field, its caret and the text it had
+    try std.testing.expectEqual(before + 4, CountUI(try WorldHash.Gather(scratch_allocator, world)));
     //the editor's never are
     try worlds.mEditor.Open(engine_context);
-    try std.testing.expectEqual(before + 3, CountUI(try WorldHash.Gather(scratch_allocator, world)));
+    try std.testing.expectEqual(before + 4, CountUI(try WorldHash.Gather(scratch_allocator, world)));
 }
 
 /// Typing into a field, then deleting it, beside a list `height` high with 100 of rows in it: the id the game's next object gets

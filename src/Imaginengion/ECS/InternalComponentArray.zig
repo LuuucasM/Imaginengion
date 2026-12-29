@@ -65,9 +65,12 @@ pub fn InternalComponentArray(comptime entity_t: type, comptime component_type: 
             self.mComponents.Remove(entity_id);
         }
 
-        /// Swaps the entity's component with `other_id`'s in `other`
+        /// Swaps the entity's component with `other_id`'s in `other`. A type that something outside goes by which of the two
+        /// it is has a SwapValues, which swaps the rest
         pub fn SwapWith(self: *Self, entity_id: entity_t, other: *Self, other_id: entity_t) void {
-            std.mem.swap(component_type, self.mComponents.GetValueBySparse(entity_id), other.mComponents.GetValueBySparse(other_id));
+            const component = self.mComponents.GetValueBySparse(entity_id);
+            const others = other.mComponents.GetValueBySparse(other_id);
+            if (@hasDecl(component_type, "SwapValues")) component.SwapValues(others) else std.mem.swap(component_type, component, others);
         }
 
         /// A copy of `source` with everything in it, to go on as it (a transaction's copy, an old value). A type whose Clone

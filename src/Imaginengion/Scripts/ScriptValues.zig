@@ -79,6 +79,7 @@ pub fn Set(script: anytype, name: []const u8, value: anytype) !void {
     };
     const component = script.GetComponent(ScriptComponent) orelse return;
     const instance = InstanceOf(component) orelse return;
+    KeepOld(ScriptComponent, script);
     for (instance.mInfo.Fields()) |field| {
         if (field.mKind != kind or !std.mem.eql(u8, field.Name(), name)) continue;
         const data = instance.mData;
@@ -319,7 +320,10 @@ fn RelinkHeld(comptime Holder: type, world: *WorldManager, comptime ObjectType: 
     const manager = world.GetManager(ObjectType);
     const script_ids = try manager.GetGroup(world.Scratch(), GroupQuery{ .Component = Holder });
     for (script_ids.items) |script_id| {
-        RelinkOne(manager.GetComponent(Holder, script_id) orelse continue);
+        const component = manager.GetComponent(Holder, script_id) orelse continue;
+        if (component.mLinks.items.len == 0) continue;
+        KeepOld(Holder, ObjectType{ .mID = script_id, .mManager = world });
+        RelinkOne(component);
     }
 }
 
@@ -382,7 +386,9 @@ fn ResolveObjectFile(comptime Holder: type, requester: Serializer.Requester, uui
             switch (field.mKind) {
                 inline .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| {
                     const Ref = kind.FileVarType();
-                    At(Ref, instance.mData, field).mObject = script.mManager.GetObjectByUUID(Ref.Object, uuid) orelse return false;
+                    const object = script.mManager.GetObjectByUUID(Ref.Object, uuid) orelse return false;
+                    KeepOld(Holder, script);
+                    At(Ref, instance.mData, field).mObject = object;
                 },
                 else => {},
             }
@@ -411,14 +417,70 @@ pub fn CopyValues(keep_allocator: std.mem.Allocator, from: *const ScriptComponen
     try to.CopyLinks(keep_allocator, from);
 }
 
-/// Has `instance`'s variables put back as they are now if `transaction` is dropped: run before a hook, so one that fails
-/// leaves its script's variables as it found them. File variables are left as they end up: a script never assigns one, and
-/// one that loaded its object meanwhile keeps the reference it took
-pub fn KeepForDiscard(transaction: *Transaction, instance: Instance) !void {
+/// Before `script`'s variables, or its data fields (`Holder` is the component that has them), are changed where they are: a
+/// Timeline recording its world keeps them as they were. What a script's own functions change is kept by KeepForDiscard
+fn KeepOld(comptime Holder: type, script: anytype) void {
+    script.mManager.GetManager(@TypeOf(script)).mECSManager.mComponentManager.KeepOld(Holder, script.mID);
+}
+
+/// Has the variables of `script`, in `instance`, put back as they are now if `transaction` is dropped: run before a hook, so
+/// one that fails leaves its script's variables as it found them, but for which file a file variable has: a script never
+/// assigns one. If it is kept, a Timeline recording
+/// the script's world has them as they are now
+pub fn KeepForDiscard(transaction: *Transaction, script: anytype, instance: Instance) !void {
     const size = instance.mInfo.mDataSize;
     if (size == 0) return;
-    const saved = try transaction.Dupe(@as([*]const u8, @ptrCast(instance.mData))[0..size]);
+    const saved = try transaction.Dupe(BytesOf(instance));
     try transaction.OnDiscard(SavedValues{ .mInstance = instance, .mBytes = saved }, SavedValues.PutBack);
+
+    const ecs = &script.mManager.GetManager(@TypeOf(script)).mECSManager;
+    if (!ecs.mComponentManager.IsRecorded(ScriptComponent)) return;
+    const Changed = ChangedValues(@TypeOf(script));
+    try transaction.BeforeCommit(Changed{ .mScript = script, .mInstance = instance, .mBytes = saved }, Changed.Keep);
+}
+
+/// A script's variables as they were before one of its functions, which is kept (KeepForDiscard). Hooks run on several
+/// threads and write straight into them, so what they were is only given to the Timeline here, on the main thread
+fn ChangedValues(comptime ObjectType: type) type {
+    return struct {
+        mScript: ObjectType,
+        mInstance: Instance,
+        mBytes: []u8,
+
+        fn Keep(_: *EngineContext, self: *@This()) void {
+            const now = BytesOf(self.mInstance);
+            if (std.mem.eql(u8, now, self.mBytes) or !self.mScript.IsActive()) return;
+            //the Timeline copies what is there: so that is what was, for a moment
+            SwapSlices(now, self.mBytes);
+            KeepOld(ScriptComponent, self.mScript);
+            SwapSlices(now, self.mBytes);
+        }
+    };
+}
+
+fn BytesOf(instance: Instance) []u8 {
+    return @as([*]u8, @ptrCast(instance.mData))[0..instance.mInfo.mDataSize];
+}
+
+fn SwapSlices(a: []u8, b: []u8) void {
+    for (a, b) |*a_byte, *b_byte| std.mem.swap(u8, a_byte, b_byte);
+}
+
+/// Swaps two instances' variables, the references their file variables hold with them. Both of the same build
+pub fn SwapBytes(a: Instance, b: Instance) void {
+    std.debug.assert(a.mInfo == b.mInfo);
+    SwapSlices(BytesOf(a), BytesOf(b));
+}
+
+/// Whether two instances have the same variables, or there is neither
+pub fn IsSame(a: ?Instance, b: ?Instance) bool {
+    if (a == null or b == null) return a == null and b == null;
+    if (a.?.mInfo != b.?.mInfo) return false;
+    //by the variables: what is between them in memory means nothing
+    for (a.?.mInfo.Fields()) |field| {
+        if (!std.mem.eql(u8, BytesOf(a.?)[field.mOffset..][0..field.mSize], BytesOf(b.?)[field.mOffset..][0..field.mSize])) return false;
+    }
+    return true;
 }
 
 /// An instance's variables as they were before a hook (KeepForDiscard)
@@ -430,7 +492,15 @@ const SavedValues = struct {
         const data: [*]u8 = @ptrCast(self.mInstance.mData);
         for (self.mInstance.mInfo.Fields()) |field| {
             switch (field.mKind) {
-                .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile, .Texture, .Audio => continue,
+                .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .Texture, .Audio => continue,
+                //its file as it is, and the object it had
+                inline .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |kind| {
+                    const Ref = kind.FileVarType();
+                    var before: Ref = undefined;
+                    @memcpy(std.mem.asBytes(&before), self.mBytes[field.mOffset..][0..@sizeOf(Ref)]);
+                    At(Ref, self.mInstance.mData, field).mObject = before.mObject;
+                    continue;
+                },
                 else => {},
             }
             @memcpy(data[field.mOffset..][0..field.mSize], self.mBytes[field.mOffset..][0..field.mSize]);
@@ -640,6 +710,7 @@ pub fn ForEdit(script: anytype) ?Instance {
     const component = script.GetComponent(ScriptComponent) orelse return null;
     const instance = InstanceOf(component) orelse return null;
     NoteForTransaction(script, instance);
+    KeepOld(ScriptComponent, script);
     return instance;
 }
 

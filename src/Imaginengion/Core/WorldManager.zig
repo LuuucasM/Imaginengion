@@ -252,9 +252,17 @@ pub fn QuitGame(self: *WorldManager, engine_context: *EngineContext) !void {
     try self.mEventManager.Insert(self.Keep(), .EndOfFrame, .{ .QuitGame = .{ .mWorld = self } });
 }
 
+/// The sounds that stop with the objects playing them stop
+fn StopSounds(self: *WorldManager, engine_context: *EngineContext) void {
+    engine_context.mAudioManager.StopVoicesIn(engine_context.Scratch(), self) catch |err| {
+        std.log.err("A world's sounds could not be stopped with it: {s}", .{@errorName(err)});
+    };
+}
+
 pub fn Deinit(self: *WorldManager, engine_context: *EngineContext) void {
     //it holds components of the ECSs'
     self.mTimeline.Stop(engine_context);
+    self.StopSounds(engine_context);
     inline for (self.ECSs()) |ecs| {
         engine_context.mSystems.Unregister(engine_context.Keep(), ecs);
         if (self != &engine_context.mAssetWorld) engine_context.mTransactions.Unregister(engine_context.Keep(), ecs);
@@ -383,6 +391,8 @@ pub fn clearAndFree(self: *WorldManager, engine_context: *EngineContext, options
 
     //what it would go back over goes. Whoever wants another for what comes next starts it again
     self.mTimeline.Stop(engine_context);
+    //the ids of what is going are given out again
+    self.StopSounds(engine_context);
 
     //the physics state names entities by id, so it goes whenever they do
     if (options == .All or options == .EManager) self.mPhysicsManager.Reset(self.Keep());

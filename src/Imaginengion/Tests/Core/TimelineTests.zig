@@ -310,13 +310,13 @@ fn ExpectSame(expected: []const WorldHash.Entry, found: []const WorldHash.Entry)
 }
 
 /// What the world is, for comparing: every value there is, and the next id each of its ECSs gives out
-const Snapshot = struct {
+pub const Snapshot = struct {
     mEntries: []const WorldHash.Entry,
     mNextIDs: [6]u32,
     /// what the UI elements that scroll hold, by whose they are
     mElements: u64,
 
-    fn Of(arena: std.mem.Allocator, world: *WorldManager) !Snapshot {
+    pub fn Of(arena: std.mem.Allocator, world: *WorldManager) !Snapshot {
         var next_ids: [6]u32 = undefined;
         inline for (world.ECSs(), 0..) |ecs, i| {
             const slots = @as(*InternalComponentArray(u32, @TypeOf(ecs.*).SkipFieldComponent), @ptrCast(@alignCast(ecs.mComponentManager.ArrayOf(@TypeOf(ecs.*).SkipFieldComponent)))).mComponents;
@@ -331,7 +331,7 @@ const Snapshot = struct {
         return .{ .mEntries = try WorldHash.Gather(arena, world), .mNextIDs = next_ids, .mElements = elements.final() };
     }
 
-    fn ExpectNow(self: Snapshot, arena: std.mem.Allocator, world: *WorldManager) !void {
+    pub fn ExpectNow(self: Snapshot, arena: std.mem.Allocator, world: *WorldManager) !void {
         const now = try Of(arena, world);
         try ExpectSame(self.mEntries, now.mEntries);
         try std.testing.expectEqual(self.mNextIDs, now.mNextIDs);

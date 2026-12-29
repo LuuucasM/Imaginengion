@@ -47,7 +47,8 @@ mOps: std.ArrayList(Op) = .empty,
 mPresence: std.AutoHashMapUnmanaged(Key, usize) = .empty,
 /// The objects made in this transaction, oldest first
 mCreated: std.ArrayList(Undo) = .empty,
-/// What to do if the transaction is kept, in order
+/// What to do if the transaction is kept, in order: before any of it is put in place, and after
+mBeforeCommit: std.ArrayList(Action) = .empty,
 mOnCommit: std.ArrayList(Action) = .empty,
 /// What to do if the transaction is dropped, newest first
 mOnDiscard: std.ArrayList(Action) = .empty,
@@ -265,6 +266,7 @@ pub fn Deinit(self: *Transaction, keep_allocator: std.mem.Allocator) void {
     self.mOps.deinit(keep_allocator);
     self.mPresence.deinit(keep_allocator);
     self.mCreated.deinit(keep_allocator);
+    self.mBeforeCommit.deinit(keep_allocator);
     self.mOnCommit.deinit(keep_allocator);
     self.mOnDiscard.deinit(keep_allocator);
     self.mMoved.deinit(keep_allocator);
@@ -364,6 +366,11 @@ pub fn RefuseSpeculative(self: *Transaction) ?error{RunSerially} {
 /// transaction's arena; a slice in it has to be too (Dupe)
 pub fn OnCommit(self: *Transaction, data: anytype, comptime run: fn (*EngineContext, *@TypeOf(data)) void) !void {
     try self._AddAction(&self.mOnCommit, data, run);
+}
+
+/// OnCommit, but before the copies are in and anything else is kept: for what has to see the ECSs as they still are
+pub fn BeforeCommit(self: *Transaction, data: anytype, comptime run: fn (*EngineContext, *@TypeOf(data)) void) !void {
+    try self._AddAction(&self.mBeforeCommit, data, run);
 }
 
 /// Runs `run(engine_context, &data)` if the transaction is dropped, before anything else is undone, newest first: for
@@ -504,12 +511,13 @@ pub fn ConflictOn(self: *const Transaction, writes: *const WriteSet) ?*anyopaque
 
 //----------------ending it----------------
 
-/// Keeps everything: puts every copy in place of its component, in the order they were made, has each ECS make the
+/// Keeps everything: does what was to happen before (BeforeCommit), puts every copy in place of its component, in the order they were made, has each ECS make the
 /// structural changes held, in order, runs what was to happen on commit, and empties the transaction
 pub fn Commit(self: *Transaction, engine_context: *EngineContext) void {
     const zone = Tracy.ZoneInit("Transaction::Commit", @src());
     defer zone.Deinit();
     zone.Value(self.mEntries.items.len + self.mOps.items.len);
+    for (self.mBeforeCommit.items) |action| action.mRun(engine_context, action.mData);
     for (self.mEntries.items) |entry| entry.mFns.mCommit(entry.mKey.mArray, engine_context, entry.mKey.mEntityID, entry.mCopy);
     for (self.mOps.items) |*op| self._Apply(engine_context, op);
     for (self.mOnCommit.items) |action| action.mRun(engine_context, action.mData);
@@ -576,7 +584,7 @@ fn _WasCreated(self: *const Transaction, ecs: *anyopaque, entity_id: u64) bool {
 
 fn _IsEmpty(self: *const Transaction) bool {
     return self.mEntries.items.len == 0 and self.mOps.items.len == 0 and self.mCreated.items.len == 0 and
-        self.mOnCommit.items.len == 0 and self.mOnDiscard.items.len == 0 and self.mIrrevocable == null;
+        self.mBeforeCommit.items.len == 0 and self.mOnCommit.items.len == 0 and self.mOnDiscard.items.len == 0 and self.mIrrevocable == null;
 }
 
 fn _Reset(self: *Transaction, keep_allocator: std.mem.Allocator) void {
@@ -589,6 +597,7 @@ fn _Reset(self: *Transaction, keep_allocator: std.mem.Allocator) void {
     self.mOps.clearRetainingCapacity();
     self.mPresence.clearRetainingCapacity();
     self.mCreated.clearRetainingCapacity();
+    self.mBeforeCommit.clearRetainingCapacity();
     self.mOnCommit.clearRetainingCapacity();
     self.mOnDiscard.clearRetainingCapacity();
     self.mMoved.clearRetainingCapacity();

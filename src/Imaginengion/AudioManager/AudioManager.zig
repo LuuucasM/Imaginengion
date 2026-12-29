@@ -28,6 +28,7 @@ const ParentComponent = @import("../ECS/Components.zig").ParentComponent(Bus.Typ
 const ChildComponent = @import("../ECS/Components.zig").ChildComponent(Bus.Type);
 const AudioComponent = @import("../ECSComponents/EComponents.zig").AudioComponent;
 const AudioAsset = @import("../ECSComponents/AComponents.zig").AudioAsset;
+const WorldManager = @import("../Core/WorldManager.zig");
 const AudioManager = @This();
 
 //voices and buses share this one ECS, told apart by their components (VoiceComponent, BusComponent)
@@ -121,6 +122,8 @@ pub fn DeinitMixer(self: *AudioManager, engine_context: *EngineContext) void {
     self.mECSManager.Deinit(engine_context);
     self.mEventManager.Deinit(engine_context.Keep());
     self.mUUIDToWorldID.deinit(engine_context.Keep());
+    //a world cleared after this has no sounds to stop (OrphanVoices)
+    self.mMasterBus = .uninit;
 }
 
 pub const SetSyncCallback = Core.SetSyncCallback;
@@ -152,7 +155,7 @@ pub fn PlayVoice(self: *AudioManager, engine_context: *EngineContext, source: an
         std.log.warn("PlayVoice called with an object that no longer exists", .{});
         return null;
     }
-    const audio_component = source.GetComponentMut(AudioComponent) orelse {
+    const audio_component = source.GetComponent(AudioComponent) orelse {
         std.log.warn("PlayVoice called on an object with no AudioComponent", .{});
         return null;
     };
@@ -172,7 +175,6 @@ pub fn PlayVoice(self: *AudioManager, engine_context: *EngineContext, source: an
 
     _ = try self.mECSManager.AddComponent(engine_context, voice.mID, VoiceComponent{
         .mSource = if (is_attached) ObjectRef.Of(source) else null,
-        .mNextVoice = if (is_attached) audio_component.mFirstVoice.mID else Voice.NullObject,
         //so a voice orphaned before its first mix still knows what to fade out, and does not slide in from silence
         .mAssetID = audio_component.mAudioAsset.mID,
         .mLastVolume = audio_component.mVolume,
@@ -180,12 +182,7 @@ pub fn PlayVoice(self: *AudioManager, engine_context: *EngineContext, source: an
         .mBusID = audio_component.mBus.mID,
     });
 
-    if (is_attached) {
-        if (audio_component.mFirstVoice.IsIDValid()) {
-            self.GetComponentMut(VoiceComponent, audio_component.mFirstVoice.mID).?.mPrevVoice = voice.mID;
-        }
-        audio_component.mFirstVoice = voice;
-    } else {
+    if (!is_attached) {
         //its own copy of everything it plays, since the source may be gone before it finishes
         audio_component.mAudioAsset.RetainAsset();
         _ = self.mECSManager.AddComponent(engine_context, voice.mID, VoiceAssetComponent{ .mAsset = audio_component.mAudioAsset }) catch |err| {
@@ -214,40 +211,34 @@ fn StartFade(self: *AudioManager, engine_context: *EngineContext, voice_id: Voic
     _ = try self.mECSManager.AddComponent(engine_context, voice_id, VoiceFadeComponent{ .mFramesLeft = FADE_FRAMES });
 }
 
-/// Lets go of every attached voice playing from audio_component (AudioComponent.StopVoices, or the component going). Each
-/// is orphaned: the mix starts its fade the next time it reads it, and it no longer looks at the component
-pub fn OrphanVoices(self: *AudioManager, audio_component: *AudioComponent) void {
-    var voice_id = audio_component.mFirstVoice.mID;
-    while (voice_id != Voice.NullObject) {
-        const voice_component = self.GetComponentMut(VoiceComponent, voice_id).?;
-        voice_id = voice_component.mNextVoice;
-        voice_component.mSource = null;
-        voice_component.mOrphaned = true;
-        voice_component.mNextVoice = Voice.NullObject;
-        voice_component.mPrevVoice = Voice.NullObject;
-    }
-    audio_component.mFirstVoice = .uninit;
+/// Lets go of every attached voice playing `source`'s AudioComponent (ObjectRef.Of): it is to stop (StopAudio), or going.
+/// Each is orphaned: the mix starts its fade the next time it reads it, and it no longer looks at the component
+pub fn StopVoicesOf(self: *AudioManager, scratch_allocator: std.mem.Allocator, source: ObjectRef) !void {
+    try self.OrphanVoices(scratch_allocator, .{ .Object = source });
 }
 
-/// Takes a voice about to be destroyed out of its source's list (Core.OnObjectDestroyed). Nothing for a voice that is
-/// not attached, or for a bus
-pub fn UnlinkVoice(self: *AudioManager, voice_id: Voice.Type) void {
-    const voice_component = self.GetComponent(VoiceComponent, voice_id) orelse return;
-    const source = voice_component.mSource orelse return;
+/// StopVoicesOf for every object in `world`, which is about to be cleared
+pub fn StopVoicesIn(self: *AudioManager, scratch_allocator: std.mem.Allocator, world: *const WorldManager) !void {
+    try self.OrphanVoices(scratch_allocator, .{ .World = world });
+}
 
-    if (voice_component.mPrevVoice != Voice.NullObject) {
-        self.GetComponentMut(VoiceComponent, voice_component.mPrevVoice).?.mNextVoice = voice_component.mNextVoice;
-    } else {
-        const source_component = switch (source) {
-            inline else => |object| object.GetComponentMut(AudioComponent).?,
+fn OrphanVoices(self: *AudioManager, scratch_allocator: std.mem.Allocator, of: union(enum) { Object: ObjectRef, World: *const WorldManager }) !void {
+    //an engine with no mixer, or none any more
+    if (!self.mMasterBus.IsIDValid()) return;
+    //MAX_VOICES at most. Ones played earlier in a run too, which only land when it ends
+    const voices = try self.GetGroup(scratch_allocator, .{ .Component = VoiceComponent });
+    for (voices.items) |voice_id| {
+        const source = self.GetComponent(VoiceComponent, voice_id).?.mSource orelse continue;
+        const is_of = switch (of) {
+            .Object => |object| std.meta.eql(source, object),
+            .World => |world| switch (source) {
+                inline else => |object| object.mManager == world,
+            },
         };
-        source_component.mFirstVoice = if (voice_component.mNextVoice != Voice.NullObject)
-            .{ .mID = voice_component.mNextVoice, .mManager = self }
-        else
-            .uninit;
-    }
-    if (voice_component.mNextVoice != Voice.NullObject) {
-        self.GetComponentMut(VoiceComponent, voice_component.mNextVoice).?.mPrevVoice = voice_component.mPrevVoice;
+        if (!is_of) continue;
+        const voice_component = self.GetComponentMut(VoiceComponent, voice_id).?;
+        voice_component.mSource = null;
+        voice_component.mOrphaned = true;
     }
 }
 
@@ -588,9 +579,9 @@ fn GetVoiceState(self: *AudioManager, voice_id: Voice.Type) VoiceState {
     const voice_component = self.GetComponent(VoiceComponent, voice_id).?;
 
     const source = voice_component.mSource orelse return if (voice_component.mOrphaned) .Orphaned else .Detached;
-    return .{ .Attached = switch (source) {
-        inline else => |object| object.GetComponent(AudioComponent).?,
-    } };
+    return switch (source) {
+        inline else => |object| .{ .Attached = (if (object.IsActive()) object.GetComponent(AudioComponent) else null) orelse return .Orphaned },
+    };
 }
 
 /// Runs the voice and bus destroys queued this frame: the manager events hand each one to the ECS as a destroy, then

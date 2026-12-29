@@ -30,6 +30,7 @@ const UIElement = @import("../ECSObjects/UIElement.zig");
 
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const TimerComponent = @import("../ECSComponents/Shared/TimerComponent.zig");
+const AudioComponent = @import("../ECSComponents/Shared/AudioComponent.zig");
 const EntityTransformComponent = EntityComponents.TransformComponent;
 const TransformDirtyTag = EntityComponents.TransformDirtyTag;
 const RigidBodyComponent = EntityComponents.RigidBodyComponent;
@@ -163,6 +164,9 @@ pub fn Core(comptime Self: type) type {
         /// anyerror because what it removes comes back here
         pub fn OnComponentRemoved(self: *Self, engine_context: *EngineContext, obj_id: UnderlyingObjType(Self), component_ind: usize) anyerror!void {
             _CountEventHandlerChange(self, component_ind);
+            if (comptime _InWorld) {
+                if (component_ind == Self.ECSManagerT.ComponentInd(AudioComponent)) try StopSoundOf(self, engine_context, obj_id);
+            }
 
             if (comptime Self == EManager) {
                 const entity: Entity = .{ .mID = obj_id, .mManager = ObjManager(self) };
@@ -194,7 +198,14 @@ pub fn Core(comptime Self: type) type {
                 try LayoutSystem.OnEntityDestroyed(engine_context, entity);
             }
 
-            if (comptime Self == AudioManager) self.UnlinkVoice(obj_id);
+            if (comptime _InWorld) try StopSoundOf(self, engine_context, obj_id);
+        }
+
+        /// The object's AudioComponent is going: the sounds that stop with it do
+        fn StopSoundOf(self: *Self, engine_context: *EngineContext, obj_id: UnderlyingObjType(Self)) !void {
+            if (!self.mECSManager.HasComponent(AudioComponent, obj_id)) return;
+            const object: UnderlyingObj(Self) = .{ .mID = obj_id, .mManager = ObjManager(self) };
+            try engine_context.mAudioManager.StopVoicesOf(engine_context.Scratch(), .Of(object));
         }
 
         fn _HasComponentType(comptime component_type: type) bool {

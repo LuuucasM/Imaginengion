@@ -403,7 +403,11 @@ pub fn Core(comptime Self: type) type {
         /// Stops every attached voice the object's AudioComponent is playing. Detached one-shots play on, stop one of
         /// those with the Voice that PlayAudio returned
         pub fn StopAudio(self: Self) void {
-            if (GetComponentMut(self, AudioComponent)) |audio_component| audio_component.StopVoices();
+            const audio_component = GetComponent(self, AudioComponent) orelse return;
+            //its bus is always the audio manager's, set or not (AddComponent)
+            audio_component.mBus.mManager.StopVoicesOf(self.mManager.Scratch(), .Of(self)) catch |err| {
+                std.log.err("An object's sounds could not be stopped: {s}", .{@errorName(err)});
+            };
         }
         pub fn CreateChild(self: Self, engine_context: *EngineContext, child_type: ChildType, config: Self.CreateConfig) !Self {
             if (Self == Entity) {

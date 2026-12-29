@@ -5,6 +5,7 @@ const AssetHandle = @import("../../ECSObjects/AssetHandle.zig");
 const JsonUtils = @import("../../Serializer/JsonUtils.zig");
 const ScriptValues = @import("../../Scripts/ScriptValues.zig");
 const WaitingValues = @import("../../Scripts/WaitingValues.zig");
+const Same = @import("../../ECS/ECSTimeline.zig").Same;
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 
@@ -31,8 +32,6 @@ pub const Link = struct {
 };
 
 pub const Editable: bool = false;
-/// Not yet: a copy has variables of its own (timeline plan, step 3)
-pub const InTimeline = false;
 pub const Name: []const u8 = "ScriptComponent";
 
 pub fn Deinit(self: *ScriptComponent, engine_context: *EngineContext, keep_allocator: std.mem.Allocator) void {
@@ -126,6 +125,26 @@ pub fn Clone(self: *const ScriptComponent, engine_context: *EngineContext, keep_
     if (ScriptValues.InstanceOf(&new_component)) |instance| ScriptValues.RetainRefs(instance);
 
     return new_component;
+}
+
+/// Whether both run the same script with the same variables, each its own, for a Timeline: which instance they are in is
+/// nothing
+pub fn IsSame(self: *const ScriptComponent, other: *const ScriptComponent) bool {
+    return self.mScriptAssetHandle.mID == other.mScriptAssetHandle.mID and self.mNumber == other.mNumber and
+        Same(&self.mLinks, &other.mLinks) and Same(&self.mWaiting, &other.mWaiting) and
+        ScriptValues.IsSame(ScriptValues.InstanceOf(self), ScriptValues.InstanceOf(other));
+}
+
+/// Swaps everything with `other`, a Timeline's old or new value of it, but which instance the variables are in: code that is
+/// handed them has them stay where they are, and a script with no mNumber is told from others by it (OwnNumber)
+pub fn SwapValues(self: *ScriptComponent, other: *ScriptComponent) void {
+    const own = ScriptValues.InstanceOf(self);
+    const others = ScriptValues.InstanceOf(other);
+    std.mem.swap(ScriptComponent, self, other);
+    //one of the two may be from before the script was loaded, or another script's
+    if (own == null or others == null or own.?.mInfo != others.?.mInfo) return;
+    std.mem.swap(?u32, &self.mInstance, &other.mInstance);
+    ScriptValues.SwapBytes(own.?, others.?);
 }
 
 /// The script, and its variables by name (see ScriptValues.Write), or their saved values while they wait for it. Read back by TextSerializer.DeserializeScripts, which

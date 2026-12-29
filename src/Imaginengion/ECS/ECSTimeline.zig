@@ -336,7 +336,7 @@ pub fn ECSTimeline(comptime ECS: type) type {
 }
 
 /// Whether two values are the same by what is in them: a list by its items, wherever they are in memory and however much
-/// room it has. Any other pointer by where it points
+/// room it has. Any other pointer by where it points. A type that keeps some of what it is elsewhere has an IsSame
 pub fn Same(a: anytype, b: @TypeOf(a)) bool {
     const T = @typeInfo(@TypeOf(a)).pointer.child;
     switch (@typeInfo(T)) {
@@ -364,6 +364,7 @@ pub fn Same(a: anytype, b: @TypeOf(a)) bool {
             }
         },
         .@"struct" => |info| {
+            if (@hasDecl(T, "IsSame")) return a.IsSame(b);
             if (info.layout == .@"packed") return a.* == b.*;
             //a list
             if (@hasField(T, "items") and @hasField(T, "capacity")) return Same(&a.items, &b.items);

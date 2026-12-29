@@ -23,10 +23,9 @@ const DataAsset = @import("../Asset/DataAsset.zig");
 const ScriptComponent = @import("ScriptComponent.zig");
 const ScriptValues = @import("../../Scripts/ScriptValues.zig");
 const WaitingValues = @import("../../Scripts/WaitingValues.zig");
+const Same = @import("../../ECS/ECSTimeline.zig").Same;
 
 pub const Editable: bool = true;
-/// Not yet: a copy has values of its own (timeline plan, step 3)
-pub const InTimeline = false;
 pub const Name: []const u8 = "DataComponent";
 
 /// The data file picked, what is saved. Its values follow it (Follow) after it is changed
@@ -147,6 +146,13 @@ pub fn Clone(self: *const DataComponent, engine_context: *EngineContext, keep_al
     //the values came across byte for byte, so each file field needs its own reference
     if (new_component.Values()) |instance| ScriptValues.RetainRefs(instance);
     return new_component;
+}
+
+/// Whether both hold the same values for the same file, each its own, for a Timeline: which instance they are in is nothing
+pub fn IsSame(self: *const DataComponent, other: *const DataComponent) bool {
+    return self.mFile.mID == other.mFile.mID and self.mValuesFile.mID == other.mValuesFile.mID and self.mWaitingFor == other.mWaitingFor and
+        Same(&self.mLinks, &other.mLinks) and Same(&self.mWaiting, &other.mWaiting) and
+        ScriptValues.IsSame(self.Values(), other.Values());
 }
 
 /// Loaded from a file, or copied onto an object: values for the file if it has none yet, and then the ones read, which wait

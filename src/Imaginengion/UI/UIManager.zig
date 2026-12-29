@@ -303,6 +303,8 @@ pub fn Check(self: *UIManager, engine_context: *EngineContext) !void {
     try systems.RunSystem(PopupSystem.Check, engine_context, .{&self.mPopupSystem});
     try systems.RunSystem(FocusSystem.Check, engine_context, .{&self.mFocusSystem});
     try systems.RunSystem(ScrollSystem.Check, engine_context, .{self});
+    //the elements of what went here, not after the tick
+    try self.ProcessDeletes(engine_context);
 }
 
 /// Whether `entity` is one the UI made for itself (Check): a caret or a scrollbar's thumb. Nobody else's to save or copy, and
