@@ -14,6 +14,7 @@ const WorldRandom = @import("WorldRandom.zig");
 const ScriptValues = @import("../Scripts/ScriptValues.zig");
 
 const LayoutSystem = @import("../UI/LayoutSystem.zig");
+const UIManager = @import("../UI/UIManager.zig");
 const ScrollStateComponent = @import("../ECSComponents/UIComponents.zig").ScrollStateComponent;
 
 const Entity = @import("../ECSObjects/Entity.zig");
@@ -91,6 +92,11 @@ fn IsLayouts(entity: Entity, comptime T: type, comptime field: []const u8) bool 
     };
 }
 
+/// The components that say where an entity is and how it looks
+fn IsPlacedOrShown(comptime T: type) bool {
+    return T == EntityComponents.TransformComponent or T == EntityComponents.ShapeComponent or T == EntityComponents.SurfaceComponent;
+}
+
 const HIERARCHY = "hierarchy";
 
 fn NameOf(comptime component_type: type) []const u8 {
@@ -143,6 +149,10 @@ const Gatherer = struct {
                 if (@sizeOf(component_type) == 0) {
                     try self.Add(kind, component_ind, id, name, "", 1);
                     continue;
+                }
+                //what the UI made for itself is placed and shown after layout
+                if (kind == .Entity and comptime IsPlacedOrShown(component_type)) {
+                    if (UIManager.IsPart(world.GetEntity(id))) continue;
                 }
                 const component = ecs.GetComponent(component_type, id) orelse continue;
                 inline for (@typeInfo(component_type).@"struct".field_names) |field| {
@@ -218,6 +228,18 @@ pub fn Gather(scratch_allocator: std.mem.Allocator, world: *WorldManager) ![]con
     try gatherer.AddUI(world);
     zone.Value(gatherer.mEntries.items.len);
     return gatherer.mEntries.items;
+}
+
+/// One number for which objects `world` has, of every kind and its UI elements: another once anything is made or deleted
+pub fn HashIDs(scratch_allocator: std.mem.Allocator, world: *WorldManager) !u64 {
+    var hasher = std.hash.Wyhash.init(0);
+    inline for (world.ECSs()) |ecs| {
+        const slots: u64 = ecs.SlotCount();
+        hasher.update(std.mem.asBytes(&slots));
+        const ids = try ecs.GetAllEntities(scratch_allocator);
+        hasher.update(std.mem.sliceAsBytes(ids.items));
+    }
+    return hasher.final();
 }
 
 pub fn NameHash(name: []const u8) u32 {

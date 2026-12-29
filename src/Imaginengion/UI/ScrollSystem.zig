@@ -3,8 +3,8 @@
 //! this only changes it and asks for another layout pass.
 //!   - the wheel scrolls the nearest region under the pointer that scrolls that way, even one already at its end
 //!   - a region whose children run past it shows a scrollbar thumb along that edge: a quad on a child entity, made
-//!     and deleted here like the text caret. Its length shows how much is in view, its place how far it is scrolled,
-//!     and dragging it scrolls
+//!     and deleted here like the text caret (Check). Its length shows how much is in view, its place how far it is
+//!     scrolled, and dragging it scrolls
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
@@ -90,24 +90,54 @@ pub const OnPointerEvent = struct {
     }
 };
 
-/// Once a frame, after layout and before world transforms: every scrolling region of `ui_manager`'s
-/// world whose children run past it gets a thumb along that edge, placed for how far it is scrolled, and one that no longer
-/// needs one loses it. A system run once over all of them:
+/// Part of the UI's check (UIManager.Check): every region of `ui_manager`'s world gets a thumb for each way it scrolls, and
+/// loses the ones for ways it no longer does. Whether it overflows or not, which goes by the window's size: one it doesn't
+/// need yet is hidden (Update). A system run once over all of them
+pub const Check = struct {
+    pub const Name = "ScrollCheck";
+
+    pub fn Run(engine_context: *EngineContext, ui_manager: *UIManager) !void {
+        var regions = try ui_manager.Elements(engine_context.Scratch(), ScrollStateComponent);
+        while (regions.Next()) |owned| {
+            const scroll: Layout.Scroll = if (owned.Element.GetComponent(ScrollComponent)) |scroll| scroll.mScroll else .None;
+            const state = owned.Element.GetComponentMut(ScrollStateComponent).?;
+            try CheckThumb(engine_context, owned.Owner, &state.mThumbY, scroll.Along(.Y));
+            try CheckThumb(engine_context, owned.Owner, &state.mThumbX, scroll.Along(.X));
+        }
+    }
+};
+
+/// `thumb_slot` (one of a region's thumbs) lives in the UIManager's ECS, so making the thumb entity in the region's world
+/// never moves it, and its UI element waits for the end of the run
+fn CheckThumb(engine_context: *EngineContext, region: Entity, thumb_slot: *?Entity, wanted: bool) !void {
+    const thumb: ?Entity = if (thumb_slot.*) |thumb| (if (thumb.IsActive()) thumb else null) else null;
+    if (!wanted) {
+        if (thumb) |unwanted| try unwanted.Delete(engine_context);
+        thumb_slot.* = null;
+        return;
+    }
+    if (thumb != null) return;
+    //its colors, including when it is hovered and dragged, are the theme's
+    const made = try Widgets.PartQuad(engine_context, region, "Scrollbar", "Scrollbar");
+    made.GetComponentMut(SurfaceComponent).?.mShouldRender = false;
+    thumb_slot.* = made;
+}
+
+/// Once a frame, after layout and before world transforms: in `ui_manager`'s world, the thumb of every scrolling region
+/// whose children run past it is shown along that edge, placed for how far it is scrolled, and the others are hidden. A
+/// system run once over all of them:
 ///
 ///     try engine_context.mSystems.RunSystem(ScrollSystem.Update, engine_context, .{ui});
 pub const Update = struct {
     pub const Name = "ScrollUpdate";
 
     pub fn Run(engine_context: *EngineContext, ui_manager: *UIManager) !void {
-        var regions = try ui_manager.Elements(engine_context.Scratch(), ScrollComponent);
+        var regions = try ui_manager.Elements(engine_context.Scratch(), ScrollStateComponent);
         while (regions.Next()) |owned| {
-            const element = owned.Element;
-            const region = owned.Owner;
-            const scroll = element.GetComponent(ScrollComponent).?.*;
-            const state = element.GetComponentMut(ScrollStateComponent) orelse continue;
-            const size = RegionSize(region) orelse Vec2(f32){ .x = 0, .y = 0 };
-            try UpdateThumb(engine_context, region, scroll, state, &state.mThumbY, .Y, size);
-            try UpdateThumb(engine_context, region, scroll, state, &state.mThumbX, .X, size);
+            const state = owned.Element.GetComponent(ScrollStateComponent).?.*;
+            const size = RegionSize(owned.Owner) orelse Vec2(f32){ .x = 0, .y = 0 };
+            try PlaceThumb(engine_context, state, state.mThumbY, .Y, size);
+            try PlaceThumb(engine_context, state, state.mThumbX, .X, size);
         }
     }
 };
@@ -119,28 +149,21 @@ pub fn ScrollBy(engine_context: *EngineContext, region: Entity, delta: Vec2(f32)
     try region.MarkLayoutDirty(engine_context);
 }
 
-/// `state` and `thumb_slot` (one of its thumbs) live in the UIManager's ECS, so making the thumb entity in the region's
-/// world never moves them
-fn UpdateThumb(engine_context: *EngineContext, region: Entity, scroll: ScrollComponent, state: *ScrollStateComponent, thumb_slot: *?Entity, axis: Layout.Axis, size: Vec2(f32)) !void {
+/// Shows one of a region's thumbs where it goes along a region `size` big, or hides it when nothing runs past that way
+fn PlaceThumb(engine_context: *EngineContext, state: ScrollStateComponent, thumb_slot: ?Entity, axis: Layout.Axis, size: Vec2(f32)) !void {
+    const thumb = thumb_slot orelse return;
+    if (!thumb.IsActive()) return;
     const track = Layout.Get(size, axis);
     const content = Layout.Get(state.mContentSize, axis);
-    const overflows = scroll.mScroll.Along(axis) and content > track + 0.001 and track > 0;
+    const overflows = content > track + 0.001 and track > 0;
+    thumb.GetComponentMut(SurfaceComponent).?.mShouldRender = overflows;
+    if (!overflows) return;
 
-    if (!overflows) {
-        if (thumb_slot.*) |thumb| {
-            if (thumb.IsActive()) try thumb.Delete(engine_context);
-        }
-        thumb_slot.* = null;
-        return;
-    }
-
-    const thumb = try ThumbEntity(engine_context, region, thumb_slot);
     const length = ThumbLength(track, content);
     const scrolled = Layout.Get(state.mOffset, axis);
     //how far along its travel, from the start (the top, or the left)
     const along = (track - length) * std.math.clamp(scrolled / (content - track), 0, 1);
 
-    thumb.GetComponentMut(SurfaceComponent).?.mShouldRender = true;
     const quad = ShapeGeometry.QuadOfMut(thumb).?;
     const radius = THUMB_THICKNESS / 2;
     quad.CornerRadii = .{ .x = radius, .y = radius, .z = radius, .w = radius };
@@ -161,17 +184,6 @@ fn UpdateThumb(engine_context: *EngineContext, region: Entity, scroll: ScrollCom
     if (current.x != translation.x or current.y != translation.y or current.z != translation.z) {
         try thumb.SetTranslation(engine_context, translation);
     }
-}
-
-/// The thumb's quad, made the first time its region overflows
-fn ThumbEntity(engine_context: *EngineContext, region: Entity, thumb_slot: *?Entity) !Entity {
-    if (thumb_slot.*) |thumb| {
-        if (thumb.IsActive()) return thumb;
-    }
-    //its colors, including when it is hovered and dragged, are the theme's
-    const thumb = try Widgets.PartQuad(engine_context, region, "Scrollbar", "Scrollbar");
-    thumb_slot.* = thumb;
-    return thumb;
 }
 
 /// As long as the part of the content in view is of all of it, along a track of `track`

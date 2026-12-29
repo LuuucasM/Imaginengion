@@ -111,6 +111,8 @@ pub fn Tick(comptime world_type: WorldType, engine_context: *EngineContext, prog
     engine_context.mInputManager.mRelativeMouseRequested = false;
 
     try world.ProcessDeletes(engine_context);
+    //last, with everything there that is there after this tick: nothing of the UI's is made or deleted between ticks
+    try world.mUIManager.Check(engine_context);
 }
 
 /// The timers that ended, on whichever clock moved last, and what is linked to them: the script functions listening to a

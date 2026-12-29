@@ -15,7 +15,8 @@ pub const Name: []const u8 = "ScrollStateComponent";
 mOffset: Vec2(f32) = .{ .x = 0, .y = 0 },
 /// How much room the children take, as of the last layout
 mContentSize: Vec2(f32) = .{ .x = 0, .y = 0 },
-/// Its scrollbars' thumbs, children of its entity made by the scroll system while the children overflow it
+/// Its scrollbars' thumbs, children of its entity: one for each way it scrolls, made by the scroll system and hidden while
+/// nothing runs past that way
 mThumbX: ?Entity = null,
 mThumbY: ?Entity = null,
 

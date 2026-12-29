@@ -4,6 +4,7 @@
 //!     what has a script for them. It writes that and what the world was after each tick into a file
 //!   - the second plays that input back, with its passes of the loop falling differently against the ticks as they would
 //!     on a faster or slower machine, and says what came out differently first
+//! Both also see that nothing is made or deleted in the world between two ticks.
 //! The game's random numbers start from the first run's seed in both (WorldRandom), which is written in the file: it is part
 //! of what a run starts from, like its scene.
 //! Both go as fast as the machine can. The real keyboard and mouse do nothing meanwhile, and the game can't quit itself.
@@ -72,6 +73,10 @@ mActed: usize = 0,
 mHeld: std.ArrayList(Act) = .empty,
 mInput: TickInput = .empty,
 mLog: RunLog = .empty,
+/// Which objects there were after the last tick (WorldHash.HashIDs), null before the first, and after how many ticks something
+/// was made or deleted before the next began
+mIDsAfterTick: ?u64 = null,
+mBetweenTicks: usize = 0,
 
 /// Before the game starts, which then keeps the seed it gets here. `args` are the game's after its project file:
 /// `record <file> [ticks] [seed]`, or `compare <file>`. Anything else is a game played as always
@@ -128,6 +133,14 @@ pub fn PassSeconds(self: *RunCheck) f32 {
 pub fn InputForTick(self: *RunCheck, engine_context: *EngineContext, world: *WorldManager) !*const TickInput {
     const keep_allocator = engine_context.Keep();
     const tick: u32 = @intCast(world.mClocks.mTick);
+    //nothing of the tick has run yet. What takes or frees an id between ticks does it by the frame rate, and the game's next
+    //objects get other ids
+    if (self.mIDsAfterTick) |after| {
+        if (after != try WorldHash.HashIDs(engine_context.Scratch(), world)) {
+            if (self.mBetweenTicks == 0) std.log.err("Check runs: something was made or deleted in the world between ticks {d} and {d}", .{ tick - 1, tick });
+            self.mBetweenTicks += 1;
+        }
+    }
     if (self.mMode == .Record) try self.MakeUp(engine_context, world, tick);
     self.mInput.Clear();
     while (self.mActed < self.mActs.items.len and self.mActs.items[self.mActed].mTick <= tick) : (self.mActed += 1) {
@@ -199,9 +212,14 @@ pub fn AfterTick(self: *RunCheck, engine_context: *EngineContext, world: *WorldM
         .Record => try self.mLog.Add(keep_allocator, tick, entries),
         .Compare => try self.mLog.Compare(keep_allocator, tick, entries),
     }
+    self.mIDsAfterTick = try WorldHash.HashIDs(arena.allocator(), world);
     if (tick < self.mTicks) return;
     self.mDone = true;
     engine_context.mIsRunning = false;
+    if (self.mBetweenTicks > 0) {
+        std.log.err("Check runs: that happened after {d} of {d} ticks", .{ self.mBetweenTicks, self.mTicks });
+        return error.MadeBetweenTicks;
+    }
     if (self.mMode == .Record) return try self.WriteFile(engine_context);
     try self.Report(engine_context, world);
 }

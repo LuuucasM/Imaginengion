@@ -164,7 +164,7 @@ pub fn Scratch(self: *WorldManager) std.mem.Allocator {
     return self.mMemory.Scratch();
 }
 
-/// Sets up the world, and makes its ECSs (_ECSs) known to the systems layer
+/// Sets up the world, and makes its ECSs (ECSs) known to the systems layer
 pub fn Init(self: *WorldManager, engine_context: *EngineContext) !void {
     const tag = engine_context.WorldTag(self);
     self.mMemory.Init(engine_context, if (tag == 0) "World" else EngineContext.WorldName(tag));
@@ -180,7 +180,7 @@ pub fn Init(self: *WorldManager, engine_context: *EngineContext) !void {
     try self.mUIManager.Init(keep_allocator);
 
     const systems = &engine_context.mSystems;
-    inline for (self._ECSs()) |ecs| {
+    inline for (self.ECSs()) |ecs| {
         try systems.Register(keep_allocator, ecs);
         //templates load into the asset world on demand, in the middle of a run, and are read straight back. Nor is a
         //template loaded during a hook part of the hook's transaction: the hook failing mustn't undo the load
@@ -192,8 +192,8 @@ pub fn Init(self: *WorldManager, engine_context: *EngineContext) !void {
     }
 }
 
-// the world's ECSs: its four object types', its code timers' and its UI elements'
-fn _ECSs(self: *WorldManager) struct { *EManager.ECSManagerT, *GCManager.ECSManagerT, *PManager.ECSManagerT, *SManager.ECSManagerT, *CodeTimers.ECSManagerT, *UIManager.ECSManagerT } {
+/// The world's ECSs: its four object types', its code timers' and its UI elements'
+pub fn ECSs(self: *WorldManager) struct { *EManager.ECSManagerT, *GCManager.ECSManagerT, *PManager.ECSManagerT, *SManager.ECSManagerT, *CodeTimers.ECSManagerT, *UIManager.ECSManagerT } {
     return .{ &self.mEManager.mECSManager, &self.mGCManager.mECSManager, &self.mPManager.mECSManager, &self.mSManager.mECSManager, &self.mCodeTimers.mECSManager, &self.mUIManager.mECSManager };
 }
 
@@ -249,7 +249,7 @@ pub fn QuitGame(self: *WorldManager, engine_context: *EngineContext) !void {
 }
 
 pub fn Deinit(self: *WorldManager, engine_context: *EngineContext) void {
-    inline for (self._ECSs()) |ecs| {
+    inline for (self.ECSs()) |ecs| {
         engine_context.mSystems.Unregister(engine_context.Keep(), ecs);
         if (self != &engine_context.mAssetWorld) engine_context.mTransactions.Unregister(engine_context.Keep(), ecs);
     }

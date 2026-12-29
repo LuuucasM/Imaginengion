@@ -6,7 +6,12 @@ const std = @import("std");
 const EngineContext = @import("../../Core/EngineContext.zig");
 const WorldManager = @import("../../Core/WorldManager.zig");
 const WorldHash = @import("../../Core/WorldHash.zig");
+const GameTick = @import("../../Programs/GameTick.zig");
 const PlayerInput = @import("../../Programs/PlayerInput.zig");
+const LayoutSystem = @import("../../UI/LayoutSystem.zig");
+const PopupSystem = @import("../../UI/PopupSystem.zig");
+const ScrollSystem = @import("../../UI/ScrollSystem.zig");
+const FocusSystem = @import("../../UI/FocusSystem.zig");
 const TickInput = @import("../../Inputs/TickInput.zig");
 const ControlInput = @import("../../Inputs/ControlInput.zig");
 const ScanCodes = @import("../../Inputs/InputEnums.zig").ScanCodes;
@@ -123,6 +128,29 @@ const TestWorlds = struct {
     fn Press(self: *TestWorlds) !void {
         try self.Add(.{ .Event = .{ .MousePressed = .{ ._ButtonCode = .BUTTON_LEFT } } });
         try self.Add(.{ .Event = .{ .MouseReleased = .{ ._ButtonCode = .BUTTON_LEFT } } });
+    }
+
+    /// It stands in for the program too (GameTick.Tick)
+    pub fn HandOutInput(self: *TestWorlds, engine_context: *EngineContext, input: *const TickInput) !void {
+        try PlayerInput.HandOut(engine_context, self.mGame.mWorld, self, input);
+    }
+
+    pub fn IsPlaying(_: *const TestWorlds) bool {
+        return true;
+    }
+
+    /// One tick of the game, then a frame drawn after it, which mustn't make or delete anything
+    fn TickAndFrame(self: *TestWorlds) !void {
+        const engine_context = self.mEngineContext;
+        const world = self.mGame.mWorld;
+        try GameTick.Tick(.Simulate, engine_context, self, &self.mInput);
+        const after_tick = try WorldHash.HashIDs(engine_context.Scratch(), world);
+        try engine_context.mSystems.RunSystem(LayoutSystem, engine_context, .{world});
+        try engine_context.mSystems.RunSystem(PopupSystem.Update, engine_context, .{&world.mUIManager.mPopupSystem});
+        try engine_context.mSystems.RunSystem(ScrollSystem.Update, engine_context, .{&world.mUIManager});
+        try engine_context.mSystems.RunSystem(FocusSystem.Update, engine_context, .{&world.mUIManager.mFocusSystem});
+        try world.ProcessDeletes(engine_context);
+        try std.testing.expectEqual(after_tick, try WorldHash.HashIDs(engine_context.Scratch(), world));
     }
 
     /// The game's tick takes the input
@@ -262,6 +290,65 @@ test "an open menu and a text field being typed into are part of what a world is
     //the editor's never are
     try worlds.mEditor.Open(engine_context);
     try std.testing.expectEqual(before + 3, CountUI(try WorldHash.Gather(scratch_allocator, world)));
+}
+
+/// Typing into a field, then deleting it, beside a list `height` high with 100 of rows in it: the id the game's next object gets
+fn NextIDWithList(height: f32) !struct { ID: Entity.Type, Shown: bool } {
+    const worlds = try TestWorlds.Init();
+    defer worlds.Deinit();
+    const engine_context = worlds.mEngineContext;
+    const scene = worlds.mGame.mButton.GetComponent(EntityComponents.EntitySceneComponent).?.mScene;
+    scene.GetComponentMut(@import("../../ECSComponents/SComponents.zig").SceneComponent).?.mLayoutArea = .{ .x = 1920, .y = 1080 };
+    const list = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
+    _ = try list.AddComponent(engine_context, LayoutComponent{ .mWidth = .{ .Fixed = 50 }, .mHeight = .{ .Fixed = height }, .mArrange = .Column });
+    _ = try list.AddComponent(engine_context, UIElementComponent{});
+    _ = try UIManager.ElementOf(list).?.AddComponent(engine_context, UIComponents.ScrollComponent{ .mScroll = .Vertical });
+    const row = try list.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
+    _ = try row.AddComponent(engine_context, LayoutComponent{ .mWidth = .{ .Fixed = 50 }, .mHeight = .{ .Fixed = 100 } });
+
+    try worlds.TickAndFrame();
+    const thumb = UIManager.GetUIComponent(list, UIComponents.ScrollStateComponent).?.mThumbY.?;
+    const shown = thumb.GetComponent(EntityComponents.SurfaceComponent).?.mShouldRender;
+    try std.testing.expect(UIManager.IsPart(thumb) and !UIManager.IsPart(row));
+
+    //pressed in its tick, the field has its caret by the end of it
+    try worlds.PointAt(worlds.mGame.mField);
+    try worlds.Press();
+    try worlds.TickAndFrame();
+    const caret = worlds.mGame.mWorld.mUIManager.mFocusSystem.mCaretEntity.?;
+    try std.testing.expect(caret.IsActive() and UIManager.IsPart(caret));
+    try worlds.mGame.mField.Delete(engine_context);
+    try worlds.TickAndFrame();
+    try std.testing.expect(!caret.IsActive() and !worlds.mGame.IsTyping());
+
+    return .{ .ID = (try scene.CreateEntity(engine_context, Entity.DefaultConfig)).mID, .Shown = shown };
+}
+
+test "the caret and scrollbars are made in ticks: what is made next gets the same id whether a list fits or not" {
+    const fits = try NextIDWithList(200);
+    const overflows = try NextIDWithList(30);
+    try std.testing.expect(!fits.Shown and overflows.Shown);
+    try std.testing.expectEqual(fits.ID, overflows.ID);
+}
+
+test "a copied list gets a scrollbar of its own, and none of the original's" {
+    const worlds = try TestWorlds.Init();
+    defer worlds.Deinit();
+    const engine_context = worlds.mEngineContext;
+    const list = worlds.mGame.mButton;
+    _ = try UIManager.ElementOf(list).?.AddComponent(engine_context, UIComponents.ScrollComponent{ .mScroll = .Both });
+    const world = worlds.mGame.mWorld;
+    try world.mUIManager.Check(engine_context);
+    const copy = try list.Duplicate(engine_context);
+    try world.mUIManager.Check(engine_context);
+    try world.mUIManager.Check(engine_context);
+
+    for ([_]Entity{ list, copy }) |region| {
+        var count: usize = 0;
+        var children = region.GetIterator(.Child);
+        while (children.next()) |child| : (count += 1) try std.testing.expect(UIManager.IsPart(child));
+        try std.testing.expectEqual(@as(usize, 2), count);
+    }
 }
 
 fn CountUI(entries: []const WorldHash.Entry) usize {

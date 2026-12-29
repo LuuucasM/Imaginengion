@@ -199,13 +199,10 @@ pub const OnPressed = struct {
     }
 };
 
-/// Once a frame, after layout and before world transforms: places each open popup against what opened it, and lets
-/// go of popups that have been deleted. Every popup that isn't open is kept closed, so they all start closed however they
-/// were saved. A system run once over all of them:
-///
-///     try engine_context.mSystems.RunSystem(PopupSystem.Update, engine_context, .{&ui.mPopupSystem});
-pub const Update = struct {
-    pub const Name = "PopupUpdate";
+/// Part of the UI's check (UIManager.Check): lets go of popups that have been deleted, and keeps every popup that isn't open
+/// closed, so they all start closed however they were saved. A system run once over all of them
+pub const Check = struct {
+    pub const Name = "PopupCheck";
 
     pub fn Run(engine_context: *EngineContext, self: *PopupSystem) !void {
         //one deleted, and the ones opened from it go with it
@@ -220,8 +217,20 @@ pub const Update = struct {
         while (popups.Next()) |owned| {
             if (!self.IsOpen(owned.Owner)) try SetCollapsed(engine_context, owned.Owner, true);
         }
+    }
+};
 
-        for (self.mOpen.items) |open| try Place(engine_context, open);
+/// Once a frame, after layout and before world transforms: places each open popup against what opened it. A system run once
+/// over all of them:
+///
+///     try engine_context.mSystems.RunSystem(PopupSystem.Update, engine_context, .{&ui.mPopupSystem});
+pub const Update = struct {
+    pub const Name = "PopupUpdate";
+
+    pub fn Run(engine_context: *EngineContext, self: *PopupSystem) !void {
+        for (self.mOpen.items) |open| {
+            if (open.mPopup.IsActive()) try Place(engine_context, open);
+        }
     }
 };
 

@@ -261,12 +261,10 @@ fn Type(self: *FocusSystem, engine_context: *EngineContext, bytes: []u8) !void {
     try self.Changed(engine_context, focused);
 }
 
-/// Once a frame, after layout and before world transforms: keeps the caret on the text and blinking, and lets go if
-/// the focused text input has gone. A system:
-///
-///     try engine_context.mSystems.RunSystem(FocusSystem.Update, engine_context, .{&ui.mFocusSystem});
-pub const Update = struct {
-    pub const Name = "FocusUpdate";
+/// Part of the UI's check (UIManager.Check): lets go if the focused text input has gone, and otherwise sees that it has its
+/// caret. A system
+pub const Check = struct {
+    pub const Name = "FocusCheck";
 
     pub fn Run(engine_context: *EngineContext, self: *FocusSystem) !void {
         const focused = self.mFocused orelse return;
@@ -279,41 +277,43 @@ pub const Update = struct {
             try self.EndEdit(engine_context, .Submit);
             return;
         }
-
-        self.mBlinkTime += engine_context.mDT;
-        try self.UpdateCaret(engine_context, focused);
+        if (self.mCaretEntity) |caret| {
+            if (caret.IsActive()) return;
+        }
+        //its color is the theme's. Shown once it is placed
+        const caret = try Widgets.PartQuad(engine_context, focused, "Caret", "Caret");
+        caret.GetComponentMut(SurfaceComponent).?.mShouldRender = false;
+        self.mCaretEntity = caret;
     }
 };
 
-fn UpdateCaret(self: *FocusSystem, engine_context: *EngineContext, focused: Entity) !void {
-    const text = focused.GetComponent(TextComponent).?;
-    self.mCaret = @min(self.mCaret, text.mText.items.len);
-    const place = try CaretPlace(engine_context, text, self.mCaret);
+/// Once a frame, after layout and before world transforms: keeps the caret on the text and blinking. A system:
+///
+///     try engine_context.mSystems.RunSystem(FocusSystem.Update, engine_context, .{&ui.mFocusSystem});
+pub const Update = struct {
+    pub const Name = "FocusUpdate";
 
-    const caret = try self.CaretEntity(engine_context, focused);
-    const surface = caret.GetComponentMut(SurfaceComponent).?;
-    surface.mShouldRender = @mod(self.mBlinkTime, 2 * BLINK_SECONDS) < BLINK_SECONDS;
-    caret.GetComponentMut(ShapeComponent).?.GetQuadMut().?.Size = .{ .x = text.mFontSize * CARET_WIDTH, .y = place.Height };
-    if (focused.GetComponent(SurfaceComponent)) |text_surface| surface.mMaterial = text_surface.mMaterial;
+    pub fn Run(engine_context: *EngineContext, self: *FocusSystem) !void {
+        const focused = self.Focused() orelse return;
+        const caret = self.mCaretEntity orelse return;
+        const text = focused.GetComponent(TextComponent) orelse return;
+        if (!caret.IsActive()) return;
 
-    const translation = Vec3(f32){ .x = place.Center.x, .y = place.Center.y, .z = CARET_DEPTH };
-    const transform = caret.GetComponent(TransformComponent).?;
-    const current = transform.GetTranslation();
-    if (current.x != translation.x or current.y != translation.y or current.z != translation.z) {
-        try caret.SetTranslation(engine_context, translation);
+        self.mBlinkTime += engine_context.mDT;
+        const place = try CaretPlace(engine_context, text, @min(self.mCaret, text.mText.items.len));
+
+        const surface = caret.GetComponentMut(SurfaceComponent).?;
+        surface.mShouldRender = @mod(self.mBlinkTime, 2 * BLINK_SECONDS) < BLINK_SECONDS;
+        caret.GetComponentMut(ShapeComponent).?.GetQuadMut().?.Size = .{ .x = text.mFontSize * CARET_WIDTH, .y = place.Height };
+        if (focused.GetComponent(SurfaceComponent)) |text_surface| surface.mMaterial = text_surface.mMaterial;
+
+        const translation = Vec3(f32){ .x = place.Center.x, .y = place.Center.y, .z = CARET_DEPTH };
+        const current = caret.GetComponent(TransformComponent).?.GetTranslation();
+        if (current.x != translation.x or current.y != translation.y or current.z != translation.z) {
+            try caret.SetTranslation(engine_context, translation);
+        }
     }
-}
-
-/// The caret's quad, made the first time it is needed for each edit
-fn CaretEntity(self: *FocusSystem, engine_context: *EngineContext, focused: Entity) !Entity {
-    if (self.mCaretEntity) |caret| {
-        if (caret.IsActive()) return caret;
-    }
-    //its color is the theme's
-    const caret = try Widgets.PartQuad(engine_context, focused, "Caret", "Caret");
-    self.mCaretEntity = caret;
-    return caret;
-}
+};
 
 /// Where the caret goes in the text input's own space, and how tall it is: the height of a line, from the
 /// ascender to the descender. With no font yet it sits at the start, a font size tall

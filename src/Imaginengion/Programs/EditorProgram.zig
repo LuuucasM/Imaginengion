@@ -605,6 +605,8 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         defer layout_zone.Deinit();
         //the shell's room for the menu bar and the play preview, and the main viewport's views, which layout places
         try self.UpdateShell(engine_context);
+        //what the editor's own UI makes for itself. The game's is made in its ticks
+        try engine_context.mEditorWorld.mUIManager.Check(engine_context);
         //how styled UI looks, which can change the size of its text
         //the world being played last, so it is left out while there is none
         const styled_worlds = [_]*WorldManager{ &engine_context.mEditorWorld, &engine_context.mGameWorld, &engine_context.mTmplEditWorld, &engine_context.mSimulateWorld };
@@ -1753,6 +1755,8 @@ fn StartPlay(self: *EditorProgram, engine_context: *EngineContext) !void {
     //its scenes' start scripts set it up
     _ = try ScriptsProcessor.RunScript(GameContext, OnGameStartScript, .Simulate, engine_context, .{});
     _ = try ScriptsProcessor.RunScript(Scene, OnSceneStartScript, .Simulate, engine_context, .{});
+    //frames can be drawn before the first tick
+    try engine_context.mSimulateWorld.mUIManager.Check(engine_context);
 }
 
 /// Once a frame, with the presses that start playing: tries again (StartPlay) if it is waiting and something has loaded

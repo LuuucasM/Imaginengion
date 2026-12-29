@@ -19,6 +19,7 @@ const Scene = @import("Scene.zig");
 const Voice = @import("Voice.zig");
 const Bus = @import("Bus.zig");
 const UIElement = @import("UIElement.zig");
+const UIManager = @import("../UI/UIManager.zig");
 const WorldManager = @import("../Core/WorldManager.zig");
 
 const AComponents = @import("../ECSComponents/AComponents.zig");
@@ -819,6 +820,8 @@ pub fn Core(comptime Self: type) type {
 
             var child_iter = tmpl.GetIterator(.Child);
             while (child_iter.next()) |tmpl_child| {
+                //a copy's caret and scrollbars are made for it (UIManager.Check)
+                if (Self == Entity and UIManager.IsPart(tmpl_child)) continue;
                 const child = try target.CreateChild(engine_context, .Entity, Self.BlankConfig);
                 try _CopyObject(tmpl_child, child, engine_context, ref_map, uuids);
             }

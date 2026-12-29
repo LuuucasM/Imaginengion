@@ -102,9 +102,10 @@ pub const OnKeyReleased = struct {
     }
 };
 
-/// Once a frame: lets go of a waiting box that has gone (its inspector built again), giving the keyboard back
-pub const Update = struct {
-    pub const Name = "InputCaptureUpdate";
+/// Part of the UI's check (UIManager.Check): lets go of a waiting box that has gone (its inspector built again), giving the
+/// keyboard back
+pub const Check = struct {
+    pub const Name = "InputCaptureCheck";
 
     pub fn Run(engine_context: *EngineContext, self: *InputCaptureSystem) !void {
         if (self.mWaiting != null and self.Waiting() == null) self.Stop(engine_context);

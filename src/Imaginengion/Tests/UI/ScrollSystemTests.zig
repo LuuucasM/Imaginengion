@@ -78,10 +78,11 @@ const TestWorld = struct {
         std.heap.page_allocator.destroy(self);
     }
 
-    /// The editor's frame from layout on: layout, then the scroll system, then world transforms
+    /// The editor's frame from the UI's check on: that, layout, then the scroll system, then world transforms
     fn Frame(self: *TestWorld) !void {
         const engine_context = self.mEngineContext;
         const world = &engine_context.mEditorWorld;
+        try world.mUIManager.Check(engine_context);
         try engine_context.mSystems.RunSystem(LayoutSystem, engine_context, .{world});
         try engine_context.mSystems.RunSystem(ScrollSystem.Update, engine_context, .{&engine_context.mEditorWorld.mUIManager});
         try engine_context.mSystems.RunSystem(TransformSystem, engine_context, .{world});
@@ -199,7 +200,7 @@ test "dragging a thumb scrolls as much as keeps it under the pointer" {
     try std.testing.expectApproxEqAbs(10 * 40 / (50 - length), Clip(world.mList).mOffset.y, eps);
 }
 
-test "a region that no longer overflows loses its thumb" {
+test "a region that no longer overflows hides its thumb, and one that no longer scrolls that way loses it" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
@@ -209,7 +210,11 @@ test "a region that no longer overflows loses its thumb" {
     world.mList.GetComponentMut(LayoutComponent).?.mHeight = .{ .Fixed = 100 };
     try world.mList.MarkLayoutDirty(engine_context);
     try world.Frame();
-    try std.testing.expect(Clip(world.mList).mThumbY == null);
-    //hidden now, gone at the end of the frame
-    try std.testing.expect(!thumb.IsActive());
+    try std.testing.expect(thumb.IsActive() and !thumb.GetComponent(SurfaceComponent).?.mShouldRender);
+    try std.testing.expectEqual(thumb.mID, Clip(world.mList).mThumbY.?.mID);
+
+    UIManager.GetUIComponentMut(world.mList, ScrollComponent).?.mScroll = .Horizontal;
+    try world.Frame();
+    try std.testing.expect(!thumb.IsActive() and Clip(world.mList).mThumbY == null);
+    try std.testing.expect(Clip(world.mList).mThumbX != null);
 }

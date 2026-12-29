@@ -20,6 +20,7 @@
 //!   - OnInputEvent for the input events of what is done to this world, after its pointer system has had them; key presses
 //!     go through FindKeyTaker and OnKeyTaken instead, since they are handed out scene by scene
 //!   - OnPointerEvent for each of the world's pointer events, then ProcessUIEvents for what the UI did with it all
+//!   - Check at the end of each of the world's ticks, for what the UI makes and deletes itself
 //!   - UpdateBeforeLayout once game logic has run, and UpdateAfterLayout once layout has, before world transforms: for all
 //!     the worlds whose UI is shown at once
 //! The keyboard is the one thing worlds share, there being one: a press in one is a press elsewhere for the others, which
@@ -288,6 +289,36 @@ pub fn SyncKeyboardTaken(engine_context: *EngineContext) void {
     } else false;
 }
 
+/// What is open, typed into and waited for lets go of what has gone, and what the UI makes for itself is made and deleted:
+/// the caret of the text input with the keyboard and the thumbs of what scrolls, both hidden until UpdateAfterLayout has
+/// placed them. All of it here, at the end of each tick of a played world (GameTick.Tick) and as its game starts: what is
+/// made or deleted takes an id or frees one, which has to come out the same whatever the frame rate and the window's size.
+/// The editor's own UI, which has no ticks, each pass before layout
+pub fn Check(self: *UIManager, engine_context: *EngineContext) !void {
+    const zone = Tracy.ZoneInit("UIManager::Check", @src());
+    defer zone.Deinit();
+    const systems = &engine_context.mSystems;
+    try systems.RunSystem(InputCaptureSystem.Check, engine_context, .{&self.mInputCaptureSystem});
+    //popups before the text input: one closing ends the edit in it
+    try systems.RunSystem(PopupSystem.Check, engine_context, .{&self.mPopupSystem});
+    try systems.RunSystem(FocusSystem.Check, engine_context, .{&self.mFocusSystem});
+    try systems.RunSystem(ScrollSystem.Check, engine_context, .{self});
+}
+
+/// Whether `entity` is one the UI made for itself (Check): a caret or a scrollbar's thumb. Nobody else's to save or copy, and
+/// where it is and whether it shows goes by the window's size
+pub fn IsPart(entity: Entity) bool {
+    if (Of(entity).mFocusSystem.mCaretEntity) |caret| {
+        if (caret.Eq(entity)) return true;
+    }
+    const parent = entity.GetParent() orelse return false;
+    const state = GetUIComponent(parent, ScrollStateComponent) orelse return false;
+    for ([_]?Entity{ state.mThumbX, state.mThumbY }) |thumb| {
+        if (thumb != null and thumb.?.Eq(entity)) return true;
+    }
+    return false;
+}
+
 /// Once a frame, after game logic and before layout (a font or a text can change sizes), for `worlds`, the ones being used
 /// or worked on: the styled elements marked dirty take their style out of the current theme (all of them when the theme is
 /// new), and every number field shows its value
@@ -297,8 +328,6 @@ pub fn UpdateBeforeLayout(engine_context: *EngineContext, worlds: []const *World
     const systems = &engine_context.mSystems;
     for (worlds) |world| {
         const self = &world.mUIManager;
-        //a "press a key" box that went lets go of the keyboard, and one still waiting isn't shown its field
-        try systems.RunSystem(InputCaptureSystem.Update, engine_context, .{&self.mInputCaptureSystem});
         //fields' values onto their widgets first, which the number fields then show
         try systems.RunSystem(BindingSystem.Update, engine_context, .{&self.mBindingSystem});
         try systems.RunSystem(NumberFieldSystem.Update, engine_context, .{&self.mNumberFieldSystem});

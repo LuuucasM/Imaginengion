@@ -344,8 +344,11 @@ test "the caret is a quad on a child of the text input, there only while it has 
     const focus = &engine_context.mEditorWorld.mUIManager.mFocusSystem;
 
     try world.Press(world.mName, .BUTTON_LEFT);
-    try engine_context.mSystems.RunSystem(FocusSystem.Update, engine_context, .{focus});
+    try engine_context.mSystems.RunSystem(FocusSystem.Check, engine_context, .{focus});
     const caret = focus.mCaretEntity.?;
+    //not before it has been placed
+    try std.testing.expect(!caret.GetComponent(SurfaceComponent).?.mShouldRender);
+    try engine_context.mSystems.RunSystem(FocusSystem.Update, engine_context, .{focus});
     try std.testing.expect(caret.HasComponent(ShapeComponent));
     //colored by the theme
     try std.testing.expectEqualStrings("Caret", UIManager.GetUIComponent(caret, @import("../../ECSComponents/UIComponents.zig").StyleComponent).?.mStyle.items);
@@ -361,7 +364,7 @@ test "the caret is a quad on a child of the text input, there only while it has 
     try std.testing.expect(caret.GetComponent(SurfaceComponent).?.mShouldRender);
 
     //the same caret every frame
-    try engine_context.mSystems.RunSystem(FocusSystem.Update, engine_context, .{focus});
+    try engine_context.mSystems.RunSystem(FocusSystem.Check, engine_context, .{focus});
     try std.testing.expectEqual(caret.mID, focus.mCaretEntity.?.mID);
 
     try world.Key(.RETURN);
@@ -376,12 +379,12 @@ test "a text input deleted while it has the keyboard lets go of it" {
     const engine_context = world.mEngineContext;
 
     try world.Press(world.mName, .BUTTON_LEFT);
-    try engine_context.mSystems.RunSystem(FocusSystem.Update, engine_context, .{&engine_context.mEditorWorld.mUIManager.mFocusSystem});
+    try engine_context.mSystems.RunSystem(FocusSystem.Check, engine_context, .{&engine_context.mEditorWorld.mUIManager.mFocusSystem});
     try world.mName.Delete(engine_context);
     try world.EndFrame();
     _ = try world.TakeEvents();
 
-    try engine_context.mSystems.RunSystem(FocusSystem.Update, engine_context, .{&engine_context.mEditorWorld.mUIManager.mFocusSystem});
+    try engine_context.mSystems.RunSystem(FocusSystem.Check, engine_context, .{&engine_context.mEditorWorld.mUIManager.mFocusSystem});
     try std.testing.expect(engine_context.mEditorWorld.mUIManager.mFocusSystem.Focused() == null);
     try std.testing.expect(!engine_context.mInputManager.mKeyboardTaken);
     try std.testing.expectEqual(@as(usize, 0), (try world.TakeEvents()).len);

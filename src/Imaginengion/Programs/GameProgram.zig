@@ -158,6 +158,8 @@ pub fn StartGame(self: *GameProgram, engine_context: *EngineContext) !void {
     //the game context's start scripts set up the game's rules first
     _ = try ScriptsProcessor.RunScript(GameContext, OnGameStartScript, .Game, engine_context, .{});
     _ = try ScriptsProcessor.RunScript(Scene, OnSceneStartScript, .Game, engine_context, .{});
+    //frames can be drawn before the first tick
+    try engine_context.mGameWorld.mUIManager.Check(engine_context);
 }
 
 pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
@@ -274,7 +276,7 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         callback_list.first = null;
         callback_list.last = null;
 
-        //what was deleted outside a tick: by the UI after layout
+        //what was deleted outside a tick: the stats overlay's lines
         try game_world.ProcessDeletes(engine_context);
 
         try engine_context.mAssetManager.ProcessDestroyedAssets(engine_context);

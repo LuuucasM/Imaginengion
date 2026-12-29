@@ -100,6 +100,7 @@ const TestWorld = struct {
     fn Frame(self: *TestWorld) !void {
         const engine_context = self.mEngineContext;
         const world = &engine_context.mEditorWorld;
+        try world.mUIManager.Check(engine_context);
         try engine_context.mSystems.RunSystem(LayoutSystem, engine_context, .{world});
         try engine_context.mSystems.RunSystem(PopupSystem.Update, engine_context, .{&engine_context.mEditorWorld.mUIManager.mPopupSystem});
         try engine_context.mSystems.RunSystem(FocusSystem.Update, engine_context, .{&engine_context.mEditorWorld.mUIManager.mFocusSystem});
