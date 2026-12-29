@@ -1078,8 +1078,9 @@ fn SetUpLoaded(engine_context: *EngineContext, worlds: []const *WorldManager) !v
         }
         if (!any) continue;
         try ScriptValues.Relink(engine_context, world_manager);
-        //another build has other variables and other functions: what came before it isn't gone back over
-        world_manager.mTimeline.DropAll(engine_context);
+        //a game went by the old build's functions until now, so what came before isn't gone back over. An edited world's
+        //entries are of what was done to it, and the old values were carried over to the new build with the rest
+        if (world_manager.mPlayed) world_manager.mTimeline.DropAll(engine_context);
     }
     engine_context.mSerializer.ResolveUUIDs();
 }
@@ -1124,27 +1125,47 @@ pub fn SetUpScript(comptime ObjectType: type, script: ObjectType, engine_context
     }
 
     //tags carry no value to move, so they are safe to take off now
-    if (script.HasComponent(UntypedScriptTag)) try script.RemoveComponentSync(engine_context, UntypedScriptTag);
-    if (script.HasComponent(GameEventScript)) try script.RemoveComponentSync(engine_context, GameEventScript);
-    if (script.HasComponent(TimerLinkScript)) try script.RemoveComponentSync(engine_context, TimerLinkScript);
-    if (script.HasComponent(ActionLinkScript)) try script.RemoveComponentSync(engine_context, ActionLinkScript);
-    inline for (comptime ScriptsListFor(ObjectType)) |tag_type| {
+    inline for (comptime SetUpTagsFor(ObjectType)) |tag_type| {
         if (script.HasComponent(tag_type)) try script.RemoveComponentSync(engine_context, tag_type);
+    }
+    inline for (comptime SetUpTagsFor(ObjectType)) |tag_type| {
+        if (GetsTag(ObjectType, tag_type, script_asset)) _ = try script.AddComponent(engine_context, tag_type{});
     }
 
     if (script_asset) |asset| {
-        if (asset.GetOwner() == ScriptABI.OwnerKind.Of(ObjectType)) {
-            inline for (comptime ScriptsListFor(ObjectType)) |tag_type| {
-                if (asset.HasHook(tag_type.Hook)) _ = try script.AddComponent(engine_context, tag_type{});
-            }
-            if (asset.GetInfo().mHandlerCount != 0) _ = try script.AddComponent(engine_context, GameEventScript{});
-            if (asset.GetInfo().mTimerLinkCount != 0) _ = try script.AddComponent(engine_context, TimerLinkScript{});
-            if (asset.GetInfo().mActionLinkCount != 0) _ = try script.AddComponent(engine_context, ActionLinkScript{});
-            return;
-        }
-        std.log.warn("{s} is a script for a {s}, which doesn't go on a {s}, so it will not run", .{ script_handle.GetFileMetaData().mRelPath.items, @tagName(asset.GetOwner()), Tracy.ShortTypeName(ObjectType) });
+        if (asset.GetOwner() != ScriptABI.OwnerKind.Of(ObjectType)) std.log.warn("{s} is a script for a {s}, which doesn't go on a {s}, so it will not run", .{ script_handle.GetFileMetaData().mRelPath.items, @tagName(asset.GetOwner()), Tracy.ShortTypeName(ObjectType) });
     }
-    _ = try script.AddComponent(engine_context, UntypedScriptTag{});
+}
+
+/// Every tag SetUpScript puts on a script child, going by what its script has
+fn SetUpTagsFor(comptime ObjectType: type) []const type {
+    return ScriptsListFor(ObjectType) ++ [_]type{ GameEventScript, TimerLinkScript, ActionLinkScript, UntypedScriptTag };
+}
+
+/// Whether SetUpScript gives a script child of this kind `tag_type`, `asset` being its script's build, null for none
+fn GetsTag(comptime ObjectType: type, comptime tag_type: type, asset: ?*const ScriptAsset) bool {
+    const runs = asset != null and asset.?.GetOwner() == ScriptABI.OwnerKind.Of(ObjectType);
+    if (tag_type == UntypedScriptTag) return !runs;
+    if (!runs) return false;
+    const info = asset.?.GetInfo();
+    return switch (tag_type) {
+        GameEventScript => info.mHandlerCount != 0,
+        TimerLinkScript => info.mTimerLinkCount != 0,
+        ActionLinkScript => info.mActionLinkCount != 0,
+        else => asset.?.HasHook(tag_type.Hook),
+    };
+}
+
+/// For an object a Timeline has gone over: one from before the build its script or data file has now, or from before the
+/// first one, is given what that build has (SetUpScript, DataComponent.CatchUp)
+pub fn CatchUpBuilds(comptime ObjectType: type, object: ObjectType, engine_context: *EngineContext) !void {
+    if (object.HasComponent(DataComponent)) _ = try DataComponent.CatchUp(engine_context, object, .WhenReady);
+    const component = object.GetComponent(ScriptComponent) orelse return;
+    //one still compiling, or that doesn't, is set up once it does (SetUpLoaded)
+    const asset = ScriptValues.AssetOf(component) orelse return;
+    inline for (comptime SetUpTagsFor(ObjectType)) |tag_type| {
+        if (object.HasComponent(tag_type) != GetsTag(ObjectType, tag_type, asset)) return try SetUpScript(ObjectType, object, engine_context);
+    }
 }
 
 /// Scripts run top layer first, matching the order scenes are drawn in. The sort is

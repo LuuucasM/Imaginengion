@@ -18,7 +18,11 @@ const RigidBodyComponent = EntityComponents.RigidBodyComponent;
 const ActionComponent = EntityComponents.ActionComponent;
 const AudioComponent = EntityComponents.AudioComponent;
 const UIElementComponent = EntityComponents.UIElementComponent;
+const LayoutComponent = EntityComponents.LayoutComponent;
+const LayoutDirtyTag = EntityComponents.LayoutDirtyTag;
 const DisabledTag = EntityComponents.DisabledTag;
+const TransformSystem = @import("../../Physics/TransformSystem.zig");
+const UIElement = @import("../../ECSObjects/UIElement.zig");
 const PlayerNameComponent = @import("../../ECSComponents/PComponents.zig").NameComponent;
 const StackPosComponent = @import("../../ECSComponents/SComponents.zig").StackPosComponent;
 const CodeTimerComponent = @import("../../ECSComponents/CTComponents.zig").CodeTimerComponent;
@@ -466,7 +470,6 @@ fn GoOverAtRandom(seed: u64, done: *std.EnumArray(Change, usize)) !void {
     for (0..500) |_| {
         switch (random.uintLessThan(u32, 20)) {
             0...7 => {
-                worlds.shrinkRetainingCapacity(timeline.mDone + 1);
                 world.Begin();
                 for (0..random.uintLessThan(usize, 6)) |_| {
                     const change = random.enumValue(Change);
@@ -481,8 +484,24 @@ fn GoOverAtRandom(seed: u64, done: *std.EnumArray(Change, usize)) !void {
                 }
                 //the UI elements of what went
                 try world.mWorld.ProcessDeletes(engine_context);
-                try world.End();
-                try worlds.append(arena.allocator(), try .Of(arena.allocator(), world.mWorld));
+                const past = timeline.mDone + 1;
+                const is_kept = switch (random.uintLessThan(u32, 3)) {
+                    0 => kept: {
+                        try world.End();
+                        break :kept true;
+                    },
+                    1 => try timeline.EndIfChanged(engine_context),
+                    else => kept: {
+                        try timeline.Cancel(engine_context);
+                        break :kept false;
+                    },
+                };
+                //one that isn't kept leaves the world as it was, and what was gone back over ahead of it
+                if (is_kept) {
+                    worlds.shrinkRetainingCapacity(past);
+                    try worlds.append(arena.allocator(), try .Of(arena.allocator(), world.mWorld));
+                }
+                try std.testing.expectEqual(worlds.items.len, timeline.mCount + 1);
             },
             8...13 => _ = world.Back(),
             14...18 => _ = world.Forward(),
@@ -574,6 +593,231 @@ test "something made between two entries drops the ones there are, rather than g
     try made.Delete(engine_context);
     try world.End();
     try std.testing.expect(world.Back() and made.IsActive() and !world.Back());
+}
+
+test "an entry cancelled leaves the world as it was, ids and all, and what was gone back over still ahead" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const entity = try world.NewEntity();
+    const other = try world.NewEntity();
+    try SetText(entity, "0");
+    const timeline = &world.mWorld.mTimeline;
+    try timeline.Start(engine_context);
+    for ([_][]const u8{ "1", "2" }) |text| {
+        world.Begin();
+        try SetText(entity, text);
+        _ = try world.NewEntity();
+        try world.End();
+    }
+    try std.testing.expect(world.Back());
+    const before = try Snapshot.Of(arena.allocator(), world.mWorld);
+
+    world.Begin();
+    try SetText(entity, "something else");
+    try other.Delete(engine_context);
+    _ = try (try world.NewEntity()).AddComponent(engine_context, UIElementComponent{});
+    _ = try world.mWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    try world.mWorld.ProcessDeletes(engine_context);
+    try timeline.Cancel(engine_context);
+    try before.ExpectNow(arena.allocator(), world.mWorld);
+    try std.testing.expect(other.IsActive());
+    try std.testing.expectEqual(@as(usize, 2), timeline.mCount);
+    try std.testing.expect(world.Forward());
+    try std.testing.expectEqualStrings("2", TextOf(entity));
+    try std.testing.expect(world.Back() and world.Back());
+    try std.testing.expectEqualStrings("0", TextOf(entity));
+}
+
+test "an entry that changed nothing is only kept by End, whatever it asked to be worked out again or made and deleted" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const entity = try world.NewEntity();
+    try entity.ClearTransformDirty(engine_context);
+    try SetText(entity, "0");
+    const timeline = &world.mWorld.mTimeline;
+    try timeline.Start(engine_context);
+    world.Begin();
+    try SetText(entity, "1");
+    try std.testing.expect(try timeline.EndIfChanged(engine_context));
+    try std.testing.expect(world.Back());
+    try entity.ClearTransformDirty(engine_context);
+    const before = try Snapshot.Of(arena.allocator(), world.mWorld);
+
+    world.Begin();
+    try SetText(entity, "0");
+    try entity.MarkTransformDirty(engine_context);
+    try (try world.NewEntity()).Delete(engine_context);
+    try world.mWorld.ProcessDeletes(engine_context);
+    try std.testing.expect(!try timeline.EndIfChanged(engine_context));
+    try before.ExpectNow(arena.allocator(), world.mWorld);
+    try std.testing.expect(world.Forward());
+    try std.testing.expectEqualStrings("1", TextOf(entity));
+
+    try std.testing.expect(world.Back());
+    world.Begin();
+    try world.End();
+    try std.testing.expect(!world.Forward());
+
+    //something made is a change, and so is something deleted
+    world.Begin();
+    const made = try world.mWorld.CreatePlayer(engine_context, Player.DefaultConfig);
+    try std.testing.expect(try timeline.EndIfChanged(engine_context));
+    world.Begin();
+    try made.Delete(engine_context);
+    try std.testing.expect(try timeline.EndIfChanged(engine_context));
+}
+
+test "an entry dropped leaves the UI element that has its element's id by now alone" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    try world.mWorld.mTimeline.Start(engine_context);
+    var elements: [2]u32 = undefined;
+    for (&elements) |*id| {
+        world.Begin();
+        const made = try world.NewEntity();
+        _ = try made.AddComponent(engine_context, UIElementComponent{});
+        try world.End();
+        try world.mWorld.ProcessDeletes(engine_context);
+        const element = UIManager.ElementOf(made) orelse return error.TestElementGone;
+        id.* = element.mID;
+        if (id == &elements[0]) try std.testing.expect(world.Back());
+    }
+    try std.testing.expectEqual(elements[0], elements[1]);
+}
+
+test "where things are in the world is worked out again after going over an entry, also for what is inside them" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const parent = try world.NewEntity();
+    const other = try world.NewEntity();
+    try other.SetTranslation(engine_context, .{ .x = 100, .y = 0, .z = 0 });
+    const child = try parent.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
+    try child.SetTranslation(engine_context, .{ .x = 1, .y = 0, .z = 0 });
+    try WorkOut(world);
+    try world.mWorld.mTimeline.Start(engine_context);
+
+    //worked out outside the entries, as the editor does
+    world.Begin();
+    try parent.SetTranslation(engine_context, .{ .x = 10, .y = 0, .z = 0 });
+    try world.End();
+    try WorkOut(world);
+    try std.testing.expectEqual(@as(f32, 11), WorldX(child));
+    world.Begin();
+    try child.SetParent(engine_context, other);
+    try world.End();
+    try WorkOut(world);
+    const under_other = WorldX(child);
+    try std.testing.expect(under_other != 11);
+    world.Begin();
+    try other.Delete(engine_context);
+    try world.End();
+    try WorkOut(world);
+
+    const places = [_]f32{ 1, 11, under_other };
+    for (0..2) |_| {
+        var i: usize = 3;
+        while (i > 0) {
+            i -= 1;
+            try std.testing.expect(world.Back());
+            try WorkOut(world);
+            try std.testing.expectEqual(places[i], WorldX(child));
+        }
+        for (places[1..]) |place| {
+            try std.testing.expect(world.Forward());
+            try WorkOut(world);
+            try std.testing.expectEqual(place, WorldX(child));
+        }
+        try std.testing.expect(world.Forward());
+        try std.testing.expect(!child.IsActive());
+    }
+}
+
+fn WorkOut(world: TestWorld) !void {
+    try world.mEngineContext.mSystems.RunSystem(TransformSystem, world.mEngineContext, .{world.mWorld});
+}
+
+fn WorldX(entity: Entity) f32 {
+    return entity.GetComponent(TransformComponent).?.GetWorldPosition().x;
+}
+
+test "layout and styles are asked for again after going over an entry, by what they depend on" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const box = try world.NewEntity();
+    _ = try box.AddComponent(engine_context, LayoutComponent{ .mArrange = .Column });
+    //one that is laid out in it, and one that isn't
+    const item = try box.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
+    _ = try item.AddComponent(engine_context, LayoutComponent{});
+    const plain = try box.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
+    _ = try plain.AddComponent(engine_context, UIElementComponent{});
+    const element = UIManager.ElementOf(plain).?;
+    _ = try element.AddComponent(engine_context, UIComponents.StyleComponent{});
+    try world.mWorld.mTimeline.Start(engine_context);
+
+    //the settings of the one it is laid out in go: it is laid out on its own
+    try ClearDirty(world, &.{ box, item, plain }, element);
+    world.Begin();
+    try box.RemoveComponent(engine_context, LayoutComponent);
+    try world.End();
+    try std.testing.expect(world.Back());
+    try ClearDirty(world, &.{ box, item, plain }, element);
+    try std.testing.expect(world.Forward());
+    try std.testing.expect(item.HasComponent(LayoutDirtyTag));
+    try ClearDirty(world, &.{ box, item, plain }, element);
+    try std.testing.expect(world.Back());
+    try std.testing.expect(box.HasComponent(LayoutDirtyTag));
+
+    //they come by hand, and going back takes them off again: what is in it is laid out on its own again too
+    try box.RemoveComponent(engine_context, LayoutComponent);
+    world.Begin();
+    _ = try box.AddComponent(engine_context, LayoutComponent{ .mArrange = .Column });
+    try world.End();
+    try ClearDirty(world, &.{ box, item, plain }, element);
+    try std.testing.expect(world.Back());
+    try std.testing.expect(item.HasComponent(LayoutDirtyTag) and !plain.HasComponent(LayoutDirtyTag));
+    try std.testing.expect(world.Forward());
+
+    //how far an element of something laid out scrolls
+    _ = try item.AddComponent(engine_context, UIElementComponent{});
+    const scrolls = try UIManager.ElementOf(item).?.AddComponent(engine_context, UIComponents.ScrollComponent{});
+    world.Begin();
+    UIManager.ElementOf(item).?.GetComponentMut(UIComponents.ScrollComponent).?.mWheelStep = scrolls.mWheelStep + 1;
+    try world.End();
+    try ClearDirty(world, &.{ box, item, plain }, element);
+    try std.testing.expect(world.Back());
+    try std.testing.expect(item.HasComponent(LayoutDirtyTag) and !box.HasComponent(LayoutDirtyTag));
+
+    //one made in it goes: what it was in closes up
+    world.Begin();
+    const made = try box.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
+    _ = try made.AddComponent(engine_context, LayoutComponent{});
+    try world.End();
+    try ClearDirty(world, &.{ box, item, plain }, element);
+    try std.testing.expect(world.Back());
+    try std.testing.expect(!made.IsActive() and box.HasComponent(LayoutDirtyTag));
+
+    //only the element's style, which is no component of the entity's
+    world.Begin();
+    element.GetComponentMut(UIComponents.StyleComponent).?.mOnce = true;
+    try world.End();
+    try ClearDirty(world, &.{ box, item, plain }, element);
+    try std.testing.expect(world.Back());
+    try std.testing.expect(!element.GetComponent(UIComponents.StyleComponent).?.mOnce);
+    try std.testing.expect(element.HasComponent(UIComponents.StyleDirtyTag));
+}
+
+fn ClearDirty(world: TestWorld, entities: []const Entity, element: UIElement) !void {
+    for (entities) |entity| try entity.ClearLayoutDirty(world.mEngineContext);
+    if (element.HasComponent(UIComponents.StyleDirtyTag)) try element.RemoveComponentSync(world.mEngineContext, UIComponents.StyleDirtyTag);
 }
 
 test "what is in the graveyard is given back when its entries are dropped" {

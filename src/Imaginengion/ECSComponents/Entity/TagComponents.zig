@@ -38,6 +38,8 @@ pub const DynamicBodyTag = struct {
 pub const LayoutDirtyTag = struct {
     pub const Editable: bool = false;
     pub const Name: []const u8 = "LayoutDirtyTag";
+    /// No change of its own to a Timeline (ECS/ECSTimeline.zig)
+    pub const WorkedOut = true;
 
     pub fn Deinit(_: *LayoutDirtyTag, _: *EngineContext, _: std.mem.Allocator) void {}
 };
@@ -49,6 +51,8 @@ pub const LayoutDirtyTag = struct {
 pub const LayoutHiddenTag = struct {
     pub const Editable: bool = false;
     pub const Name: []const u8 = "LayoutHiddenTag";
+    /// No change of its own to a Timeline (ECS/ECSTimeline.zig)
+    pub const WorkedOut = true;
 
     pub fn Deinit(_: *LayoutHiddenTag, _: *EngineContext, _: std.mem.Allocator) void {}
 };

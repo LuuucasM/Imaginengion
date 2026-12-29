@@ -15,6 +15,8 @@ const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const ScriptComponent = EntityComponents.ScriptComponent;
 const DataComponent = EntityComponents.DataComponent;
 const OnGameTickScript = EntityComponents.OnGameTickScript;
+const GameEventScript = @import("../../ECSComponents/Shared/ScriptTags.zig").GameEventScript;
+const UntypedScriptTag = @import("../../ECSComponents/Shared/ScriptTags.zig").UntypedScriptTag;
 const ScriptABI = @import("../../Scripts/ScriptABI.zig");
 const ScriptExport = @import("../../Scripts/ScriptExport.zig");
 const ScriptValues = @import("../../Scripts/ScriptValues.zig");
@@ -63,13 +65,17 @@ const Walker = struct {
 };
 const WalkerExports = ScriptExport.Exports(Walker, "Walker", &.{});
 
-/// Walker.zig, changed and built again
+/// Walker.zig, changed and built again: it has other variables and hooks, and hears no game events
 const NextWalker = struct {
     mJumps: u32 = 5,
     mSteps: u32 = 0,
 
     pub fn OnGameTick(self: *NextWalker, _: *EngineContext, _: Entity) !ScriptABI.ScriptResult {
         self.mSteps += 1;
+        return .Continue;
+    }
+
+    pub fn OnLateGameTick(_: *NextWalker, _: *EngineContext, _: Entity) !ScriptABI.ScriptResult {
         return .Continue;
     }
 };
@@ -294,6 +300,144 @@ fn HashNamed(world: TestWorld, arena: std.mem.Allocator, field: []const u8) !u64
     return error.NotCompared;
 }
 
+/// Walker.zig is swapped for its next build, as its file changing does (AManager.Reload), and the scripts caught up with it
+fn BuildAgain(world: TestWorld) !void {
+    const engine_context = world.mEngineContext;
+    const assets = &engine_context.mAssetManager.mECSManager;
+    try assets.GetComponentMut(Assets.ScriptAsset, world.mScript.mID).?.SwapIn(engine_context, &NextWalkerExports.info);
+    _ = try assets.AddComponentSync(engine_context, world.mScript.mID, Assets.LoadEndedComponent{});
+    try ScriptsProcessor.SyncScripts(engine_context, &.{world.mWorld});
+    try assets.RemoveComponentSync(engine_context, world.mScript.mID, ComponentInd(Assets.LoadEndedComponent));
+}
+
+fn ComponentInd(comptime component_type: type) usize {
+    return @FieldType(@import("../../ECSManagers/AManager.zig"), "mECSManager").ComponentInd(component_type);
+}
+
+fn NextVariablesOf(entity: Entity) *NextWalker {
+    return @ptrCast(@alignCast(VariablesOf(entity)));
+}
+
+fn ExpectSetUpForNext(entity: Entity) !void {
+    const script = ScriptOn(entity);
+    try std.testing.expect(script.HasComponent(OnGameTickScript) and script.HasComponent(EntityComponents.OnLateGameTickScript));
+    try std.testing.expect(!script.HasComponent(GameEventScript) and !script.HasComponent(UntypedScriptTag));
+}
+
+test "an edited world goes back over what was done before a script was built again, and forward past it" {
+    var world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const walker = try world.NewWalker();
+    const gone = try world.NewWalker();
+    const timeline = &world.mWorld.mTimeline;
+    try timeline.Start(engine_context);
+
+    //0: a variable set, 1: an object deleted, 2: one made, then gone back over
+    world.Begin();
+    try ScriptValues.Set(ScriptOn(walker), "mSteps", @as(u32, 40));
+    try ScriptValues.Set(ScriptOn(walker), "mPokes", @as(u32, 9));
+    try world.End();
+    world.Begin();
+    try ScriptValues.Set(ScriptOn(gone), "mSteps", @as(u32, 6));
+    try gone.Delete(engine_context);
+    try world.End();
+    world.Begin();
+    const made = try world.NewWalker();
+    try ScriptValues.Set(ScriptOn(made), "mSteps", @as(u32, 3));
+    try world.End();
+    try std.testing.expect(world.Back());
+
+    try std.testing.expect(ScriptOn(walker).HasComponent(GameEventScript));
+    try BuildAgain(world);
+    try std.testing.expectEqual(@as(usize, 3), timeline.mCount);
+    try ExpectSetUpForNext(walker);
+    //1: a variable the new build brought
+    try SetJumps(world, walker);
+
+    for (0..2) |_| {
+        try std.testing.expectEqual(@as(u32, 8), NextVariablesOf(walker).mJumps);
+        try std.testing.expect(world.Back());
+        try std.testing.expectEqual(@as(u32, 5), NextVariablesOf(walker).mJumps);
+        try std.testing.expectEqual(@as(u32, 40), NextVariablesOf(walker).mSteps);
+        try std.testing.expect(!gone.IsActive());
+        try std.testing.expect(world.Back());
+        try ExpectSetUpForNext(gone);
+        try std.testing.expectEqual(@as(u32, 0), NextVariablesOf(gone).mSteps);
+        try std.testing.expect(world.Back());
+        try std.testing.expectEqual(@as(u32, 0), NextVariablesOf(walker).mSteps);
+        try std.testing.expect(!world.Back());
+        while (world.Forward()) {}
+        try std.testing.expect(!gone.IsActive());
+    }
+}
+
+fn SetJumps(world: TestWorld, walker: Entity) !void {
+    world.Begin();
+    try ScriptValues.Set(ScriptOn(walker), "mJumps", @as(u32, 8));
+    try world.End();
+}
+
+test "what was made and gone back over before a script was built again comes back set up for the new build" {
+    var world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const timeline = &world.mWorld.mTimeline;
+    try timeline.Start(engine_context);
+    world.Begin();
+    const made = try world.NewWalker();
+    try ScriptValues.Set(ScriptOn(made), "mSteps", @as(u32, 3));
+    try world.End();
+    try std.testing.expect(world.Back());
+    try BuildAgain(world);
+    try std.testing.expect(world.Forward());
+    try ExpectSetUpForNext(made);
+    try std.testing.expectEqual(@as(u32, 3), NextVariablesOf(made).mSteps);
+}
+
+test "a game being played doesn't go back over what it did before a script was built again" {
+    var world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    world.mWorld.mPlayed = true;
+    const walker = try world.NewWalker();
+    try world.mWorld.mTimeline.Start(engine_context);
+    world.Begin();
+    try world.Tick();
+    try world.End();
+    try BuildAgain(world);
+    try std.testing.expect(!world.Back() and !world.Forward());
+    try std.testing.expectEqual(@as(u32, 1), NextVariablesOf(walker).mSteps);
+}
+
+test "a script and a data file that hadn't been built when they were gone back over are set up as they come back" {
+    var world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const assets = &engine_context.mAssetManager.mECSManager;
+    const id = world.mScript.mID;
+    const data_id = world.mStats.mID;
+    const asset = assets.GetComponent(Assets.ScriptAsset, id).?.*;
+    const data_asset = assets.GetComponent(Assets.DataAsset, data_id).?.*;
+    try assets.RemoveComponentSync(engine_context, id, ComponentInd(Assets.ScriptAsset));
+    try assets.RemoveComponentSync(engine_context, data_id, ComponentInd(Assets.DataAsset));
+    for ([_]AssetHandle.Type{ id, data_id }) |failed| _ = try assets.AddComponentSync(engine_context, failed, Assets.LoadFailedComponent{ .mKinds = ~@as(u64, 0) });
+    try world.mWorld.mTimeline.Start(engine_context);
+    world.Begin();
+    const made = try world.NewWalker();
+    try world.End();
+    try std.testing.expect(ScriptOn(made).HasComponent(UntypedScriptTag) and made.GetData(Stats) == null);
+    try std.testing.expect(world.Back());
+
+    for ([_]AssetHandle.Type{ id, data_id }) |failed| try assets.RemoveComponentSync(engine_context, failed, ComponentInd(Assets.LoadFailedComponent));
+    _ = try assets.AddComponentSync(engine_context, id, asset);
+    _ = try assets.AddComponentSync(engine_context, data_id, data_asset);
+    try std.testing.expect(world.Forward());
+    try std.testing.expect(ScriptOn(made).HasComponent(OnGameTickScript) and !ScriptOn(made).HasComponent(UntypedScriptTag));
+    try std.testing.expectEqual(@as(u32, 7), VariablesOf(made)._Hidden);
+    try std.testing.expectEqual(@as(i32, 100), made.GetData(Stats).?.Health);
+}
+
 test "a script built again keeps what is in the graveyard good, and dropping it gives everything back" {
     var world = try TestWorld.Init();
     defer world.Deinit();
@@ -315,7 +459,7 @@ test "a script built again keeps what is in the graveyard good, and dropping it 
 
     const asset = world.mEngineContext.mAssetManager.GetLoadedAsset(Assets.ScriptAsset, world.mScript.mID).?;
     try asset.SwapIn(engine_context, &NextWalkerExports.info);
-    //what SyncScripts does for it
+    //what SyncScripts does for a game being played
     timeline.DropAll(engine_context);
     try std.testing.expect(!world.Back() and !world.Forward());
     const variables: *NextWalker = @ptrCast(@alignCast(VariablesOf(walker)));

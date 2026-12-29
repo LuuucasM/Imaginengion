@@ -5,6 +5,8 @@ const StyleDirtyTag = @This();
 
 pub const Editable: bool = false;
 pub const Name: []const u8 = "StyleDirtyTag";
+/// No change of its own to a Timeline (ECS/ECSTimeline.zig)
+pub const WorkedOut = true;
 
 /// Marks an element whose entity has to take its style again: its state changed (hovered, pressed, focused, selected,
 /// disabled, or anything it is inside disabled), it was given another style, or a part the style colors (its shape,

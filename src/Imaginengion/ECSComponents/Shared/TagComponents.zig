@@ -15,6 +15,8 @@ const Scene = @import("../../ECSObjects/Scene.zig");
 pub const TransformDirtyTag = struct {
     pub const Editable: bool = false;
     pub const Name: []const u8 = "TransformDirtyTag";
+    /// No change of its own to a Timeline (ECS/ECSTimeline.zig)
+    pub const WorkedOut = true;
 
     pub fn Deinit(_: *TransformDirtyTag, _: *EngineContext, _: std.mem.Allocator) void {}
 };

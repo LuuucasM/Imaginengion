@@ -38,6 +38,12 @@ pub fn LeaveWorld(self: *UIElementComponent, engine_context: *EngineContext, how
     if (how == .TakenOff) self.Deinit(engine_context, undefined);
 }
 
+/// It is forgotten by a Timeline, and so is its element, which is in the graveyard on its own. The element's id may be a new
+/// one's in the world by now, which this has nothing to do with
+pub fn ForgetWorld(self: *UIElementComponent) void {
+    self.mElement = .uninit;
+}
+
 /// A copy gets an element of its own with the same settings once it is on an entity (UIManager.Adopt): which world it goes
 /// in isn't known before
 pub fn Clone(self: *const UIElementComponent, _: *EngineContext, _: std.mem.Allocator) !UIElementComponent {

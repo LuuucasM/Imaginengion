@@ -2,7 +2,8 @@
 //! every component's value that changes is kept as it was before, and what is put on, taken off, made, deleted or moved under
 //! another parent is too (ECS/ECSTimeline.zig). A deleted object comes back with the id it had. Back puts the world as it was before
 //! the newest entry done, Forward does that entry again. Neither runs any of the game: an entry's values and the world's are
-//! swapped. The entries gone back over are kept until another is begun, which drops them: there is one straight line.
+//! swapped. The entries gone back over are kept until another is ended, which drops them: there is one straight line. One can be
+//! cancelled instead (Cancel, EndIfChanged), which puts the world back as it was begun and leaves the others as they were.
 //!
 //! It only records and goes back and forward. What an entry is for is up to what uses it: the ticks of a game for a replay
 //! or a rollback, one action of the editor's for undo. How many to keep is too (DropOldest), and anything to do with inputs,
@@ -14,12 +15,14 @@
 //!
 //! What is part of the game beside the ECSs comes along: which objects have which UUID, the scene stack, and what is in
 //! WorldState.zig (clocks, random numbers, input, what touches, events still waiting, what is open and typed into). What is
-//! laid out and styled is marked to be worked out again. The tree isn't: whoever goes back or forward has it built again
-//! (WorldManager.BuildBVH) before anything looks in it. A sound goes on playing whichever way the world goes, one that stops
-//! with its source once that is gone.
+//! worked out from the values (where things are in the world, layout, styles) is marked to be worked out again (CatchUp). The
+//! tree isn't: whoever goes back or forward has it built again (WorldManager.BuildBVH) before anything looks in it. A sound
+//! goes on playing whichever way the world goes, one that stops with its source once that is gone.
 //!
-//! Scripts' variables and data files' values are gone back over too, though they are in DLLs. A script or data file built
-//! again while it is on drops the entries (ScriptsProcessor.SyncScripts).
+//! Scripts' variables and data files' values are gone back over too, though they are in DLLs. One built again carries the old
+//! values over to the new build with the live ones, by name (ScriptAsset.Replace), and a script that comes back from before
+//! the build is set up for the new one. A game being played drops its entries then all the same (ScriptsProcessor.SyncScripts):
+//! they ran with the old code.
 //!
 //!     try world.mTimeline.Start(engine_context);
 //!     world.mTimeline.Begin(engine_context);
@@ -34,6 +37,15 @@ const Tracy = @import("Tracy.zig");
 const DrawBlend = @import("DrawBlend.zig");
 const WorldState = @import("WorldState.zig");
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
+const EntityECS = @import("../ECSManagers/EManager.zig").ECSManagerT;
+const EntityChildComponent = EntityECS.ChildComponent;
+const Entity = @import("../ECSObjects/Entity.zig");
+const GameContext = @import("../ECSObjects/GameContext.zig");
+const Player = @import("../ECSObjects/Player.zig");
+const Scene = @import("../ECSObjects/Scene.zig");
+const UIElement = @import("../ECSObjects/UIElement.zig");
+const LayoutSystem = @import("../UI/LayoutSystem.zig");
+const ScriptsProcessor = @import("../Scripts/ScriptsProcessor.zig");
 const UUIDComponent = @import("../ECSComponents/Shared/UUIDComponent.zig");
 const MemoryNode = @import("Allocators.zig").MemoryNode;
 const ECSTimeline = @import("../ECS/ECSTimeline.zig").ECSTimeline;
@@ -99,23 +111,51 @@ pub fn Stop(self: *Timeline, engine_context: *EngineContext) void {
     self.* = .empty;
 }
 
-/// Begins an entry: what changes from here goes in it. The entries gone back over are dropped. Not during a run, whose
-/// changes are still to land
+/// Begins an entry: what changes from here goes in it. The entries gone back over are still there until it is ended. Not
+/// during a run, whose changes are still to land
 pub fn Begin(self: *Timeline, engine_context: *EngineContext) void {
     std.debug.assert(self.mIsOn and !self.mIsOpen);
     std.debug.assert(engine_context.mSystems.mRunDepth == 0);
     self.DropCutOff(engine_context);
-    self.DropAhead(engine_context);
     self.mIsOpen = true;
     const world = self.World();
     self.mBefore = .{ .mStack = StackOf(world), .mWorld = WorldState.Take(world) catch |err| OutOfMemory(err) };
     inline for (&self.mTracks) |*track| track.Begin(engine_context);
 }
 
-/// Ends the entry. One nothing changed in is kept too: what uses this counts on one for each Begin
+/// Ends the entry, which drops the ones gone back over. One nothing changed in is kept too: a game counts on one for each
+/// tick
 pub fn End(self: *Timeline, engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("Timeline::End", @src());
     defer zone.Deinit();
+    try self.PutLast(engine_context);
+    self.KeepLast(engine_context);
+}
+
+/// Ends the entry, or cancels it when nothing changed in it, or only what is worked out from the rest (a tag that asks for
+/// that). Only the objects count, not what is in WorldState.zig alone. True when it was kept
+pub fn EndIfChanged(self: *Timeline, engine_context: *EngineContext) !bool {
+    const zone = Tracy.ZoneInit("Timeline::EndIfChanged", @src());
+    defer zone.Deinit();
+    try self.PutLast(engine_context);
+    var is_changed = false;
+    inline for (&self.mTracks) |*track| is_changed = is_changed or track.IsChangedIn(self.mCount - 1);
+    if (is_changed) self.KeepLast(engine_context) else self.UndoLast(engine_context);
+    return is_changed;
+}
+
+/// Puts the world back as it was when the entry was begun, down to which ids it gives out next, and forgets the entry. The
+/// ones gone back over can still be gone forward to. What waits to be deleted has to have been first: left waiting, it would
+/// go by its id, which is something else's by then
+pub fn Cancel(self: *Timeline, engine_context: *EngineContext) !void {
+    const zone = Tracy.ZoneInit("Timeline::Cancel", @src());
+    defer zone.Deinit();
+    try self.PutLast(engine_context);
+    self.UndoLast(engine_context);
+}
+
+/// Ends the entry being recorded and puts it after every other, the ones gone back over among them: for KeepLast or UndoLast
+fn PutLast(self: *Timeline, engine_context: *EngineContext) !void {
     std.debug.assert(self.mIsOpen);
     std.debug.assert(engine_context.mSystems.mRunDepth == 0);
     self.mIsOpen = false;
@@ -125,7 +165,17 @@ pub fn End(self: *Timeline, engine_context: *EngineContext) !void {
     const keep_allocator = self.mMemory.Keep();
     try self.mStates.append(keep_allocator, .{ .mStack = before.mStack, .mWorld = try WorldState.KeepChanged(&before.mWorld, self.World(), keep_allocator) });
     self.mCount += 1;
+}
+
+/// The world goes on from the last entry: the ones gone back over before it are dropped
+fn KeepLast(self: *Timeline, engine_context: *EngineContext) void {
+    self.DropEntries(engine_context, self.mDone, self.mCount - 1);
     self.mDone = self.mCount;
+}
+
+fn UndoLast(self: *Timeline, engine_context: *EngineContext) void {
+    self.SwapEntry(engine_context, self.mCount - 1, true);
+    self.DropEntries(engine_context, self.mCount - 1, self.mCount);
 }
 
 /// Puts the world as it was before the newest entry it is past. False when it is at the oldest there is
@@ -186,18 +236,45 @@ fn SwapEntry(self: *Timeline, engine_context: *EngineContext, index: usize, back
     UIManager.SyncKeyboardTaken(engine_context);
     //nothing is drawn sliding from where it was before to where it is now
     DrawBlend.StartOver(world);
-    self.MarkDirty(engine_context, index) catch |err| std.log.err("What is laid out and styled may not have caught up with going over a Timeline's entry: {s}", .{@errorName(err)});
+    self.CatchUp(engine_context, index) catch |err| std.log.err("What is worked out from the world may not have caught up with going over a Timeline's entry: {s}", .{@errorName(err)});
 }
 
-/// What layout and styles work out between ticks isn't in the entries: for what entry `index` changed they do it again
-fn MarkDirty(self: *Timeline, engine_context: *EngineContext, index: usize) !void {
+/// What is worked out from the values outside the entries (world transforms, layout, styles) is worked out again for what
+/// entry `index` changed, and scripts from before what they run was built are set up for the build there is now
+fn CatchUp(self: *Timeline, engine_context: *EngineContext, index: usize) !void {
     const world = self.World();
     for (self.mTracks[0].RowsOf(index)) |row| {
         const entity = world.GetEntity(row.mEntity);
-        if (!entity.IsActive()) continue;
-        if (entity.HasComponent(EntityComponents.LayoutComponent) or entity.HasComponent(EntityComponents.TextComponent)) try entity.MarkLayoutDirty(engine_context);
+        if (!entity.IsActive()) {
+            //what it was laid out in closes up
+            const child = self.mTracks[0].OtherSideOf(EntityChildComponent, row) orelse continue;
+            const parent = world.GetEntity(child.mParent);
+            if (parent.IsActive() and LayoutSystem.IsInLayout(parent)) try parent.MarkLayoutDirty(engine_context);
+            continue;
+        }
+        //also one put under another parent, whose own values are the same
+        if (entity.HasComponent(EntityComponents.TransformComponent)) try entity.MarkTransformDirty(engine_context);
+        //one whose settings came or went as well: what is inside it may have become laid out on its own, or stopped
+        if (row.mTouched.isSet(EntityECS.ComponentInd(EntityComponents.LayoutComponent)) or LayoutSystem.IsInLayout(entity)) {
+            try LayoutSystem.OnLayoutEdited(engine_context, entity);
+        } else if (entity.HasComponent(EntityComponents.TextComponent)) try entity.MarkLayoutDirty(engine_context);
         //what is inside it shows its being disabled too
         try world.mUIManager.MarkStyleDirtyTree(engine_context, entity);
+    }
+    //how an element scrolls or opens is part of its entity's layout, and its style of how that looks
+    for (self.mTracks[5].RowsOf(index)) |row| {
+        const element = UIElement{ .mID = row.mEntity, .mManager = &world.mUIManager };
+        if (!element.IsActive()) continue;
+        try world.mUIManager.MarkElementStyleDirty(engine_context, element);
+        const owner = element.GetOwner();
+        if (owner.IsActive() and LayoutSystem.IsInLayout(owner)) try owner.MarkLayoutDirty(engine_context);
+    }
+
+    inline for (.{ Entity, GameContext, Player, Scene }, 0..) |ObjectType, i| {
+        for (self.mTracks[i].RowsOf(index)) |row| {
+            const object = ObjectType{ .mID = row.mEntity, .mManager = world };
+            if (object.IsActive()) try ScriptsProcessor.CatchUpBuilds(ObjectType, object, engine_context);
+        }
     }
 }
 
@@ -247,7 +324,7 @@ fn DropEntries(self: *Timeline, engine_context: *EngineContext, from: usize, to:
     self.mCount -= to - from;
 }
 
-/// Forgets the entries gone back over: the world goes another way from here
+/// Forgets the entries gone back over
 pub fn DropAhead(self: *Timeline, engine_context: *EngineContext) void {
     std.debug.assert(!self.mIsOpen);
     self.DropEntries(engine_context, self.mDone, self.mCount);

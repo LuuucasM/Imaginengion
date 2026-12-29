@@ -34,6 +34,15 @@ pub fn ECSTimeline(comptime ECS: type) type {
 
         const ComponentSet = std.StaticBitSet(COMPONENT_COUNT);
 
+        /// The tags that only ask for something to be worked out again
+        const WORKED_OUT = blk: {
+            var set: ComponentSet = .empty;
+            for (ECS.ComponentTypes) |component_type| {
+                if (@hasDecl(component_type, "WorkedOut")) set.set(ECS.ComponentInd(component_type));
+            }
+            break :blk set;
+        };
+
         /// An object an entry touched, and its grave
         pub const Row = struct {
             mEntity: entity_t,
@@ -190,16 +199,43 @@ pub fn ECSTimeline(comptime ECS: type) type {
         pub fn Drop(self: *Self, engine_context: *EngineContext, from: usize, to: usize) void {
             const keep_allocator = self.mGraves.Keep();
             for (self.mEntries.items[from..to]) |entry| {
-                for (entry.mRows) |row| self.mGraves.mComponentManager.DestroyEntity(engine_context, row.mGrave);
+                for (entry.mRows) |row| self._DropGrave(engine_context, row.mGrave);
                 keep_allocator.free(entry.mRows);
                 keep_allocator.free(entry.mIDs);
             }
             self.mEntries.replaceRangeAssumeCapacity(from, to - from, &.{});
         }
 
+        // a component in it that says what it names in the world (ForgetWorld) no longer does
+        fn _DropGrave(self: *Self, engine_context: *EngineContext, grave: entity_t) void {
+            const graves = &self.mGraves.mComponentManager;
+            inline for (ECS.ComponentTypes) |component_type| {
+                if (@hasDecl(component_type, "ForgetWorld")) {
+                    if (graves.HasComponentInd(ECS.ComponentInd(component_type), grave)) graves.GetComponent(component_type, grave).?.ForgetWorld();
+                }
+            }
+            graves.DestroyEntity(engine_context, grave);
+        }
+
         /// The objects entry `index` changed, made or deleted
         pub fn RowsOf(self: *const Self, index: usize) []const Row {
             return self.mEntries.items[index].mRows;
+        }
+
+        /// Whether entry `index` made, deleted or changed anything, other than putting on or taking off a tag that asks for
+        /// something to be worked out again (WorkedOut)
+        pub fn IsChangedIn(self: *const Self, index: usize) bool {
+            for (self.RowsOf(index)) |row| {
+                if (!row.mBefore or !row.mAfter) return true;
+                var touched = row.mTouched.iterator(.{});
+                while (touched.next()) |ind| if (!WORKED_OUT.isSet(ind)) return true;
+            }
+            return false;
+        }
+
+        /// The value `row`'s grave holds of `component_type`: the one the object has on the other side of the entry
+        pub fn OtherSideOf(self: *Self, comptime component_type: type, row: Row) ?*const component_type {
+            return self.mGraves.mComponentManager.GetComponent(component_type, row.mGrave);
         }
 
         // takes what didn't change off an object that is there on both sides
