@@ -1,10 +1,13 @@
 const std = @import("std");
 const IM = @import("IM");
 
+/// Counts the errors logged, for --quit-after (Core/QuitAfter.zig)
+pub const std_options: std.Options = .{ .logFn = IM.Application.Log };
+
 /// What the engine runs, see Programs/Program.zig
 pub const Program = IM.GameProgram;
 
-pub fn main(init: std.process.Init.Minimal) !void {
+pub fn main(init: std.process.Init.Minimal) !u8 {
     var application = IM.Application{};
     std.log.info("Initializing Application", .{});
     try application.Init(init);
@@ -13,4 +16,5 @@ pub fn main(init: std.process.Init.Minimal) !void {
     std.log.info("Deinitializing Application", .{});
     application.Deinit();
     std.log.info("Exiting main", .{});
+    return application.ExitCode();
 }

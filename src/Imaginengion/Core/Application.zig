@@ -19,6 +19,7 @@ const Tracy = @import("Tracy.zig");
 const Profiler = @import("Profiler.zig");
 const Allocators = @import("Allocators.zig");
 const CAllocators = @import("CAllocators.zig");
+const QuitAfter = @import("QuitAfter.zig");
 
 const Application: type = @This();
 
@@ -27,6 +28,11 @@ mEngineContext: EngineContext = .{},
 /// The top of the memory tree (Allocators.MemoryNode): the engine's node and the program's are under it, so its total is
 /// all the memory the application holds
 mMemory: Allocators.MemoryNode = .{ .mName = "Application" },
+/// Drawing a number of frames and quitting, to check that it all runs: `--quit-after <frames>` (Core/QuitAfter.zig)
+mQuitAfter: QuitAfter = .{},
+
+/// What the exe's root file gives as its std_options.logFn: counts the errors, for mQuitAfter
+pub const Log = QuitAfter.Log;
 
 /// Initializes the engine application.
 ///
@@ -57,6 +63,7 @@ pub fn Init(self: *Application, init: std.process.Init.Minimal) !void {
     self.mProgram.mMemory.Attach(&self.mMemory, @sizeOf(Program), true);
     self.mEngineContext._Internal.ProgramMemory = &self.mProgram.mMemory;
     try self.mEngineContext.Init(init.environ);
+    self.mQuitAfter = try .Parse(try init.args.toSlice(self.mEngineContext.Scratch()));
     try self.mProgram.Init(&self.mEngineContext, init.args);
     try self.mEngineContext.mAssetManager.WaitForDefaults(&self.mEngineContext);
     self.mEngineContext.SetSyncCallbacks(&self.mProgram);
@@ -75,6 +82,11 @@ pub fn Deinit(self: *Application) void {
     self.mEngineContext.DeInit();
     sdl.SDL_Quit();
     CAllocators.Detach();
+}
+
+/// The exe's exit code, after Deinit: 0, unless it was asked to check and quit and something went wrong (QuitAfter)
+pub fn ExitCode(self: *const Application) u8 {
+    return self.mQuitAfter.ExitCode();
 }
 
 /// Starts the main loop of the engine.
@@ -106,6 +118,7 @@ pub fn Run(self: *Application) !void {
     self.mEngineContext.mDT = @floatCast(first_seconds_f64);
     self.mEngineContext.mEngineStats.CountLoop(self.mEngineContext.mDT);
 
+    self.mQuitAfter.Start(t1.toNanoseconds());
     while (self.mEngineContext.mIsRunning) {
         defer Tracy.FrameMark();
         //deferred before the loop's zone, so it runs after the zone has ended and the whole pass is in this loop's times
@@ -127,6 +140,9 @@ pub fn Run(self: *Application) !void {
         const seconds_f64 = @as(f64, @floatFromInt(ns)) / @as(f64, std.time.ns_per_s);
         self.mEngineContext.mDT = @floatCast(seconds_f64);
         self.mEngineContext.mEngineStats.CountLoop(self.mEngineContext.mDT);
+
+        const engine_context = &self.mEngineContext;
+        if (self.mQuitAfter.EndPass(engine_context.mScheduler.CanRun(.Render), engine_context.mAssetManager.NumLoading(), t1.toNanoseconds())) engine_context.mIsRunning = false;
     }
 }
 
