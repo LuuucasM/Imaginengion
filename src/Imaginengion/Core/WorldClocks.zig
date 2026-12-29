@@ -118,10 +118,26 @@ pub fn NextStep(self: *WorldClocks) bool {
 /// 1 (DrawBlend): the time since that tick, out of the time to the next one with steps. Goes by the real time since the
 /// last tick too, so it is only for drawing, never for the game. Paused it goes on, so what was moving gets to where it is
 pub fn DrawFraction(self: *const WorldClocks) f32 {
+    return self.DrawFractionAt(self.DrawTime());
+}
+
+/// DrawFraction for a frame drawn at `time` (DrawTime)
+pub fn DrawFractionAt(self: *const WorldClocks, time: f64) f32 {
     if (self.mGameStep == 0) return 1;
-    const since_tick = @as(f32, @floatFromInt(self.mTickLeftover)) / std.time.ns_per_s;
-    const ticks = @as(f32, @floatFromInt(self.mTick - self.mSteppedTick)) + since_tick;
-    return std.math.clamp(ticks / @as(f32, @floatFromInt(self.mTicksToNext)), 0, 1);
+    const since_steps = time - @as(f64, @floatFromInt(self.mSteppedTick));
+    return @floatCast(std.math.clamp(since_steps / @as(f64, @floatFromInt(self.mTicksToNext)), 0, 1));
+}
+
+/// When a frame drawn now is, in ticks since the game started: the newest tick's number, and how much of the next has passed.
+/// Goes by real time, so it is only for drawing
+pub fn DrawTime(self: *const WorldClocks) f64 {
+    return @as(f64, @floatFromInt(self.mTick)) + @as(f64, @floatFromInt(self.mTickLeftover)) / std.time.ns_per_s;
+}
+
+/// When what the newest game steps moved is drawn where they left it, or later the end of tick `at_least` (DrawTime)
+pub fn DrawnThereBy(self: *const WorldClocks, at_least: u64) f64 {
+    const next_steps = if (self.mGameStep == 0) 0 else self.mSteppedTick + self.mTicksToNext;
+    return @floatFromInt(@max(next_steps, at_least + 1));
 }
 
 /// How much of mStepLeftover a tick adds, by the game's speed

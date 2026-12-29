@@ -122,7 +122,7 @@ pub fn _SetPlacement(self: *TransformComponent, placement: Placement) void {
     self._InternalData.WorldScale = placement.Scale;
 }
 
-/// Where it was before the last game steps
+/// Where it is drawn moving from: where it was before the last game steps, or was drawn when they were run again
 pub fn _GetLast(self: *const TransformComponent) Placement {
     return self._InternalData.Last;
 }
@@ -130,7 +130,11 @@ pub fn _GetLast(self: *const TransformComponent) Placement {
 pub fn _KeepLast(self: *TransformComponent) void {
     self._InternalData.Last = self._GetPlacement();
 }
-/// Whether it is somewhere else than before the last game steps
+/// It is drawn moving from `placement`
+pub fn _DrawFrom(self: *TransformComponent, placement: Placement) void {
+    self._InternalData.Last = placement;
+}
+/// Whether it is drawn on its way from somewhere else (_GetLast)
 pub fn _HasMoved(self: *const TransformComponent) bool {
     return !self._InternalData.Jumped and !std.meta.eql(self._InternalData.Last, self._GetPlacement());
 }

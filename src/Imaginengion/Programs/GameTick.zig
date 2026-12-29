@@ -63,6 +63,7 @@ pub fn Run(comptime world_type: WorldType, engine_context: *EngineContext, progr
     //it won't be taken back after all
     if (ticks == 0 and rerun.mTick == null) try rerun.Settle(engine_context, world);
     try BuildTree(world_type, engine_context);
+    DrawBlend.SlideFromDrawn(world);
     for (0..if (is_rerun) 1 else ticks) |i| {
         if (i > 0) try BuildTree(world_type, engine_context);
         if (!is_rerun) {

@@ -1,7 +1,7 @@
 //! Presses showing at once, without waiting for the next tick (the project's Instant Presses, TickRates): a key or button
 //! that goes down or up between two ticks takes the newest tick back, over its world's Timeline, and has GameTick run it
 //! again with the press in its input. A frame draws the game on its way to where the newest tick left it, so the press shows
-//! in the next one.
+//! in the next one, things sliding on from where they were drawn (Core/DrawBlend.zig).
 //!
 //! The rule over all of it: no input is ever lost. Everything the player does is in exactly one tick that stays, in the order
 //! it was done. A tick taken back hands all it had on to its rerun, and whenever there can't be one, or it wouldn't reach
@@ -14,6 +14,7 @@
 //!     would take that away
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
+const DrawBlend = @import("../Core/DrawBlend.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
 const WorldManager = @import("../Core/WorldManager.zig");
 const TickInput = @import("../Inputs/TickInput.zig");
@@ -83,6 +84,8 @@ pub fn TakeBack(self: *TickRerun, engine_context: *EngineContext, world: *WorldM
 
     const heard_by = try WhoHears(engine_context, world, input);
     const timeline = &world.mTimeline;
+    //drawn on from there whether it is run again or put back
+    try DrawBlend.KeepDrawn(world);
     if (!timeline.mIsOn or !timeline.Back(engine_context)) {
         self.Forget();
         return false;

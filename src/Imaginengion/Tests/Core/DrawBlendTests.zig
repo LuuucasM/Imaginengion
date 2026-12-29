@@ -27,6 +27,8 @@ const TestGame = struct {
     mRerun: TickRerun = .empty,
     mScene: Scene = .uninit,
     mMover: Entity = .uninit,
+    /// Run for each tick's input, told whether something was pressed in it. Not null: a tick can be run again
+    mOnInput: ?*const fn (*TestGame, bool) anyerror!void = null,
 
     /// A world with one body moving along x
     fn Init() !*TestGame {
@@ -53,7 +55,40 @@ const TestGame = struct {
         std.heap.page_allocator.destroy(self);
     }
 
-    pub fn HandOutInput(_: *TestGame, _: *EngineContext, _: *const TickInput) !void {}
+    pub fn HandOutInput(self: *TestGame, _: *EngineContext, input: *const TickInput) !void {
+        if (self.mOnInput) |on_input| try on_input(self, input.HasPress());
+    }
+
+    pub fn BeforeTick(self: *TestGame, engine_context: *EngineContext) !void {
+        if (self.mOnInput != null) try TickRerun.BeginEntry(engine_context, &engine_context.mGameWorld);
+    }
+
+    pub fn AfterTick(_: *TestGame, engine_context: *EngineContext) !void {
+        try TickRerun.EndEntry(engine_context, &engine_context.mGameWorld);
+    }
+
+    /// Something pressed, for the next pass
+    fn Press(self: *TestGame) !void {
+        try self.mInput.mEntries.append(self.mEngineContext.Keep(), .{ .Event = .{ .KeyboardPressed = .{ ._InputCode = .A, ._Repeat = 0 } } });
+    }
+
+    fn Tick(self: *TestGame) u64 {
+        return self.mEngineContext.mGameWorld.mClocks.mTick;
+    }
+
+    /// Passes up to the first of the next tick
+    fn ToNextTick(self: *TestGame, pass: f32) !void {
+        const tick = self.Tick();
+        while (self.Tick() == tick) try self.Pass(pass);
+    }
+
+    fn SetSpeed(self: *TestGame, speed: f32) void {
+        self.mMover.GetComponentMut(RigidBodyComponent).?.SetVelocity(.{ .x = speed, .y = 0, .z = 0 });
+    }
+
+    fn ExactX(self: *TestGame) f32 {
+        return self.mMover.GetComponent(TransformComponent).?.GetTranslation().x;
+    }
     pub fn IsPlaying(_: *const TestGame) bool {
         return true;
     }
@@ -218,4 +253,166 @@ test "a turn is drawn going the short way round" {
     const middle = from.Toward(.{ .Rotation = target }, 0.5).Rotation;
     const expected = Quat(f32).FromAxisAngle(axis, std.math.degreesToRadians(30));
     try std.testing.expectApproxEqAbs(@as(f32, 1), @abs(middle.Dot(expected)), 0.0001);
+}
+
+const OnInput = struct {
+    fn Nothing(_: *TestGame, _: bool) !void {}
+    fn GoWhenPressed(game: *TestGame, pressed: bool) !void {
+        if (pressed) game.SetSpeed(SPEED);
+    }
+    fn StopWhenPressed(game: *TestGame, pressed: bool) !void {
+        if (pressed) game.SetSpeed(0);
+    }
+    fn TurnBackWhenPressed(game: *TestGame, pressed: bool) !void {
+        if (pressed) game.SetSpeed(-SPEED);
+    }
+    fn PauseWhenPressed(game: *TestGame, pressed: bool) !void {
+        if (pressed) game.mEngineContext.mGameWorld.mClocks.SetPaused(true);
+    }
+    fn JumpWhenPressed(game: *TestGame, pressed: bool) !void {
+        if (pressed) try game.mMover.TeleportTo(game.mEngineContext, .{ .x = 50, .y = 0, .z = 0 });
+    }
+    /// Something new each tick, somewhere else when pressed
+    fn Make(game: *TestGame, pressed: bool) !void {
+        gMade = try game.mScene.CreateEntity(game.mEngineContext, Entity.DefaultConfig);
+        try gMade.SetTranslation(game.mEngineContext, .{ .x = if (pressed) 9 else 4, .y = 0, .z = 0 });
+    }
+};
+var gMade: Entity = .uninit;
+
+/// Passes this long: ten to a tick
+const TENTH: f32 = 1.0 / 600.0;
+
+test "a press that changes nothing about a body leaves it drawn moving just as steadily" {
+    for ([_]f32{ 1, 0.5, 0.25 }) |scale| {
+        const game = try TestGame.Init();
+        defer game.Deinit();
+        game.mOnInput = OnInput.Nothing;
+        game.mEngineContext.mGameWorld.mClocks.SetScale(scale);
+        for (0..60) |_| try game.Pass(TENTH);
+        for (0..200) |pass| {
+            const before = DrawnX(game.mMover);
+            if (pass % 3 == 0) try game.Press();
+            try game.Pass(TENTH);
+            try std.testing.expectApproxEqAbs(SPEED * scale * TENTH, DrawnX(game.mMover) - before, 0.0005);
+        }
+    }
+}
+
+test "a body set moving by a press between ticks is drawn sliding off at once, and is where the tick has it by its end" {
+    const game = try TestGame.Init();
+    defer game.Deinit();
+    game.mOnInput = OnInput.GoWhenPressed;
+    game.SetSpeed(0);
+    for (0..3) |_| try game.ToNextTick(TENTH);
+    for (0..4) |_| try game.Pass(TENTH);
+    const start = DrawnX(game.mMover);
+    try std.testing.expectEqual(game.ExactX(), start);
+
+    const tick = game.Tick();
+    try game.Press();
+    //five passes left of the tick or so, a tick's movement to make in them
+    var last = start;
+    const step = SPEED / 60.0;
+    while (true) {
+        try game.Pass(TENTH);
+        if (game.Tick() != tick) break;
+        const moved = DrawnX(game.mMover) - last;
+        try std.testing.expect(moved > step / 10.0 and moved < step / 4.0);
+        last = DrawnX(game.mMover);
+    }
+    try std.testing.expect(last > start + step * 0.75 and last <= start + step + 0.0001);
+    //on from there as steadily as ever
+    for (0..30) |_| {
+        const moved = DrawnX(game.mMover) - last;
+        try std.testing.expect(moved > 0 and moved < step / 4.0);
+        last = DrawnX(game.mMover);
+        try game.Pass(TENTH);
+    }
+    try std.testing.expectApproxEqAbs(SPEED * TENTH, DrawnX(game.mMover) - last, 0.0005);
+}
+
+/// `on_input` changing where the body goes, pressed for in the middle of a tick and again a little later, is never drawn as a
+/// jump, and by the end of the tick the body is drawn where the tick left it
+fn ExpectNoJump(on_input: *const fn (*TestGame, bool) anyerror!void) !void {
+    const game = try TestGame.Init();
+    defer game.Deinit();
+    game.mOnInput = on_input;
+    for (0..5) |_| try game.ToNextTick(TENTH);
+    const tick = game.Tick();
+    var last = DrawnX(game.mMover);
+    for (0..9) |pass| {
+        if (pass == 3 or pass == 5) try game.Press();
+        try game.Pass(TENTH);
+        if (game.Tick() != tick) break;
+        try std.testing.expect(@abs(DrawnX(game.mMover) - last) < SPEED / 60.0 * 0.3);
+        last = DrawnX(game.mMover);
+    }
+    try std.testing.expectApproxEqAbs(game.ExactX(), last, SPEED / 60.0 / 2.0);
+    if (on_input != &OnInput.PauseWhenPressed) return;
+    //paused from that tick on: it stays there
+    for (0..3) |_| try game.ToNextTick(TENTH);
+    try std.testing.expectEqual(game.ExactX(), DrawnX(game.mMover));
+}
+
+test "a body a press stops, turns back or pauses in the middle of a tick is never drawn jumping" {
+    try ExpectNoJump(OnInput.StopWhenPressed);
+    try ExpectNoJump(OnInput.TurnBackWhenPressed);
+    try ExpectNoJump(OnInput.PauseWhenPressed);
+}
+
+test "what a tick run again teleports or makes is drawn there at once" {
+    {
+        const game = try TestGame.Init();
+        defer game.Deinit();
+        game.mOnInput = OnInput.JumpWhenPressed;
+        for (0..3) |_| try game.ToNextTick(TENTH);
+        for (0..4) |_| try game.Pass(TENTH);
+        try game.Press();
+        try game.Pass(TENTH);
+        //there, and on its way through the step that came after
+        try std.testing.expect(DrawnX(game.mMover) >= 50 and DrawnX(game.mMover) <= 50 + SPEED / 60.0);
+    }
+    const game = try TestGame.Init();
+    defer game.Deinit();
+    game.mOnInput = OnInput.Make;
+    for (0..3) |_| try game.ToNextTick(TENTH);
+    for (0..2) |_| try game.Pass(TENTH);
+    const made = gMade;
+    try std.testing.expectEqual(@as(f32, 4), DrawnX(made));
+    //the second time what is drawn is sliding already
+    for (0..2) |_| {
+        try game.Press();
+        try game.Pass(TENTH);
+        try std.testing.expectEqual(made.mID, gMade.mID);
+        try std.testing.expectEqual(@as(f32, 9), DrawnX(gMade));
+    }
+}
+
+test "a tick put back after all is drawn going on as it was" {
+    const game = try TestGame.Init();
+    defer game.Deinit();
+    game.mOnInput = OnInput.Nothing;
+    const engine_context = game.mEngineContext;
+    const world = &engine_context.mGameWorld;
+    for (0..60) |_| try game.Pass(TENTH);
+    for (0..40) |_| {
+        const before = DrawnX(game.mMover);
+        //what TickRerun does when the press is for something else then
+        try DrawBlend.KeepDrawn(world);
+        try std.testing.expect(world.mTimeline.Back(engine_context));
+        try std.testing.expect(world.mTimeline.Forward(engine_context));
+        try game.Pass(TENTH);
+        try std.testing.expectApproxEqAbs(SPEED * TENTH, DrawnX(game.mMover) - before, 0.0005);
+    }
+
+    //gone back for good, as the editor does: drawn where it is, with no slide left over for when that tick comes again
+    try game.ToNextTick(TENTH);
+    try game.Press();
+    try game.Pass(TENTH);
+    try std.testing.expect(world.mDrawBlend.mSlide != null);
+    try std.testing.expect(world.mTimeline.Back(engine_context));
+    try std.testing.expect(world.mDrawBlend.mSlide == null);
+    try DrawBlend.Blend(engine_context, world);
+    try std.testing.expectEqual(game.ExactX(), DrawnX(game.mMover));
 }
