@@ -106,7 +106,6 @@ const TestPicker = struct {
         self.* = .{ .mEngineContext = try std.heap.page_allocator.create(EngineContext) };
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
-        try engine_context.mUIManager.Init(engine_context);
         try TestAssetManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         const scene = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
@@ -118,9 +117,7 @@ const TestPicker = struct {
 
     fn Deinit(self: *TestPicker) void {
         const engine_context = self.mEngineContext;
-        engine_context.mPointerSystem.Deinit(engine_context.Keep());
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
@@ -139,7 +136,7 @@ const TestPicker = struct {
     /// `event` on the picker, to it and what it is in, the way the pointer system sends it to the UI
     fn Send(self: *TestPicker, event: PointerEvent) !void {
         for ([_]Entity{ self.mPicker, self.mParent }) |entity| {
-            try self.mEngineContext.mUIManager.OnPointerEvent(self.mEngineContext, .{ .mEntity = entity, .mEvent = event });
+            try self.mEngineContext.mEditorWorld.mUIManager.OnPointerEvent(self.mEngineContext, .{ .mEntity = entity, .mEvent = event });
         }
     }
 
@@ -176,7 +173,7 @@ const TestPicker = struct {
         var callback = UIManager.EventManagerT.MakeCallback(Collector, Collector.OnEvent, &collector);
         var callback_list: std.DoublyLinkedList = .{};
         callback_list.append(&callback.mNode);
-        try self.mEngineContext.mUIManager.ProcessUIEvents(self.mEngineContext, callback_list);
+        try self.mEngineContext.mEditorWorld.mUIManager.ProcessUIEvents(self.mEngineContext, callback_list);
         return collector.mChanges.items;
     }
 };

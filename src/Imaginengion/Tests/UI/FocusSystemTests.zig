@@ -43,7 +43,6 @@ const TestWorld = struct {
         self.* = .{ .mEngineContext = try std.heap.page_allocator.create(EngineContext) };
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
 
         const scene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
@@ -67,10 +66,7 @@ const TestWorld = struct {
 
     fn Deinit(self: *TestWorld) void {
         const engine_context = self.mEngineContext;
-        engine_context.mPointerSystem.Deinit(engine_context.Keep());
-        engine_context.mPointerEventManager.Deinit(engine_context.Keep());
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
         std.heap.page_allocator.destroy(self);
@@ -79,18 +75,18 @@ const TestWorld = struct {
     /// A button going down over `target`, handed to the pointer system and then the focus system like the editor does
     fn Press(self: *TestWorld, target: ?Entity, button: MouseCodes) !void {
         const engine_context = self.mEngineContext;
-        try engine_context.mPointerSystem.Update(engine_context, .{ .Target = target });
-        try engine_context.mPointerSystem.OnPressed(engine_context, button);
-        try engine_context.mSystems.RunSystem(FocusSystem.OnPressed, engine_context, .{ &engine_context.mUIManager.mFocusSystem, &engine_context.mPointerSystem, button });
-        try engine_context.mPointerSystem.OnReleased(engine_context, button);
+        try engine_context.mEditorWorld.mPointerSystem.Update(engine_context, .{ .Target = target });
+        try engine_context.mEditorWorld.mPointerSystem.OnPressed(engine_context, button);
+        try engine_context.mSystems.RunSystem(FocusSystem.OnPressed, engine_context, .{ &engine_context.mEditorWorld.mUIManager.mFocusSystem, &engine_context.mEditorWorld.mPointerSystem, button });
+        try engine_context.mEditorWorld.mPointerSystem.OnReleased(engine_context, button);
     }
 
     fn Key(self: *TestWorld, key: ScanCodes) !void {
-        try self.mEngineContext.mSystems.RunSystem(FocusSystem.OnKeyPressed, self.mEngineContext, .{ &self.mEngineContext.mUIManager.mFocusSystem, KeyboardPressedEvent{ ._InputCode = key, ._Repeat = 0 } });
+        try self.mEngineContext.mSystems.RunSystem(FocusSystem.OnKeyPressed, self.mEngineContext, .{ &self.mEngineContext.mEditorWorld.mUIManager.mFocusSystem, KeyboardPressedEvent{ ._InputCode = key, ._Repeat = 0 } });
     }
 
     fn Type(self: *TestWorld, text: []const u8) !void {
-        try self.mEngineContext.mSystems.RunSystem(FocusSystem.OnTextTyped, self.mEngineContext, .{ &self.mEngineContext.mUIManager.mFocusSystem, text });
+        try self.mEngineContext.mSystems.RunSystem(FocusSystem.OnTextTyped, self.mEngineContext, .{ &self.mEngineContext.mEditorWorld.mUIManager.mFocusSystem, text });
     }
 
     fn TextOf(entity: Entity) []const u8 {
@@ -101,7 +97,7 @@ const TestWorld = struct {
     /// events are left out: they are the pointer system's tests'
     fn TakeEvents(self: *TestWorld) ![]EntityUIEvent {
         const engine_context = self.mEngineContext;
-        const queued = engine_context.mUIManager.mEventManager.mEventsArray.getPtr(.UI);
+        const queued = engine_context.mEditorWorld.mUIManager.mEventManager.mEventsArray.getPtr(.UI);
         var taken: std.ArrayList(EntityUIEvent) = .empty;
         for (queued.items) |event| {
             const entity_event = switch (event) {
@@ -146,7 +142,7 @@ fn ExpectKinds(events: []const EntityUIEvent, kinds: []const Kind) !void {
 }
 
 fn ExpectFocused(world: *TestWorld, expected: ?Entity) !void {
-    const focused = world.mEngineContext.mUIManager.mFocusSystem.Focused();
+    const focused = world.mEngineContext.mEditorWorld.mUIManager.mFocusSystem.Focused();
     try std.testing.expectEqual(expected == null, focused == null);
     if (expected) |entity| try std.testing.expectEqual(entity.mID, focused.?.mID);
     for ([_]Entity{ world.mName, world.mTeam }) |text_input| {
@@ -162,7 +158,7 @@ test "pressing a text input gives it the keyboard, with the caret at the end, an
 
     try world.Press(world.mName, .BUTTON_LEFT);
     try ExpectFocused(world, world.mName);
-    try std.testing.expectEqual(@as(usize, 3), world.mEngineContext.mUIManager.mFocusSystem.Caret());
+    try std.testing.expectEqual(@as(usize, 3), world.mEngineContext.mEditorWorld.mUIManager.mFocusSystem.Caret());
 
     const events = try world.TakeEvents();
     try ExpectKinds(events, &.{.FocusGained});
@@ -193,7 +189,7 @@ test "pressing the box a text input sits in gives it the keyboard, unless the bo
     try AddUI(engine_context, shown, TextInputComponent{});
 
     try world.Press(field, .BUTTON_LEFT);
-    const focus = &engine_context.mUIManager.mFocusSystem;
+    const focus = &engine_context.mEditorWorld.mUIManager.mFocusSystem;
     try std.testing.expectEqual(shown.mID, focus.Focused().?.mID);
     try world.Type("hi");
     try std.testing.expectEqualStrings("hi", TestWorld.TextOf(shown));
@@ -210,7 +206,7 @@ test "pressing the box a text input sits in gives it the keyboard, unless the bo
 test "typing goes in at the caret, and the keys move it and delete around it" {
     const world = try TestWorld.Init();
     defer world.Deinit();
-    const focus = &world.mEngineContext.mUIManager.mFocusSystem;
+    const focus = &world.mEngineContext.mEditorWorld.mUIManager.mFocusSystem;
 
     try world.Press(world.mName, .BUTTON_LEFT);
     _ = try world.TakeEvents();
@@ -257,7 +253,7 @@ test "a text input that focuses on a double click ignores a single press, and ta
 
     //a double click comes as a pointer click to the text input and the form; only the text input's own counts
     for ([_]Entity{ world.mName, world.mForm }) |entity| {
-        try engine_context.mUIManager.OnPointerEvent(engine_context, .{ .mEntity = entity, .mEvent = .{ .PointerClicked = .{
+        try engine_context.mEditorWorld.mUIManager.OnPointerEvent(engine_context, .{ .mEntity = entity, .mEvent = .{ .PointerClicked = .{
             .mButton = .BUTTON_LEFT,
             .mClicks = 2,
             .mPosition = .{ .x = 0, .y = 0, .z = 0 },
@@ -265,7 +261,7 @@ test "a text input that focuses on a double click ignores a single press, and ta
         } } });
     }
     try ExpectFocused(world, world.mName);
-    try std.testing.expectEqual(@as(usize, 3), engine_context.mUIManager.mFocusSystem.Caret());
+    try std.testing.expectEqual(@as(usize, 3), engine_context.mEditorWorld.mUIManager.mFocusSystem.Caret());
 
     //once it has the keyboard a press on it stays with it, and a press elsewhere still ends the edit
     try world.Press(world.mName, .BUTTON_LEFT);
@@ -345,7 +341,7 @@ test "the caret is a quad on a child of the text input, there only while it has 
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const focus = &engine_context.mUIManager.mFocusSystem;
+    const focus = &engine_context.mEditorWorld.mUIManager.mFocusSystem;
 
     try world.Press(world.mName, .BUTTON_LEFT);
     try engine_context.mSystems.RunSystem(FocusSystem.Update, engine_context, .{focus});
@@ -380,13 +376,13 @@ test "a text input deleted while it has the keyboard lets go of it" {
     const engine_context = world.mEngineContext;
 
     try world.Press(world.mName, .BUTTON_LEFT);
-    try engine_context.mSystems.RunSystem(FocusSystem.Update, engine_context, .{&engine_context.mUIManager.mFocusSystem});
+    try engine_context.mSystems.RunSystem(FocusSystem.Update, engine_context, .{&engine_context.mEditorWorld.mUIManager.mFocusSystem});
     try world.mName.Delete(engine_context);
     try world.EndFrame();
     _ = try world.TakeEvents();
 
-    try engine_context.mSystems.RunSystem(FocusSystem.Update, engine_context, .{&engine_context.mUIManager.mFocusSystem});
-    try std.testing.expect(engine_context.mUIManager.mFocusSystem.Focused() == null);
+    try engine_context.mSystems.RunSystem(FocusSystem.Update, engine_context, .{&engine_context.mEditorWorld.mUIManager.mFocusSystem});
+    try std.testing.expect(engine_context.mEditorWorld.mUIManager.mFocusSystem.Focused() == null);
     try std.testing.expect(!engine_context.mInputManager.mKeyboardTaken);
     try std.testing.expectEqual(@as(usize, 0), (try world.TakeEvents()).len);
 }
@@ -395,7 +391,7 @@ test "a text input's turn at the keyboard is its scene's place in the stack" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const focus = &engine_context.mUIManager.mFocusSystem;
+    const focus = &engine_context.mEditorWorld.mUIManager.mFocusSystem;
 
     try std.testing.expect(focus.FocusedStackPos() == null);
     try world.Press(world.mName, .BUTTON_LEFT);

@@ -42,7 +42,6 @@ const TestWorld = struct {
             .async_limit = .nothing,
         });
         try engine_context.mAssetManager.Init(engine_context);
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         try engine_context.mGameWorld.Init(engine_context);
         self.mUIScene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
@@ -55,7 +54,6 @@ const TestWorld = struct {
         const keep_allocator = engine_context.Keep();
         engine_context.mGameWorld.Deinit(engine_context);
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         const asset_manager = &engine_context.mAssetManager;
         asset_manager.mECSManager.Deinit(engine_context);
         asset_manager.mUUIDToWorldID.deinit(keep_allocator);
@@ -83,18 +81,18 @@ const TestWorld = struct {
     /// `source` let go over `target`: the pointer system only drops on a target what it takes
     fn Drop(self: *TestWorld, source: Entity, target: Entity) !void {
         if (!PointerSystem.Takes(target.GetComponent(EntityComponents.DropTargetComponent).?.*, source)) return;
-        try self.mEngineContext.mUIManager.OnPointerEvent(self.mEngineContext, .{ .mEntity = target, .mEvent = .{ .PointerDropped = .{ .mSource = source, .mPosition = .{ .x = 0, .y = 0, .z = 0 } } } });
+        try self.mEngineContext.mEditorWorld.mUIManager.OnPointerEvent(self.mEngineContext, .{ .mEntity = target, .mEvent = .{ .PointerDropped = .{ .mSource = source, .mPosition = .{ .x = 0, .y = 0, .z = 0 } } } });
     }
 
     /// A left click on the Clear item of `box`'s right-click menu
     fn Clear(self: *TestWorld, box: Entity) !void {
         var items = WidgetActions.PopupOf(box).?.GetIterator(.Child);
         const clear = items.next().?;
-        try self.mEngineContext.mUIManager.OnPointerEvent(self.mEngineContext, .{ .mEntity = clear, .mEvent = .{ .PointerClicked = .{ .mButton = .BUTTON_LEFT, .mClicks = 1, .mPosition = .{ .x = 0, .y = 0, .z = 0 }, .mTarget = clear } } });
+        try self.mEngineContext.mEditorWorld.mUIManager.OnPointerEvent(self.mEngineContext, .{ .mEntity = clear, .mEvent = .{ .PointerClicked = .{ .mButton = .BUTTON_LEFT, .mClicks = 1, .mPosition = .{ .x = 0, .y = 0, .z = 0 }, .mTarget = clear } } });
     }
 
     fn ShowFields(self: *TestWorld) !void {
-        try self.mEngineContext.mSystems.RunSystem(BindingSystem.Update, self.mEngineContext, .{&self.mEngineContext.mUIManager.mBindingSystem});
+        try self.mEngineContext.mSystems.RunSystem(BindingSystem.Update, self.mEngineContext, .{&self.mEngineContext.mEditorWorld.mUIManager.mBindingSystem});
     }
 };
 

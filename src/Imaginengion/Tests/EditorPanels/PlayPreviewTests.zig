@@ -17,13 +17,11 @@ test "a quad per view placed by its area rect, made and deleted as views come an
     const engine_context = try std.heap.page_allocator.create(EngineContext);
     defer std.heap.page_allocator.destroy(engine_context);
     engine_context.* = .{};
-    try engine_context.mUIManager.Init(engine_context);
     try engine_context.mEditorWorld.Init(engine_context);
     try engine_context.mGameWorld.Init(engine_context);
     defer {
         engine_context.mGameWorld.Deinit(engine_context);
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
     }
     const ui_scene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);

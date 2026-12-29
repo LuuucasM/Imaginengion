@@ -60,7 +60,6 @@ pub const TestWorld = struct {
         engine_context.* = .{};
         engine_context._Internal.ThreadPool = std.Io.Threaded.init(engine_context._Internal.KeepHeap.allocator(), .{ .concurrent_limit = .nothing, .async_limit = .nothing });
         try engine_context.mAssetManager.Init(engine_context);
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mAssetWorld.Init(engine_context);
         engine_context.mAssetEntityScene = try engine_context.mAssetWorld.NewScene(engine_context, .GameLayer, Scene.BlankConfig);
         try engine_context.mGameWorld.Init(engine_context);
@@ -97,7 +96,6 @@ pub const TestWorld = struct {
         asset_manager.mEventManager.Deinit(keep_allocator);
         asset_manager.mCWDPath.deinit(keep_allocator);
         engine_context.mAssetWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         std.testing.expect(engine_context._Internal.KeepHeap.deinit() == .ok) catch @panic("something was left behind");
         self.mTmpDir.cleanup();
         std.heap.page_allocator.destroy(engine_context);

@@ -12,7 +12,6 @@ const LayoutSystem = @import("../../UI/LayoutSystem.zig");
 const ScrollSystem = @import("../../UI/ScrollSystem.zig");
 const PhysicsManager = @import("../../Physics/PhysicsManager.zig");
 const TransformSystem = @import("../../Physics/TransformSystem.zig");
-const WorldManager = @import("../../Core/WorldManager.zig");
 
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const MaskComponent = EntityComponents.MaskComponent;
@@ -47,7 +46,6 @@ const TestWorld = struct {
         self.* = .{ .mEngineContext = try std.heap.page_allocator.create(EngineContext) };
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
 
         const scene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
@@ -74,10 +72,7 @@ const TestWorld = struct {
 
     fn Deinit(self: *TestWorld) void {
         const engine_context = self.mEngineContext;
-        engine_context.mPointerSystem.Deinit(engine_context.Keep());
-        engine_context.mPointerEventManager.Deinit(engine_context.Keep());
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
         std.heap.page_allocator.destroy(self);
@@ -88,14 +83,14 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         const world = &engine_context.mEditorWorld;
         try engine_context.mSystems.RunSystem(LayoutSystem, engine_context, .{world});
-        try engine_context.mSystems.RunSystem(ScrollSystem.Update, engine_context, .{ &engine_context.mUIManager.mScrollSystem, &[_]*WorldManager{world} });
+        try engine_context.mSystems.RunSystem(ScrollSystem.Update, engine_context, .{&engine_context.mEditorWorld.mUIManager});
         try engine_context.mSystems.RunSystem(TransformSystem, engine_context, .{world});
     }
 
     fn Wheel(self: *TestWorld, over: Entity, notches_x: f32, notches_y: f32) !void {
         const engine_context = self.mEngineContext;
-        try engine_context.mPointerSystem.Update(engine_context, .{ .Target = over });
-        try engine_context.mSystems.RunSystem(ScrollSystem.OnWheel, engine_context, .{ &engine_context.mUIManager.mScrollSystem, &engine_context.mPointerSystem, notches_x, notches_y });
+        try engine_context.mEditorWorld.mPointerSystem.Update(engine_context, .{ .Target = over });
+        try engine_context.mSystems.RunSystem(ScrollSystem.OnWheel, engine_context, .{ &engine_context.mEditorWorld.mUIManager.mScrollSystem, &engine_context.mEditorWorld.mPointerSystem, notches_x, notches_y });
     }
 
     fn EndFrame(self: *TestWorld) !void {
@@ -182,7 +177,7 @@ test "dragging a thumb scrolls as much as keeps it under the pointer" {
 
     const thumb = Clip(world.mList).mThumbY.?;
     //10 down the track, which has 50 - 27.8 to travel for 40 of scrolling
-    try engine_context.mSystems.RunSystem(ScrollSystem.OnPointerEvent, engine_context, .{ &engine_context.mUIManager.mScrollSystem, EntityPointerEvent{ .mEntity = thumb, .mEvent = .{ .PointerDrag = .{
+    try engine_context.mSystems.RunSystem(ScrollSystem.OnPointerEvent, engine_context, .{ &engine_context.mEditorWorld.mUIManager.mScrollSystem, EntityPointerEvent{ .mEntity = thumb, .mEvent = .{ .PointerDrag = .{
         .mButton = .BUTTON_LEFT,
         .mDelta = .{ .x = 0, .y = -10, .z = 0 },
         .mTotal = .{ .x = 0, .y = -10, .z = 0 },
@@ -194,7 +189,7 @@ test "dragging a thumb scrolls as much as keeps it under the pointer" {
     try ExpectThumb(thumb, THICK, length, 50 - THICK / 2, 25 - length / 2 - 10);
 
     //the same drag heard by the list it is in (the chain's other events) changes nothing more
-    try engine_context.mSystems.RunSystem(ScrollSystem.OnPointerEvent, engine_context, .{ &engine_context.mUIManager.mScrollSystem, EntityPointerEvent{ .mEntity = world.mList, .mEvent = .{ .PointerDrag = .{
+    try engine_context.mSystems.RunSystem(ScrollSystem.OnPointerEvent, engine_context, .{ &engine_context.mEditorWorld.mUIManager.mScrollSystem, EntityPointerEvent{ .mEntity = world.mList, .mEvent = .{ .PointerDrag = .{
         .mButton = .BUTTON_LEFT,
         .mDelta = .{ .x = 0, .y = -10, .z = 0 },
         .mTotal = .{ .x = 0, .y = -10, .z = 0 },

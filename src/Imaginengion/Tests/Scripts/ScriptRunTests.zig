@@ -84,7 +84,6 @@ const TestWorld = struct {
         });
         try engine_context.mAssetManager.Init(engine_context);
         //a UI element added by a script is adopted by it (Manager.OnComponentAdded)
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mGameWorld.Init(engine_context);
         self.mScene = try engine_context.mGameWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
         return self;
@@ -102,7 +101,6 @@ const TestWorld = struct {
         asset_manager.mUUIDToWorldID.deinit(keep_allocator);
         asset_manager.mEventManager.Deinit(keep_allocator);
         asset_manager.mCWDPath.deinit(keep_allocator);
-        engine_context.mUIManager.Deinit(engine_context);
 
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
@@ -276,7 +274,7 @@ const AddsUIThenFailsExports = ScriptExport.Exports(AddsUIThenFails, "AddsUIThen
 test "a component a failed hook added is gone after, and so is what adding it made elsewhere" {
     const world = try TestWorld.Init();
     defer world.Deinit();
-    const ui_ecs = &world.mEngineContext.mUIManager.mECSManager;
+    const ui_ecs = &world.mEngineContext.mGameWorld.mUIManager.mECSManager;
 
     var handle = try world.ScriptAssetFor(&AddsUIThenFailsExports.info);
     defer handle.ReleaseAsset();
@@ -386,7 +384,7 @@ var gSenderResult: ScriptABI.ScriptResult = .Continue;
 const Sender = struct {
     pub fn OnGameTick(_: *Sender, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
         try owner.GetWorld().Emit(engine_context, Pinged{});
-        try engine_context.mUIManager.Send(engine_context, owner, .{ .FocusGained = .{ .mTarget = owner } });
+        try engine_context.mGameWorld.mUIManager.Send(engine_context, owner, .{ .FocusGained = .{ .mTarget = owner } });
         return gSenderResult;
     }
 };
@@ -403,12 +401,12 @@ fn EventsSentWith(result: ScriptABI.ScriptResult) !struct { usize, usize } {
     var handle = try world.ScriptAssetFor(&SenderExports.info);
     defer handle.ReleaseAsset();
     _ = try world.EntityWithScript(handle);
-    const ui_before = engine_context.mUIManager.mEventManager.mEventsArray.get(.UI).items.len;
+    const ui_before = engine_context.mGameWorld.mUIManager.mEventManager.mEventsArray.get(.UI).items.len;
 
     try world.RunUpdateScripts();
 
     const game_events = engine_context.mGameWorld.mGameEventManager.GetQueue(GameEvents.PhaseOf(Pinged)).mEntries.items.len;
-    const ui_events = engine_context.mUIManager.mEventManager.mEventsArray.get(.UI).items.len - ui_before;
+    const ui_events = engine_context.mGameWorld.mUIManager.mEventManager.mEventsArray.get(.UI).items.len - ui_before;
     return .{ game_events, ui_events };
 }
 

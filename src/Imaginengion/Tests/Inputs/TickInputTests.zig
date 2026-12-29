@@ -30,7 +30,6 @@ const TestGame = struct {
         self.* = .{ .mEngineContext = try std.heap.page_allocator.create(EngineContext) };
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mGameWorld.Init(engine_context);
         const scene = try engine_context.mGameWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
         const panel = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
@@ -44,11 +43,8 @@ const TestGame = struct {
         const keep_allocator = engine_context.Keep();
         self.mInput.Deinit(keep_allocator);
         self.mProgram.mInput.Deinit(keep_allocator);
-        engine_context.mPointerSystem.Deinit(keep_allocator);
-        engine_context.mPointerEventManager.Deinit(keep_allocator);
         engine_context.mSystemEventManager.Deinit(keep_allocator);
         engine_context.mGameWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
         std.heap.page_allocator.destroy(self);
@@ -142,7 +138,7 @@ test "what the UI makes of the input happens in the tick, and the same input aga
         try game.*.Tick();
         text.* = game.*.Text();
         //Enter ended the edit
-        try std.testing.expect(game.*.mEngineContext.mUIManager.mFocusSystem.Focused() == null);
+        try std.testing.expect(game.*.mEngineContext.mGameWorld.mUIManager.mFocusSystem.Focused() == null);
         try std.testing.expect(game.*.mText.HasComponent(HoveredTag));
     }
     defer for (games) |game| game.Deinit();

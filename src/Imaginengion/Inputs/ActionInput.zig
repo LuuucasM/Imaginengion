@@ -106,19 +106,18 @@ pub const Reach = union(enum) {
     None,
 };
 
-/// How far a key going down in `world` goes, from what in the UI takes it (UIManager.FindKeyTaker): a focused text field
-/// or a popup's Escape in `world` at its scene's turn, and the UI of another world (the editor's own) all of it
-pub fn KeyReach(taker: ?UIManager.KeyTaker, world: *WorldManager) Reach {
+/// How far a key going down goes, from what in its world's UI takes it (UIManager.FindKeyTaker): a focused text field or a
+/// popup's Escape takes it at its scene's turn
+pub fn KeyReach(taker: ?UIManager.KeyTaker) Reach {
     const key_taker = taker orelse return .All;
-    if (key_taker.World != world) return .None;
     return .{ .Above = key_taker.StackPos };
 }
 
-/// How far a mouse button going down in `world` goes: anything the pointer is over with a UI element (any widget, a
+/// How far a mouse button going down goes in the world `pointer` is of: anything the pointer is over with a UI element (any widget, a
 /// panel's background too) takes it at its scene's turn, so a click on a pause button doesn't also fire the gun
-pub fn ClickReach(pointer: *const PointerSystem, world: *WorldManager) Reach {
+pub fn ClickReach(pointer: *const PointerSystem) Reach {
     for (pointer.mHovered.items) |entity| {
-        if (entity.mManager != world or !entity.IsActive()) continue;
+        if (!entity.IsActive()) continue;
         if (entity.HasComponent(UIElementComponent)) return .{ .Above = UIManager.StackPosOf(entity) };
     }
     return .All;

@@ -65,6 +65,7 @@ test {
     _ = @import("Tests/UI/PopupSystemTests.zig");
     _ = @import("Tests/UI/ScrollSystemTests.zig");
     _ = @import("Tests/UI/UIElementTests.zig");
+    _ = @import("Tests/UI/UIWorldsTests.zig");
     _ = @import("Tests/UI/StyleSystemTests.zig");
     _ = @import("Tests/Scripts/EventScriptsTests.zig");
     _ = @import("Tests/Scripts/ScriptValuesTests.zig");

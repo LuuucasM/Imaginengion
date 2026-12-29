@@ -42,7 +42,6 @@ const TestWorld = struct {
             .async_limit = .nothing,
         });
         try engine_context.mAssetManager.Init(engine_context);
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         try engine_context.mGameWorld.Init(engine_context);
         try engine_context.mAudioManager.InitMixer(engine_context);
@@ -56,7 +55,6 @@ const TestWorld = struct {
         const keep_allocator = engine_context.Keep();
         engine_context.mGameWorld.Deinit(engine_context);
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         engine_context.mAudioManager.DeinitMixer(engine_context);
         const asset_manager = &engine_context.mAssetManager;
         asset_manager.mECSManager.Deinit(engine_context);
@@ -76,7 +74,7 @@ const TestWorld = struct {
     }
 
     fn ProcessUIEvents(self: *TestWorld) !void {
-        try self.mEngineContext.mUIManager.ProcessUIEvents(self.mEngineContext, .{});
+        try self.mEngineContext.mEditorWorld.mUIManager.ProcessUIEvents(self.mEngineContext, .{});
     }
 };
 
@@ -161,7 +159,7 @@ test "a collider's shape decides its sizes, and a viewpoint's FOV is in degrees 
     const fov = Part(panel, 0, 1);
     fov.GetComponentMut(AttribComponent).?.mData.SetFromFloat(90);
     const projection_before = entity.GetComponent(ViewComponent).?.mProjection;
-    try engine_context.mUIManager.SendToChain(engine_context, fov, .ValueChanged);
+    try engine_context.mEditorWorld.mUIManager.SendToChain(engine_context, fov, .ValueChanged);
     try world.ProcessUIEvents();
     const viewpoint = entity.GetComponent(ViewComponent).?;
     try std.testing.expectApproxEqAbs(std.math.pi / 2.0, viewpoint.mPerspectiveFOVRad, 0.0001);
@@ -287,7 +285,7 @@ test "a width or height that fits nothing says so under it, and stops once somet
     const update = struct {
         fn Run(context: *EngineContext) !void {
             try context.mSystems.RunSystem(LayoutSystem, context, .{&context.mGameWorld});
-            try context.mSystems.RunSystem(BindingSystem.Update, context, .{&context.mUIManager.mBindingSystem});
+            try context.mSystems.RunSystem(BindingSystem.Update, context, .{&context.mEditorWorld.mUIManager.mBindingSystem});
         }
     }.Run;
 

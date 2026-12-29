@@ -20,7 +20,6 @@ const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
 const Entity = @import("../ECSObjects/Entity.zig");
-const WorldManager = @import("../Core/WorldManager.zig");
 const UIEvent = @import("../Events/UIEventData.zig").UIEvent;
 const PointerSystem = @import("../Pointer/PointerSystem.zig");
 const Layout = @import("Layout.zig");
@@ -110,7 +109,7 @@ pub fn Open(self: *PopupSystem, engine_context: *EngineContext, popup: Entity, a
     };
     try self.CloseAbove(engine_context, if (keep) |index| index + 1 else 0);
 
-    try self.mOpen.append(engine_context.Keep(), .{ .mPopup = popup, .mAt = at });
+    try self.mOpen.append(self.UI().Keep(), .{ .mPopup = popup, .mAt = at });
     try SetCollapsed(engine_context, popup, false);
     try Send(engine_context, popup, at, .PopupOpened);
 }
@@ -201,14 +200,14 @@ pub const OnPressed = struct {
 };
 
 /// Once a frame, after layout and before world transforms: places each open popup against what opened it, and lets
-/// go of popups that have been deleted. In `worlds`, the ones whose UI is in use, every popup that isn't open is kept
-/// closed, so they all start closed however they were saved. A system run once over all of them:
+/// go of popups that have been deleted. Every popup that isn't open is kept closed, so they all start closed however they
+/// were saved. A system run once over all of them:
 ///
-///     try engine_context.mSystems.RunSystem(PopupSystem.Update, engine_context, .{ &ui.mPopupSystem, worlds });
+///     try engine_context.mSystems.RunSystem(PopupSystem.Update, engine_context, .{&ui.mPopupSystem});
 pub const Update = struct {
     pub const Name = "PopupUpdate";
 
-    pub fn Run(engine_context: *EngineContext, self: *PopupSystem, worlds: []const *WorldManager) !void {
+    pub fn Run(engine_context: *EngineContext, self: *PopupSystem) !void {
         //one deleted, and the ones opened from it go with it
         for (self.mOpen.items, 0..) |open, index| {
             if (!open.mPopup.IsActive()) {
@@ -217,7 +216,7 @@ pub const Update = struct {
             }
         }
 
-        var popups = try engine_context.mUIManager.Elements(engine_context.Scratch(), PopupComponent, worlds);
+        var popups = try self.UI().Elements(engine_context.Scratch(), PopupComponent);
         while (popups.Next()) |owned| {
             if (!self.IsOpen(owned.Owner)) try SetCollapsed(engine_context, owned.Owner, true);
         }
@@ -321,7 +320,7 @@ fn CloseAbove(self: *PopupSystem, engine_context: *EngineContext, index: usize) 
         if (!popup.IsActive()) continue;
 
         //a text input in it can't be typed into once it is hidden: its edit ends, kept
-        const focus = &engine_context.mUIManager.mFocusSystem;
+        const focus = &self.UI().mFocusSystem;
         if (focus.Focused()) |focused| {
             if (focused.IsInside(popup)) try focus.EndEdit(engine_context, .Submit);
         }
@@ -363,5 +362,10 @@ fn Send(engine_context: *EngineContext, popup: Entity, at: At, comptime kind: st
         .Opener => |entity| entity,
         .Point => null,
     };
-    try engine_context.mUIManager.SendEventToChain(engine_context, popup, @unionInit(UIEvent, @tagName(kind), .{ .mTarget = popup, .mOpener = opener }));
+    try UIManager.Of(popup).SendEventToChain(engine_context, popup, @unionInit(UIEvent, @tagName(kind), .{ .mTarget = popup, .mOpener = opener }));
+}
+
+/// The UI this is part of
+fn UI(self: *PopupSystem) *UIManager {
+    return @fieldParentPtr("mPopupSystem", self);
 }

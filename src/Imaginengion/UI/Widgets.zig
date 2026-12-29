@@ -931,7 +931,7 @@ fn FoldHeader(engine_context: *EngineContext, parent: Parent, text: []const u8, 
         //on the plain white texture, as a styled shape is, so it shows its color alone
         var surface = SurfaceComponent{};
         surface.mTexOptions.mColor = color;
-        StyleSystem.FillPlain(&surface.mTexture, &surface.mTexOptions, engine_context.mUIManager.PlainTexture(engine_context));
+        StyleSystem.FillPlain(&surface.mTexture, &surface.mTexOptions, engine_context.mUITheme.PlainTexture(engine_context));
         stripe_bar = try Box(engine_context, .{ .Entity = header }, .{ .Quad = surface, .Layout = FixedSize(STRIPE_WIDTH, ARROW_SIZE) });
     }
     const arrow_size = FixedSize(ARROW_SIZE, ARROW_SIZE);

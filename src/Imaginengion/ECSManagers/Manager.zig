@@ -277,7 +277,7 @@ pub fn Core(comptime Self: type) type {
                 //an entity taking a UI element: a new one if the component came without, and either way pointed back
                 //at the entity
                 if (component_ind == ECSManagerT.ComponentInd(UIElementComponent)) {
-                    try engine_context.mUIManager.Adopt(engine_context, entity);
+                    try UIManager.Of(entity).Adopt(engine_context, entity);
                 }
 
                 //a new rigid body gets a type tag if it has none, and its mass and inverse mass put in step with it
@@ -336,9 +336,9 @@ pub fn Core(comptime Self: type) type {
         /// inside it too for DisabledTag, which they all show
         fn MarkStyleDirty(engine_context: *EngineContext, entity: Entity, component_ind: usize) !void {
             if (component_ind == Self.ECSManagerT.ComponentInd(DisabledTag)) {
-                try engine_context.mUIManager.MarkStyleDirtyTree(engine_context, entity);
+                try UIManager.Of(entity).MarkStyleDirtyTree(engine_context, entity);
             } else {
-                try engine_context.mUIManager.MarkStyleDirty(engine_context, entity);
+                try UIManager.Of(entity).MarkStyleDirty(engine_context, entity);
             }
         }
 

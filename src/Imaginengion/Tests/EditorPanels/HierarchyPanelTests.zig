@@ -52,7 +52,6 @@ const TestWorld = struct {
         });
         //the rows' stripes' white texture
         try engine_context.mAssetManager.Init(engine_context);
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         //as the editor has it (EditorProgram)
         engine_context.mEditorWorld.mOverlayScaleMode = .ConstantPixelSize;
@@ -68,7 +67,6 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         engine_context.mGameWorld.Deinit(engine_context);
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         const keep_allocator = engine_context.Keep();
         const asset_manager = &engine_context.mAssetManager;
         asset_manager.mECSManager.Deinit(engine_context);

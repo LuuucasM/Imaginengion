@@ -1,6 +1,7 @@
 const std = @import("std");
 const EngineContext = @import("../../Core/EngineContext.zig");
 const UIElement = @import("../../ECSObjects/UIElement.zig");
+const UIManager = @import("../../UI/UIManager.zig");
 const UIComponents = @import("../UIComponents.zig");
 const JsonUtils = @import("../../Serializer/JsonUtils.zig");
 const RefMap = @import("../../ECSObjects/ECSObject.zig").RefMap;
@@ -9,13 +10,16 @@ const UIElementComponent = @This();
 pub const Editable: bool = true;
 pub const Name: []const u8 = "UIElementComponent";
 
-/// Gives the entity a UI element: the UI-only side of it, kept in the UIManager's ECS (see UIElement.zig), which holds
+/// Gives the entity a UI element: the UI-only side of it, kept in its world's UIManager (see UIElement.zig), which holds
 /// what the entity does as UI, such as being typed into or opening as a popup. Edited in the UI Element panel. The
 /// element is made for it when the component is added, and every copy of the entity (duplicate, template, a copied
 /// world) gets an element of its own. Saved with the element's components inside it
 mElement: UIElement = .uninit,
+/// For a component just copied from another: that one's element, which this one gets a copy of once it is on an entity
+/// (UIManager.Adopt), in that entity's world. uninit from then on
+mCopyOf: UIElement = .uninit,
 
-/// The element goes with the component, at the end of the frame. The ECS deinits a component however it goes: removed,
+/// The element goes with the component, with its world's next deletes. The ECS deinits a component however it goes: removed,
 /// its entity deleted (or a parent of it), or its whole world cleared, as stopping play does. Nothing else holds an
 /// element, so this is the only place one is let go of
 pub fn Deinit(self: *UIElementComponent, engine_context: *EngineContext, _: std.mem.Allocator) void {
@@ -25,10 +29,10 @@ pub fn Deinit(self: *UIElementComponent, engine_context: *EngineContext, _: std.
     };
 }
 
-/// A copy gets an element of its own with the same settings. The UIManager tells it which entity it belongs to once
-/// the copy is on one (UIManager.Adopt)
-pub fn Clone(self: *const UIElementComponent, engine_context: *EngineContext, _: std.mem.Allocator) !UIElementComponent {
-    return .{ .mElement = try engine_context.mUIManager.CopyElement(engine_context, self.mElement) };
+/// A copy gets an element of its own with the same settings once it is on an entity (UIManager.Adopt): which world it goes
+/// in isn't known before
+pub fn Clone(self: *const UIElementComponent, _: *EngineContext, _: std.mem.Allocator) !UIElementComponent {
+    return .{ .mCopyOf = if (self.mElement.IsActive()) self.mElement else self.mCopyOf };
 }
 
 /// A copy in a template's copy: what its element's components point at in the template is pointed at the copies
@@ -55,15 +59,16 @@ pub fn jsonStringify(self: *const UIElementComponent, jw: anytype) !void {
     try jw.endObject();
 }
 
-/// Makes the element as it reads it, so its components have somewhere to go. Which entity it belongs to is set once
-/// the component is on one
+/// Makes the element as it reads it, so its components have somewhere to go: in the world of the entity being read. That it
+/// belongs to that entity is set once the component is on it
 pub fn jsonParse(scratch_allocator: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) std.json.ParseError(@TypeOf(source.*))!UIElementComponent {
     const engine_context = JsonUtils.EngineContextFromAllocator(scratch_allocator);
-    const element = engine_context.mUIManager.NewElement(engine_context) catch return error.OutOfMemory;
+    const entity = engine_context.mSerializer.mCurrDeserialize.requester.Entity;
+    const element = UIManager.Of(entity).NewElement(engine_context) catch return error.OutOfMemory;
     //a file that fails to read part way leaves no element behind that nothing would ever delete
     errdefer element.Delete(engine_context) catch {};
 
-    //what each of its components owns is that component's array's in UI land's ECS (JsonUtils.KeepFromAllocator)
+    //what each of its components owns is that component's array's in the UIManager's ECS (JsonUtils.KeepFromAllocator)
     const outer_keep = engine_context.mSerializer.mCurrDeserialize.keep;
     defer engine_context.mSerializer.mCurrDeserialize.keep = outer_keep;
 

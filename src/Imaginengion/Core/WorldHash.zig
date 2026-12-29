@@ -1,6 +1,7 @@
 //! A played world's state as a list of hashes, one for each field of each component of each object: what two runs of the
 //! same game are compared by (Core/RunLog.zig), so a difference can be named rather than only noticed. Also the state a
-//! world has outside its components: its clocks, random numbers, timers from code, held keys and which bodies touch.
+//! world has outside its components: its clocks, random numbers, timers from code, held keys, which bodies touch, and in its
+//! UI what is open, typed into and scrolled.
 //!
 //! What a pointer points at isn't followed, only lists and text are: a handle counts as its object's id, an asset as its
 //! file. Left out is what is worked out again from the rest, and what is only this machine's (Skipped, IsSkippedField,
@@ -13,6 +14,7 @@ const WorldRandom = @import("WorldRandom.zig");
 const ScriptValues = @import("../Scripts/ScriptValues.zig");
 
 const LayoutSystem = @import("../UI/LayoutSystem.zig");
+const ScrollStateComponent = @import("../ECSComponents/UIComponents.zig").ScrollStateComponent;
 
 const Entity = @import("../ECSObjects/Entity.zig");
 const AssetHandle = @import("../ECSObjects/AssetHandle.zig");
@@ -161,6 +163,23 @@ const Gatherer = struct {
         }
     }
 
+    /// The popups open, bottom of the stack first, the text input with the keyboard, and how far each list is scrolled. By
+    /// the entities: an element's own id is nothing to the game
+    fn AddUI(self: *Gatherer, world: *WorldManager) !void {
+        const ui_manager = &world.mUIManager;
+        for (ui_manager.mPopupSystem.OpenPopups(), 0..) |open, i| {
+            try self.Add(.World, 4, @intCast(i), "UI", "open popups", HashOf(&open.mPopup));
+        }
+        if (ui_manager.mFocusSystem.Focused()) |focused| {
+            try self.Add(.World, 5, 0, "UI", "typed into", HashOf(&focused));
+            try self.Add(.World, 5, 0, "UI", "caret", HashOf(&ui_manager.mFocusSystem.mCaret));
+        }
+        var scrolled = try ui_manager.Elements(self.mScratch, ScrollStateComponent);
+        while (scrolled.Next()) |owned| {
+            try self.Add(.World, 6, owned.Owner.mID, "UI", "scrolled", HashOf(&owned.Element.GetComponent(ScrollStateComponent).?.mOffset));
+        }
+    }
+
     /// A script's or data file's variables, each by its name
     fn AddVariables(self: *Gatherer, kind: Kind, component_ind: usize, id: u32, component: anytype) !void {
         const instance = ScriptValues.InstanceOf(component) orelse return;
@@ -196,6 +215,7 @@ pub fn Gather(scratch_allocator: std.mem.Allocator, world: *WorldManager) ![]con
     try gatherer.Add(.World, 1, 0, "random numbers", "state", HashOf(&world.mRandom));
     try gatherer.Add(.World, 2, 0, "input", "held", HashOf(&.{ world.mActionInput.mKeysHeld, world.mActionInput.mMouseHeld }));
     try gatherer.Add(.World, 3, 0, "physics", "touching pairs", HashOf(&world.mPhysicsManager._CollisionManager._TouchingLast));
+    try gatherer.AddUI(world);
     zone.Value(gatherer.mEntries.items.len);
     return gatherer.mEntries.items;
 }

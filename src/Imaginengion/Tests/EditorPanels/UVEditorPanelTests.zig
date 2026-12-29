@@ -50,7 +50,6 @@ const TestWorld = struct {
             .async_limit = .nothing,
         });
         try engine_context.mAssetManager.Init(engine_context);
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         try engine_context.mGameWorld.Init(engine_context);
         self.mUIScene = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
@@ -62,10 +61,8 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         const keep_allocator = engine_context.Keep();
         engine_context.mEditorEventManager.Deinit(keep_allocator);
-        engine_context.mPointerSystem.Deinit(keep_allocator);
         engine_context.mGameWorld.Deinit(engine_context);
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         const asset_manager = &engine_context.mAssetManager;
         asset_manager.mECSManager.Deinit(engine_context);
         asset_manager.mUUIDToWorldID.deinit(keep_allocator);
@@ -111,7 +108,7 @@ fn DragOn(engine_context: *EngineContext, panel: *UVEditorPanel, button: MouseCo
     const start = LocalOf(from);
     const moved = LocalOf(to).SubVec(start);
     const total = Vec3(f32){ .x = moved.x, .y = moved.y, .z = 0 };
-    const ui = &engine_context.mUIManager;
+    const ui = &engine_context.mEditorWorld.mUIManager;
     try ui.OnPointerEvent(engine_context, .{ .mEntity = image, .mEvent = .{ .PointerPressed = .{ .mButton = button, .mPosition = .{ .x = start.x, .y = start.y, .z = 0 }, .mTarget = image } } });
     try ui.OnPointerEvent(engine_context, .{ .mEntity = image, .mEvent = .{ .PointerDrag = .{ .mButton = button, .mDelta = total, .mTotal = total, .mTarget = image } } });
     try ui.OnPointerEvent(engine_context, .{ .mEntity = image, .mEvent = .{ .PointerReleased = .{ .mButton = button, .mPosition = .{ .x = 0, .y = 0, .z = 0 }, .mTarget = image } } });

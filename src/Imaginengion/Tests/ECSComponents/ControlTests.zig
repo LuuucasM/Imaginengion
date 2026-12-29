@@ -118,7 +118,6 @@ const TestWorld = struct {
             .concurrent_limit = .nothing,
             .async_limit = .nothing,
         });
-        try engine_context.mUIManager.Init(engine_context);
         try TestAssetManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         const scene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
@@ -129,10 +128,7 @@ const TestWorld = struct {
 
     fn Deinit(self: *TestWorld) void {
         const engine_context = self.mEngineContext;
-        engine_context.mPointerSystem.Deinit(engine_context.Keep());
-        engine_context.mPointerEventManager.Deinit(engine_context.Keep());
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
@@ -152,17 +148,17 @@ const TestWorld = struct {
     /// A mouse button going down and up over `target`, handed to the pointer system and then the UI like the editor does
     fn Click(self: *TestWorld, target: ?Entity, button: MouseCodes) !void {
         const engine_context = self.mEngineContext;
-        try engine_context.mPointerSystem.Update(engine_context, .{ .Target = target });
-        try engine_context.mPointerSystem.OnPressed(engine_context, button);
-        try engine_context.mUIManager.OnInputEvent(engine_context, &engine_context.mPointerSystem, .{ .MousePressed = .{ ._ButtonCode = button } });
-        try engine_context.mPointerSystem.OnReleased(engine_context, button);
-        try engine_context.mUIManager.OnInputEvent(engine_context, &engine_context.mPointerSystem, .{ .MouseReleased = .{ ._ButtonCode = button } });
+        try engine_context.mEditorWorld.mPointerSystem.Update(engine_context, .{ .Target = target });
+        try engine_context.mEditorWorld.mPointerSystem.OnPressed(engine_context, button);
+        try engine_context.mEditorWorld.mUIManager.OnInputEvent(engine_context, &engine_context.mEditorWorld.mPointerSystem, .{ .MousePressed = .{ ._ButtonCode = button } });
+        try engine_context.mEditorWorld.mPointerSystem.OnReleased(engine_context, button);
+        try engine_context.mEditorWorld.mUIManager.OnInputEvent(engine_context, &engine_context.mEditorWorld.mPointerSystem, .{ .MouseReleased = .{ ._ButtonCode = button } });
     }
 
     /// A key going down, handed to whoever in the UI takes it the way the editor does. False if nothing in the UI did
     fn KeyDown(self: *TestWorld, key: ScanCodes) !bool {
         const engine_context = self.mEngineContext;
-        const ui_manager = &engine_context.mUIManager;
+        const ui_manager = &engine_context.mEditorWorld.mUIManager;
         const taker = try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, key }) orelse return false;
         try ui_manager.OnKeyTaken(engine_context, taker, .{ ._InputCode = key, ._Repeat = 0 });
         return true;
@@ -170,16 +166,16 @@ const TestWorld = struct {
 
     fn KeyUp(self: *TestWorld, key: ScanCodes) !void {
         const engine_context = self.mEngineContext;
-        try engine_context.mUIManager.OnInputEvent(engine_context, &engine_context.mPointerSystem, .{ .KeyboardReleased = .{ ._InputCode = key } });
+        try engine_context.mEditorWorld.mUIManager.OnInputEvent(engine_context, &engine_context.mEditorWorld.mPointerSystem, .{ .KeyboardReleased = .{ ._InputCode = key } });
     }
 
     /// The frame's UI events handed out, which is when a caught input is written into its field
     fn ProcessUIEvents(self: *TestWorld) !void {
-        try self.mEngineContext.mUIManager.ProcessUIEvents(self.mEngineContext, .{});
+        try self.mEngineContext.mEditorWorld.mUIManager.ProcessUIEvents(self.mEngineContext, .{});
     }
 
     fn Waiting(self: *TestWorld) ?Entity {
-        return self.mEngineContext.mUIManager.mInputCaptureSystem.Waiting();
+        return self.mEngineContext.mEditorWorld.mUIManager.mInputCaptureSystem.Waiting();
     }
 };
 

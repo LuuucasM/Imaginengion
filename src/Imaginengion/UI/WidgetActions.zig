@@ -5,7 +5,6 @@
 const std = @import("std");
 const EngineContext = @import("../Core/EngineContext.zig");
 const Entity = @import("../ECSObjects/Entity.zig");
-const WorldManager = @import("../Core/WorldManager.zig");
 const UIManager = @import("UIManager.zig");
 const PopupSystem = @import("PopupSystem.zig");
 
@@ -44,7 +43,7 @@ pub fn Toggle(engine_context: *EngineContext, entity: Entity, mark: Entity) !voi
             try mark.MarkLayoutDirty(engine_context);
         }
     }
-    try engine_context.mUIManager.SendToChain(engine_context, entity, .ValueChanged);
+    try UIManager.Of(entity).SendToChain(engine_context, entity, .ValueChanged);
 }
 
 /// The one picked out of its group, like a row of a list or a tree: `SelectedTag` on the entity, and off every other
@@ -58,7 +57,7 @@ pub fn Select(engine_context: *EngineContext, entity: Entity) !void {
     } else {
         _ = try SelectAmongSiblings(engine_context, entity);
     }
-    try engine_context.mUIManager.SendToChain(engine_context, entity, .ValueChanged);
+    try UIManager.Of(entity).SendToChain(engine_context, entity, .ValueChanged);
 }
 
 /// A dropdown's choice, a row of its popup list: selects it among the other rows (SelectedTag), shows its text on the
@@ -67,11 +66,11 @@ pub fn Select(engine_context: *EngineContext, entity: Entity) !void {
 pub fn Choose(engine_context: *EngineContext, row: Entity) !void {
     const popup = PopupContaining(row);
     const changed = try SelectAmongSiblings(engine_context, row);
-    const popups = &engine_context.mUIManager.mPopupSystem;
+    const popups = &UIManager.Of(row).mPopupSystem;
     const opener = if (popup) |p| popups.OpenerOf(p) else null;
     if (opener) |button| {
         try ShowChoice(engine_context, button, row);
-        if (changed) try engine_context.mUIManager.SendToChain(engine_context, button, .ValueChanged);
+        if (changed) try UIManager.Of(button).SendToChain(engine_context, button, .ValueChanged);
     }
     if (popup) |p| try popups.Close(engine_context, p);
 }
@@ -134,7 +133,7 @@ pub fn ShowChoice(engine_context: *EngineContext, dropdown: Entity, row: Entity)
 /// button, a menu bar's menu. Nothing happens without a popup to open
 pub fn TogglePopup(engine_context: *EngineContext, opener: Entity) !void {
     const popup = PopupOf(opener) orelse return;
-    const popups = &engine_context.mUIManager.mPopupSystem;
+    const popups = &UIManager.Of(popup).mPopupSystem;
     if (popups.IsOpen(popup)) {
         try popups.Close(engine_context, popup);
     } else {
@@ -146,14 +145,14 @@ pub fn TogglePopup(engine_context: *EngineContext, opener: Entity) !void {
 /// where the pointer is can't be worked out. Returns whether it had a popup to open
 pub fn OpenContextMenu(engine_context: *EngineContext, opener: Entity) !bool {
     const popup = PopupOf(opener) orelse return false;
-    const at: PopupSystem.At = if (PopupSystem.PointerPoint(popup, engine_context.mPointerSystem.mInput)) |point| .{ .Point = point } else .{ .Opener = opener };
-    try engine_context.mUIManager.mPopupSystem.Open(engine_context, popup, at);
+    const at: PopupSystem.At = if (PopupSystem.PointerPoint(popup, popup.mManager.mPointerSystem.mInput)) |point| .{ .Point = point } else .{ .Opener = opener };
+    try UIManager.Of(popup).mPopupSystem.Open(engine_context, popup, at);
     return true;
 }
 
-/// Closes every open popup: a menu item, once it is picked
-pub fn ClosePopups(engine_context: *EngineContext) !void {
-    try engine_context.mUIManager.mPopupSystem.CloseAll(engine_context);
+/// Closes every open popup in the world `item` is in: a menu item, once it is picked
+pub fn ClosePopups(engine_context: *EngineContext, item: Entity) !void {
+    try UIManager.Of(item).mPopupSystem.CloseAll(engine_context);
 }
 
 /// What a folding header's arrow shows while what it folds is open, and while it is folded away
@@ -178,21 +177,21 @@ pub const PickMenuItem = ClosePopups;
 /// The pointer moved onto a menu item: the submenus open off its menu close, unless it is the row that opened them
 pub fn HoverMenuItem(engine_context: *EngineContext, item: Entity) !void {
     const menu = PopupContaining(item) orelse return;
-    try engine_context.mUIManager.mPopupSystem.CloseAbovePopup(engine_context, menu);
+    try UIManager.Of(menu).mPopupSystem.CloseAbovePopup(engine_context, menu);
 }
 
 /// Opens the submenu a menu row's PopupRefComponent names beside it, on top of the menu the row is in, closing any other
 /// submenu open off that menu. Moving onto the row or clicking it does this
 pub fn OpenSubmenu(engine_context: *EngineContext, row: Entity) !void {
     const submenu = PopupOf(row) orelse return;
-    try engine_context.mUIManager.mPopupSystem.Open(engine_context, submenu, .{ .Opener = row });
+    try UIManager.Of(submenu).mPopupSystem.Open(engine_context, submenu, .{ .Opener = row });
 }
 
 /// The pointer moved onto a menu bar's menu button: if another menu of the same bar is open, this one opens instead,
 /// the way moving along a menu bar switches between its menus
 pub fn HoverMenuBarButton(engine_context: *EngineContext, button: Entity) !void {
     const popup = PopupOf(button) orelse return;
-    const popups = &engine_context.mUIManager.mPopupSystem;
+    const popups = &UIManager.Of(popup).mPopupSystem;
     if (popups.IsOpen(popup)) return;
     const bar = button.GetParent() orelse return;
     for (popups.OpenPopups()) |open| {
@@ -373,8 +372,7 @@ pub fn RaiseWindow(engine_context: *EngineContext, window: Entity) !void {
 
     //the scene's other windows, back to front
     var others: std.ArrayList(Entity) = .empty;
-    const worlds = [_]*WorldManager{window.mManager};
-    var windows = try engine_context.mUIManager.Elements(engine_context.Scratch(), FloatingWindowComponent, &worlds);
+    var windows = try UIManager.Of(window).Elements(engine_context.Scratch(), FloatingWindowComponent);
     while (windows.Next()) |owned| {
         const other = owned.Owner;
         if (other.Eq(window)) continue;

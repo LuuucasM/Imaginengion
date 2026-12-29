@@ -13,10 +13,6 @@ const UIElement = @import("../../ECSObjects/UIElement.zig");
 const UIManager = @import("../../UI/UIManager.zig");
 const UIElementComponent = @import("../../ECSComponents/EComponents.zig").UIElementComponent;
 
-const SEventData = @import("../../Events/SManagerData.zig");
-const EEventData = @import("../../Events/EManagerData.zig");
-const ECSEventData = @import("../../Events/ECSEventData.zig");
-
 const TestWorld = struct {
     mEngineContext: *EngineContext,
     mTmpDir: std.testing.TmpDir,
@@ -34,7 +30,6 @@ const TestWorld = struct {
             .concurrent_limit = .nothing,
             .async_limit = .nothing,
         });
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         try engine_context.mSimulateWorld.Init(engine_context);
         return self;
@@ -44,7 +39,6 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         engine_context.mSimulateWorld.Deinit(engine_context);
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         self.mTmpDir.cleanup();
         std.heap.page_allocator.destroy(engine_context);
@@ -60,16 +54,10 @@ const TestWorld = struct {
         return entity;
     }
 
-    /// EditorProgram.OnUpdate's end of frame: the worlds' deletes, then the UIManager's
+    /// EditorProgram.OnUpdate's end of frame: each world's deletes, its UI elements' last
     fn EndFrame(self: *TestWorld) !void {
         const engine_context = self.mEngineContext;
-        for ([_]*WorldManager{ &engine_context.mEditorWorld, &engine_context.mSimulateWorld }) |world| {
-            var callback_list: std.DoublyLinkedList = .{};
-            try world.ProcessEvents(SEventData, .EndOfFrame, engine_context, &callback_list);
-            try world.ProcessEvents(EEventData, .EndOfFrame, engine_context, &callback_list);
-            try world.ProcessEvents(ECSEventData, .EndOfFrame, engine_context, &callback_list);
-        }
-        try engine_context.mUIManager.EndFrame(engine_context);
+        for ([_]*WorldManager{ &engine_context.mEditorWorld, &engine_context.mSimulateWorld }) |world| try world.ProcessDeletes(engine_context);
     }
 
     fn FilePath(self: *TestWorld, file_name: []const u8) ![]const u8 {
@@ -170,7 +158,8 @@ test "a copied world's entities get elements of their own, which go when that wo
     try engine_context.mEditorWorld.Copy(engine_context, &engine_context.mSimulateWorld);
     const copy = engine_context.mSimulateWorld.GetEntity(original.mID);
     const copy_element = try ExpectOwnElement(copy);
-    try std.testing.expect(original_element.mID != copy_element.mID);
+    try std.testing.expectEqual(&engine_context.mEditorWorld.mUIManager, original_element.mManager);
+    try std.testing.expectEqual(&engine_context.mSimulateWorld.mUIManager, copy_element.mManager);
     _ = try ExpectOwnElement(original);
 
     //and stopping

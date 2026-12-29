@@ -29,6 +29,8 @@ const OverlayComponent = @import("../ECSComponents/PComponents.zig").OverlayComp
 const UIElementComponent = @import("../ECSComponents/EComponents.zig").UIElementComponent;
 const PopupRefComponent = @import("../ECSComponents/UIComponents.zig").PopupRefComponent;
 const UIManager = @import("../UI/UIManager.zig");
+const PointerSystem = @import("../Pointer/PointerSystem.zig");
+const PointerEventData = @import("../Events/PointerEventData.zig");
 const GameEvents = @import("../Scripts/GameEvents.zig");
 const ScriptsProcessor = @import("../Scripts/ScriptsProcessor.zig");
 const ScriptResult = @import("../Scripts/ScriptABI.zig").ScriptResult;
@@ -51,6 +53,7 @@ const ECSEventData = @import("../Events/ECSEventData.zig");
 const PhysicsEventData = @import("../Events/PhysicsEventData.zig");
 const WorldEventData = @import("../Events/WorldEventData.zig");
 pub const EventManagerT = @import("../Events/EventManager.zig").EventManager(WorldEventData);
+pub const PointerEventManagerT = @import("../Events/EventManager.zig").EventManager(PointerEventData);
 
 const ClearAndFreeOptions = enum {
     All,
@@ -109,6 +112,13 @@ mOverlayScaleMode: OverlayCanvas.OverlayScaleMode = .ScaleWithScreen,
 /// (Inputs/ActionInput.zig). About this world's objects, so it lives and is cleared with them
 mActionInput: ActionInput = .empty,
 
+/// What the mouse is over and holding down in this world, as tags and events on its entities. Any entity, not just UI
+mPointerSystem: PointerSystem = .empty,
+/// What the pointer does to entities, sent by mPointerSystem (see Events/PointerEventData.zig)
+mPointerEventManager: PointerEventManagerT = .empty,
+/// This world's UI land: the UI-only side of its entities that have UI, and what the UI does (see UI/UIManager.zig)
+mUIManager: UIManager = .empty,
+
 /// Everything in this world that takes up space, one tree per layer: built at the start of each frame (BuildBVH), refit
 /// as things move. Names entities by id, so it goes with them
 mBVH: WorldBVH = .{},
@@ -154,8 +164,7 @@ pub fn Scratch(self: *WorldManager) std.mem.Allocator {
     return self.mMemory.Scratch();
 }
 
-/// Sets up the world, and makes its four ECSs (an entity's, a game context's, a player's, a scene's) known to the
-/// systems layer
+/// Sets up the world, and makes its ECSs (_ECSs) known to the systems layer
 pub fn Init(self: *WorldManager, engine_context: *EngineContext) !void {
     const tag = engine_context.WorldTag(self);
     self.mMemory.Init(engine_context, if (tag == 0) "World" else EngineContext.WorldName(tag));
@@ -168,6 +177,7 @@ pub fn Init(self: *WorldManager, engine_context: *EngineContext) !void {
     try self.mSManager.Init(keep_allocator);
     try self.mPhysicsManager.Init(keep_allocator);
     try self.mCodeTimers.Init(keep_allocator);
+    try self.mUIManager.Init(keep_allocator);
 
     const systems = &engine_context.mSystems;
     inline for (self._ECSs()) |ecs| {
@@ -182,9 +192,9 @@ pub fn Init(self: *WorldManager, engine_context: *EngineContext) !void {
     }
 }
 
-// the world's ECSs: its four object types', and its code timers'
-fn _ECSs(self: *WorldManager) struct { *EManager.ECSManagerT, *GCManager.ECSManagerT, *PManager.ECSManagerT, *SManager.ECSManagerT, *CodeTimers.ECSManagerT } {
-    return .{ &self.mEManager.mECSManager, &self.mGCManager.mECSManager, &self.mPManager.mECSManager, &self.mSManager.mECSManager, &self.mCodeTimers.mECSManager };
+// the world's ECSs: its four object types', its code timers' and its UI elements'
+fn _ECSs(self: *WorldManager) struct { *EManager.ECSManagerT, *GCManager.ECSManagerT, *PManager.ECSManagerT, *SManager.ECSManagerT, *CodeTimers.ECSManagerT, *UIManager.ECSManagerT } {
+    return .{ &self.mEManager.mECSManager, &self.mGCManager.mECSManager, &self.mPManager.mECSManager, &self.mSManager.mECSManager, &self.mCodeTimers.mECSManager, &self.mUIManager.mECSManager };
 }
 
 /// One step of this world's physics, in each of its game steps
@@ -199,6 +209,8 @@ pub fn SetSyncCallback(self: *WorldManager, ctx: anytype, comptime handler: anyt
     self.mPManager.SetSyncCallback(ctx, handler);
     self.mSManager.SetSyncCallback(ctx, handler);
     self.mPhysicsManager.SetSyncCallback(ctx, handler);
+    self.mPointerEventManager.SetSyncCallback(ctx, handler);
+    self.mUIManager.SetSyncCallback(ctx, handler);
     self.mEventManager.SetSyncCallback(ctx, handler);
 }
 
@@ -223,7 +235,7 @@ pub fn RelinkRefs(self: *WorldManager, engine_context: *EngineContext) !void {
         if (player.GetComponentMut(OverlayComponent)) |overlay| overlay.Relink();
     }
 
-    //a popup reference is on its entity's UI element, in the UIManager's ECS that every world shares
+    //a popup reference is on its entity's UI element, in the UIManager's ECS
     const entity_ids = try self.GetEntityGroup(scratch_allocator, .{ .Component = UIElementComponent });
     for (entity_ids.items) |entity_id| {
         if (UIManager.GetUIComponentMut(self.GetEntity(entity_id), PopupRefComponent)) |popup_ref| popup_ref.Relink();
@@ -246,6 +258,10 @@ pub fn Deinit(self: *WorldManager, engine_context: *EngineContext) void {
     self.mPManager.Deinit(engine_context);
     self.mSManager.Deinit(engine_context);
     self.mCodeTimers.Deinit(engine_context);
+    //after the entities, whose UI elements ask it to be deleted as they go
+    self.mUIManager.Deinit(engine_context);
+    self.mPointerSystem.Deinit(self.Keep());
+    self.mPointerEventManager.Deinit(self.Keep());
     self.mRandom.Deinit(self.Keep());
     self.mPhysicsManager.Deinit(self.Keep());
     self.mEventManager.Deinit(self.Keep());
@@ -388,6 +404,13 @@ pub fn clearAndFree(self: *WorldManager, engine_context: *EngineContext, options
         .PManager => self.mPManager.clearAndFree(engine_context),
         .SManager => self.mSManager.clearAndFree(engine_context),
     }
+
+    //what was open, typed into, hovered and held is about the entities that went, and their UI elements go with them
+    if (options == .All or options == .EManager) {
+        self.mUIManager.clearAndFree(engine_context);
+        self.mPointerSystem.Reset();
+        self.mPointerEventManager.EventsReset(self.Keep(), .ClearAndFree);
+    }
 }
 
 pub fn Copy(self: *WorldManager, engine_context: *EngineContext, other_world: *WorldManager) !void {
@@ -404,8 +427,8 @@ pub fn Copy(self: *WorldManager, engine_context: *EngineContext, other_world: *W
     //ids carry over, so only the manager has to change, and only once all four managers are across
     other_world.RetargetHandles();
 
-    //every copied UIElementComponent was copied with an element of its own, which has to be told whose it is
-    try engine_context.mUIManager.AdoptWorld(engine_context, other_world);
+    //every copied UIElementComponent still has to get a UI element of its own, in the copy's UI land
+    try other_world.mUIManager.AdoptAll(engine_context);
 
     //its overlays measure the screen the same way
     other_world.mOverlayScaleMode = self.mOverlayScaleMode;
@@ -515,6 +538,8 @@ pub fn ProcessDeletes(self: *WorldManager, engine_context: *EngineContext) !void
     try self.ProcessEvents(PEventData, .EndOfFrame, engine_context, &callback_list);
     try self.ProcessEvents(EEventData, .EndOfFrame, engine_context, &callback_list);
     try self.ProcessEvents(ECSEventData, .EndOfFrame, engine_context, &callback_list);
+    //last, so the UI element of an entity that went here goes with it
+    try self.mUIManager.ProcessDeletes(engine_context);
 }
 
 /// A new scene, player or game context with no components, for one whose components all come from somewhere else

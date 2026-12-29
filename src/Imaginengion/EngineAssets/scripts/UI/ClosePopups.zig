@@ -10,11 +10,10 @@ const ClosePopups = @This();
 /// WidgetActions.ClosePopups). Put the item's own script on it too, for what picking it does
 /// Hands the click on (.Continue): the entity's own scripts and the ones it is inside still hear it
 pub fn OnPointerEvent(_: *ClosePopups, engine_context: *EngineContext, owner: Entity, event: *const PointerEvent) ScriptResult {
-    _ = owner;
     switch (event.*) {
         .PointerClicked => |click| {
             if (click.mButton == .BUTTON_LEFT) {
-                WidgetActions.ClosePopups(engine_context) catch |err| std.log.err("ClosePopups script: {s}", .{@errorName(err)});
+                WidgetActions.ClosePopups(engine_context, owner) catch |err| std.log.err("ClosePopups script: {s}", .{@errorName(err)});
             }
         },
         else => {},

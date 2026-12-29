@@ -7,10 +7,10 @@ const Entity = @import("Entity.zig");
 const ECSCore = @import("ECSObject.zig").Core;
 const UIElement = @This();
 
-/// The UI side of an entity that has UI: where its UI-only components live (UIComponents.zig), in the UIManager's ECS
+/// The UI side of an entity that has UI: where its UI-only components live (UIComponents.zig), in its world's UIManager
 /// rather than on the entity. The entity reaches it through its UIElementComponent and the element points back at the
-/// entity (ElementOwnerComponent), the way an AudioComponent and its voices know each other. Like a Voice it points at
-/// its (engine level) manager directly, since elements for every world live in the one UIManager
+/// entity (ElementOwnerComponent), the way an AudioComponent and its voices know each other. It points at
+/// its manager directly, which is a part of the world its entity is in (UIManager.World)
 pub const Type = u32;
 pub const NullObject: Type = std.math.maxInt(Type);
 
@@ -29,7 +29,7 @@ pub fn GetOwner(self: UIElement) Entity {
     return self.GetComponent(ElementOwnerComponent).?.mOwner;
 }
 
-/// Deletes the element at the end of the frame
+/// Deletes the element with its world's next deletes
 pub fn Delete(self: UIElement, engine_context: *EngineContext) !void {
     try self.mManager.DeleteElement(engine_context, self);
 }

@@ -146,7 +146,7 @@ pub fn Update(self: *ComponentsPanel, engine_context: *EngineContext, selected: 
 
     const present = PresentOf(object);
     const layer_names = NamesVersion(engine_context);
-    const stale = if (self.mBuiltFor) |built| !built.Eq(object) or present != self.mBuiltPresent or layer_names != self.mBuiltLayerNames or DataVersion(object) != self.mBuiltData or !std.meta.eql(OwnedOf(object), self.mBuiltOwned) or EnumFileChanged(engine_context, object) or self.TakeRebuild(engine_context) else true;
+    const stale = if (self.mBuiltFor) |built| !built.Eq(object) or present != self.mBuiltPresent or layer_names != self.mBuiltLayerNames or DataVersion(object) != self.mBuiltData or !std.meta.eql(OwnedOf(object), self.mBuiltOwned) or EnumFileChanged(engine_context, object) or self.TakeRebuild() else true;
     if (stale) try self.Rebuild(engine_context, object, present);
     try WidgetActions.ShowLine(engine_context, self.mTitle, object.Name());
     try WidgetActions.ShowLine(engine_context, self.mMessage, if (present == 0) "No components yet. Right click to add one" else "");
@@ -160,13 +160,14 @@ pub fn FocusName(self: *const ComponentsPanel, engine_context: *EngineContext) !
     const name: *anyopaque = switch (built) {
         inline else => |object| object.GetComponentMut(NameComponent) orelse return false,
     };
-    var widgets = try engine_context.mUIManager.Elements(engine_context.Scratch(), FieldBindingComponent, null);
+    const ui_manager = &engine_context.mEditorWorld.mUIManager;
+    var widgets = try ui_manager.Elements(engine_context.Scratch(), FieldBindingComponent);
     while (widgets.Next()) |owned| {
         const binding = owned.Element.GetComponent(FieldBindingComponent).?;
         if (binding.mClear != null or binding.mCopies) continue;
         if (binding.mResolve(binding.mObject) != name) continue;
         const field = owned.Owner;
-        const focus = &engine_context.mUIManager.mFocusSystem;
+        const focus = &ui_manager.mFocusSystem;
         if (!try focus.Focus(engine_context, field)) return false;
         try WidgetActions.SetText(engine_context, field, "");
         focus.mCaret = 0;
@@ -376,14 +377,14 @@ fn EnumFileChanged(engine_context: *EngineContext, object: SelectedObject) bool 
 }
 
 /// Whether the selected object's list asked to be built again, by a field that decides what else is shown
-fn TakeRebuild(self: *ComponentsPanel, engine_context: *EngineContext) bool {
+fn TakeRebuild(self: *ComponentsPanel) bool {
     const root = switch (self.mBuiltFor.?) {
         .entity => self.mEntityList.mRoot,
         .scene_layer => self.mSceneList.mRoot,
         .player => self.mPlayerList.mRoot,
         .gamecontext => self.mGameContextList.mRoot,
     } orelse return false;
-    return engine_context.mUIManager.TakeRebuild(root);
+    return UIManager.Of(root).TakeRebuild(root);
 }
 
 /// Which of its list's components the object has, as bits

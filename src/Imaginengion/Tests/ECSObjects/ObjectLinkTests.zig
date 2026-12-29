@@ -32,7 +32,6 @@ const TestWorld = struct {
             .concurrent_limit = .nothing,
             .async_limit = .nothing,
         });
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         try engine_context.mSimulateWorld.Init(engine_context);
         return self;
@@ -42,7 +41,6 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         engine_context.mSimulateWorld.Deinit(engine_context);
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         engine_context.mSerializer.Deinit(engine_context.Keep());
         _ = engine_context._Internal.KeepHeap.deinit();
         self.mTmpDir.cleanup();

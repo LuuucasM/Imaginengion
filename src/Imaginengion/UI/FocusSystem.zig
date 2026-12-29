@@ -1,4 +1,4 @@
-//! Who has the keyboard: the one text input (an entity whose UI element has a TextInputComponent) being typed into, and
+//! Who has the keyboard in a world: the one text input (an entity whose UI element has a TextInputComponent) being typed into, and
 //! the typing itself. Part of the UIManager.
 //!   - focus: the left button going down on a text input, on anything inside one, or on the box it sits directly in
 //!     (a text field's padding, or the empty room past its text) gives it the keyboard; or a
@@ -67,10 +67,6 @@ mOriginal: std.ArrayList(u8) = .empty,
 mCaretEntity: ?Entity = null,
 /// Since the caret last moved or the text last changed: it shows straight away after either, then blinks
 mBlinkTime: f32 = 0,
-/// Whether this turned the window's typed text on, so it knows to turn it off again. Only Update touches the window:
-/// a script calls into its own copy of the engine, which can't reach the window's library
-mTextInputOn: bool = false,
-
 pub fn Deinit(self: *FocusSystem, keep_allocator: std.mem.Allocator) void {
     self.mOriginal.deinit(keep_allocator);
     self.* = .empty;
@@ -82,7 +78,7 @@ pub fn Reset(self: *FocusSystem, engine_context: *EngineContext) void {
     self.mCaretEntity = null;
     self.mCaret = 0;
     self.mOriginal.clearRetainingCapacity();
-    ReleaseKeyboard(engine_context);
+    UIManager.SyncKeyboardTaken(engine_context);
 }
 
 /// The text input that has the keyboard, null if none does
@@ -182,12 +178,12 @@ pub fn Focus(self: *FocusSystem, engine_context: *EngineContext, entity: Entity)
     self.mCaret = text.mText.items.len;
     self.mBlinkTime = 0;
     self.mOriginal.clearRetainingCapacity();
-    try self.mOriginal.appendSlice(engine_context.Keep(), text.mText.items);
+    try self.mOriginal.appendSlice(self.UI().Keep(), text.mText.items);
 
     try entity.SetTag(engine_context, FocusedTag, true);
-    //typed text is turned on by the next Update
+    //typed text is turned on after the next layout (UIManager.UpdateAfterLayout)
     engine_context.mInputManager.mKeyboardTaken = true;
-    try engine_context.mUIManager.SendToChain(engine_context, entity, .FocusGained);
+    try self.UI().SendToChain(engine_context, entity, .FocusGained);
     return true;
 }
 
@@ -196,7 +192,7 @@ pub fn EndEdit(self: *FocusSystem, engine_context: *EngineContext, how: EndHow) 
     const focused = self.mFocused orelse return;
     try engine_context.mTransactions.MarkIrrevocable("a text input's edit ended");
     self.mFocused = null;
-    ReleaseKeyboard(engine_context);
+    UIManager.SyncKeyboardTaken(engine_context);
 
     if (self.mCaretEntity) |caret| {
         if (caret.IsActive()) try caret.Delete(engine_context);
@@ -205,7 +201,7 @@ pub fn EndEdit(self: *FocusSystem, engine_context: *EngineContext, how: EndHow) 
 
     if (!focused.IsActive()) return;
     switch (how) {
-        .Submit => try engine_context.mUIManager.SendToChain(engine_context, focused, .TextSubmitted),
+        .Submit => try self.UI().SendToChain(engine_context, focused, .TextSubmitted),
         .Revert => if (focused.GetComponentMut(TextComponent)) |text| {
             if (!std.mem.eql(u8, text.mText.items, self.mOriginal.items)) {
                 try text.SetText(focused.KeepFor(TextComponent), self.mOriginal.items);
@@ -214,7 +210,7 @@ pub fn EndEdit(self: *FocusSystem, engine_context: *EngineContext, how: EndHow) 
         },
     }
     try focused.SetTag(engine_context, FocusedTag, false);
-    try engine_context.mUIManager.SendToChain(engine_context, focused, .FocusLost);
+    try self.UI().SendToChain(engine_context, focused, .FocusLost);
 }
 
 /// A key went down (or repeated, from being held) and it is the focused text input's turn at it
@@ -273,7 +269,6 @@ pub const Update = struct {
     pub const Name = "FocusUpdate";
 
     pub fn Run(engine_context: *EngineContext, self: *FocusSystem) !void {
-        defer self.SyncTextInput(engine_context);
         const focused = self.mFocused orelse return;
         if (!focused.IsActive()) {
             //deleted while being typed into, and its caret with it: there is no one left to tell
@@ -360,22 +355,10 @@ fn WrapWidth(text: *const TextComponent) f32 {
 fn Changed(self: *FocusSystem, engine_context: *EngineContext, focused: Entity) !void {
     self.mBlinkTime = 0;
     try focused.MarkLayoutDirty(engine_context);
-    try engine_context.mUIManager.SendToChain(engine_context, focused, .TextChanged);
+    try self.UI().SendToChain(engine_context, focused, .TextChanged);
 }
 
-/// Typed text is turned off by the next Update
-fn ReleaseKeyboard(engine_context: *EngineContext) void {
-    engine_context.mInputManager.mKeyboardTaken = false;
-}
-
-/// The window's typed text on while a text input has the keyboard, and off again once it doesn't
-fn SyncTextInput(self: *FocusSystem, engine_context: *EngineContext) void {
-    if (self.Focused() != null) {
-        if (self.mTextInputOn) return;
-        engine_context.mAppWindow.StartTextInput();
-        self.mTextInputOn = true;
-    } else if (self.mTextInputOn) {
-        engine_context.mAppWindow.StopTextInput();
-        self.mTextInputOn = false;
-    }
+/// The UI this is part of
+fn UI(self: *FocusSystem) *UIManager {
+    return @fieldParentPtr("mFocusSystem", self);
 }

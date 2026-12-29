@@ -40,6 +40,11 @@ pub fn Deinit(self: *BindingSystem, keep_allocator: std.mem.Allocator) void {
     self.mRebuild.deinit(keep_allocator);
 }
 
+/// Forgets every inspector asked to be built again, for when the world they are in is cleared
+pub fn Reset(self: *BindingSystem) void {
+    self.mRebuild.clearRetainingCapacity();
+}
+
 /// Whether the inspector `root` was asked to be built again, which it no longer is once this has said so
 pub fn TakeRebuild(self: *BindingSystem, root: Entity) bool {
     for (self.mRebuild.items, 0..) |asked, i| {
@@ -55,14 +60,15 @@ pub fn TakeRebuild(self: *BindingSystem, root: Entity) bool {
 pub const Update = struct {
     pub const Name = "BindingUpdate";
 
-    pub fn Run(engine_context: *EngineContext, _: *BindingSystem) !void {
-        var widgets = try engine_context.mUIManager.Elements(engine_context.Scratch(), FieldBindingComponent, null);
+    pub fn Run(engine_context: *EngineContext, self: *BindingSystem) !void {
+        const ui_manager: *UIManager = @fieldParentPtr("mBindingSystem", self);
+        var widgets = try ui_manager.Elements(engine_context.Scratch(), FieldBindingComponent);
         while (widgets.Next()) |owned| {
             const widget = owned.Owner;
             const binding = owned.Element.GetComponent(FieldBindingComponent).?.*;
             //a Clear menu item only writes, and a Copy one only reads when clicked
             if (binding.mClear != null or binding.mCopies) continue;
-            if (IsBeingEdited(engine_context, widget)) continue;
+            if (IsBeingEdited(widget)) continue;
             const field = FieldOf(binding) orelse continue;
             const value = Shown(binding, binding.mAccess.Read(field));
             if (binding.mFolds) {
@@ -130,7 +136,7 @@ fn Write(self: *BindingSystem, engine_context: *EngineContext, binding: FieldBin
         for (self.mRebuild.items) |asked| {
             if (asked.Eq(root)) return;
         }
-        try self.mRebuild.append(engine_context.Keep(), root);
+        try self.mRebuild.append(root.mManager.Keep(), root);
     }
 }
 
@@ -273,8 +279,8 @@ fn SameRotation(a: Quat(f32), b: Quat(f32)) bool {
 }
 
 /// Whether a widget, or anything in it, is being typed into or dragged: then it is the player's, not the field's
-pub fn IsBeingEdited(engine_context: *EngineContext, widget: Entity) bool {
-    const ui_manager = &engine_context.mUIManager;
+pub fn IsBeingEdited(widget: Entity) bool {
+    const ui_manager = UIManager.Of(widget);
     if (ui_manager.mFocusSystem.Focused()) |focused| {
         if (focused.IsInside(widget)) return true;
     }

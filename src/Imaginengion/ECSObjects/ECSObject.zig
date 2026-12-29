@@ -127,8 +127,6 @@ pub fn Core(comptime Self: type) type {
                     @field(component, field_name).mManager = &engine_context.mAssetManager;
                 } else if (field_type == Bus) {
                     @field(component, field_name).mManager = &engine_context.mAudioManager;
-                } else if (field_type == UIElement) {
-                    @field(component, field_name).mManager = &engine_context.mUIManager;
                 } else if (comptime @FieldType(Self, "mManager") == *WorldManager and (field_type == Entity or
                     field_type == GameContext or
                     field_type == Player or

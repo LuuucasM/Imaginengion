@@ -95,10 +95,10 @@ pub const OnUIEvent = struct {
 pub const Update = struct {
     pub const Name = "NumberFieldUpdate";
 
-    pub fn Run(engine_context: *EngineContext, _: *NumberFieldSystem) !void {
-        const ui_manager = &engine_context.mUIManager;
+    pub fn Run(engine_context: *EngineContext, self: *NumberFieldSystem) !void {
+        const ui_manager: *UIManager = @fieldParentPtr("mNumberFieldSystem", self);
         const focused = ui_manager.mFocusSystem.Focused();
-        var fields = try ui_manager.Elements(engine_context.Scratch(), NumberFieldComponent, null);
+        var fields = try ui_manager.Elements(engine_context.Scratch(), NumberFieldComponent);
         while (fields.Next()) |owned| {
             const field = owned.Owner;
             const label = LabelOf(field) orelse continue;
@@ -112,7 +112,7 @@ pub const Update = struct {
 fn Drag(self: *NumberFieldSystem, engine_context: *EngineContext, field: Entity, units: f32) !void {
     if (units == 0) return;
     //a field being typed into keeps its value until the edit ends
-    if (engine_context.mUIManager.mFocusSystem.Focused()) |focused| {
+    if (UIManager.Of(field).mFocusSystem.Focused()) |focused| {
         if (LabelOf(field)) |label| {
             if (focused.Eq(label)) return;
         }
@@ -121,7 +121,7 @@ fn Drag(self: *NumberFieldSystem, engine_context: *EngineContext, field: Entity,
     const attrib = field.GetComponent(AttribComponent) orelse return;
     if (attrib.mData == .bool) return;
 
-    const fine = engine_context.mPointerSystem.mInput.Shift;
+    const fine = field.mManager.mPointerSystem.mInput.Shift;
     const step = StepOf(settings, attrib.mData) * if (fine) FINE_FACTOR else 1;
     const wanted = settings.Clamp(attrib.mData.AsFloat(f64) + self.mRemainder + @as(f64, units) * step);
     try SetValue(engine_context, field, wanted);
@@ -144,7 +144,7 @@ pub fn SetValue(engine_context: *EngineContext, field: Entity, number: f64) !voi
     const settings = UIManager.GetUIComponent(field, NumberFieldComponent) orelse return;
     const before = attrib.mData;
     attrib.mData.SetFromFloat(settings.Clamp(number));
-    if (!std.meta.eql(before, attrib.mData)) try engine_context.mUIManager.SendToChain(engine_context, field, .ValueChanged);
+    if (!std.meta.eql(before, attrib.mData)) try UIManager.Of(field).SendToChain(engine_context, field, .ValueChanged);
 }
 
 /// How a value is shown: a float with the field's decimals, the whole numbers as they are

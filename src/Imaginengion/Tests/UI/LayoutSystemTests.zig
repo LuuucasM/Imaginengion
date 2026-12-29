@@ -48,7 +48,6 @@ const TestWorld = struct {
         const self = try std.heap.page_allocator.create(TestWorld);
         self.* = .{ .mEngineContext = try std.heap.page_allocator.create(EngineContext) };
         self.mEngineContext.* = .{};
-        try self.mEngineContext.mUIManager.Init(self.mEngineContext);
         try self.mEngineContext.mEditorWorld.Init(self.mEngineContext);
         return self;
     }
@@ -67,7 +66,6 @@ const TestWorld = struct {
         });
         //no Setup: its default assets need the GPU
         try engine_context.mAssetManager.Init(engine_context);
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
 
         const asset_manager = &engine_context.mAssetManager;
@@ -92,7 +90,6 @@ const TestWorld = struct {
     fn Deinit(self: *TestWorld) void {
         const engine_context = self.mEngineContext;
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         //after the world: its texts let go of the font as they go
         if (self.mFont != null) {
             const keep_allocator = engine_context.Keep();

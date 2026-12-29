@@ -60,8 +60,6 @@ const TestWorld = struct {
 
     fn Deinit(self: *TestWorld) void {
         const engine_context = self.mEngineContext;
-        engine_context.mPointerSystem.Deinit(engine_context.Keep());
-        engine_context.mPointerEventManager.Deinit(engine_context.Keep());
         engine_context.mEditorWorld.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
@@ -69,18 +67,18 @@ const TestWorld = struct {
     }
 
     fn Hover(self: *TestWorld, target: ?Entity) !void {
-        try self.mEngineContext.mPointerSystem.Update(self.mEngineContext, .{ .Target = target });
+        try self.mEngineContext.mEditorWorld.mPointerSystem.Update(self.mEngineContext, .{ .Target = target });
     }
 
     /// The mouse at `pixel` of a width x height view whose camera sits at the origin looking down -z, over `target`
     fn MoveTo(self: *TestWorld, target: ?Entity, pixel: Vec2(f32), width: f32, height: f32) !void {
-        try self.mEngineContext.mPointerSystem.Update(self.mEngineContext, .{ .Target = target, .Pixel = pixel, .View = ViewThrough(pixel, width, height) });
+        try self.mEngineContext.mEditorWorld.mPointerSystem.Update(self.mEngineContext, .{ .Target = target, .Pixel = pixel, .View = ViewThrough(pixel, width, height) });
     }
 
     /// The events sent since the last call, the way the frame's processing empties them
     fn TakeEvents(self: *TestWorld) ![]EntityPointerEvent {
         const engine_context = self.mEngineContext;
-        const queued = engine_context.mPointerEventManager.mEventsArray.getPtr(.Pointer);
+        const queued = engine_context.mEditorWorld.mPointerEventManager.mEventsArray.getPtr(.Pointer);
         const taken = try engine_context.Scratch().dupe(EntityPointerEvent, queued.items);
         queued.clearRetainingCapacity();
         return taken;
@@ -130,7 +128,7 @@ test "a disabled entity and what is inside it are passed by: the pointer is over
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const pointer = &engine_context.mPointerSystem;
+    const pointer = &engine_context.mEditorWorld.mPointerSystem;
     _ = try world.mPlay.AddComponent(engine_context, DisabledTag{});
 
     try world.Hover(world.mLabel);
@@ -186,7 +184,7 @@ test "a click in place clicks the whole chain, with how many times and what was 
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const pointer = &engine_context.mPointerSystem;
+    const pointer = &engine_context.mEditorWorld.mPointerSystem;
     const chain = [_]Entity{ world.mLabel, world.mPlay, world.mMenu };
 
     try world.Hover(world.mLabel);
@@ -213,7 +211,7 @@ test "a release goes to what was pressed, and a click only to what was under the
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const pointer = &engine_context.mPointerSystem;
+    const pointer = &engine_context.mEditorWorld.mPointerSystem;
     const pressed_chain = [_]Entity{ world.mLabel, world.mPlay, world.mMenu };
 
     //down on the Play button's label, then across to Quit before letting go
@@ -239,7 +237,7 @@ test "an entity held by two buttons stays pressed until both are up" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const pointer = &engine_context.mPointerSystem;
+    const pointer = &engine_context.mEditorWorld.mPointerSystem;
 
     try world.Hover(world.mQuit);
     try pointer.OnPressed(engine_context, .BUTTON_LEFT);
@@ -287,7 +285,7 @@ test "a press that barely moves is still a click, and no drag" {
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const pointer = &engine_context.mPointerSystem;
+    const pointer = &engine_context.mEditorWorld.mPointerSystem;
 
     try world.MoveTo(world.mQuit, .{ .x = 960, .y = 540 }, 1920, 1080);
     try pointer.OnPressed(engine_context, .BUTTON_LEFT);
@@ -307,7 +305,7 @@ test "a drag on an overlay is in canvas units, goes to the whole chain, and is n
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const pointer = &engine_context.mPointerSystem;
+    const pointer = &engine_context.mEditorWorld.mPointerSystem;
     const chain = [_]Entity{ world.mLabel, world.mPlay, world.mMenu };
 
     //scale with screen at 1080p is one canvas unit per pixel
@@ -352,7 +350,7 @@ test "the same drag across the screen is the same drag in canvas units at any re
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const pointer = &engine_context.mPointerSystem;
+    const pointer = &engine_context.mEditorWorld.mPointerSystem;
 
     //a third of the way across a 720p view, which is 1.5 canvas units per pixel under scale with screen
     try world.MoveTo(world.mQuit, .{ .x = 640, .y = 360 }, 1280, 720);
@@ -367,7 +365,7 @@ test "a drag waits while there is no view to follow the pointer through, then ca
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const pointer = &engine_context.mPointerSystem;
+    const pointer = &engine_context.mEditorWorld.mPointerSystem;
 
     try world.MoveTo(world.mQuit, .{ .x = 960, .y = 540 }, 1920, 1080);
     try pointer.OnPressed(engine_context, .BUTTON_LEFT);
@@ -388,7 +386,7 @@ test "a drag on something in the world is in world units, across a plane facing 
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const pointer = &engine_context.mPointerSystem;
+    const pointer = &engine_context.mEditorWorld.mPointerSystem;
 
     const level = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
     const crate = try level.CreateEntity(engine_context, Entity.DefaultConfig);
@@ -413,7 +411,7 @@ fn PickUpPlay(world: *TestWorld, over: ?Entity) !void {
     _ = try world.mPlay.AddComponent(engine_context, DragSourceComponent{});
     _ = try world.mPlay.AddComponent(engine_context, ShapeComponent{});
     try world.MoveTo(world.mLabel, .{ .x = 960, .y = 540 }, 1920, 1080);
-    try engine_context.mPointerSystem.OnPressed(engine_context, .BUTTON_LEFT);
+    try engine_context.mEditorWorld.mPointerSystem.OnPressed(engine_context, .BUTTON_LEFT);
     try world.MoveTo(over, .{ .x = 1000, .y = 540 }, 1920, 1080);
     _ = try world.TakeEvents();
 }
@@ -422,7 +420,7 @@ test "a drag source held over a target that takes it lights it up, and letting g
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const pointer = &engine_context.mPointerSystem;
+    const pointer = &engine_context.mEditorWorld.mPointerSystem;
     _ = try world.mQuit.AddComponent(engine_context, DropTargetComponent.Accepting(&.{ShapeComponent}));
 
     try PickUpPlay(world, world.mQuit);
@@ -445,7 +443,7 @@ test "a target that takes something else stays dark and gets no drop" {
 
     try PickUpPlay(world, world.mQuit);
     try std.testing.expect(!world.mQuit.HasComponent(DropHoverTag));
-    try engine_context.mPointerSystem.OnReleased(engine_context, .BUTTON_LEFT);
+    try engine_context.mEditorWorld.mPointerSystem.OnReleased(engine_context, .BUTTON_LEFT);
     try ExpectSent(try world.TakeEvents(), .PointerDropped, &.{});
 }
 
@@ -471,7 +469,7 @@ test "only a drag that starts on a source carries anything, and only with the le
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const pointer = &engine_context.mPointerSystem;
+    const pointer = &engine_context.mEditorWorld.mPointerSystem;
     _ = try world.mMenu.AddComponent(engine_context, DropTargetComponent.Accepting(&.{ShapeComponent}));
     _ = try world.mQuit.AddComponent(engine_context, ShapeComponent{});
 
@@ -504,7 +502,7 @@ test "a source deleted mid drag drops nothing" {
     try world.MoveTo(world.mQuit, .{ .x = 1010, .y = 540 }, 1920, 1080);
     try std.testing.expect(!world.mQuit.HasComponent(DropHoverTag));
 
-    try engine_context.mPointerSystem.OnReleased(engine_context, .BUTTON_LEFT);
+    try engine_context.mEditorWorld.mPointerSystem.OnReleased(engine_context, .BUTTON_LEFT);
     try ExpectSent(try world.TakeEvents(), .PointerDropped, &.{});
 }
 
@@ -512,7 +510,7 @@ test "everything that takes what is carried is ready for the whole drag, whereve
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const pointer = &engine_context.mPointerSystem;
+    const pointer = &engine_context.mEditorWorld.mPointerSystem;
     _ = try world.mQuit.AddComponent(engine_context, DropTargetComponent.Accepting(&.{ShapeComponent}));
     _ = try world.mMenu.AddComponent(engine_context, DropTargetComponent.Accepting(&.{TextComponent}));
 
@@ -540,7 +538,7 @@ test "a target that turns up during a drag is ready, one that goes away is forgo
     try world.mQuit.Delete(engine_context);
     try world.EndFrame();
     try world.MoveTo(null, .{ .x = 1020, .y = 540 }, 1920, 1080);
-    try engine_context.mPointerSystem.OnReleased(engine_context, .BUTTON_LEFT);
+    try engine_context.mEditorWorld.mPointerSystem.OnReleased(engine_context, .BUTTON_LEFT);
     try std.testing.expect(!world.mMenu.HasComponent(DropReadyTag));
 }
 
@@ -611,7 +609,7 @@ test "dragging a file past a field that doesn't take it lands on the panel aroun
     _ = try world.mPlay.AddComponent(engine_context, try FileRefComponent.Init(world.mPlay.KeepFor(FileRefComponent), "Mover.zig", .Prj));
 
     try world.MoveTo(world.mPlay, .{ .x = 960, .y = 540 }, 1920, 1080);
-    try engine_context.mPointerSystem.OnPressed(engine_context, .BUTTON_LEFT);
+    try engine_context.mEditorWorld.mPointerSystem.OnPressed(engine_context, .BUTTON_LEFT);
     try world.MoveTo(world.mQuit, .{ .x = 1000, .y = 540 }, 1920, 1080);
 
     try std.testing.expect(!world.mQuit.HasComponent(DropReadyTag));

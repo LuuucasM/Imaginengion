@@ -99,7 +99,6 @@ const TestWorld = struct {
         try engine_context.mAssetManager.Init(engine_context);
         try engine_context.mAssetWorld.Init(engine_context);
         engine_context.mAssetEntityScene = try engine_context.mAssetWorld.NewScene(engine_context, .GameLayer, Scene.BlankConfig);
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mGameWorld.Init(engine_context);
         try engine_context.mSimulateWorld.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
@@ -124,7 +123,6 @@ const TestWorld = struct {
         asset_manager.mEventManager.Deinit(keep_allocator);
         asset_manager.mCWDPath.deinit(keep_allocator);
         engine_context.mAssetWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
 
         _ = engine_context._Internal.KeepHeap.deinit();
         self.mTmpDir.cleanup();
@@ -194,14 +192,14 @@ const TestWorld = struct {
     /// `source` let go over `target`: the pointer system only drops on a target what it takes
     fn Drop(self: *TestWorld, source: Entity, target: Entity) !void {
         if (!PointerSystem.Takes(target.GetComponent(DropTargetComponent).?.*, source)) return;
-        try self.mEngineContext.mUIManager.OnPointerEvent(self.mEngineContext, .{ .mEntity = target, .mEvent = .{ .PointerDropped = .{ .mSource = source, .mPosition = .{ .x = 0, .y = 0, .z = 0 } } } });
+        try self.mEngineContext.mEditorWorld.mUIManager.OnPointerEvent(self.mEngineContext, .{ .mEntity = target, .mEvent = .{ .PointerDropped = .{ .mSource = source, .mPosition = .{ .x = 0, .y = 0, .z = 0 } } } });
     }
 
     /// A left click on the Clear item of `box`'s right-click menu
     fn Clear(self: *TestWorld, box: Entity) !void {
         var items = WidgetActions.PopupOf(box).?.GetIterator(.Child);
         const clear = items.next().?;
-        try self.mEngineContext.mUIManager.OnPointerEvent(self.mEngineContext, .{ .mEntity = clear, .mEvent = .{ .PointerClicked = .{ .mButton = .BUTTON_LEFT, .mClicks = 1, .mPosition = .{ .x = 0, .y = 0, .z = 0 }, .mTarget = clear } } });
+        try self.mEngineContext.mEditorWorld.mUIManager.OnPointerEvent(self.mEngineContext, .{ .mEntity = clear, .mEvent = .{ .PointerClicked = .{ .mButton = .BUTTON_LEFT, .mClicks = 1, .mPosition = .{ .x = 0, .y = 0, .z = 0 }, .mTarget = clear } } });
     }
 
     /// Something being dragged carrying a file, the way a Content Browser tile does
@@ -220,7 +218,7 @@ const TestWorld = struct {
     }
 
     fn ShowFields(self: *TestWorld) !void {
-        try self.mEngineContext.mSystems.RunSystem(BindingSystem.Update, self.mEngineContext, .{&self.mEngineContext.mUIManager.mBindingSystem});
+        try self.mEngineContext.mSystems.RunSystem(BindingSystem.Update, self.mEngineContext, .{&self.mEngineContext.mEditorWorld.mUIManager.mBindingSystem});
     }
 };
 

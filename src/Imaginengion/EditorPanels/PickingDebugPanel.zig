@@ -127,7 +127,9 @@ pub fn Update(self: *const PickingDebugPanel, engine_context: *EngineContext, ed
 /// running game's view while in Play, and into the editor's own UI otherwise: the editor camera's view is for
 /// selecting (the ray casts section), so there the scene's entities are never hovered
 fn PointerLines(self: *const PickingDebugPanel, engine_context: *EngineContext, editor_program: *const EditorProgram, lines: *Lines) !void {
-    const pointer_system = &engine_context.mPointerSystem;
+    //the world it points into: the game's while it is over a view of it, or else the editor's own
+    const world = if (editor_program.mPointerCamera) |camera| camera.mManager else &engine_context.mEditorWorld;
+    const pointer_system = &world.mPointerSystem;
     if (editor_program.mPointerCamera) |camera| {
         if (editor_program.IsEditorUICamera(camera)) {
             try lines.Add("Pointing into: the editor's own UI", .{});
@@ -146,14 +148,14 @@ fn PointerLines(self: *const PickingDebugPanel, engine_context: *EngineContext, 
     try lines.Add("Carrying: {s}", .{if (pointer_system.Carrying()) |source| EntityName(source) else "nothing"});
 
     var popup_names: std.ArrayList(u8) = .empty;
-    for (engine_context.mUIManager.mPopupSystem.OpenPopups(), 0..) |open, i| {
+    for (world.mUIManager.mPopupSystem.OpenPopups(), 0..) |open, i| {
         if (i > 0) try popup_names.appendSlice(lines.mAllocator, " > ");
         try popup_names.appendSlice(lines.mAllocator, if (open.mPopup.IsActive()) EntityName(open.mPopup) else "<gone>");
     }
     try lines.Add("Popups open: {s}", .{if (popup_names.items.len > 0) popup_names.items else "none"});
 
-    if (engine_context.mUIManager.mFocusSystem.Focused()) |focused| {
-        try lines.Add("Keyboard: typing into '{s}', caret at byte {d}", .{ EntityName(focused), engine_context.mUIManager.mFocusSystem.Caret() });
+    if (world.mUIManager.mFocusSystem.Focused()) |focused| {
+        try lines.Add("Keyboard: typing into '{s}', caret at byte {d}", .{ EntityName(focused), world.mUIManager.mFocusSystem.Caret() });
     } else {
         try lines.Add("Keyboard: nothing has it", .{});
     }

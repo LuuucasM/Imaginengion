@@ -34,7 +34,7 @@ pub const OnPointerEvent = struct {
         const entity = event.mEntity;
         switch (event.mEvent) {
             .PointerPressed => |pressed| if (pressed.mButton == .BUTTON_LEFT and UIManager.HasUIComponent(entity, RectPickerComponent)) {
-                const start = PointerSystem.LocalPoint(entity, pressed.mPosition, engine_context.mPointerSystem.mInput.View) orelse return;
+                const start = PointerSystem.LocalPoint(entity, pressed.mPosition, entity.mManager.mPointerSystem.mInput.View) orelse return;
                 self.mDragged = entity;
                 self.mDragStart = start;
                 self.mSent = false;
@@ -52,7 +52,7 @@ pub const OnPointerEvent = struct {
                 if (self.mSent and std.meta.eql(picked, picker.mPicked)) return;
                 self.mSent = true;
                 picker.mPicked = picked;
-                try engine_context.mUIManager.SendToChain(engine_context, entity, .ValueChanged);
+                try UIManager.Of(entity).SendToChain(engine_context, entity, .ValueChanged);
             },
             .PointerReleased => |released| if (released.mButton == .BUTTON_LEFT) {
                 self.mDragged = null;

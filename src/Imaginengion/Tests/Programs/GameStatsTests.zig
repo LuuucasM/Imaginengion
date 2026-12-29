@@ -27,14 +27,12 @@ test "Ctrl+Shift+F12 shows the profiler window over the game, kept over the game
     const engine_context = try std.heap.page_allocator.create(EngineContext);
     defer std.heap.page_allocator.destroy(engine_context);
     engine_context.* = .{};
-    try engine_context.mUIManager.Init(engine_context);
     try TestAssetManager.Init(engine_context);
     try engine_context.mGameWorld.Init(engine_context);
     var stats: GameStats = .{};
     defer {
         stats.mPanel.Deinit(engine_context.ProgramKeep());
         engine_context.mGameWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
     }

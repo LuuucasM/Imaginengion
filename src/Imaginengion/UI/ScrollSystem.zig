@@ -9,7 +9,6 @@ const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
 const Entity = @import("../ECSObjects/Entity.zig");
-const WorldManager = @import("../Core/WorldManager.zig");
 const EntityPointerEvent = @import("../Events/PointerEventData.zig").EntityEvent;
 const PointerSystem = @import("../Pointer/PointerSystem.zig");
 const UIManager = @import("UIManager.zig");
@@ -91,16 +90,16 @@ pub const OnPointerEvent = struct {
     }
 };
 
-/// Once a frame, after layout and before world transforms: every scrolling region in `worlds` (the ones whose UI is in
-/// use) whose children run past it gets a thumb along that edge, placed for how far it is scrolled, and one that no
-/// longer needs one loses it. A system run once over all of them:
+/// Once a frame, after layout and before world transforms: every scrolling region of `ui_manager`'s
+/// world whose children run past it gets a thumb along that edge, placed for how far it is scrolled, and one that no longer
+/// needs one loses it. A system run once over all of them:
 ///
-///     try engine_context.mSystems.RunSystem(ScrollSystem.Update, engine_context, .{ &ui.mScrollSystem, worlds });
+///     try engine_context.mSystems.RunSystem(ScrollSystem.Update, engine_context, .{ui});
 pub const Update = struct {
     pub const Name = "ScrollUpdate";
 
-    pub fn Run(engine_context: *EngineContext, _: *ScrollSystem, worlds: []const *WorldManager) !void {
-        var regions = try engine_context.mUIManager.Elements(engine_context.Scratch(), ScrollComponent, worlds);
+    pub fn Run(engine_context: *EngineContext, ui_manager: *UIManager) !void {
+        var regions = try ui_manager.Elements(engine_context.Scratch(), ScrollComponent);
         while (regions.Next()) |owned| {
             const element = owned.Element;
             const region = owned.Owner;

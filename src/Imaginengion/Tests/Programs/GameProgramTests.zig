@@ -38,7 +38,6 @@ const TestEngine = struct {
         try engine_context.mAssetManager.Init(engine_context);
         try engine_context.mAssetWorld.Init(engine_context);
         engine_context.mAssetEntityScene = try engine_context.mAssetWorld.NewScene(engine_context, .GameLayer, Scene.BlankConfig);
-        try engine_context.mUIManager.Init(engine_context);
         //the audio settings are one of the project's settings owners
         try engine_context.mAudioManager.InitMixer(engine_context);
         //the entries are made in here and saved, the game starts in the game world
@@ -64,7 +63,6 @@ const TestEngine = struct {
         asset_manager.mEventManager.Deinit(keep_allocator);
         asset_manager.mCWDPath.deinit(keep_allocator);
         engine_context.mAssetWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
 
         _ = engine_context._Internal.KeepHeap.deinit();
         self.mTmpDir.cleanup();

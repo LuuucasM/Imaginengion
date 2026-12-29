@@ -191,8 +191,8 @@ fn ShowRegion(self: *UVEditorPanel, engine_context: *EngineContext) !void {
     try RectPicker.ShowRects(engine_context, shown.Picker, &.{rect}, null);
 
     //a row being typed into or dragged is the user's until they are done with it
-    if (!BindingSystem.IsBeingEdited(engine_context, shown.Corner)) ShowRow(shown.Corner, .{ .x = rect.X, .y = rect.Y });
-    if (!BindingSystem.IsBeingEdited(engine_context, shown.Size)) ShowRow(shown.Size, .{ .x = rect.W, .y = rect.H });
+    if (!BindingSystem.IsBeingEdited(shown.Corner)) ShowRow(shown.Corner, .{ .x = rect.X, .y = rect.Y });
+    if (!BindingSystem.IsBeingEdited(shown.Size)) ShowRow(shown.Size, .{ .x = rect.W, .y = rect.H });
 }
 
 /// A row as wide as the window with `label` and two number fields named `names`, with `settings`

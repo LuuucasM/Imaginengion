@@ -52,7 +52,6 @@ const TestWorld = struct {
         self.* = .{ .mEngineContext = try std.heap.page_allocator.create(EngineContext) };
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         //as the editor has it (EditorProgram), so a theme's sizes are the overlay's own units (StyleSystem.ThemeUnit)
         engine_context.mEditorWorld.mOverlayScaleMode = .ConstantPixelSize;
@@ -65,7 +64,6 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         self.mTheme.Deinit(engine_context, engine_context.Keep());
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
         std.heap.page_allocator.destroy(self);
@@ -86,12 +84,12 @@ const TestWorld = struct {
 
     fn Update(self: *TestWorld) !void {
         //no plain texture to fill with: there are no assets here
-        try self.mEngineContext.mSystems.RunSystem(StyleSystem.Update, self.mEngineContext, .{ &self.mEngineContext.mUIManager.mStyleSystem, &self.mTheme, AssetHandle.uninit, false });
+        try self.mEngineContext.mSystems.RunSystem(StyleSystem.Update, self.mEngineContext, .{ &self.mEngineContext.mEditorWorld.mUIManager.mStyleSystem, &self.mTheme, AssetHandle.uninit, false });
     }
 
     /// The style pass for a theme that is new or was just read again
     fn UpdateAll(self: *TestWorld) !void {
-        try self.mEngineContext.mSystems.RunSystem(StyleSystem.Update, self.mEngineContext, .{ &self.mEngineContext.mUIManager.mStyleSystem, &self.mTheme, AssetHandle.uninit, true });
+        try self.mEngineContext.mSystems.RunSystem(StyleSystem.Update, self.mEngineContext, .{ &self.mEngineContext.mEditorWorld.mUIManager.mStyleSystem, &self.mTheme, AssetHandle.uninit, true });
     }
 };
 
@@ -375,7 +373,7 @@ test "the engine's default theme reads, with every style the editor's look needs
     //no Setup: its default assets need the GPU. The theme's fonts are only looked up, not loaded
     try engine_context.mAssetManager.Init(engine_context);
 
-    const contents = try std.Io.Dir.cwd().readFileAlloc(engine_context.Io(), UIManager.DEFAULT_THEME_PATH, engine_context.Scratch(), .unlimited);
+    const contents = try std.Io.Dir.cwd().readFileAlloc(engine_context.Io(), @import("../../UI/UITheme.zig").DEFAULT_THEME_PATH, engine_context.Scratch(), .unlimited);
     var theme: ThemeAsset = .{};
     try theme.FromJson(engine_context, engine_context.Keep(), contents);
     for ([_][]const u8{ "Window", "Header", "Button", "Field", "Tab", "Title", "Popup", "Text", "Caret", "Scrollbar", "AxisX", "AxisY", "AxisZ", "AxisW", "Checkbox", "Separator", "Swatch", "TextDim", "Shortcut", "MenuBar", "MenuCheck", "Arrow", "Grip" }) |name| {
@@ -413,14 +411,12 @@ test "a style names a theme file of its own, and is taken out of it instead of t
     });
     //no Setup: its default assets need the GPU
     try engine_context.mAssetManager.Init(engine_context);
-    try engine_context.mUIManager.Init(engine_context);
     try engine_context.mEditorWorld.Init(engine_context);
     var editor_theme = ThemeAsset{};
     try editor_theme.FromJson(engine_context, engine_context.Keep(), THEME);
     defer {
         editor_theme.Deinit(engine_context, engine_context.Keep());
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         const asset_manager = &engine_context.mAssetManager;
         asset_manager.mECSManager.Deinit(engine_context);
         asset_manager.mUUIDToWorldID.deinit(keep_allocator);
@@ -441,10 +437,10 @@ test "a style names a theme file of its own, and is taken out of it instead of t
     try UIManager.Style(engine_context, entity, "Button");
     UIManager.GetUIComponentMut(entity, StyleComponent).?.mTheme = try engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = rel_path, .path_type = .Eng } });
 
-    try engine_context.mSystems.RunSystem(StyleSystem.Update, engine_context, .{ &engine_context.mUIManager.mStyleSystem, &editor_theme, AssetHandle.uninit, false });
+    try engine_context.mSystems.RunSystem(StyleSystem.Update, engine_context, .{ &engine_context.mEditorWorld.mUIManager.mStyleSystem, &editor_theme, AssetHandle.uninit, false });
     try ExpectColor(.{ 1, 0, 0, 1 }, entity.GetComponent(SurfaceComponent).?.mTexOptions.mColor);
     //read in, and so watched for its file changing
-    try std.testing.expect(!engine_context.mUIManager.mStyleSystem.ThemesReread(engine_context));
+    try std.testing.expect(!engine_context.mEditorWorld.mUIManager.mStyleSystem.ThemesReread(engine_context));
 }
 
 test "a drop target shows the theme's DropTarget border during a drag, then its own style's again" {

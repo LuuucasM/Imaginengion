@@ -39,7 +39,6 @@ const TestWorld = struct {
         self.* = .{ .mEngineContext = try std.heap.page_allocator.create(EngineContext) };
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
-        try engine_context.mUIManager.Init(engine_context);
         try TestAssetManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         try engine_context.mSimulateWorld.Init(engine_context);
@@ -50,10 +49,8 @@ const TestWorld = struct {
 
     fn Deinit(self: *TestWorld) void {
         const engine_context = self.mEngineContext;
-        engine_context.mPointerSystem.Deinit(engine_context.Keep());
         engine_context.mSimulateWorld.Deinit(engine_context);
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
@@ -66,7 +63,7 @@ const TestWorld = struct {
 
     /// The ValueChanged events sent since the last call: who each went to
     fn TakeValueChanged(self: *TestWorld) ![]Entity {
-        const queued = self.mEngineContext.mUIManager.mEventManager.mEventsArray.getPtr(.UI);
+        const queued = self.mEngineContext.mEditorWorld.mUIManager.mEventManager.mEventsArray.getPtr(.UI);
         var to: std.ArrayList(Entity) = .empty;
         for (queued.items) |event| {
             const entity_event = switch (event) {
@@ -140,7 +137,7 @@ test "an opener opens the popup it names against itself and closes it again, and
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const popups = &engine_context.mUIManager.mPopupSystem;
+    const popups = &engine_context.mEditorWorld.mUIManager.mPopupSystem;
     const pair = try world.PopupAndOpener();
 
     try WidgetActions.TogglePopup(engine_context, pair.Opener);
@@ -152,7 +149,7 @@ test "an opener opens the popup it names against itself and closes it again, and
     //with nowhere for the pointer to be, a right-click menu opens against what was right clicked
     try std.testing.expect(try WidgetActions.OpenContextMenu(engine_context, pair.Opener));
     try std.testing.expect(popups.IsOpen(pair.Popup));
-    try WidgetActions.ClosePopups(engine_context);
+    try WidgetActions.ClosePopups(engine_context, pair.Opener);
     try std.testing.expect(!popups.IsOpen(pair.Popup));
 
     //nothing named: nothing happens
@@ -275,7 +272,7 @@ fn OpenDropdown(world: *TestWorld, choices: []const []const u8, chosen: ?usize) 
     const button = try Widgets.Dropdown(engine_context, .{ .Entity = world.mList }, choices, chosen);
     const list = WidgetActions.PopupOf(button).?;
     try WidgetActions.TogglePopup(engine_context, button);
-    try std.testing.expect(engine_context.mUIManager.mPopupSystem.IsOpen(list));
+    try std.testing.expect(engine_context.mEditorWorld.mUIManager.mPopupSystem.IsOpen(list));
     return .{ .Button = button, .List = list };
 }
 
@@ -302,13 +299,13 @@ test "a dropdown shows its choice, and choosing a row shows it, closes the list 
     try std.testing.expectEqualStrings("Hard", TextOf(dropdown.Button));
     try std.testing.expectEqual(@as(?usize, 2), WidgetActions.ChosenIndex(dropdown.Button));
     try std.testing.expect(!Row(dropdown.List, 1).HasComponent(SelectedTag));
-    try std.testing.expect(!engine_context.mUIManager.mPopupSystem.IsOpen(dropdown.List));
+    try std.testing.expect(!engine_context.mEditorWorld.mUIManager.mPopupSystem.IsOpen(dropdown.List));
     try ExpectTo(&.{ dropdown.Button, world.mList }, try world.TakeValueChanged());
 
     //choosing the choice again closes the list without a change
     try WidgetActions.TogglePopup(engine_context, dropdown.Button);
     try WidgetActions.Choose(engine_context, Row(dropdown.List, 2));
-    try std.testing.expect(!engine_context.mUIManager.mPopupSystem.IsOpen(dropdown.List));
+    try std.testing.expect(!engine_context.mEditorWorld.mUIManager.mPopupSystem.IsOpen(dropdown.List));
     try std.testing.expectEqual(@as(usize, 0), (try world.TakeValueChanged()).len);
 }
 

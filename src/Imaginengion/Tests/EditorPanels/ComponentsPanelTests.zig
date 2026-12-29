@@ -40,7 +40,6 @@ const TestPanel = struct {
             .async_limit = .nothing,
         });
         try engine_context.mAssetManager.Init(engine_context);
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         try engine_context.mGameWorld.Init(engine_context);
         //an audio component's bus list
@@ -60,7 +59,6 @@ const TestPanel = struct {
         self.mPanel.Deinit(keep_allocator);
         engine_context.mGameWorld.Deinit(engine_context);
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         engine_context.mAudioManager.DeinitMixer(engine_context);
         const asset_manager = &engine_context.mAssetManager;
         asset_manager.mECSManager.Deinit(engine_context);
@@ -288,7 +286,7 @@ test "a rigid body's type is picked under it, a scene shows its layer, and audio
     var choice = choices.next().?;
     for (0..dynamic_index) |_| choice = choices.next().?;
     try WidgetActions.Choose(engine_context, choice);
-    try engine_context.mUIManager.ProcessUIEvents(engine_context, .{});
+    try engine_context.mEditorWorld.mUIManager.ProcessUIEvents(engine_context, .{});
     //the editor hands the panel the frame's UI events
     try panel.OnUIEvent(engine_context, .{ .mEntity = dropdown, .mEvent = .{ .ValueChanged = .{ .mTarget = dropdown } } });
     try std.testing.expect(entity.HasComponent(DynamicBodyTag));

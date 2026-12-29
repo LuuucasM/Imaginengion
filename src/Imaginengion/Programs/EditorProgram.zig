@@ -42,7 +42,6 @@ const CameraRay = @import("../Math/CameraRay.zig");
 const ShapeGeometry = @import("../Renderer/ShapeGeometry.zig");
 const ScreenFit = @import("../Renderer/ScreenFit.zig");
 const Widgets = @import("../UI/Widgets.zig");
-const WidgetActions = @import("../UI/WidgetActions.zig");
 const OverlayCanvas = @import("../Math/OverlayCanvas.zig");
 const Layout = @import("../UI/Layout.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
@@ -60,6 +59,7 @@ const PhysicsEventData = @import("../Events/PhysicsEventData.zig");
 const PhysicsEvent = PhysicsEventData.EventT;
 
 const EditorEvent = @import("../Events/EditorEventData.zig").EventT;
+const EntityUIEvent = @import("../Events/UIEventData.zig").EntityEvent;
 
 const ECSEventData = @import("../Events/ECSEventData.zig");
 
@@ -98,6 +98,7 @@ const EditorMenuBar = @import("EditorMenuBar.zig");
 const Histories = @import("../Undo/Histories.zig");
 const GameExport = @import("GameExport.zig");
 const GameTick = @import("GameTick.zig");
+const PlayerInput = @import("PlayerInput.zig");
 const DrawBlend = @import("../Core/DrawBlend.zig");
 const AssetHandlesPanel = @import("../EditorPanels/AssetHandlesPanel.zig");
 const GameMemory = @import("../Core/GameMemory.zig");
@@ -255,10 +256,12 @@ mPickingDebugPanel: PickingDebugPanel = .{},
 mUIElementPanel: UIElementPanel = .{},
 /// The Edit UVs window, in the editor UI, opened from a textured SurfaceComponent
 mUVEditorPanel: UVEditorPanel = .{},
-/// Hands the pointer's and the UI's events to entities' event scripts
+/// Hands the pointer's and the UI's events to the editor's own UI's event scripts
 mEventScripts: ScriptsProcessor.EventScripts = .{},
-/// What the user did since it was last handed out (HandOutInput)
+/// What the user did this pass, handed out to the editor (HandOutEditorInput)
 mInput: TickInput = .empty,
+/// While playing: what of that was done to the game, waiting for its next tick to take it (HandOutInput)
+mGameInput: TickInput = .empty,
 /// Whether the play preview is shown under the viewport (the menu bar's Play Preview)
 mShowPlayPreview: bool = true,
 
@@ -355,7 +358,7 @@ pub fn Init(self: *EditorProgram, engine_context: *EngineContext, _: std.process
 
     //EDITOR UI STUFF================================================
     //the theme and its fonts now, rather than in the middle of the first frame
-    engine_context.mUIManager.LoadTheme(engine_context);
+    engine_context.mUITheme.Load(engine_context);
 
     //editor UI keeps its pixel size when the window grows instead of scaling up: the editor world's
     //overlays all measure the screen in pixels
@@ -470,6 +473,7 @@ pub fn Deinit(self: *EditorProgram, engine_context: *EngineContext) void {
     engine_context.mHistories = null;
     self.mHistories.Deinit(engine_context);
     self.mInput.Deinit(engine_context.Keep());
+    self.mGameInput.Deinit(engine_context.Keep());
 }
 
 //Note other systems to consider in the on update loop
@@ -532,27 +536,27 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         try engine_context.mSystems.RunSystem(ActionInput.NewTick, engine_context, .{&engine_context.mEditorWorld});
         try engine_context.mSystems.RunSystem(ActionInput.Forget, engine_context, .{&engine_context.mEditorWorld});
 
-        //what the user does to the played game and to the editor comes in together: a click can land on either
         //what the pointer is over in the game is found in the last frame as it was drawn: before its tree is built again
         const pointer = try self.PointerInput(engine_context);
-        try self.mInput.Gather(engine_context, pointer, self.mEditorState == .Play and (pointer.mOverGame or self.mGameHasKeys));
-        if (self.mEditorState == .Play) try GameTick.BuildTree(.Simulate, engine_context);
+        try self.mInput.Gather(engine_context, .{ .mAt = pointer.Editor, .mOverGame = pointer.Game.mOverGame }, false);
+        if (self.mEditorState == .Play) {
+            try self.mGameInput.AddPointer(keep_allocator, pointer.Game);
+            if (pointer.Game.mOverGame or self.mGameHasKeys) self.mGameInput.GatherMouse(engine_context);
+            try GameTick.BuildTree(.Simulate, engine_context);
+        }
 
         //for the editor camera's script this pass, set again below by what is handed out
         engine_context.mInputManager.mEditorCamera.PressHit = null;
-        //while playing it is handed out by the game's ticks, so everything stays in the order it happened: the editor's
-        //own UI goes by them too then
-        if (self.mEditorState != .Play) {
-            defer self.mInput.Clear();
-            try self.HandOutInput(engine_context, &self.mInput);
-        } else if (engine_context.mScheduler.HowMany(.Tick, .Simulate) == 0) try self.UpdateEditorCameraState(engine_context);
+        //the editor's own UI every pass, whatever the game's ticks do. What is done to the game is left for them
+        defer self.mInput.Clear();
+        try self.HandOutEditorInput(engine_context);
     }
     //---------------Inputs End-------------------
 
     //-------------Game Begin--------------
     //the ticks that are due, none on many passes. None on the pass Play was pressed, the world only just made
     if (self.mEditorState == .Play) {
-        try GameTick.Run(.Simulate, engine_context, self, &self.mInput);
+        try GameTick.Run(.Simulate, engine_context, self, &self.mGameInput);
         try self.UpdateMouseLock(engine_context);
     }
     {
@@ -602,7 +606,9 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         //the shell's room for the menu bar and the play preview, and the main viewport's views, which layout places
         try self.UpdateShell(engine_context);
         //how styled UI looks, which can change the size of its text
-        try engine_context.mUIManager.UpdateBeforeLayout(engine_context);
+        //the world being played last, so it is left out while there is none
+        const styled_worlds = [_]*WorldManager{ &engine_context.mEditorWorld, &engine_context.mGameWorld, &engine_context.mTmplEditWorld, &engine_context.mSimulateWorld };
+        try UIManager.UpdateBeforeLayout(engine_context, if (self.mEditorState == .Play) &styled_worlds else styled_worlds[0..3]);
         //a game export that has finished says how it went, in the notice
         try self.PollGameExport(engine_context);
         //after the style pass, which would put its fading colors back to the theme's
@@ -618,7 +624,7 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         //out text puts it
         //the editor's own UI always, and the game's while it is played
         const ui_worlds = [_]*WorldManager{ &engine_context.mEditorWorld, &engine_context.mSimulateWorld };
-        try engine_context.mUIManager.UpdateAfterLayout(engine_context, if (self.mEditorState == .Play) &ui_worlds else ui_worlds[0..1]);
+        try UIManager.UpdateAfterLayout(engine_context, if (self.mEditorState == .Play) &ui_worlds else ui_worlds[0..1]);
     }
     //---------------End Layout Update ------------
 
@@ -717,9 +723,6 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         //after the assets: a destroyed object asset deletes its object in here
         try engine_context.mAssetWorld.ProcessDeletes(engine_context);
 
-        //after every world's deletes, so an element whose entity went this frame goes with it
-        try engine_context.mUIManager.EndFrame(engine_context);
-
         //after the deletes too: the selected object may have gone this frame, however it went (the hierarchy, its
         //parent going, a script, or its world being cleared when play stopped)
         if (self.mSelectedObj) |selected_obj| {
@@ -741,31 +744,52 @@ pub fn IsPlaying(self: *const EditorProgram) bool {
     return self.mEditorState == .Play;
 }
 
-/// Hands out what the user did, part of the played game's tick while there is one (GameTick.Tick): where the pointer is
-/// and the window's input events, in the order they happened, then what the pointer and the UI made of them, to the editor
-/// and to the game
+/// Hands what the user did to the played game to it, as part of its tick (GameTick.Tick)
 pub fn HandOutInput(self: *EditorProgram, engine_context: *EngineContext, input: *const TickInput) !void {
-    var callback_list: std.DoublyLinkedList = .{};
+    try PlayerInput.HandOut(engine_context, &engine_context.mSimulateWorld, self, input);
+}
 
+/// The played game's pointer and UI events, for the Picking Debug panel to show the last one (PlayerInput.HandOut)
+pub fn SeePointerEvent(self: *EditorProgram, event: PointerEvent) void {
+    self.mPickingDebugPanel.OnPointerEvent(event);
+}
+
+pub fn SeeUIEvent(self: *EditorProgram, event: EntityUIEvent) void {
+    self.mPickingDebugPanel.OnUIEvent(event);
+}
+
+/// Hands out what the user did this pass to the editor: where the pointer is and the window's input events, in the order
+/// they happened, then what the pointer and the editor's own UI made of them. What of it was done to the game being played
+/// goes in mGameInput on the way, for its next tick
+fn HandOutEditorInput(self: *EditorProgram, engine_context: *EngineContext) !void {
+    const world = &engine_context.mEditorWorld;
+    const input = &self.mInput;
     for (input.mEntries.items) |*entry| switch (entry.*) {
         .Pointer => |pointer| {
             self.mPointerOverGame = pointer.mOverGame;
-            try engine_context.mPointerSystem.Update(engine_context, pointer.mAt);
+            try world.mPointerSystem.Update(engine_context, pointer.mAt);
             try self.UpdateEditorCameraState(engine_context);
         },
-        .Event => |*event| _ = try OnSystemEvent(self, engine_context, event),
-        .Paste => |paste| try engine_context.mUIManager.OnPasted(engine_context, input.TextOf(paste)),
+        .Event => |*event| try self.OnInputEvent(engine_context, event),
+        .Paste => |paste| {
+            const text = input.TextOf(paste);
+            if (world.mUIManager.mFocusSystem.Focused() != null) {
+                try world.mUIManager.OnPasted(engine_context, text);
+            } else if (self.mEditorState == .Play) try self.mGameInput.AddPaste(engine_context.Keep(), text);
+        },
+        //only ever in the game's
+        .Taken => unreachable,
     };
 
-    //what that did to entities: enter, exit, pressed, released, clicked, dragged, dropped. Before game logic, which
-    //reacts to it
+    //what that did to entities: enter, exit, pressed, released, clicked, dragged, dropped. Before the editor's scripts,
+    //which react to it
+    var callback_list: std.DoublyLinkedList = .{};
     var pointer_event_callback = EngineContext.PointerEventCallback{ .mCtx = self, .mCallbackFn = OnPointerEvent };
     callback_list.append(&pointer_event_callback.mNode);
     self.mEventScripts.Reset();
-    try engine_context.mPointerEventManager.ProcessCategory(.Pointer, engine_context, callback_list);
-    engine_context.mPointerEventManager.ClearCategory(engine_context.Keep(), .Pointer, .ClearRetainingCapacity);
-    callback_list.first = null;
-    callback_list.last = null;
+    try world.mPointerEventManager.ProcessCategory(.Pointer, engine_context, callback_list);
+    world.mPointerEventManager.ClearCategory(world.Keep(), .Pointer, .ClearRetainingCapacity);
+    callback_list = .{};
 
     //the move handles: the one dragged follows the mouse, or the one under it lights up
     try self.UpdateTransformHandles(engine_context);
@@ -774,7 +798,17 @@ pub fn HandOutInput(self: *EditorProgram, engine_context: *EngineContext, input:
     var ui_event_callback = EngineContext.UIEventCallback{ .mCtx = self, .mCallbackFn = OnUIEvent };
     callback_list.append(&ui_event_callback.mNode);
     self.mEventScripts.Reset();
-    try engine_context.mUIManager.ProcessUIEvents(engine_context, callback_list);
+    try world.mUIManager.ProcessUIEvents(engine_context, callback_list);
+}
+
+/// `event` for the game being played, whose next tick takes it. Nothing while stopped
+fn ForGame(self: *EditorProgram, engine_context: *EngineContext, event: *const WindowEvent) !void {
+    if (self.mEditorState == .Play) try self.mGameInput.mEntries.append(engine_context.Keep(), .{ .Event = event.* });
+}
+
+/// A key the editor took, for the game being played: held for its modifiers all the same, but pressing none of its ports
+fn TakenFromGame(self: *EditorProgram, engine_context: *EngineContext, e: WindowEventData.KeyboardPressedEvent) !void {
+    if (self.mEditorState == .Play) try self.mGameInput.mEntries.append(engine_context.Keep(), .{ .Taken = e });
 }
 
 /// The single synchronous entry point for every event type in the engine. Every event manager's
@@ -838,18 +872,30 @@ pub fn OnEvent(self: *EditorProgram, engine_context: *EngineContext, event: anyt
     }
 }
 
+/// What the window asked for besides the user's input (OnInputEvent)
 pub fn OnSystemEvent(editor_program: *anyopaque, engine_context: *EngineContext, event: *const WindowEvent) anyerror!EventResult {
     const self: *EditorProgram = @ptrCast(@alignCast(editor_program));
+    switch (event.*) {
+        .WindowClose => _ = self.OnWindowClose(engine_context),
+        .PresentMode => |e| _ = engine_context.mRenderer.SetPresentMode(engine_context, e._Mode),
+        else => {},
+    }
+    return .Continue;
+}
+
+/// One of the window's input events: the editor's own UI and the editor have it, and the game being played gets it for its
+/// next tick unless it is the editor's alone. The game hears of a press on the editor's UI too, as one on nothing: that
+/// closes its popups and ends its typing
+fn OnInputEvent(self: *EditorProgram, engine_context: *EngineContext, event: *const WindowEvent) !void {
+    const pointer = &engine_context.mEditorWorld.mPointerSystem;
+    const ui_manager = &engine_context.mEditorWorld.mUIManager;
     switch (event.*) {
         //a step after a press is never part of a drag before it
         .KeyboardPressed, .MousePressed => self.mHistories.NewPress(),
         else => {},
     }
     switch (event.*) {
-        .WindowClose => _ = self.OnWindowClose(engine_context),
-        .PresentMode => |e| _ = engine_context.mRenderer.SetPresentMode(engine_context, e._Mode),
         .KeyboardPressed => |e| _ = try self.OnKeyboardPressedEvent(engine_context, e),
-        .KeyboardReleased => |e| _ = try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, false, .All),
         .MousePressed => |e| {
             //a click in a view of the game gives it the keyboard, one on the editor's UI takes it back (the mouse can't
             //get there while the game has it locked)
@@ -869,26 +915,26 @@ pub fn OnSystemEvent(editor_program: *anyopaque, engine_context: *EngineContext,
             if (e._ButtonCode == .BUTTON_LEFT and camera_state.Hovered and !camera_state.Off and IsAltHeld(engine_context)) {
                 camera_state.PressHit = try self.HitUnderMouse(engine_context);
             }
-            try engine_context.mPointerSystem.OnPressed(engine_context, e._ButtonCode);
-            //a click on the editor's own UI is never the game's
-            const reach: ActionInput.Reach = if (self.mPointerOverGame) ActionInput.ClickReach(&engine_context.mPointerSystem, &engine_context.mSimulateWorld) else .None;
-            _ = try self.OnGameButton(engine_context, .{ .Mouse = e._ButtonCode }, true, reach);
+            try pointer.OnPressed(engine_context, e._ButtonCode);
+            try self.ForGame(engine_context, event);
         },
         .MouseReleased => |e| {
             if (e._ButtonCode == .BUTTON_LEFT) self.mHandleDrag = null;
-            try engine_context.mPointerSystem.OnReleased(engine_context, e._ButtonCode);
-            _ = try self.OnGameButton(engine_context, .{ .Mouse = e._ButtonCode }, false, .All);
+            try pointer.OnReleased(engine_context, e._ButtonCode);
+            try self.ForGame(engine_context, event);
         },
         .MouseClicked => |e| {
-            try engine_context.mPointerSystem.OnClicked(engine_context, e._ButtonCode, e._Clicks);
+            try pointer.OnClicked(engine_context, e._ButtonCode, e._Clicks);
+            try self.ForGame(engine_context, event);
             //a click, not a press: a left drag rotates the editor camera instead. One on a move handle grabbed it
             if (e._ButtonCode == .BUTTON_LEFT and !self.mPressOnHandle and !IsCameraHeld(engine_context)) try self.OnViewportClick(engine_context, .{ .x = e._MouseX, .y = e._MouseY });
         },
-        else => {},
+        //typed into the editor's own text input, if one has the keyboard
+        .TextTyped => if (ui_manager.mFocusSystem.Focused() == null) try self.ForGame(engine_context, event),
+        else => try self.ForGame(engine_context, event),
     }
     //and then the UI, which works from what the pointer system made of it: presses, typing, the wheel
-    try engine_context.mUIManager.OnInputEvent(engine_context, &engine_context.mPointerSystem, event.*);
-    return .Continue;
+    try ui_manager.OnInputEvent(engine_context, pointer, event.*);
 }
 
 /// The pointer events of the frame. Scrollbars react to being dragged; game code and widgets will add their listeners
@@ -899,7 +945,7 @@ pub fn OnPointerEvent(editor_program: *anyopaque, engine_context: *EngineContext
     const self: *EditorProgram = @ptrCast(@alignCast(editor_program));
     self.mPickingDebugPanel.OnPointerEvent(event.*);
     //e.g. a dragged scrollbar scrolls its region, a drag on a rectangle picker picks
-    try engine_context.mUIManager.OnPointerEvent(engine_context, event.*);
+    try engine_context.mEditorWorld.mUIManager.OnPointerEvent(engine_context, event.*);
     //a menu bar item or a panel's button picked: one event per entity in the chain, the item's own is the one with its
     //action. A script that kept the click keeps it from the panels too: a tree node's arrow doesn't select its row
     const entity = event.mEntity;
@@ -1086,54 +1132,57 @@ fn IsUnder(entity: Entity, root: Entity) bool {
 
 /// Whether the mouse is over `entity` or something inside it, with nothing in front
 fn IsPointerOver(_: *const EditorProgram, engine_context: *EngineContext, entity: Entity) bool {
-    for (engine_context.mPointerSystem.mHovered.items) |hovered| {
+    for (engine_context.mEditorWorld.mPointerSystem.mHovered.items) |hovered| {
         if (hovered.Eq(entity)) return true;
     }
     return false;
 }
 
-/// Where the mouse is and what it is over: the running game in one of its views, or else the editor's own UI. The editor
-/// camera's view is for selecting and moving things, not for using them, so there the pointer is over nothing
-fn PointerInput(self: *EditorProgram, engine_context: *EngineContext) !TickInput.Pointer {
-    const pointer = &engine_context.mPointerSystem;
+/// Where the mouse is and what it is over, for the editor's own UI and for the game being played: over one of them it is over
+/// nothing in the other. The editor camera's view is for selecting and moving things, not for using them, so there the
+/// pointer is over nothing in either
+fn PointerInput(self: *EditorProgram, engine_context: *EngineContext) !struct { Editor: PointerSystem.Input, Game: TickInput.Pointer } {
     const mouse = engine_context.mInputManager.GetMousePosition();
-    var input = PointerSystem.Input{ .Pixel = mouse };
-    self.mPointerOverGame = false;
+    const shift = engine_context.mInputManager.IsShiftHeld();
+    var editor = PointerSystem.Input{ .Pixel = mouse, .Shift = shift };
+    var game = PointerSystem.Input{ .Pixel = mouse, .Shift = shift };
 
     //a drag that started in the editor UI keeps following the mouse there, even over a view of the game
-    if (pointer.IsHolding() and self.mPointerCamera != null and self.IsEditorUICamera(self.mPointerCamera.?)) {
-        try self.PointAtEditorUI(engine_context, &input);
-        return .{ .mAt = input };
+    if (engine_context.mEditorWorld.mPointerSystem.IsHolding()) {
+        try self.PointAtEditorUI(engine_context, &editor);
+        return .{ .Editor = editor, .Game = .{ .mAt = game } };
     }
 
     if (self.mEditorState == .Play) {
         const under = try self.UIUnder(engine_context, mouse);
         const view_under = if (under) |ui| ui.View else null;
         const game_view = if (view_under) |view| (if (self.IsEditorCamera(view.Camera)) null else view) else null;
+        const is_game_holding = engine_context.mSimulateWorld.mPointerSystem.IsHolding();
         if (game_view) |view| {
             self.mPointerCamera = view.Camera;
             if (self.PointerViewOf(engine_context, view.Camera, view.Pixel)) |pointer_view| {
-                input.View = pointer_view;
+                game.View = pointer_view;
                 if (try self.CastInView(engine_context, view.Camera, view.World, pointer_view)) |hit| {
-                    input.Target = hit.Entity;
-                    input.Position = hit.Position;
+                    game.Target = hit.Entity;
+                    game.Position = hit.Position;
                 }
             }
-        } else if (pointer.IsHolding()) {
+        } else if (is_game_holding) {
             //the mouse has left the view a button went down in: it is over nothing, but what is held keeps
             //following it through that view, so a slider dragged past the edge of the panel doesn't stall
             if (self.mPointerCamera) |camera| {
-                if (self.PixelOffViewOf(engine_context, camera, mouse)) |pixel| input.View = self.PointerViewOf(engine_context, camera, pixel);
+                if (self.PixelOffViewOf(engine_context, camera, mouse)) |pixel| game.View = self.PointerViewOf(engine_context, camera, pixel);
             }
         }
-        if (game_view != null or pointer.IsHolding()) return .{ .mAt = input, .mOverGame = game_view != null };
         //over the editor's own UI: looking for a view already cast the ray into it
-        if (under) |ui| self.PointAtUIHit(&input, ui.UIView, ui.Hit);
-        return .{ .mAt = input };
+        if (game_view == null and !is_game_holding) {
+            if (under) |ui| self.PointAtUIHit(&editor, ui.UIView, ui.Hit);
+        }
+        return .{ .Editor = editor, .Game = .{ .mAt = game, .mOverGame = game_view != null } };
     }
 
-    try self.PointAtEditorUI(engine_context, &input);
-    return .{ .mAt = input };
+    try self.PointAtEditorUI(engine_context, &editor);
+    return .{ .Editor = editor, .Game = .{ .mAt = game } };
 }
 
 /// Points `input` at what the mouse is over in the editor's own UI, which fills the window
@@ -1413,30 +1462,28 @@ pub fn OnEditorEvent(editor_program: *anyopaque, engine_context: *EngineContext,
     return .Continue;
 }
 
+/// A key went down: the game's while it has the keyboard, then the editor's own UI's, then an editor shortcut, and what is left
+/// is the game's too
 pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineContext, e: WindowEventData.KeyboardPressedEvent) !bool {
-    const ui_manager = &engine_context.mUIManager;
-    const key_taker = try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, e._InputCode });
-    const editor_taker: ?UIManager.KeyTaker = if (key_taker) |taker| (if (taker.World == &engine_context.mEditorWorld) taker else null) else null;
-    const game_taker = if (editor_taker == null) key_taker else null;
-
+    const event = WindowEvent{ .KeyboardPressed = e };
     //the game has the keyboard: every key is its, but the one that takes it back
     if (self.mEditorState == .Play and self.mGameHasKeys) {
         if (engine_context.mPlayKeyboard.IsTakeBack(e._InputCode, &engine_context.mInputManager)) {
             if (e._Repeat == 0) {
-                _ = try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, true, .None);
+                try self.TakenFromGame(engine_context, e);
                 self.TakeBackKeys(engine_context);
             }
             return true;
         }
-        try self.GameKeyPressed(engine_context, e, game_taker);
+        try self.ForGame(engine_context, &event);
         return true;
     }
 
     //the editor's own UI is over everything in the window, so when it takes a key (a text input with the keyboard, the
     //top popup's Escape) the game never hears it
-    if (editor_taker) |taker| {
-        //held for the game's modifiers all the same, but pressing none of its ports
-        if (e._Repeat == 0) _ = try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, true, .None);
+    const ui_manager = &engine_context.mEditorWorld.mUIManager;
+    if (try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, e._InputCode })) |taker| {
+        try self.TakenFromGame(engine_context, e);
         try ui_manager.OnKeyTaken(engine_context, taker, e);
         return true;
     }
@@ -1444,10 +1491,10 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
     const mods = EditorShortcuts.Mods.Held(&engine_context.mInputManager);
 
     //an item's letter picks it while the Add menu is open
-    if (self.mEditorState == .Stop and std.meta.eql(mods, EditorShortcuts.Mods{}) and self.mAddMenu.IsOpen(engine_context)) {
+    if (self.mEditorState == .Stop and std.meta.eql(mods, EditorShortcuts.Mods{}) and self.mAddMenu.IsOpen()) {
         if (self.mAddMenu.KeyItem(e._InputCode)) |item| {
             if (e._Repeat == 0) {
-                try WidgetActions.ClosePopups(engine_context);
+                try engine_context.mEditorWorld.mUIManager.mPopupSystem.CloseAll(engine_context);
                 try self.RunAddItem(engine_context, item);
             }
             return true;
@@ -1463,25 +1510,14 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
     };
     if (EditorShortcuts.Find(e._InputCode, mods, place)) |command| {
         if (e._Repeat == 0) {
-            _ = try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, true, .None);
+            try self.TakenFromGame(engine_context, e);
             try self.RunShortcut(engine_context, command);
         }
         return true;
     }
 
-    if (self.mEditorState == .Play) try self.GameKeyPressed(engine_context, e, game_taker);
+    try self.ForGame(engine_context, &event);
     return true;
-}
-
-/// A key for the game being played: its action ports, then its UI (`taker`, the game's UI taking the key, if it does):
-/// when that takes the key it does at its own scene's turn, so only the ports in the scenes above hear it, and a link
-/// of theirs handing back .Handled keeps it from the UI too. A key held down repeating is the same press
-fn GameKeyPressed(self: *EditorProgram, engine_context: *EngineContext, e: WindowEventData.KeyboardPressedEvent, taker: ?UIManager.KeyTaker) !void {
-    var result: ScriptsProcessor.ScriptResult = .Continue;
-    if (e._Repeat == 0) result = try self.OnGameButton(engine_context, .{ .Key = e._InputCode }, true, ActionInput.KeyReach(taker, &engine_context.mSimulateWorld));
-    if (taker) |game_taker| {
-        if (result == .Continue) try engine_context.mUIManager.OnKeyTaken(engine_context, game_taker, e);
-    }
 }
 
 /// The game being played gets the keyboard and mouse: every key but the take-back combo, and the editor camera stops
@@ -1605,7 +1641,7 @@ fn NoteWorkingScene(self: *EditorProgram) void {
 
 /// Whether the mouse is over the viewport or a hierarchy panel, where the editing shortcuts work
 fn IsPointerOverEditing(self: *const EditorProgram, engine_context: *EngineContext) bool {
-    for (engine_context.mPointerSystem.mHovered.items) |entity| {
+    for (engine_context.mEditorWorld.mPointerSystem.mHovered.items) |entity| {
         if (self.mShell.IsEditingArea(entity)) return true;
     }
     return false;
@@ -1651,13 +1687,6 @@ fn DuplicateSelected(self: *EditorProgram, engine_context: *EngineContext) !void
     };
 }
 
-/// A key or mouse button going down or up, for the game being played: its action ports (ActionInput.OnButton, whose
-/// result it hands back). Nothing while stopped
-fn OnGameButton(self: *EditorProgram, engine_context: *EngineContext, button: ActionInput.Button, down: bool, reach: ActionInput.Reach) !ScriptsProcessor.ScriptResult {
-    if (self.mEditorState != .Play) return .Continue;
-    return try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ &engine_context.mSimulateWorld, button, down, reach });
-}
-
 /// Asks for a theme file and makes it the editor's theme, for this session: how the editor looks, not the game (a
 /// game's UI names its own theme files, see StyleComponent). A file in the open project is kept by the project's path,
 /// one in the engine's folder by the engine's, anything else by its whole path
@@ -1667,7 +1696,7 @@ fn PickTheme(_: *EditorProgram, engine_context: *EngineContext) !void {
 
     const asset_manager = &engine_context.mAssetManager;
     const theme = try asset_manager.GetAssetHandle(engine_context, .{ .File = asset_manager.FileSourceOf(abs_path) });
-    engine_context.mUIManager.SetTheme(engine_context, theme);
+    engine_context.mUITheme.Set(theme);
 }
 
 pub fn OnChangeEditorStateEvent(self: *EditorProgram, engine_context: *EngineContext) !void {
@@ -1679,10 +1708,8 @@ pub fn OnChangeEditorStateEvent(self: *EditorProgram, engine_context: *EngineCon
         self.mEditorState = .Stop;
         self.mActiveWorld = &engine_context.mGameWorld;
         self.mActiveWorldType = .Game;
-        //what the pointer was over and holding, what had the keyboard and the open popups are in the world that's
-        //about to go
-        engine_context.mPointerSystem.Reset();
-        engine_context.mUIManager.Reset(engine_context);
+        //what was done to the game that no tick has taken is about the world that's about to go
+        self.mGameInput.Clear();
         self.mPointerCamera = null;
         //the editor has the keyboard and mouse again, for the next play too
         self.TakeBackKeys(engine_context);

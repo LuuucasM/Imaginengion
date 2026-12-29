@@ -12,12 +12,14 @@ const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
 const PointerSystem = @import("../Pointer/PointerSystem.zig");
-const WindowEvent = @import("../Events/WindowEventData.zig").EventT;
+const UIManager = @import("../UI/UIManager.zig");
+const WindowEventData = @import("../Events/WindowEventData.zig");
+const WindowEvent = WindowEventData.EventT;
 const Vec2 = @import("../Math/MathTypes.zig").Vec2;
 
 const TickInput = @This();
 
-/// Where the pointer is
+/// Where the pointer is, for the world the input is for
 pub const Pointer = struct {
     mAt: PointerSystem.Input = .{},
     /// it is over a view of the played world, rather than the editor's own UI around it
@@ -30,6 +32,9 @@ pub const Entry = union(enum) {
     Pointer: Pointer,
     /// one of the window's input events
     Event: WindowEvent,
+    /// a key that went down for something outside the world (the editor's own UI or shortcuts): held as far as the world's
+    /// modifiers go, but pressing none of its ports, and nothing its UI hears
+    Taken: WindowEventData.KeyboardPressedEvent,
     /// text pasted (TextOf), after the event of the key that did it
     Paste: struct { mStart: usize, mLen: usize },
 };
@@ -79,7 +84,11 @@ pub fn Gather(self: *TickInput, engine_context: *EngineContext, pointer: Pointer
     for (events.items) |event| try self.AddEvent(engine_context, event);
     events.clearRetainingCapacity();
 
-    if (!games_mouse) return;
+    if (games_mouse) self.GatherMouse(engine_context);
+}
+
+/// Adds how the mouse moved this pass
+pub fn GatherMouse(self: *TickInput, engine_context: *EngineContext) void {
     const input_manager = &engine_context.mInputManager;
     self.mMouse.Add(.{ .mMoved = input_manager.GetMousePositionDelta(), .mScrolled = input_manager.GetMouseScrolled() });
 }
@@ -108,7 +117,7 @@ fn AddEvent(self: *TickInput, engine_context: *EngineContext, event: WindowEvent
     if (event != .KeyboardPressed or event.KeyboardPressed._InputCode != .V) return;
     const input_manager = &engine_context.mInputManager;
     if (!input_manager.IsKeyPressedUnfiltered(.LCTRL) and !input_manager.IsKeyPressedUnfiltered(.RCTRL)) return;
-    if (engine_context.mUIManager.mFocusSystem.Focused() == null) return;
+    if (!UIManager.IsTyping(engine_context)) return;
     try self.AddPaste(keep_allocator, try engine_context.mAppWindow.GetClipboardText(engine_context.Scratch()));
 }
 

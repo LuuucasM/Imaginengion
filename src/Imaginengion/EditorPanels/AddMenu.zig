@@ -15,6 +15,7 @@ const Scene = @import("../ECSObjects/Scene.zig");
 const Widgets = @import("../UI/Widgets.zig");
 const WidgetActions = @import("../UI/WidgetActions.zig");
 const PopupSystem = @import("../UI/PopupSystem.zig");
+const UIManager = @import("../UI/UIManager.zig");
 const ScanCodes = @import("../Inputs/InputEnums.zig").ScanCodes;
 const SelectedObject = @import("../Programs/EditorProgram.zig").SelectedObject;
 const LayoutComponent = @import("../ECSComponents/EComponents.zig").LayoutComponent;
@@ -86,13 +87,13 @@ pub fn Open(self: *AddMenu, engine_context: *EngineContext, selected: ?SelectedO
         try WidgetActions.SetDisabled(engine_context, entity, shown and !usable);
         self.mUsable.set(item, usable);
     }
-    const popups = &engine_context.mUIManager.mPopupSystem;
-    const point = PopupSystem.PointerPoint(self.mMenu, engine_context.mPointerSystem.mInput) orelse return;
+    const popups = &UIManager.Of(self.mMenu).mPopupSystem;
+    const point = PopupSystem.PointerPoint(self.mMenu, self.mMenu.mManager.mPointerSystem.mInput) orelse return;
     try popups.Open(engine_context, self.mMenu, .{ .Point = point });
 }
 
-pub fn IsOpen(self: AddMenu, engine_context: *EngineContext) bool {
-    return engine_context.mUIManager.mPopupSystem.IsOpen(self.mMenu);
+pub fn IsOpen(self: AddMenu) bool {
+    return UIManager.Of(self.mMenu).mPopupSystem.IsOpen(self.mMenu);
 }
 
 /// The item clicked, null if `entity` isn't one of its items

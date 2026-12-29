@@ -310,7 +310,7 @@ fn ShowRates(self: *ProjectSettingsPanel, engine_context: *EngineContext) !void 
 /// The take-back box shows the combo, unless it is waiting for one: also after a wait that caught nothing (a click
 /// elsewhere), which leaves it saying "Press a key..."
 fn ShowTakeBack(self: *ProjectSettingsPanel, engine_context: *EngineContext) !void {
-    if (engine_context.mUIManager.mInputCaptureSystem.Waiting()) |waiting| {
+    if (UIManager.Of(self.mTakeBack).mInputCaptureSystem.Waiting()) |waiting| {
         if (waiting.Eq(self.mTakeBack)) return;
     }
     const label = UIManager.LabelOf(self.mTakeBack) orelse return;

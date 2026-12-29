@@ -44,7 +44,6 @@ const TestWorld = struct {
             .async_limit = .nothing,
         });
         try engine_context.mAssetManager.Init(engine_context);
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         self.mScene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
         self.mPanel = try self.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
@@ -56,7 +55,6 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         const keep_allocator = engine_context.Keep();
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         //the asset manager, minus the default assets Init never set up (see PendingDeleteTests)
         const asset_manager = &engine_context.mAssetManager;
         asset_manager.mECSManager.Deinit(engine_context);
@@ -73,11 +71,11 @@ const TestWorld = struct {
     }
 
     fn ShowFields(self: *TestWorld) !void {
-        try self.mEngineContext.mSystems.RunSystem(BindingSystem.Update, self.mEngineContext, .{&self.mEngineContext.mUIManager.mBindingSystem});
+        try self.mEngineContext.mSystems.RunSystem(BindingSystem.Update, self.mEngineContext, .{&self.mEngineContext.mEditorWorld.mUIManager.mBindingSystem});
     }
 
     fn ProcessUIEvents(self: *TestWorld) !void {
-        try self.mEngineContext.mUIManager.ProcessUIEvents(self.mEngineContext, .{});
+        try self.mEngineContext.mEditorWorld.mUIManager.ProcessUIEvents(self.mEngineContext, .{});
     }
 
     fn Row(self: *TestWorld, index: usize) Entity {
@@ -125,7 +123,7 @@ fn SetDegrees(world: *TestWorld, row: Entity, degrees: [3]f32) !void {
         axis += 1;
     }
     //one of the numbers dragged: its ValueChanged reaches the row too
-    try world.mEngineContext.mUIManager.SendToChain(world.mEngineContext, row, .ValueChanged);
+    try world.mEngineContext.mEditorWorld.mUIManager.SendToChain(world.mEngineContext, row, .ValueChanged);
     try world.ProcessUIEvents();
 }
 
@@ -181,7 +179,7 @@ test "a union is a dropdown of its cases and its case's rows, and picking anothe
     try WidgetActions.Choose(engine_context, choice);
     try world.ProcessUIEvents();
     try std.testing.expectEqual(AttribComponent.ValueTypes{ .bool = false }, world.mObject.GetComponent(AttribComponent).?.mData);
-    try std.testing.expect(engine_context.mUIManager.mBindingSystem.TakeRebuild(world.mPanel));
+    try std.testing.expect(engine_context.mEditorWorld.mUIManager.mBindingSystem.TakeRebuild(world.mPanel));
 }
 
 fn ShowId(id: u64, buffer: []u8) []const u8 {
@@ -214,7 +212,7 @@ test "a readout shows its field as it changes, a bit set is a checkbox a bit, an
     }
     try std.testing.expectEqual(@as(usize, 32), count);
     _ = try boxes[3].AddComponent(engine_context, SelectedTag{});
-    try engine_context.mUIManager.SendToChain(engine_context, boxes[3], .ValueChanged);
+    try engine_context.mEditorWorld.mUIManager.SendToChain(engine_context, boxes[3], .ValueChanged);
     try world.ProcessUIEvents();
     try std.testing.expect(world.mObject.GetComponent(ColliderComponent).?.mCollisionFilter.CategoryMask.isSet(3));
     try std.testing.expect(!world.mObject.GetComponent(ColliderComponent).?.mCollisionFilter.CategoryMask.isSet(4));
@@ -245,7 +243,7 @@ test "an asset field shows its asset's name, and takes a dropped file of a kind 
     const picture = try world.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
     _ = try picture.AddComponent(engine_context, try FileRefComponent.Init(picture.KeepFor(FileRefComponent), "src/Imaginengion/EngineAssets/textures/White.png", .Eng));
     try std.testing.expect(PointerSystem.Takes(drop_target, picture));
-    try engine_context.mUIManager.OnPointerEvent(engine_context, .{ .mEntity = box, .mEvent = .{ .PointerDropped = .{ .mSource = picture, .mPosition = .{ .x = 0, .y = 0, .z = 0 } } } });
+    try engine_context.mEditorWorld.mUIManager.OnPointerEvent(engine_context, .{ .mEntity = box, .mEvent = .{ .PointerDropped = .{ .mSource = picture, .mPosition = .{ .x = 0, .y = 0, .z = 0 } } } });
     const texture = world.mObject.GetComponent(SurfaceComponent).?.mTexture;
     try std.testing.expect(texture.mID != @import("../../ECSObjects/AssetHandle.zig").NullObject);
     try world.ShowFields();

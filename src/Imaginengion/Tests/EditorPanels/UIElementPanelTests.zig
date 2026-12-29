@@ -40,7 +40,6 @@ const TestPanel = struct {
         self.* = .{ .mEngineContext = try std.heap.page_allocator.create(EngineContext) };
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
-        try engine_context.mUIManager.Init(engine_context);
         try TestAssetManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         self.mScene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
@@ -53,7 +52,6 @@ const TestPanel = struct {
         const engine_context = self.mEngineContext;
         self.mPanel.Deinit(engine_context.ProgramKeep());
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
@@ -85,7 +83,7 @@ const TestPanel = struct {
 
     /// The edit the widgets make: the frame's UI events handed out
     fn ProcessUIEvents(self: *TestPanel) !void {
-        try self.mEngineContext.mUIManager.ProcessUIEvents(self.mEngineContext, .{});
+        try self.mEngineContext.mEditorWorld.mUIManager.ProcessUIEvents(self.mEngineContext, .{});
     }
 };
 
@@ -210,7 +208,7 @@ test "a limit is ticked on with the number usable, its decimals a byte, and its 
 
     const box = Part(Part(rows[1], 1), 0);
     _ = try box.AddComponent(engine_context, SelectedTag{});
-    try engine_context.mUIManager.SendToChain(engine_context, box, .ValueChanged);
+    try engine_context.mEditorWorld.mUIManager.SendToChain(engine_context, box, .ValueChanged);
     try test_panel.ProcessUIEvents();
     try std.testing.expectEqual(@as(?f32, 0), element.GetComponent(UIComponents.NumberFieldComponent).?.mMin);
 
@@ -220,13 +218,13 @@ test "a limit is ticked on with the number usable, its decimals a byte, and its 
     const min = Part(rows[1], 2);
     try std.testing.expect(!min.HasComponent(DisabledTag));
     min.GetComponentMut(AttribComponent).?.mData.SetFromFloat(-5);
-    try engine_context.mUIManager.SendToChain(engine_context, min, .ValueChanged);
+    try engine_context.mEditorWorld.mUIManager.SendToChain(engine_context, min, .ValueChanged);
     try test_panel.ProcessUIEvents();
     try std.testing.expectEqual(@as(?f32, -5), element.GetComponent(UIComponents.NumberFieldComponent).?.mMin);
 
     const decimals = Part(rows[3], 1);
     decimals.GetComponentMut(AttribComponent).?.mData.SetFromFloat(300);
-    try engine_context.mUIManager.SendToChain(engine_context, decimals, .ValueChanged);
+    try engine_context.mEditorWorld.mUIManager.SendToChain(engine_context, decimals, .ValueChanged);
     try test_panel.ProcessUIEvents();
     try std.testing.expectEqual(@as(u8, 255), element.GetComponent(UIComponents.NumberFieldComponent).?.mDecimals);
 }
@@ -246,7 +244,7 @@ test "the popup's placement shows as a preset, Custom when none, and picking one
 
     //moved off every preset by code: shown as Custom
     element.GetComponentMut(UIComponents.PopupComponent).?.mPlacement.Anchor.x = 0.5;
-    try engine_context.mSystems.RunSystem(BindingSystem.Update, engine_context, .{&engine_context.mUIManager.mBindingSystem});
+    try engine_context.mSystems.RunSystem(BindingSystem.Update, engine_context, .{&engine_context.mEditorWorld.mUIManager.mBindingSystem});
     try std.testing.expectEqualStrings("Custom", UIManager.LabelOf(dropdown).?.GetComponent(TextComponent).?.mText.items);
 
     //Right, picked from the list
@@ -276,14 +274,14 @@ test "a popup ref shows its popup's name, and a scroll edit lays the entity out 
     const name = Part(rows[0], 1);
     try std.testing.expectEqualStrings("Menu", UIManager.LabelOf(name).?.GetComponent(TextComponent).?.mText.items);
     element.GetComponentMut(UIComponents.PopupRefComponent).?.mPopup = .uninit;
-    try engine_context.mSystems.RunSystem(BindingSystem.Update, engine_context, .{&engine_context.mUIManager.mBindingSystem});
+    try engine_context.mSystems.RunSystem(BindingSystem.Update, engine_context, .{&engine_context.mEditorWorld.mUIManager.mBindingSystem});
     try std.testing.expectEqualStrings("None", UIManager.LabelOf(name).?.GetComponent(TextComponent).?.mText.items);
 
     try entity.ClearLayoutDirty(engine_context);
     _ = test_panel.Rows(0, &rows);
     const wheel_step = Part(rows[1], 1);
     wheel_step.GetComponentMut(AttribComponent).?.mData.SetFromFloat(20);
-    try engine_context.mUIManager.SendToChain(engine_context, wheel_step, .ValueChanged);
+    try engine_context.mEditorWorld.mUIManager.SendToChain(engine_context, wheel_step, .ValueChanged);
     try test_panel.ProcessUIEvents();
     try std.testing.expectEqual(@as(f32, 20), element.GetComponent(UIComponents.ScrollComponent).?.mWheelStep);
     try std.testing.expect(entity.HasComponent(LayoutDirtyTag));

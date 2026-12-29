@@ -13,7 +13,7 @@ pub fn OnPointerEvent(_: *MenuItem, engine_context: *EngineContext, owner: Entit
     switch (event.*) {
         .PointerClicked => |click| {
             if (click.mButton == .BUTTON_LEFT) {
-                WidgetActions.PickMenuItem(engine_context) catch |err| std.log.err("MenuItem script: {s}", .{@errorName(err)});
+                WidgetActions.PickMenuItem(engine_context, owner) catch |err| std.log.err("MenuItem script: {s}", .{@errorName(err)});
             }
         },
         .PointerEnter => {

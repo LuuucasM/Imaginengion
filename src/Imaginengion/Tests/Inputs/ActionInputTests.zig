@@ -44,7 +44,6 @@ const TestWorld = struct {
             .concurrent_limit = .nothing,
             .async_limit = .nothing,
         });
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         self.mGame = try self.World().NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
         self.mOverlay = try self.World().NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
@@ -53,10 +52,7 @@ const TestWorld = struct {
 
     fn Deinit(self: *TestWorld) void {
         const engine_context = self.mEngineContext;
-        engine_context.mPointerSystem.Deinit(engine_context.Keep());
-        engine_context.mPointerEventManager.Deinit(engine_context.Keep());
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
         std.heap.page_allocator.destroy(self);
@@ -334,18 +330,17 @@ test "a click on a widget is taken at its scene's turn, and a key at a focused t
     const button = try world.mOverlay.CreateEntity(engine_context, Entity.DefaultConfig);
     _ = try button.AddComponent(engine_context, UIElementComponent{});
     const target = try world.NewEntity();
-    const pointer = &engine_context.mPointerSystem;
+    const pointer = &engine_context.mEditorWorld.mPointerSystem;
 
     try pointer.Update(engine_context, .{ .Target = button });
-    const on_widget = ActionInput.ClickReach(pointer, world.World());
+    const on_widget = ActionInput.ClickReach(pointer);
     try std.testing.expectEqual(@import("../../UI/UIManager.zig").StackPosOf(button), on_widget.Above);
 
     try pointer.Update(engine_context, .{ .Target = target });
-    try std.testing.expect(ActionInput.ClickReach(pointer, world.World()) == .All);
+    try std.testing.expect(ActionInput.ClickReach(pointer) == .All);
 
-    //a key: nothing in the UI takes it, the UI of this world takes it at its scene's turn, another world's all of it
-    try std.testing.expect(ActionInput.KeyReach(null, world.World()) == .All);
-    const taker = @import("../../UI/UIManager.zig").KeyTaker{ .World = world.World(), .StackPos = 3, .Kind = .Focus };
-    try std.testing.expectEqual(@as(usize, 3), ActionInput.KeyReach(taker, world.World()).Above);
-    try std.testing.expect(ActionInput.KeyReach(taker, &engine_context.mGameWorld) == .None);
+    //a key: nothing in the UI takes it, or the UI takes it at its scene's turn
+    try std.testing.expect(ActionInput.KeyReach(null) == .All);
+    const taker = @import("../../UI/UIManager.zig").KeyTaker{ .StackPos = 3, .Kind = .Focus };
+    try std.testing.expectEqual(@as(usize, 3), ActionInput.KeyReach(taker).Above);
 }

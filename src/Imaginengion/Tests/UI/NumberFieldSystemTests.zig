@@ -30,7 +30,6 @@ const TestWorld = struct {
         self.* = .{ .mEngineContext = try std.heap.page_allocator.create(EngineContext) };
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         const scene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
         self.mPanel = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
@@ -39,9 +38,7 @@ const TestWorld = struct {
 
     fn Deinit(self: *TestWorld) void {
         const engine_context = self.mEngineContext;
-        engine_context.mPointerSystem.Deinit(engine_context.Keep());
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
         std.heap.page_allocator.destroy(self);
@@ -56,7 +53,7 @@ const TestWorld = struct {
     fn Drag(self: *TestWorld, field: Entity, steps: []const f32) !void {
         const label = UIManager.LabelOf(field).?;
         const chain = [_]Entity{ label, field, self.mPanel };
-        const ui = &self.mEngineContext.mUIManager;
+        const ui = &self.mEngineContext.mEditorWorld.mUIManager;
         for (chain) |entity| try ui.OnPointerEvent(self.mEngineContext, .{ .mEntity = entity, .mEvent = .{ .PointerDragStart = .{ .mButton = .BUTTON_LEFT, .mTarget = label } } });
         var total: f32 = 0;
         for (steps) |step| {
@@ -79,9 +76,9 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         const label = UIManager.LabelOf(field).?;
         for ([_]Entity{ label, field, self.mPanel }) |entity| {
-            try engine_context.mUIManager.OnPointerEvent(engine_context, .{ .mEntity = entity, .mEvent = .{ .PointerClicked = .{ .mButton = .BUTTON_LEFT, .mClicks = 2, .mPosition = .{ .x = 0, .y = 0, .z = 0 }, .mTarget = label } } });
+            try engine_context.mEditorWorld.mUIManager.OnPointerEvent(engine_context, .{ .mEntity = entity, .mEvent = .{ .PointerClicked = .{ .mButton = .BUTTON_LEFT, .mClicks = 2, .mPosition = .{ .x = 0, .y = 0, .z = 0 }, .mTarget = label } } });
         }
-        const focus = &engine_context.mUIManager.mFocusSystem;
+        const focus = &engine_context.mEditorWorld.mUIManager.mFocusSystem;
         try std.testing.expectEqual(label.mID, focus.Focused().?.mID);
         for (0..TextOf(field).len) |_| try engine_context.mSystems.RunSystem(FocusSystem.OnKeyPressed, engine_context, .{ focus, KeyboardPressedEvent{ ._InputCode = .BACKSPACE, ._Repeat = 0 } });
         try engine_context.mSystems.RunSystem(FocusSystem.OnTextTyped, engine_context, .{ focus, typed });
@@ -106,7 +103,7 @@ const TestWorld = struct {
         var callback = UIManager.EventManagerT.MakeCallback(Collector, Collector.OnEvent, &collector);
         var callback_list: std.DoublyLinkedList = .{};
         callback_list.append(&callback.mNode);
-        try self.mEngineContext.mUIManager.ProcessUIEvents(self.mEngineContext, callback_list);
+        try self.mEngineContext.mEditorWorld.mUIManager.ProcessUIEvents(self.mEngineContext, callback_list);
         return collector.mTo.items;
     }
 
@@ -176,7 +173,7 @@ test "a size field moves by a share of itself, and Shift drags slower" {
     try std.testing.expectApproxEqAbs(@as(f32, 0.1), ValueOf(gap).float32, 0.0001);
 
     //Shift held: a tenth as far, for any field
-    engine_context.mPointerSystem.mInput.Shift = true;
+    engine_context.mEditorWorld.mPointerSystem.mInput.Shift = true;
     const offset = try world.Field(.{ .float32 = 0 }, .{ .mSpeed = 0.5 });
     try world.Drag(offset, &.{10});
     try std.testing.expectApproxEqAbs(@as(f32, 0.5), ValueOf(offset).float32, 0.0001);
@@ -212,14 +209,14 @@ test "a field shows its value from the start, and again whenever code sets it, b
     try std.testing.expectEqualStrings("0.3", TestWorld.TextOf(field));
 
     field.GetComponentMut(AttribComponent).?.mData = .{ .float32 = 7 };
-    try engine_context.mSystems.RunSystem(NumberFieldSystem.Update, engine_context, .{&engine_context.mUIManager.mNumberFieldSystem});
+    try engine_context.mSystems.RunSystem(NumberFieldSystem.Update, engine_context, .{&engine_context.mEditorWorld.mUIManager.mNumberFieldSystem});
     try std.testing.expectEqualStrings("7.0", TestWorld.TextOf(field));
 
     //being typed into, its text is the player's until the edit ends
     const label = UIManager.LabelOf(field).?;
-    _ = try engine_context.mUIManager.mFocusSystem.Focus(engine_context, label);
-    try engine_context.mSystems.RunSystem(FocusSystem.OnTextTyped, engine_context, .{ &engine_context.mUIManager.mFocusSystem, "1" });
-    try engine_context.mSystems.RunSystem(NumberFieldSystem.Update, engine_context, .{&engine_context.mUIManager.mNumberFieldSystem});
+    _ = try engine_context.mEditorWorld.mUIManager.mFocusSystem.Focus(engine_context, label);
+    try engine_context.mSystems.RunSystem(FocusSystem.OnTextTyped, engine_context, .{ &engine_context.mEditorWorld.mUIManager.mFocusSystem, "1" });
+    try engine_context.mSystems.RunSystem(NumberFieldSystem.Update, engine_context, .{&engine_context.mEditorWorld.mUIManager.mNumberFieldSystem});
     try std.testing.expectEqualStrings("7.01", TestWorld.TextOf(field));
     //and dragging leaves the value alone meanwhile
     try world.Drag(field, &.{50});

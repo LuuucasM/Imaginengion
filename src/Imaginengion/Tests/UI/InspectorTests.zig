@@ -43,7 +43,6 @@ const TestWorld = struct {
         self.* = .{ .mEngineContext = try std.heap.page_allocator.create(EngineContext) };
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
-        try engine_context.mUIManager.Init(engine_context);
         try TestAssetManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         self.mScene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
@@ -55,7 +54,6 @@ const TestWorld = struct {
     fn Deinit(self: *TestWorld) void {
         const engine_context = self.mEngineContext;
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
@@ -68,12 +66,12 @@ const TestWorld = struct {
 
     /// The bindings put their fields on their widgets, as they do once a frame
     fn ShowFields(self: *TestWorld) !void {
-        try self.mEngineContext.mSystems.RunSystem(BindingSystem.Update, self.mEngineContext, .{&self.mEngineContext.mUIManager.mBindingSystem});
+        try self.mEngineContext.mSystems.RunSystem(BindingSystem.Update, self.mEngineContext, .{&self.mEngineContext.mEditorWorld.mUIManager.mBindingSystem});
     }
 
     /// The frame's UI events handed out, which is when edits are written
     fn ProcessUIEvents(self: *TestWorld) !void {
-        try self.mEngineContext.mUIManager.ProcessUIEvents(self.mEngineContext, .{});
+        try self.mEngineContext.mEditorWorld.mUIManager.ProcessUIEvents(self.mEngineContext, .{});
     }
 
     /// The widget of the `index`th row: what comes after its label
@@ -102,7 +100,7 @@ fn FirstChild(entity: Entity) Entity {
 /// An edit to a number field: its value, and the ValueChanged it sends
 fn EditNumber(world: *TestWorld, field: Entity, value: f64) !void {
     field.GetComponentMut(AttribComponent).?.mData.SetFromFloat(value);
-    try world.mEngineContext.mUIManager.SendToChain(world.mEngineContext, field, .ValueChanged);
+    try world.mEngineContext.mEditorWorld.mUIManager.SendToChain(world.mEngineContext, field, .ValueChanged);
     try world.ProcessUIEvents();
 }
 
@@ -192,14 +190,14 @@ test "an enum is a dropdown, text a text field, and a struct with no UIRender sh
     try WidgetActions.Choose(engine_context, row);
     try world.ProcessUIEvents();
     try std.testing.expectEqual(ColliderComponent.Shapes.Box, world.mObject.GetComponent(ColliderComponent).?.mShape);
-    try std.testing.expect(engine_context.mUIManager.mBindingSystem.TakeRebuild(world.mPanel));
-    try std.testing.expect(!engine_context.mUIManager.mBindingSystem.TakeRebuild(world.mPanel));
+    try std.testing.expect(engine_context.mEditorWorld.mUIManager.mBindingSystem.TakeRebuild(world.mPanel));
+    try std.testing.expect(!engine_context.mEditorWorld.mUIManager.mBindingSystem.TakeRebuild(world.mPanel));
 
     //set by code: shown without anyone hearing about it
     world.mObject.GetComponentMut(ColliderComponent).?.mShape = .Sphere;
     try world.ShowFields();
     try std.testing.expectEqualStrings("Sphere", UIManager.LabelOf(dropdown).?.GetComponent(TextComponent).?.mText.items);
-    try std.testing.expect(!engine_context.mUIManager.mBindingSystem.TakeRebuild(world.mPanel));
+    try std.testing.expect(!engine_context.mEditorWorld.mUIManager.mBindingSystem.TakeRebuild(world.mPanel));
 
     //text
     const text = try world.mObject.AddComponent(engine_context, TextComponent{});
@@ -208,7 +206,7 @@ test "an enum is a dropdown, text a text field, and a struct with no UIRender sh
     try text_ui.Text(&text.mText, "Text", .{});
     const typed = UIManager.LabelOf(world.Widget(1)).?;
     try std.testing.expectEqualStrings("Hello", typed.GetComponent(TextComponent).?.mText.items);
-    const focus = &engine_context.mUIManager.mFocusSystem;
+    const focus = &engine_context.mEditorWorld.mUIManager.mFocusSystem;
     _ = try focus.Focus(engine_context, typed);
     try engine_context.mSystems.RunSystem(FocusSystem.OnTextTyped, engine_context, .{ focus, "!" });
     try engine_context.mSystems.RunSystem(FocusSystem.OnKeyPressed, engine_context, .{ focus, KeyboardPressedEvent{ ._InputCode = .RETURN, ._Repeat = 0 } });
@@ -253,7 +251,7 @@ test "a field let go of after a drag builds the inspector again, not while it is
 
     try EditNumber(world, number, 12);
     try std.testing.expectEqual(Layout.Sizing{ .Fixed = 20 }, world.mObject.GetComponent(LayoutComponent).?.mHeight);
-    const ui_manager = &engine_context.mUIManager;
+    const ui_manager = &engine_context.mEditorWorld.mUIManager;
     ui_manager.mNumberFieldSystem.mDragged = number;
     try std.testing.expect(!ui_manager.TakeRebuild(world.mPanel));
     ui_manager.mNumberFieldSystem.mDragged = null;

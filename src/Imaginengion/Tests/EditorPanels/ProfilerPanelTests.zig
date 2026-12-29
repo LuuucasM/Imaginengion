@@ -40,7 +40,6 @@ test "the profiler window shows a row per node under its parent's, with numbers 
     const engine_context = try std.heap.page_allocator.create(EngineContext);
     defer std.heap.page_allocator.destroy(engine_context);
     engine_context.* = .{};
-    try engine_context.mUIManager.Init(engine_context);
     try TestAssetManager.Init(engine_context);
     try engine_context.mEditorWorld.Init(engine_context);
     var panel: ProfilerPanel = .{};
@@ -48,7 +47,6 @@ test "the profiler window shows a row per node under its parent's, with numbers 
         panel.Deinit(engine_context.ProgramKeep());
         engine_context.mGPUCounts.Deinit(engine_context.Keep());
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
     }
@@ -217,7 +215,6 @@ test "above the sections, frames and passes of the loop a second; then each worl
     const engine_context = try std.heap.page_allocator.create(EngineContext);
     defer std.heap.page_allocator.destroy(engine_context);
     engine_context.* = .{};
-    try engine_context.mUIManager.Init(engine_context);
     try TestAssetManager.Init(engine_context);
     try engine_context.mEditorWorld.Init(engine_context);
     var panel: ProfilerPanel = .{};
@@ -226,7 +223,6 @@ test "above the sections, frames and passes of the loop a second; then each worl
         panel.Deinit(engine_context.ProgramKeep());
         game_panel.Deinit(engine_context.ProgramKeep());
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
     }
@@ -284,14 +280,12 @@ test "ticking Measure turns conflict measuring on from fresh counts, and the sec
     const engine_context = try std.heap.page_allocator.create(EngineContext);
     defer std.heap.page_allocator.destroy(engine_context);
     engine_context.* = .{};
-    try engine_context.mUIManager.Init(engine_context);
     try TestAssetManager.Init(engine_context);
     try engine_context.mEditorWorld.Init(engine_context);
     var panel: ProfilerPanel = .{};
     defer {
         panel.Deinit(engine_context.ProgramKeep());
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
     }

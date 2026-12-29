@@ -19,13 +19,13 @@ const ScreenFit = @import("../Renderer/ScreenFit.zig");
 const Vec2 = @import("../Math/MathTypes.zig").Vec2;
 const RayCast = @import("../Physics/RayCast.zig");
 const TransformSystem = @import("../Physics/TransformSystem.zig");
-const ActionInput = @import("../Inputs/ActionInput.zig");
 const TickInput = @import("../Inputs/TickInput.zig");
 const LayoutSystem = @import("../UI/LayoutSystem.zig");
 const UIManager = @import("../UI/UIManager.zig");
 const PointerSystem = @import("../Pointer/PointerSystem.zig");
 const GameStats = @import("GameStats.zig");
 const GameTick = @import("GameTick.zig");
+const PlayerInput = @import("PlayerInput.zig");
 const RunCheck = @import("RunCheck.zig");
 const DrawBlend = @import("../Core/DrawBlend.zig");
 const Profiler = @import("../Core/Profiler.zig");
@@ -70,8 +70,6 @@ const UIECSEvent = UIManager.ECSManagerT.ECSEventManager.EventType;
 
 const GameProgram = @This();
 
-/// Hands the pointer's and the UI's events to entities' event scripts
-mEventScripts: ScriptsProcessor.EventScripts = .{},
 /// What the player did since the last tick took it
 mInput: TickInput = .empty,
 /// The stats overlay, in a game built with -Dstats (GameStats)
@@ -97,7 +95,7 @@ pub fn Init(self: *GameProgram, engine_context: *EngineContext, args: std.proces
 
     try engine_context.mProject.Open(engine_context, project_path);
     SetUpWindow(engine_context);
-    engine_context.mUIManager.LoadTheme(engine_context);
+    engine_context.mUITheme.Load(engine_context);
     if (GameStats.enabled) try GameStats.Start(engine_context);
     if (RunCheck.enabled) try self.mCheck.Start(engine_context, arg_list[2..]);
 
@@ -189,6 +187,7 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         try engine_context.mAppWindow.PollInputEvents(engine_context);
         //what the pointer is over, found in the last frame as the player sees it: before the tree is built again
         try self.mInput.Gather(engine_context, .{ .mAt = try PointerInput(engine_context), .mOverGame = true }, true);
+        if (GameStats.enabled) try self.TakeStatsKey(engine_context);
         if (RunCheck.enabled and self.mCheck.IsOn()) self.mInput.Clear();
         try GameTick.BuildTree(.Game, engine_context);
     }
@@ -210,13 +209,13 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
     {
         const layout_zone = Tracy.ZoneInit("Layout Update Section", @src());
         defer layout_zone.Deinit();
-        try engine_context.mUIManager.UpdateBeforeLayout(engine_context);
+        const ui_worlds = [_]*WorldManager{game_world};
+        try UIManager.UpdateBeforeLayout(engine_context, &ui_worlds);
         //the stats overlay's lines are set before they are laid out
         if (GameStats.enabled) try self.mStats.Update(engine_context, &Profiler.gMain);
         try LayoutSystem.MarkFontsLoaded(engine_context, game_world);
         try engine_context.mSystems.RunSystem(LayoutSystem, engine_context, .{game_world});
-        const ui_worlds = [_]*WorldManager{game_world};
-        try engine_context.mUIManager.UpdateAfterLayout(engine_context, &ui_worlds);
+        try UIManager.UpdateAfterLayout(engine_context, &ui_worlds);
     }
     //---------------End Layout Update ------------
 
@@ -284,9 +283,6 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         //after the assets: a destroyed object asset deletes its object in here
         try engine_context.mAssetWorld.ProcessDeletes(engine_context);
 
-        //after the deletes, so an element whose entity went this frame goes with it
-        try engine_context.mUIManager.EndFrame(engine_context);
-
         //FrameStart's events are kept for the start of the next pass
         engine_context.mSystemEventManager.ClearCategory(keep_allocator, .WindowEvent, .ClearRetainingCapacity);
     }
@@ -303,34 +299,27 @@ pub fn AfterTick(self: *GameProgram, engine_context: *EngineContext) !void {
     if (RunCheck.enabled and self.mCheck.IsOn()) try self.mCheck.AfterTick(engine_context, &engine_context.mGameWorld);
 }
 
-/// Hands out what the player did, as part of the game world's tick (GameTick.Tick): where the pointer is and the window's
-/// input events, in the order they happened, then what the pointer and the UI made of them, to the ports, the UI and the
-/// scripts
+/// The stats overlay's key is never the game's: it does what it does as it comes in, and the tick doesn't get it
+fn TakeStatsKey(self: *GameProgram, engine_context: *EngineContext) !void {
+    var i: usize = 0;
+    while (i < self.mInput.mEntries.items.len) {
+        const is_toggle = switch (self.mInput.mEntries.items[i]) {
+            .Event => |event| event == .KeyboardPressed and GameStats.IsToggle(engine_context, event.KeyboardPressed._InputCode, event.KeyboardPressed._Repeat),
+            else => false,
+        };
+        if (!is_toggle) {
+            i += 1;
+            continue;
+        }
+        _ = self.mInput.mEntries.orderedRemove(i);
+        if (try ShownView(engine_context)) |view| try self.mStats.Toggle(engine_context, view.mPlayer);
+    }
+}
+
+/// Hands out what the player did, as part of the game world's tick (GameTick.Tick)
 pub fn HandOutInput(self: *GameProgram, engine_context: *EngineContext, gathered: *const TickInput) !void {
     const input = if (RunCheck.enabled and self.mCheck.IsOn()) try self.mCheck.InputForTick(engine_context, &engine_context.mGameWorld) else gathered;
-    var callback_list: std.DoublyLinkedList = .{};
-
-    for (input.mEntries.items) |*entry| switch (entry.*) {
-        .Pointer => |pointer| try engine_context.mPointerSystem.Update(engine_context, pointer.mAt),
-        .Event => |*event| _ = try OnSystemEvent(self, engine_context, event),
-        .Paste => |paste| try engine_context.mUIManager.OnPasted(engine_context, input.TextOf(paste)),
-    };
-
-    //what that did to entities: enter, exit, pressed, released, clicked, dragged, dropped. Before game logic, which
-    //reacts to it
-    var pointer_event_callback = EngineContext.PointerEventCallback{ .mCtx = self, .mCallbackFn = OnPointerEvent };
-    callback_list.append(&pointer_event_callback.mNode);
-    self.mEventScripts.Reset();
-    try engine_context.mPointerEventManager.ProcessCategory(.Pointer, engine_context, callback_list);
-    engine_context.mPointerEventManager.ClearCategory(engine_context.Keep(), .Pointer, .ClearRetainingCapacity);
-    callback_list.first = null;
-    callback_list.last = null;
-
-    //and what the UI did with it: typing, popups
-    var ui_event_callback = EngineContext.UIEventCallback{ .mCtx = self, .mCallbackFn = OnUIEvent };
-    callback_list.append(&ui_event_callback.mNode);
-    self.mEventScripts.Reset();
-    try engine_context.mUIManager.ProcessUIEvents(engine_context, callback_list);
+    try PlayerInput.HandOut(engine_context, &engine_context.mGameWorld, self, input);
 }
 
 /// The single synchronous entry point for every event type in the engine, see EditorProgram.OnEvent
@@ -362,67 +351,12 @@ pub fn OnEvent(_: *GameProgram, engine_context: *EngineContext, event: anytype) 
     }
 }
 
+/// What the window asked for besides the player's input, which goes to the tick (HandOutInput)
 fn OnSystemEvent(game_program: *anyopaque, engine_context: *EngineContext, event: *const WindowEvent) anyerror!EventResult {
-    const self: *GameProgram = @ptrCast(@alignCast(game_program));
+    _ = game_program;
     switch (event.*) {
         .WindowClose => engine_context.mIsRunning = false,
         .PresentMode => |e| _ = engine_context.mRenderer.SetPresentMode(engine_context, e._Mode),
-        .KeyboardPressed => |e| {
-            //the stats overlay's key is never the game's
-            if (GameStats.enabled and GameStats.IsToggle(engine_context, e._InputCode, e._Repeat)) {
-                if (try ShownView(engine_context)) |view| try self.mStats.Toggle(engine_context, view.mPlayer);
-                return .Continue;
-            }
-            try OnKeyboardPressed(engine_context, e);
-        },
-        .KeyboardReleased => |e| _ = try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ &engine_context.mGameWorld, ActionInput.Button{ .Key = e._InputCode }, false, ActionInput.Reach.All }),
-        .MousePressed => |e| {
-            try engine_context.mPointerSystem.OnPressed(engine_context, e._ButtonCode);
-            //what the pointer is over decides whether the UI takes it
-            const world = &engine_context.mGameWorld;
-            _ = try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ world, ActionInput.Button{ .Mouse = e._ButtonCode }, true, ActionInput.ClickReach(&engine_context.mPointerSystem, world) });
-        },
-        .MouseReleased => |e| {
-            try engine_context.mPointerSystem.OnReleased(engine_context, e._ButtonCode);
-            _ = try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ &engine_context.mGameWorld, ActionInput.Button{ .Mouse = e._ButtonCode }, false, ActionInput.Reach.All });
-        },
-        .MouseClicked => |e| try engine_context.mPointerSystem.OnClicked(engine_context, e._ButtonCode, e._Clicks),
-        else => {},
-    }
-    //and then the UI, which works from what the pointer system made of it
-    try engine_context.mUIManager.OnInputEvent(engine_context, &engine_context.mPointerSystem, event.*);
-    return .Continue;
-}
-
-/// The action ports first (ActionInput), then the UI. When the UI takes the key (a text input with the keyboard, the top
-/// popup's Escape) it does at its own scene's turn: only the ports in the scenes above hear it, and a link of theirs
-/// handing back .Handled keeps it from the UI too
-fn OnKeyboardPressed(engine_context: *EngineContext, e: WindowEventData.KeyboardPressedEvent) !void {
-    const ui_manager = &engine_context.mUIManager;
-    const key_taker = try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, e._InputCode });
-    //before the UI acts on the key (Enter ends a text field's edit). A key held down repeating is the same press
-    var result: ScriptsProcessor.ScriptResult = .Continue;
-    if (e._Repeat == 0) {
-        const world = &engine_context.mGameWorld;
-        result = try engine_context.mSystems.RunSystem(ActionInput.OnButton, engine_context, .{ world, ActionInput.Button{ .Key = e._InputCode }, true, ActionInput.KeyReach(key_taker, world) });
-    }
-    if (key_taker) |taker| {
-        if (result == .Continue) try ui_manager.OnKeyTaken(engine_context, taker, e);
-    }
-}
-
-fn OnPointerEvent(game_program: *anyopaque, engine_context: *EngineContext, event: *const PointerEvent) anyerror!EventResult {
-    const self: *GameProgram = @ptrCast(@alignCast(game_program));
-    //e.g. a dragged scrollbar scrolls its region
-    try engine_context.mUIManager.OnPointerEvent(engine_context, event.*);
-    try self.mEventScripts.OnPointerEvent(engine_context, event.*);
-    return .Continue;
-}
-
-fn OnUIEvent(game_program: *anyopaque, engine_context: *EngineContext, event: *const UIEvent) anyerror!EventResult {
-    const self: *GameProgram = @ptrCast(@alignCast(game_program));
-    switch (event.*) {
-        .Entity => |e| try self.mEventScripts.OnUIEvent(engine_context, e),
         else => {},
     }
     return .Continue;

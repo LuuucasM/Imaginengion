@@ -79,7 +79,6 @@ const TestWorld = struct {
         //and the template editing world's
         try engine_context.mTmplEditWorld.Init(engine_context);
         //elements for entities with UI, in every world
-        try engine_context.mUIManager.Init(engine_context);
         //templates are made in here, copies are spawned into the editor world
         try engine_context.mSimulateWorld.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
@@ -103,7 +102,6 @@ const TestWorld = struct {
         asset_manager.mEventManager.Deinit(keep_allocator);
         asset_manager.mCWDPath.deinit(keep_allocator);
         engine_context.mAssetWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
 
         _ = engine_context._Internal.KeepHeap.deinit();
         self.mTmpDir.cleanup();
@@ -190,7 +188,9 @@ test "each spawned entity gets a UI element of its own, the template's left as i
     const a_element = UIManager.ElementOf(a).?;
     const b_element = UIManager.ElementOf(b).?;
     try std.testing.expect(a_element.mID != b_element.mID);
-    try std.testing.expect(a_element.mID != tmpl_element.mID);
+    //in the world each is spawned in, the template's in its own
+    try std.testing.expectEqual(&world.GameWorld().mUIManager, a_element.mManager);
+    try std.testing.expectEqual(&world.TmplWorld().mUIManager, tmpl_element.mManager);
     try std.testing.expectEqual(a.mID, a_element.GetOwner().mID);
     try std.testing.expectEqual(b.mID, b_element.GetOwner().mID);
     try std.testing.expectEqual(button.mID, tmpl_element.GetOwner().mID);

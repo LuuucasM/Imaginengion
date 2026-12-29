@@ -14,7 +14,6 @@ const PhysicsManager = @import("../../Physics/PhysicsManager.zig");
 const TransformSystem = @import("../../Physics/TransformSystem.zig");
 const PopupSystem = @import("../../UI/PopupSystem.zig");
 const FocusSystem = @import("../../UI/FocusSystem.zig");
-const WorldManager = @import("../../Core/WorldManager.zig");
 
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const UIComponents = @import("../../ECSComponents/UIComponents.zig");
@@ -55,7 +54,6 @@ const TestWorld = struct {
         self.* = .{ .mEngineContext = try std.heap.page_allocator.create(EngineContext) };
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
 
         const scene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
@@ -92,10 +90,7 @@ const TestWorld = struct {
 
     fn Deinit(self: *TestWorld) void {
         const engine_context = self.mEngineContext;
-        engine_context.mPointerSystem.Deinit(engine_context.Keep());
-        engine_context.mPointerEventManager.Deinit(engine_context.Keep());
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
         std.heap.page_allocator.destroy(self);
@@ -106,30 +101,30 @@ const TestWorld = struct {
         const engine_context = self.mEngineContext;
         const world = &engine_context.mEditorWorld;
         try engine_context.mSystems.RunSystem(LayoutSystem, engine_context, .{world});
-        try engine_context.mSystems.RunSystem(PopupSystem.Update, engine_context, .{ &engine_context.mUIManager.mPopupSystem, &[_]*WorldManager{world} });
-        try engine_context.mSystems.RunSystem(FocusSystem.Update, engine_context, .{&engine_context.mUIManager.mFocusSystem});
+        try engine_context.mSystems.RunSystem(PopupSystem.Update, engine_context, .{&engine_context.mEditorWorld.mUIManager.mPopupSystem});
+        try engine_context.mSystems.RunSystem(FocusSystem.Update, engine_context, .{&engine_context.mEditorWorld.mUIManager.mFocusSystem});
         try engine_context.mSystems.RunSystem(TransformSystem, engine_context, .{world});
     }
 
     /// A left press over `target`, handed out like the editor does: pointer, then popups, then focus
     fn Press(self: *TestWorld, target: ?Entity) !void {
         const engine_context = self.mEngineContext;
-        try engine_context.mPointerSystem.Update(engine_context, .{ .Target = target });
-        try engine_context.mPointerSystem.OnPressed(engine_context, .BUTTON_LEFT);
-        try engine_context.mSystems.RunSystem(PopupSystem.OnPressed, engine_context, .{ &engine_context.mUIManager.mPopupSystem, &engine_context.mPointerSystem });
-        try engine_context.mSystems.RunSystem(FocusSystem.OnPressed, engine_context, .{ &engine_context.mUIManager.mFocusSystem, &engine_context.mPointerSystem, .BUTTON_LEFT });
-        try engine_context.mPointerSystem.OnReleased(engine_context, .BUTTON_LEFT);
+        try engine_context.mEditorWorld.mPointerSystem.Update(engine_context, .{ .Target = target });
+        try engine_context.mEditorWorld.mPointerSystem.OnPressed(engine_context, .BUTTON_LEFT);
+        try engine_context.mSystems.RunSystem(PopupSystem.OnPressed, engine_context, .{ &engine_context.mEditorWorld.mUIManager.mPopupSystem, &engine_context.mEditorWorld.mPointerSystem });
+        try engine_context.mSystems.RunSystem(FocusSystem.OnPressed, engine_context, .{ &engine_context.mEditorWorld.mUIManager.mFocusSystem, &engine_context.mEditorWorld.mPointerSystem, .BUTTON_LEFT });
+        try engine_context.mEditorWorld.mPointerSystem.OnReleased(engine_context, .BUTTON_LEFT);
     }
 
     fn Open(self: *TestWorld, popup: Entity, opener: Entity) !void {
-        try self.mEngineContext.mUIManager.mPopupSystem.Open(self.mEngineContext, popup, .{ .Opener = opener });
+        try self.mEngineContext.mEditorWorld.mUIManager.mPopupSystem.Open(self.mEngineContext, popup, .{ .Opener = opener });
     }
 
     /// The popup events since the last call, the popup each was for, in order. Only the popup's own event of the ones
     /// sent up its chain
     fn TakeEvents(self: *TestWorld) ![]UIEvent {
         const engine_context = self.mEngineContext;
-        const queued = engine_context.mUIManager.mEventManager.mEventsArray.getPtr(.UI);
+        const queued = engine_context.mEditorWorld.mUIManager.mEventManager.mEventsArray.getPtr(.UI);
         var taken: std.ArrayList(UIEvent) = .empty;
         for (queued.items) |event| {
             const entity_event = switch (event) {
@@ -164,7 +159,7 @@ fn AddUI(engine_context: *EngineContext, entity: Entity, component: anytype) !vo
 
 /// Exactly these popups are open, bottom of the stack first, and they are the ones shown
 fn ExpectOpen(world: *TestWorld, expected: []const Entity) !void {
-    const open = world.mEngineContext.mUIManager.mPopupSystem.OpenPopups();
+    const open = world.mEngineContext.mEditorWorld.mUIManager.mPopupSystem.OpenPopups();
     try std.testing.expectEqual(expected.len, open.len);
     for (expected, open) |entity, popup| try std.testing.expectEqual(entity.mID, popup.mPopup.mID);
     for ([_]Entity{ world.mMenu, world.mSubmenu, world.mDropdown }) |popup| {
@@ -234,7 +229,7 @@ test "a popup opened at a point hangs from that point" {
     defer world.Deinit();
     try world.Frame();
 
-    try world.mEngineContext.mUIManager.mPopupSystem.Open(world.mEngineContext, world.mMenu, .{ .Point = .{ .x = 300, .y = 300 } });
+    try world.mEngineContext.mEditorWorld.mUIManager.mPopupSystem.Open(world.mEngineContext, world.mMenu, .{ .Point = .{ .x = 300, .y = 300 } });
     try world.Frame();
     try ExpectAt(world.mMenu, 340, 270);
 }
@@ -300,7 +295,7 @@ test "a press closes the popups above the one it lands in or whose opener it lan
 test "Close takes the ones above with it, CloseTop only the top one" {
     const world = try TestWorld.Init();
     defer world.Deinit();
-    const popups = &world.mEngineContext.mUIManager.mPopupSystem;
+    const popups = &world.mEngineContext.mEditorWorld.mUIManager.mPopupSystem;
     try world.Frame();
 
     try world.Open(world.mMenu, world.mButton);
@@ -329,11 +324,11 @@ test "closing a popup ends the edit of a text field in it, keeping it" {
 
     try world.Open(world.mMenu, world.mButton);
     try world.Press(world.mField);
-    try std.testing.expect(engine_context.mUIManager.mFocusSystem.Focused() != null);
-    try engine_context.mSystems.RunSystem(FocusSystem.OnTextTyped, engine_context, .{ &engine_context.mUIManager.mFocusSystem, "hi" });
+    try std.testing.expect(engine_context.mEditorWorld.mUIManager.mFocusSystem.Focused() != null);
+    try engine_context.mSystems.RunSystem(FocusSystem.OnTextTyped, engine_context, .{ &engine_context.mEditorWorld.mUIManager.mFocusSystem, "hi" });
 
-    try engine_context.mUIManager.mPopupSystem.CloseAll(engine_context);
-    try std.testing.expect(engine_context.mUIManager.mFocusSystem.Focused() == null);
+    try engine_context.mEditorWorld.mUIManager.mPopupSystem.CloseAll(engine_context);
+    try std.testing.expect(engine_context.mEditorWorld.mUIManager.mFocusSystem.Focused() == null);
     try std.testing.expectEqualStrings("hi", world.mField.GetComponent(TextComponent).?.mText.items);
 }
 
@@ -349,7 +344,7 @@ test "a deleted popup is let go of, along with the ones opened from it" {
     try world.EndFrame();
 
     try world.Frame();
-    try std.testing.expectEqual(@as(usize, 0), world.mEngineContext.mUIManager.mPopupSystem.OpenPopups().len);
+    try std.testing.expectEqual(@as(usize, 0), world.mEngineContext.mEditorWorld.mUIManager.mPopupSystem.OpenPopups().len);
     try std.testing.expect(world.mSubmenu.GetComponent(LayoutComponent).?.mCollapsed);
     try ExpectEvents(try world.TakeEvents(), &.{.{ world.mSubmenu, false }});
 }
@@ -357,7 +352,7 @@ test "a deleted popup is let go of, along with the ones opened from it" {
 test "the top popup's turn at Escape is its scene's place in the stack" {
     const world = try TestWorld.Init();
     defer world.Deinit();
-    const popups = &world.mEngineContext.mUIManager.mPopupSystem;
+    const popups = &world.mEngineContext.mEditorWorld.mUIManager.mPopupSystem;
 
     try std.testing.expect(popups.TopStackPos() == null);
     try world.Open(world.mMenu, world.mButton);
@@ -369,7 +364,7 @@ test "Escape goes to the top popup, unless a text input in the same scene has th
     const world = try TestWorld.Init();
     defer world.Deinit();
     const engine_context = world.mEngineContext;
-    const ui_manager = &engine_context.mUIManager;
+    const ui_manager = &engine_context.mEditorWorld.mUIManager;
     const stack_pos = world.mMenu.GetComponent(EntityComponents.EntitySceneComponent).?.mScene.GetComponent(StackPosComponent).?.mPosition;
     try world.Frame();
 
@@ -380,15 +375,12 @@ test "Escape goes to the top popup, unless a text input in the same scene has th
     const escape = (try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, .ESCAPE })).?;
     try std.testing.expectEqual(.Popup, escape.Kind);
     try std.testing.expectEqual(stack_pos, escape.StackPos);
-    //the world whose scene stack that is a place in
-    try std.testing.expectEqual(&engine_context.mEditorWorld, escape.World);
     try std.testing.expect((try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, .A })) == null);
 
     //typing into the menu's field: it has the keyboard, and it is in the popup's scene, so it goes first
     try world.Press(world.mField);
     try std.testing.expectEqual(.Focus, (try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, .ESCAPE })).?.Kind);
     try std.testing.expectEqual(.Focus, (try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, .A })).?.Kind);
-    try std.testing.expectEqual(&engine_context.mEditorWorld, (try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, .A })).?.World);
 
     //Escape ends the edit first, then the next one closes the menu
     try ui_manager.OnKeyTaken(engine_context, (try engine_context.mSystems.RunSystem(UIManager.FindKeyTaker, engine_context, .{ ui_manager, .ESCAPE })).?, .{ ._InputCode = .ESCAPE, ._Repeat = 0 });

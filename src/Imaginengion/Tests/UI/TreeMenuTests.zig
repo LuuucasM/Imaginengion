@@ -36,7 +36,6 @@ const TestWorld = struct {
         });
         //a stripe's white texture
         try engine_context.mAssetManager.Init(engine_context);
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         self.mScene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
         self.mPanel = try self.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
@@ -45,9 +44,7 @@ const TestWorld = struct {
 
     fn Deinit(self: *TestWorld) void {
         const engine_context = self.mEngineContext;
-        engine_context.mPointerSystem.Deinit(engine_context.Keep());
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         const keep_allocator = engine_context.Keep();
         const asset_manager = &engine_context.mAssetManager;
         asset_manager.mECSManager.Deinit(engine_context);
@@ -64,11 +61,11 @@ const TestWorld = struct {
     }
 
     fn IsOpen(self: *TestWorld, popup: Entity) bool {
-        return self.mEngineContext.mUIManager.mPopupSystem.IsOpen(popup);
+        return self.mEngineContext.mEditorWorld.mUIManager.mPopupSystem.IsOpen(popup);
     }
 
     fn OpenCount(self: *TestWorld) usize {
-        return self.mEngineContext.mUIManager.mPopupSystem.OpenPopups().len;
+        return self.mEngineContext.mEditorWorld.mUIManager.mPopupSystem.OpenPopups().len;
     }
 };
 
@@ -161,7 +158,7 @@ test "a tree node's stripe comes before its arrow in its own color, with no styl
     try std.testing.expectEqual(color, surface.mTexOptions.mColor);
     //on the white texture styled shapes fill with, not the engine's default one
     try std.testing.expect(surface.mTexture.IsIDValid());
-    try std.testing.expectEqual(engine_context.mUIManager.PlainTexture(engine_context).mID, surface.mTexture.mID);
+    try std.testing.expectEqual(engine_context.mUITheme.PlainTexture(engine_context).mID, surface.mTexture.mID);
     try std.testing.expect(UIManager.GetUIComponent(stripe, StyleComponent) == null);
     try std.testing.expectEqualStrings("Player", TextOf(UIManager.LabelOf(node.Header).?));
 
@@ -264,7 +261,7 @@ test "moving onto a submenu row opens it, onto another row closes it, and pickin
     try std.testing.expect(world.IsOpen(menus.File));
 
     try WidgetActions.OpenSubmenu(engine_context, menus.RecentRow);
-    try WidgetActions.PickMenuItem(engine_context);
+    try WidgetActions.PickMenuItem(engine_context, menus.RecentRow);
     try std.testing.expectEqual(@as(usize, 0), world.OpenCount());
 }
 

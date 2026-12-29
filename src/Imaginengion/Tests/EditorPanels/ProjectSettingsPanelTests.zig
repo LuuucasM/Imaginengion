@@ -33,7 +33,6 @@ const TestEngine = struct {
         engine_context.* = .{};
         //the audio settings are one of the project's settings owners
         try engine_context.mAudioManager.InitMixer(engine_context);
-        try engine_context.mUIManager.Init(engine_context);
         try TestAssetManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         self.mScene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
@@ -47,7 +46,6 @@ const TestEngine = struct {
     fn Deinit(self: *TestEngine) void {
         const engine_context = self.mEngineContext;
         engine_context.mEditorWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         engine_context.mAudioManager.DeinitMixer(engine_context);
         engine_context.mProject.Deinit(engine_context);
         engine_context.mSerializer.Deinit(engine_context.Keep());

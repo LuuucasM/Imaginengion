@@ -50,9 +50,10 @@ pub fn WaitingStackPos(self: *const InputCaptureSystem) ?usize {
 
 /// Forgets the waiting box without touching an entity, for when the world it is in is about to be thrown away
 pub fn Reset(self: *InputCaptureSystem, engine_context: *EngineContext) void {
-    //the keyboard stays taken if a text input has it
-    if (self.mWaiting != null) engine_context.mInputManager.mKeyboardTaken = engine_context.mUIManager.mFocusSystem.Focused() != null;
+    const was_waiting = self.mWaiting != null;
     self.* = .empty;
+    //the keyboard stays taken if a text input has it
+    if (was_waiting) UIManager.SyncKeyboardTaken(engine_context);
 }
 
 /// A mouse button went down on what the pointer system has it over: call it after the focus system's OnPressed, which
@@ -154,7 +155,7 @@ fn Released(self: *InputCaptureSystem, engine_context: *EngineContext, button: C
     self.Stop(engine_context);
     const capture = UIManager.GetUIComponentMut(waiting, InputCaptureComponent) orelse return;
     capture.mCaptured = input;
-    try engine_context.mUIManager.SendToChain(engine_context, waiting, .ValueChanged);
+    try UIManager.Of(waiting).SendToChain(engine_context, waiting, .ValueChanged);
 }
 
 /// The "press a key" box the pointer is over, if it is over one: the pressed entity or what it is inside

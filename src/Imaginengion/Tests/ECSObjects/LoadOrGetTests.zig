@@ -29,7 +29,6 @@ const TestEngine = struct {
         try engine_context.mAssetWorld.Init(engine_context);
         engine_context.mAssetEntityScene = try engine_context.mAssetWorld.NewScene(engine_context, .GameLayer, Scene.BlankConfig);
         //the UI and audio settings are among the project's settings owners, which mProject.New fills
-        try engine_context.mUIManager.Init(engine_context);
         try engine_context.mAudioManager.InitMixer(engine_context);
         //the files are made in the simulate world and loaded into the game world, which starts without them
         try engine_context.mSimulateWorld.Init(engine_context);
@@ -57,7 +56,6 @@ const TestEngine = struct {
         asset_manager.mEventManager.Deinit(keep_allocator);
         asset_manager.mCWDPath.deinit(keep_allocator);
         engine_context.mAssetWorld.Deinit(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
 
         _ = engine_context._Internal.KeepHeap.deinit();
         self.mTmpDir.cleanup();

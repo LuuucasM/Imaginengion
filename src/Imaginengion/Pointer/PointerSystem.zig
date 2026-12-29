@@ -1,7 +1,7 @@
 //! What the pointer (the mouse) is over, holding down and dragging, turned into things entities can react to:
 //!   - states, as tags: HoveredTag while the pointer is over an entity, PressedTag while a button that went down
 //!     on it is still held. Anything can check them, or query everything that has one
-//!   - moments, as events through the engine's pointer event manager (Events/PointerEventData.zig): enter, exit, pressed,
+//!   - moments, as events through the world's pointer event manager (Events/PointerEventData.zig): enter, exit, pressed,
 //!     released, clicked, and a drag's start, moves and end
 //!   - drag and drop: a drag that starts on a drag source (DragSourceComponent) can be let go over a drop target
 //!     (DropTargetComponent) that takes it. What a source carries is its own components, and a target takes it if
@@ -14,12 +14,16 @@
 //! entity (DisabledTag) and everything inside it are left out of the chain: the pointer over a greyed out menu item
 //! is over the menu, and nothing else.
 //!
+//! Every world has one of its own, for what the pointer does to that world's entities. While it is over another world's (the
+//! editor's own UI around a game), it is over nothing here, and a button going down there goes down on nothing here.
+//!
 //! It doesn't find what is under the pointer itself: whoever owns the views (the editor, a game's window) casts
 //! the ray and hands over the entity it hit, so this works the same for an overlay and for the world.
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
 const Entity = @import("../ECSObjects/Entity.zig");
+const WorldManager = @import("../Core/WorldManager.zig");
 const MouseCodes = @import("../Inputs/InputEnums.zig").MouseCodes;
 const CLICK_DRAG_THRESHOLD = @import("../Inputs/Input.zig").CLICK_DRAG_THRESHOLD;
 const MathTypes = @import("../Math/MathTypes.zig");
@@ -186,7 +190,7 @@ fn SetDropReady(self: *PointerSystem, engine_context: *EngineContext, carrying: 
     for (ready.items) |entity| {
         try entity.SetTag(engine_context, DropReadyTag, true);
     }
-    try Assign(&self.mDropReady, engine_context.Keep(), ready.items);
+    try Assign(&self.mDropReady, self.World().Keep(), ready.items);
 }
 
 fn SetDropTarget(self: *PointerSystem, engine_context: *EngineContext, new_target: ?Entity) !void {
@@ -260,7 +264,7 @@ fn UpdateHover(self: *PointerSystem, engine_context: *EngineContext) !void {
         try Send(engine_context, entity, .{ .PointerEnter = .{} });
     }
 
-    try Assign(&self.mHovered, engine_context.Keep(), new_chain.items);
+    try Assign(&self.mHovered, self.World().Keep(), new_chain.items);
 }
 
 /// A held button becomes a drag once the mouse is CLICK_DRAG_THRESHOLD from where it went down, the same distance
@@ -357,7 +361,7 @@ pub fn OnPressed(self: *PointerSystem, engine_context: *EngineContext, button: M
     const zone = Tracy.ZoneInit("PointerSystem::OnPressed", @src());
     defer zone.Deinit();
     const held = self.mHeld.getPtr(button);
-    try Assign(&held.mChain, engine_context.Keep(), self.mHovered.items);
+    try Assign(&held.mChain, self.World().Keep(), self.mHovered.items);
     held.mPressPixel = self.mInput.Pixel;
     held.mGrabPosition = self.mInput.Position;
     held.mIsDragging = false;
@@ -383,7 +387,7 @@ pub fn OnReleased(self: *PointerSystem, engine_context: *EngineContext, button: 
     defer zone.Deinit();
     const held = self.mHeld.getPtr(button);
     //kept for the click that follows a release in place
-    try Assign(self.mReleased.getPtr(button), engine_context.Keep(), held.mChain.items);
+    try Assign(self.mReleased.getPtr(button), self.World().Keep(), held.mChain.items);
     const released = self.mReleased.get(button).items;
     const was_dragging = held.mIsDragging;
     const total = if (held.mStartPoint != null and held.mLastPoint != null) held.mLastPoint.?.SubVec(held.mStartPoint.?) else ZERO;
@@ -492,6 +496,11 @@ fn Assign(chain: *Chain, keep_allocator: std.mem.Allocator, entities: []const En
     try chain.appendSlice(keep_allocator, entities);
 }
 
-fn Send(engine_context: *EngineContext, entity: Entity, event: PointerEvent) !void {
-    try engine_context.mPointerEventManager.Insert(engine_context.Keep(), .Pointer, .{ .mEntity = entity, .mEvent = event });
+fn Send(_: *EngineContext, entity: Entity, event: PointerEvent) !void {
+    try entity.mManager.mPointerEventManager.Insert(entity.mManager.Keep(), .Pointer, .{ .mEntity = entity, .mEvent = event });
+}
+
+/// The world this is the pointer of
+fn World(self: *PointerSystem) *WorldManager {
+    return @fieldParentPtr("mPointerSystem", self);
 }

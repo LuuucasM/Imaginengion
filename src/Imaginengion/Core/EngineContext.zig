@@ -36,10 +36,8 @@ const Histories = @import("../Undo/Histories.zig");
 
 const UIManager = @import("../UI/UIManager.zig");
 pub const UIEventCallback = UIManager.EventManagerT.EventCallback;
-const PointerEventData = @import("../Events/PointerEventData.zig");
-const PointerEventManager = @import("../Events/EventManager.zig").EventManager(PointerEventData);
-pub const PointerEventCallback = PointerEventManager.EventCallback;
-const PointerSystem = @import("../Pointer/PointerSystem.zig");
+const UITheme = @import("../UI/UITheme.zig");
+pub const PointerEventCallback = WorldManager.PointerEventManagerT.EventCallback;
 
 pub const WorldEventCallback = WorldManager.EventManagerT.EventCallback;
 
@@ -148,12 +146,8 @@ mRenderer: Renderer = .{},
 mGPUCounts: GPUCounts = .{},
 
 mSystemEventManager: WindowEventManager = .empty,
-/// What the pointer does to entities, sent by mPointerSystem (see Events/PointerEventData.zig)
-mPointerEventManager: PointerEventManager = .empty,
-/// What the mouse is over and holding down, as tags and events on entities. Any entity, not just UI
-mPointerSystem: PointerSystem = .empty,
-/// UI land: the UI-only side of entities that have UI, and what the UI does (see UI/UIManager.zig)
-mUIManager: UIManager = .empty,
+/// The theme styled UI takes its looks from, in every world (each has a UIManager of its own)
+mUITheme: UITheme = .empty,
 
 mGameWorld: WorldManager = .{},
 mEditorWorld: WorldManager = .{},
@@ -208,8 +202,6 @@ pub fn Init(self: *EngineContext, environ: std.process.Environ) !void {
 
     self.mAppWindow.Init(self);
 
-    //before anything is loaded: an entity with UI gets its element as it is read
-    try self.mUIManager.Init(self);
     try self.mAssetManager.Init(self);
     try self.mRenderer.Init(self);
     try self.mAssetManager.Setup(self);
@@ -234,8 +226,6 @@ pub fn Init(self: *EngineContext, environ: std.process.Environ) !void {
 pub fn SetSyncCallbacks(self: *EngineContext, program: *Program) void {
     self.mSystemEventManager.SetSyncCallback(program, Program.OnEvent);
     self.mEditorEventManager.SetSyncCallback(program, Program.OnEvent);
-    self.mPointerEventManager.SetSyncCallback(program, Program.OnEvent);
-    self.mUIManager.SetSyncCallback(program, Program.OnEvent);
 
     self.mAssetManager.SetSyncCallback(program, Program.OnEvent);
     self.mAudioManager.SetSyncCallback(program, Program.OnEvent);
@@ -262,9 +252,7 @@ pub fn DeInit(self: *EngineContext) void {
 
     self.mEditorEventManager.Deinit(self.Keep());
     self.mSystemEventManager.Deinit(self.Keep());
-    self.mPointerEventManager.Deinit(self.Keep());
-    self.mUIManager.Deinit(self);
-    self.mPointerSystem.Deinit(self.Keep());
+    self.mUITheme.Deinit();
 
     self.mAudioManager.Deinit(self);
     self.mAssetManager.Deinit(self);
@@ -291,7 +279,7 @@ pub fn DeInit(self: *EngineContext) void {
     self._Internal.ScratchArena.deinit();
 }
 
-/// Memory that lasts until it is freed (AllocType.Keep), for what every world shares: UI land, assets, audio, the
+/// Memory that lasts until it is freed (AllocType.Keep), for what every world shares: assets, audio, the
 /// renderer, the editor's own state. What belongs to one world is taken from that world's (WorldManager.Keep)
 /// The program's own Keep: what the editor's panels, its menu bar and the like hold for themselves, or a game's stats
 /// window, counted on the Program node of the memory tree. The engine's node without an Application (a test)

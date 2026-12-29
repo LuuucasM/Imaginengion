@@ -669,7 +669,7 @@ pub fn AfterEditFor(comptime object_type: type, comptime component_type: type) *
                 const element = object.UIElement;
                 if (!element.IsActive()) return false;
                 if (component_type == StyleComponent) {
-                    try engine_context.mUIManager.MarkElementStyleDirty(engine_context, element);
+                    try element.mManager.MarkElementStyleDirty(engine_context, element);
                     return false;
                 }
                 if (component_type != ScrollComponent and component_type != PopupComponent) return false;

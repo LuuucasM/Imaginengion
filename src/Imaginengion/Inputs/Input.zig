@@ -26,10 +26,12 @@ _MouseScrolled: Vec2(f32),
 _MousePositionDelta: Vec2(f32),
 //where each button went down, while it is held. Null when it isn't, or once its release was handled
 _MouseDownPositions: std.EnumArray(InputEnums.MouseCodes, ?Vec2(f32)),
-/// Set while a text input has the keyboard (see FocusSystem): the keys are being typed into it, so IsKeyPressed and
+/// Set while a text input has the keyboard in any world (UIManager.SyncKeyboardTaken, see FocusSystem): the keys are being typed into it, so IsKeyPressed and
 /// IsKeyRepeated read false for everything else, the way a script in a scene under the text field never hears its
 /// key events
 mKeyboardTaken: bool,
+/// Whether the window sends typed text now (UIManager.UpdateAfterLayout)
+mTextInputOn: bool,
 /// Set by RequestRelativeMouse while something wants the mouse relative, read and cleared by the window at the start of
 /// the next frame (Window.PollInputEvents). Asked for again every frame, so it can never be left on by something that
 /// stopped asking
@@ -75,6 +77,7 @@ pub const empty: InputManager = .{
     ._MousePositionDelta = .{ .x = 0.0, .y = 0.0 },
     ._MouseDownPositions = .initFill(null),
     .mKeyboardTaken = false,
+    .mTextInputOn = false,
     .mRelativeMouseRequested = false,
     .mEditorCamera = .{},
 };

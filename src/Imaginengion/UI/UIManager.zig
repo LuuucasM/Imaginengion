@@ -1,4 +1,5 @@
-//! UI land: everything about an entity's UI that only the UI uses. Entities stay the drivers of the game and keep what
+//! A world's UI land: everything about its entities' UI that only the UI uses. Every world has one of its own, so what is
+//! open, focused, dragged or scrolled in a game never mixes with the editor's own UI, and goes with its world. Entities stay the drivers of the game and keep what
 //! other systems also use (layout, clips, pointer tags); what is UI and nothing else lives here instead, the way the
 //! audio manager keeps voices apart from the AudioComponents that start them:
 //!   - an ECS of UI elements (UIElement.zig), each the UI side of one entity, which holds the UI-only components
@@ -6,24 +7,25 @@
 //!   - an event manager for what the UI does (Events/UIEventData.zig)
 //!   - the parts that do the UI: typing into text inputs (FocusSystem), popups (PopupSystem), scrolling
 //!     (ScrollSystem), number fields (NumberFieldSystem), rectangle pickers (RectPickerSystem), "press a key" boxes
-//!     (InputCaptureSystem) and how things look (StyleSystem, out of the current theme)
+//!     (InputCaptureSystem) and how things look (StyleSystem, out of the current theme, which is the engine's: UITheme.zig)
 //!
 //! An element is never left without its entity, or shared by two. Every way an entity gets its component goes through
 //! Adopt, which hands it a fresh element if it has none and points the element back at it: added in the panel or from
 //! code, read from a file, copied from a template (Manager.AddComponent), duplicated (Manager.Duplicate) and copied
 //! with its whole world (WorldManager.Copy). The other way round, an element goes with its entity's component: however
-//! the component goes (removed, its entity deleted, its world cleared), its Deinit deletes the element at the end of
-//! the frame (EndFrame).
+//! the component goes (removed, its entity deleted, its world cleared), its Deinit deletes the element, with the world's
+//! next deletes (WorldManager.ProcessDeletes).
 //!
 //! The program running the frame only talks to the UI through here, at these points of the frame:
-//!   - OnInputEvent for the window's input events, after the pointer system has had them; key presses go through
-//!     KeyTakerFor and OnKeyTaken instead, since they are handed out scene by scene
-//!   - OnPointerEvent for each of the frame's pointer events, then ProcessUIEvents for what the UI did with it all
-//!   - UpdateBeforeLayout once game logic has run, and UpdateAfterLayout once layout has, before world transforms
-//!   - EndFrame at the end of the frame, and Reset when the world being played is thrown away
+//!   - OnInputEvent for the input events of what is done to this world, after its pointer system has had them; key presses
+//!     go through FindKeyTaker and OnKeyTaken instead, since they are handed out scene by scene
+//!   - OnPointerEvent for each of the world's pointer events, then ProcessUIEvents for what the UI did with it all
+//!   - UpdateBeforeLayout once game logic has run, and UpdateAfterLayout once layout has, before world transforms: for all
+//!     the worlds whose UI is shown at once
+//! The keyboard is the one thing worlds share, there being one: a press in one is a press elsewhere for the others, which
+//! ends their typing (EditorProgram), and it counts as taken while any of them has it (SyncKeyboardTaken).
 const std = @import("std");
 const EngineContext = @import("../Core/EngineContext.zig");
-const EngineFiles = @import("../GameBuild/EngineFiles.zig");
 const WorldManager = @import("../Core/WorldManager.zig");
 const Entity = @import("../ECSObjects/Entity.zig");
 const UIElement = @import("../ECSObjects/UIElement.zig");
@@ -48,8 +50,6 @@ const RectPickerSystem = @import("RectPickerSystem.zig");
 const InputCaptureSystem = @import("InputCaptureSystem.zig");
 const BindingSystem = @import("BindingSystem.zig");
 const AssetHandle = @import("../ECSObjects/AssetHandle.zig");
-const ThemeAsset = @import("../ECSComponents/AComponents.zig").ThemeAsset;
-const Texture2D = @import("../ECSComponents/AComponents.zig").Texture2D;
 const StyleComponent = UIComponents.StyleComponent;
 const StyleDirtyTag = UIComponents.StyleDirtyTag;
 const ScrollComponent = UIComponents.ScrollComponent;
@@ -86,39 +86,52 @@ mRectPickerSystem: RectPickerSystem = .empty,
 mInputCaptureSystem: InputCaptureSystem = .empty,
 /// Widgets tied to fields of objects' components, kept showing them and writing edits back
 mBindingSystem: BindingSystem = .empty,
-/// The editor's theme, which a style with no theme file of its own is looked up in. uninit until something asks for
-/// it, and then the engine's default if no other has been picked (Editor > UI Theme..., for the session)
-mTheme: AssetHandle = .uninit,
-/// The white texture styled shapes fill with (PLAIN_TEXTURE_PATH), loaded the first time it is needed
-mPlainTexture: AssetHandle = .uninit,
 /// The theme every styled element last took its style from, null before the first. Another one, or this one read
 /// again after its file changed, restyles everything
 mStyledTheme: ?AssetHandle.Type = null,
 
-/// The editor's theme until another is picked
-pub const DEFAULT_THEME_PATH = EngineFiles.DEFAULT_THEME;
-/// What styled quads and text with no texture of their own fill with (see StyleSystem): plain white, so their color is
-/// the theme's alone
-pub const PLAIN_TEXTURE_PATH = EngineFiles.PLAIN_TEXTURE;
-
-/// Sets up UI land, and makes its ECS known to the systems layer
-pub fn Init(self: *UIManager, engine_context: *EngineContext) !void {
-    try self.mECSManager.Init(engine_context.Keep());
-    try engine_context.mSystems.Register(engine_context.Keep(), &self.mECSManager);
-    engine_context.mTransactions.Register(&self.mECSManager);
+/// Part of its world's Init, which makes its ECS known to the systems and transactions layers. `keep_allocator` is the
+/// world's Keep
+pub fn Init(self: *UIManager, keep_allocator: std.mem.Allocator) !void {
+    try self.mECSManager.Init(keep_allocator);
 }
 
 pub fn Deinit(self: *UIManager, engine_context: *EngineContext) void {
-    engine_context.mSystems.Unregister(engine_context.Keep(), &self.mECSManager);
-    engine_context.mTransactions.Unregister(engine_context.Keep(), &self.mECSManager);
-    self.mFocusSystem.Deinit(engine_context.Keep());
-    self.mPopupSystem.Deinit(engine_context.Keep());
-    self.mStyleSystem.Deinit(engine_context.Keep());
-    self.mBindingSystem.Deinit(engine_context.Keep());
-    self.mTheme.ReleaseAsset();
-    self.mPlainTexture.ReleaseAsset();
+    const keep_allocator = self.Keep();
+    self.mFocusSystem.Deinit(keep_allocator);
+    self.mPopupSystem.Deinit(keep_allocator);
+    self.mStyleSystem.Deinit(keep_allocator);
+    self.mBindingSystem.Deinit(keep_allocator);
     self.mECSManager.Deinit(engine_context);
-    self.mEventManager.Deinit(engine_context.Keep());
+    self.mEventManager.Deinit(keep_allocator);
+}
+
+/// Forgets everything, for a world cleared out: its entities are gone already, and their elements go here
+pub fn clearAndFree(self: *UIManager, engine_context: *EngineContext) void {
+    self.mFocusSystem.Reset(engine_context);
+    self.mInputCaptureSystem.Reset(engine_context);
+    self.mPopupSystem.Reset();
+    self.mNumberFieldSystem = .empty;
+    self.mRectPickerSystem = .empty;
+    self.mBindingSystem.Reset();
+    self.mStyledTheme = null;
+    self.mEventManager.EventsReset(self.Keep(), .ClearAndFree);
+    self.mECSManager.clearAndFree(engine_context);
+}
+
+/// The world's Keep
+pub fn Keep(self: *const UIManager) std.mem.Allocator {
+    return self.mECSManager.Keep();
+}
+
+/// The world this is the UI of
+pub fn World(self: *UIManager) *WorldManager {
+    return @fieldParentPtr("mUIManager", self);
+}
+
+/// The UI of the world `entity` is in
+pub fn Of(entity: Entity) *UIManager {
+    return &entity.mManager.mUIManager;
 }
 
 pub const SetSyncCallback = Core.SetSyncCallback;
@@ -160,10 +173,8 @@ pub fn OnPasted(self: *UIManager, engine_context: *EngineContext, text: []const 
     try engine_context.mSystems.RunSystem(FocusSystem.OnTextTyped, engine_context, .{ &self.mFocusSystem, text });
 }
 
-/// Which part of the UI takes a key, and at which turn in the scene stack: its scene's place
+/// Which part of the UI takes a key, and at which turn in its world's scene stack: its scene's place
 pub const KeyTaker = struct {
-    /// the world the taker is in, whose scene stack StackPos is a place in
-    World: *WorldManager,
     StackPos: usize,
     Kind: enum {
         /// the text input with the keyboard: every key
@@ -187,18 +198,13 @@ pub const FindKeyTaker = struct {
 
     pub fn Run(_: *EngineContext, self: *const UIManager, key: ScanCodes) ?KeyTaker {
         //a press elsewhere stops a wait, so it never waits while a text input or a popup's Escape is in its way
-        if (self.mInputCaptureSystem.Waiting()) |waiting| {
-            return .{ .World = waiting.mManager, .StackPos = self.mInputCaptureSystem.WaitingStackPos().?, .Kind = .Capture };
-        }
+        if (self.mInputCaptureSystem.WaitingStackPos()) |pos| return .{ .StackPos = pos, .Kind = .Capture };
         const focus_pos = self.mFocusSystem.FocusedStackPos();
         const popup_pos = if (key == .ESCAPE) self.mPopupSystem.TopStackPos() else null;
         if (popup_pos) |pos| {
-            if (focus_pos == null or pos > focus_pos.?) {
-                const popups = self.mPopupSystem.OpenPopups();
-                return .{ .World = popups[popups.len - 1].mPopup.mManager, .StackPos = pos, .Kind = .Popup };
-            }
+            if (focus_pos == null or pos > focus_pos.?) return .{ .StackPos = pos, .Kind = .Popup };
         }
-        if (focus_pos) |pos| return .{ .World = self.mFocusSystem.Focused().?.mManager, .StackPos = pos, .Kind = .Focus };
+        if (focus_pos) |pos| return .{ .StackPos = pos, .Kind = .Focus };
         return null;
     }
 };
@@ -248,7 +254,7 @@ pub fn ProcessUIEvents(self: *UIManager, engine_context: *EngineContext, callbac
     var callbacks = callback_list;
     callbacks.prepend(&own_callback.mNode);
     try self.mEventManager.ProcessCategory(.UI, engine_context, callbacks);
-    self.mEventManager.ClearCategory(engine_context.Keep(), .UI, .ClearRetainingCapacity);
+    self.mEventManager.ClearCategory(self.Keep(), .UI, .ClearRetainingCapacity);
 }
 
 fn OnOwnUIEvent(self: *UIManager, engine_context: *EngineContext, event: *const UIEventData.EventT) !EventResult {
@@ -261,92 +267,86 @@ fn OnOwnUIEvent(self: *UIManager, engine_context: *EngineContext, event: *const 
     return .Continue;
 }
 
-/// Once a frame, after game logic and before layout (a font or a text can change sizes): the styled elements marked
-/// dirty take their style out of the current theme (all of them when the theme is new), and every number field shows
-/// its value
-pub fn UpdateBeforeLayout(self: *UIManager, engine_context: *EngineContext) !void {
+/// Whether something in this world is being typed into, or waits for a key
+pub fn HasKeyboard(self: *const UIManager) bool {
+    return self.mFocusSystem.Focused() != null or self.mInputCaptureSystem.Waiting() != null;
+}
+
+/// Whether a text input has the keyboard, in any world
+pub fn IsTyping(engine_context: *EngineContext) bool {
+    for (engine_context.Worlds()) |world| {
+        if (world.mUIManager.mFocusSystem.Focused() != null) return true;
+    }
+    return false;
+}
+
+/// The input manager told whether the UI has the keyboard, in any world, after one got it or gave it back: while it has,
+/// a key reads as not pressed (InputManager.IsKeyPressed)
+pub fn SyncKeyboardTaken(engine_context: *EngineContext) void {
+    engine_context.mInputManager.mKeyboardTaken = for (engine_context.Worlds()) |world| {
+        if (world.mUIManager.HasKeyboard()) break true;
+    } else false;
+}
+
+/// Once a frame, after game logic and before layout (a font or a text can change sizes), for `worlds`, the ones being used
+/// or worked on: the styled elements marked dirty take their style out of the current theme (all of them when the theme is
+/// new), and every number field shows its value
+pub fn UpdateBeforeLayout(engine_context: *EngineContext, worlds: []const *WorldManager) !void {
     const zone = Tracy.ZoneInit("UIManager::UpdateBeforeLayout", @src());
     defer zone.Deinit();
-    //a "press a key" box that went lets go of the keyboard, and one still waiting isn't shown its field
-    try engine_context.mSystems.RunSystem(InputCaptureSystem.Update, engine_context, .{&self.mInputCaptureSystem});
-    //fields' values onto their widgets first, which the number fields then show
-    try engine_context.mSystems.RunSystem(BindingSystem.Update, engine_context, .{&self.mBindingSystem});
-    try engine_context.mSystems.RunSystem(NumberFieldSystem.Update, engine_context, .{&self.mNumberFieldSystem});
-    //not loaded before CurrentTheme: read for the first time, or again after its file changed
-    const was_loaded = self.mTheme.IsIDValid() and engine_context.mAssetManager.IsLoaded(ThemeAsset, self.mTheme.mID);
-    const theme = self.CurrentTheme(engine_context) orelse return;
-    const restyle_all = !was_loaded or self.mStyledTheme != self.mTheme.mID or self.mStyleSystem.ThemesReread(engine_context);
-    self.mStyledTheme = self.mTheme.mID;
-    try engine_context.mSystems.RunSystem(StyleSystem.Update, engine_context, .{ &self.mStyleSystem, theme, self.PlainTexture(engine_context), restyle_all });
+    const systems = &engine_context.mSystems;
+    for (worlds) |world| {
+        const self = &world.mUIManager;
+        //a "press a key" box that went lets go of the keyboard, and one still waiting isn't shown its field
+        try systems.RunSystem(InputCaptureSystem.Update, engine_context, .{&self.mInputCaptureSystem});
+        //fields' values onto their widgets first, which the number fields then show
+        try systems.RunSystem(BindingSystem.Update, engine_context, .{&self.mBindingSystem});
+        try systems.RunSystem(NumberFieldSystem.Update, engine_context, .{&self.mNumberFieldSystem});
+    }
+
+    //which themes were read again is asked for every world before the first styling reads them in
+    const ui_theme = &engine_context.mUITheme;
+    //not loaded before Current: read for the first time, or again after its file changed
+    const was_loaded = ui_theme.IsLoaded(engine_context);
+    for (worlds) |world| {
+        const self = &world.mUIManager;
+        if (!was_loaded or self.mStyleSystem.ThemesReread(engine_context)) self.mStyledTheme = null;
+    }
+    const theme = ui_theme.Current(engine_context) orelse return;
+    const plain_texture = ui_theme.PlainTexture(engine_context);
+    for (worlds) |world| {
+        const self = &world.mUIManager;
+        const restyle_all = self.mStyledTheme != ui_theme.mTheme.mID;
+        //another theme may have the styles the last one missed
+        if (restyle_all) self.mStyleSystem.ClearWarnings(self.Keep());
+        self.mStyledTheme = ui_theme.mTheme.mID;
+        try systems.RunSystem(StyleSystem.Update, engine_context, .{ &self.mStyleSystem, theme, plain_texture, restyle_all });
+    }
 }
 
-/// Once a frame, after layout and before world transforms: open popups are placed against what opened them, scrollbars
-/// put where their regions are scrolled to, and the caret where the laid out text puts it. Popups and scrollbars are
-/// only for `worlds`, the ones whose UI is in use: the world being played, the editor's own
-pub fn UpdateAfterLayout(self: *UIManager, engine_context: *EngineContext, worlds: []const *WorldManager) !void {
+/// Once a frame, after layout and before world transforms, for `worlds`, the ones whose UI is in use (the world being
+/// played, the editor's own): open popups are placed against what opened them, scrollbars put where their regions are
+/// scrolled to, and the caret where the laid out text puts it
+pub fn UpdateAfterLayout(engine_context: *EngineContext, worlds: []const *WorldManager) !void {
     const zone = Tracy.ZoneInit("UIManager::UpdateAfterLayout", @src());
     defer zone.Deinit();
-    try engine_context.mSystems.RunSystem(PopupSystem.Update, engine_context, .{ &self.mPopupSystem, worlds });
-    try engine_context.mSystems.RunSystem(ScrollSystem.Update, engine_context, .{ &self.mScrollSystem, worlds });
-    try engine_context.mSystems.RunSystem(FocusSystem.Update, engine_context, .{&self.mFocusSystem});
-}
-
-/// Forgets what the keyboard was typing into and the open popups without touching an entity, for when the world they
-/// are in is about to be thrown away. Their elements go at the end of the frame, with their entities
-pub fn Reset(self: *UIManager, engine_context: *EngineContext) void {
-    self.mFocusSystem.Reset(engine_context);
-    self.mInputCaptureSystem.Reset(engine_context);
-    self.mPopupSystem.Reset();
-    self.mNumberFieldSystem = .empty;
-}
-
-//------------------------------themes------------------------------
-
-/// Makes `theme` the current theme, taking over the reference the handle holds. uninit goes back to the engine's
-/// default
-pub fn SetTheme(self: *UIManager, engine_context: *EngineContext, theme: AssetHandle) void {
-    self.mTheme.ReleaseAsset();
-    self.mTheme = theme;
-    self.mStyleSystem.ClearWarnings(engine_context.Keep());
-}
-
-/// Reads the current theme (and so its fonts, see ThemeAsset) and the plain texture now, for a program to call while it
-/// starts: left to the first frame that needs them, that frame waits on reading them
-pub fn LoadTheme(self: *UIManager, engine_context: *EngineContext) void {
-    const zone = Tracy.ZoneInit("UIManager::LoadTheme", @src());
-    defer zone.Deinit();
-    if (self.CurrentTheme(engine_context)) |theme| {
-        const fonts = theme.*;
-        fonts.WaitForFonts(engine_context);
+    for (worlds) |world| {
+        const self = &world.mUIManager;
+        try engine_context.mSystems.RunSystem(PopupSystem.Update, engine_context, .{&self.mPopupSystem});
+        try engine_context.mSystems.RunSystem(ScrollSystem.Update, engine_context, .{self});
+        try engine_context.mSystems.RunSystem(FocusSystem.Update, engine_context, .{&self.mFocusSystem});
     }
-    const plain_texture = self.PlainTexture(engine_context);
-    if (plain_texture.IsIDValid()) _ = plain_texture.GetAsset(engine_context, Texture2D, .Now) catch |err| {
-        std.log.err("The plain UI texture could not be read: {s}", .{@errorName(err)});
-    };
+    SyncTextInput(engine_context);
 }
 
-/// The current theme, loading the engine's default the first time if no other was set. Null if it can't be read, and
-/// then nothing is styled
-pub fn CurrentTheme(self: *UIManager, engine_context: *EngineContext) ?*ThemeAsset {
-    if (!self.mTheme.IsIDValid()) {
-        self.mTheme = engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = DEFAULT_THEME_PATH, .path_type = .Eng } }) catch |err| {
-            std.log.err("The default theme could not be found: {s}", .{@errorName(err)});
-            return null;
-        };
-    }
-    return self.mTheme.GetAsset(engine_context, ThemeAsset, .Now) catch null;
-}
-
-/// The white texture styled shapes fill with, loaded the first time. uninit if it can't be found, and then they are left
-/// with the engine's default texture
-pub fn PlainTexture(self: *UIManager, engine_context: *EngineContext) AssetHandle {
-    if (!self.mPlainTexture.IsIDValid()) {
-        self.mPlainTexture = engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = PLAIN_TEXTURE_PATH, .path_type = .Eng } }) catch |err| {
-            std.log.err("The plain UI texture could not be found: {s}", .{@errorName(err)});
-            return .uninit;
-        };
-    }
-    return self.mPlainTexture;
+/// The window's typed text on while a text input has the keyboard, and off again once none does. Only here: a script calls
+/// into its own copy of the engine, which can't reach the window's library
+fn SyncTextInput(engine_context: *EngineContext) void {
+    const input_manager = &engine_context.mInputManager;
+    const typing = IsTyping(engine_context);
+    if (typing == input_manager.mTextInputOn) return;
+    if (typing) engine_context.mAppWindow.StartTextInput() else engine_context.mAppWindow.StopTextInput();
+    input_manager.mTextInputOn = typing;
 }
 
 //------------------------------elements------------------------------
@@ -381,17 +381,19 @@ pub fn CopyElement(self: *UIManager, engine_context: *EngineContext, original: U
     return copy;
 }
 
-/// Deletes an element at the end of the frame
+/// Deletes an element with its world's next deletes
 pub fn DeleteElement(self: *UIManager, engine_context: *EngineContext, element: UIElement) !void {
     try DeleteObj(self, engine_context, element.mID);
 }
 
-/// Makes `owner` the entity its UIElementComponent's element belongs to, first giving it a new element if it has
-/// none. Every way an entity gets the component ends here
+/// Makes `owner`, an entity of this world, the one its UIElementComponent's element belongs to, first giving it an element
+/// if it has none: a new one, or for a copied component a copy of the original's, which can be in another world (a
+/// template's). Every way an entity gets the component ends here
 pub fn Adopt(self: *UIManager, engine_context: *EngineContext, owner: Entity) !void {
     const component = owner.GetComponentMut(UIElementComponent) orelse return;
     //a new element goes in this manager's ECS, so the entity's component stays where it is
-    if (!component.mElement.IsActive()) component.mElement = try self.NewElement(engine_context);
+    if (!component.mElement.IsActive()) component.mElement = try self.CopyElement(engine_context, component.mCopyOf);
+    component.mCopyOf = .uninit;
     const element = component.mElement;
     element.GetComponentMut(ElementOwnerComponent).?.mOwner = owner;
     //styled for the entity it now belongs to: one read from a file or copied hasn't been yet
@@ -402,11 +404,12 @@ pub fn Adopt(self: *UIManager, engine_context: *EngineContext, owner: Entity) !v
     }
 }
 
-/// Adopt for every entity in a world, for one that has just been copied from another: its components were copied
-/// with an element each, which still has no entity
-pub fn AdoptWorld(self: *UIManager, engine_context: *EngineContext, world: *WorldManager) !void {
-    const zone = Tracy.ZoneInit("UIManager::AdoptWorld", @src());
+/// Adopt for every entity in this world, for one that has just been copied from another: its components still have to get
+/// their own copy of the original's element
+pub fn AdoptAll(self: *UIManager, engine_context: *EngineContext) !void {
+    const zone = Tracy.ZoneInit("UIManager::AdoptAll", @src());
     defer zone.Deinit();
+    const world = self.World();
     const entity_ids = try world.GetEntityGroup(world.Scratch(), .{ .Component = UIElementComponent });
     for (entity_ids.items) |entity_id| try self.Adopt(engine_context, world.GetEntity(entity_id));
 }
@@ -442,7 +445,7 @@ pub fn Send(self: *UIManager, engine_context: *EngineContext, entity: Entity, ev
         try transaction.OnCommit(HeldUIEvent{ .mManager = self, .mEntity = entity, .mEvent = event }, HeldUIEvent.Send);
         return;
     }
-    try self.mEventManager.Insert(engine_context.Keep(), .UI, .{ .Entity = .{ .mEntity = entity, .mEvent = event } });
+    try self.mEventManager.Insert(self.Keep(), .UI, .{ .Entity = .{ .mEntity = entity, .mEvent = event } });
 }
 
 /// A UI event sent inside a transaction, waiting for it to be kept (Send)
@@ -451,8 +454,8 @@ const HeldUIEvent = struct {
     mEntity: Entity,
     mEvent: UIEventData.UIEvent,
 
-    fn Send(engine_context: *EngineContext, self: *HeldUIEvent) void {
-        self.mManager.mEventManager.Insert(engine_context.Keep(), .UI, .{ .Entity = .{ .mEntity = self.mEntity, .mEvent = self.mEvent } }) catch |err| {
+    fn Send(_: *EngineContext, self: *HeldUIEvent) void {
+        self.mManager.mEventManager.Insert(self.mManager.Keep(), .UI, .{ .Entity = .{ .mEntity = self.mEntity, .mEvent = self.mEvent } }) catch |err| {
             std.log.err("A UI event a kept transaction sent was lost: {s}", .{@errorName(err)});
         };
     }
@@ -485,19 +488,18 @@ pub const Owned = struct {
 };
 
 /// The UI elements with a `component_type` and the entities they belong to, skipping elements no entity has taken yet
-/// and entities that are gone. With `worlds`, only the ones whose entity is in one of those:
+/// and entities that are gone:
 ///
-///     var elements = try ui.Elements(engine_context.Scratch(), ScrollComponent, worlds);
+///     var elements = try ui.Elements(engine_context.Scratch(), ScrollComponent);
 ///     while (elements.Next()) |owned| ...
-pub fn Elements(self: *UIManager, scratch_allocator: std.mem.Allocator, comptime component_type: type, worlds: ?[]const *WorldManager) !ElementIterator {
+pub fn Elements(self: *UIManager, scratch_allocator: std.mem.Allocator, comptime component_type: type) !ElementIterator {
     const element_ids = try self.GetGroup(scratch_allocator, .{ .Component = component_type });
-    return .{ .mManager = self, .mIDs = element_ids.items, .mWorlds = worlds };
+    return .{ .mManager = self, .mIDs = element_ids.items };
 }
 
 pub const ElementIterator = struct {
     mManager: *UIManager,
     mIDs: []const UIElement.Type,
-    mWorlds: ?[]const *WorldManager,
     mIndex: usize = 0,
 
     pub fn Next(self: *ElementIterator) ?Owned {
@@ -505,11 +507,6 @@ pub const ElementIterator = struct {
             const element = UIElement{ .mID = self.mIDs[self.mIndex], .mManager = self.mManager };
             self.mIndex += 1;
             const owner = element.GetOwner();
-            if (!owner.IsIDValid()) continue;
-            //before IsActive: an entity of a world that isn't one of them may be of a world that is gone
-            if (self.mWorlds) |worlds| {
-                if (std.mem.indexOfScalar(*WorldManager, worlds, owner.mManager) == null) continue;
-            }
             if (!owner.IsActive()) continue;
             return .{ .Element = element, .Owner = owner };
         }
@@ -539,7 +536,7 @@ pub fn Style(engine_context: *EngineContext, entity: Entity, style_name: []const
     if (element.GetComponentMut(UIComponents.StyleComponent)) |existing| {
         existing.Deinit(engine_context, keep_allocator);
         existing.* = style;
-        try engine_context.mUIManager.MarkElementStyleDirty(engine_context, element);
+        try element.mManager.MarkElementStyleDirty(engine_context, element);
     } else {
         _ = try element.AddComponent(engine_context, style);
     }
@@ -585,10 +582,10 @@ pub fn MarkElementStyleDirty(self: *UIManager, engine_context: *EngineContext, e
     _ = try self.mECSManager.AddComponentSync(engine_context, element.mID, StyleDirtyTag{});
 }
 
-/// Once a frame, at its end, after every world's deletes: deletes the elements asked to be deleted, among them those
-/// whose UIElementComponent went this frame (see UIElementComponent.Deinit)
-pub fn EndFrame(self: *UIManager, engine_context: *EngineContext) !void {
-    const zone = Tracy.ZoneInit("UIManager::EndFrame", @src());
+/// Deletes the elements asked to be deleted, among them those whose UIElementComponent went (see
+/// UIElementComponent.Deinit): the last of its world's deletes (WorldManager.ProcessDeletes)
+pub fn ProcessDeletes(self: *UIManager, engine_context: *EngineContext) !void {
+    const zone = Tracy.ZoneInit("UIManager::ProcessDeletes", @src());
     defer zone.Deinit();
 
     var callback_list: std.DoublyLinkedList = .{};
@@ -602,7 +599,7 @@ pub fn EndFrame(self: *UIManager, engine_context: *EngineContext) !void {
     };
     callback_list.append(&callback.mNode);
     try self.mEventManager.ProcessCategory(.EndOfFrame, engine_context, callback_list);
-    self.mEventManager.ClearCategory(engine_context.Keep(), .EndOfFrame, .ClearRetainingCapacity);
+    self.mEventManager.ClearCategory(self.Keep(), .EndOfFrame, .ClearRetainingCapacity);
 
     try self.mECSManager.ProcessEvents(engine_context);
 }

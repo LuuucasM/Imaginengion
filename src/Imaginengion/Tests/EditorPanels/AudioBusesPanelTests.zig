@@ -27,7 +27,6 @@ const TestEngine = struct {
         self.* = .{ .mEngineContext = try std.heap.page_allocator.create(EngineContext) };
         const engine_context = self.mEngineContext;
         engine_context.* = .{};
-        try engine_context.mUIManager.Init(engine_context);
         try TestAssetManager.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         try engine_context.mAudioManager.InitMixer(engine_context);
@@ -41,7 +40,6 @@ const TestEngine = struct {
         self.mPanel.Deinit(engine_context.ProgramKeep());
         engine_context.mEditorWorld.Deinit(engine_context);
         engine_context.mAudioManager.DeinitMixer(engine_context);
-        engine_context.mUIManager.Deinit(engine_context);
         TestAssetManager.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
@@ -151,8 +149,8 @@ test "a volume edit is written into the bus, and a renamed bus's node follows it
     _ = Children(ContentOf(panel.mTitles.items[0]), &rows);
     const volume = WidgetOf(rows[0]);
     volume.GetComponentMut(AttribComponent).?.mData.SetFromFloat(0.25);
-    try engine_context.mUIManager.SendToChain(engine_context, volume, .ValueChanged);
-    try engine_context.mUIManager.ProcessUIEvents(engine_context, .{});
+    try engine_context.mEditorWorld.mUIManager.SendToChain(engine_context, volume, .ValueChanged);
+    try engine_context.mEditorWorld.mUIManager.ProcessUIEvents(engine_context, .{});
     try std.testing.expectEqual(@as(f32, 0.25), test_engine.Master().GetComponent(VolumeComponent).?.mVolume);
 
     const name = child.GetComponentMut(NameComponent).?;

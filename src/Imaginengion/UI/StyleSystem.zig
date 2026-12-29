@@ -35,6 +35,7 @@ const StyleDirtyTag = @import("../ECSComponents/UIComponents.zig").StyleDirtyTag
 const DisabledTag = EntityComponents.DisabledTag;
 const GameLayerTag = EntityComponents.GameLayerTag;
 const PointerSystem = @import("../Pointer/PointerSystem.zig");
+const UIManager = @import("UIManager.zig");
 
 const StyleSystem = @This();
 
@@ -86,18 +87,18 @@ pub fn ClearWarnings(self: *StyleSystem, keep_allocator: std.mem.Allocator) void
     self.mWarned.clearRetainingCapacity();
 }
 
-/// Once a frame, before layout (a font changing changes sizes): every styled element marked dirty, in every world, has
+/// Once a frame, before layout (a font changing changes sizes): every styled element marked dirty has
 /// its entity take its style out of its theme file, or out of `theme` (the editor's) if it names none, and is no longer
 /// marked. `restyle_all` for every styled element instead, for a theme that is new or was just read again
 pub const Update = struct {
     pub const Name = "StyleUpdate";
 
     pub fn Run(engine_context: *EngineContext, self: *StyleSystem, theme: *const ThemeAsset, plain_texture: AssetHandle, restyle_all: bool) !void {
-        const ui_manager = &engine_context.mUIManager;
+        const ui_manager = self.UI();
         var elements = if (restyle_all)
-            try ui_manager.Elements(engine_context.Scratch(), StyleComponent, null)
+            try ui_manager.Elements(engine_context.Scratch(), StyleComponent)
         else
-            try ui_manager.Elements(engine_context.Scratch(), StyleDirtyTag, null);
+            try ui_manager.Elements(engine_context.Scratch(), StyleDirtyTag);
         //every styled element is about to say which theme it takes its style from
         if (restyle_all) self.mThemesUsed.clearRetainingCapacity();
         //one no entity has taken yet is skipped, and stays marked until one does
@@ -110,7 +111,7 @@ pub const Update = struct {
             const name = style_component.mStyle.items;
             const style_theme = try self.ThemeOf(engine_context, style_component.*) orelse theme;
             const style = style_theme.GetStyle(name) orelse {
-                try self.WarnMissing(engine_context.Keep(), name);
+                try self.WarnMissing(ui_manager.Keep(), name);
                 continue;
             };
             try Apply(engine_context, entity, style.*, plain_texture);
@@ -121,13 +122,18 @@ pub const Update = struct {
     }
 };
 
+/// The UI this is part of
+fn UI(self: *StyleSystem) *UIManager {
+    return @fieldParentPtr("mStyleSystem", self);
+}
+
 /// The theme file a style names, read in if it isn't yet and remembered as used. Null for a style that names none,
 /// which takes the editor's theme, or one that can't be read
 fn ThemeOf(self: *StyleSystem, engine_context: *EngineContext, style: StyleComponent) !?*const ThemeAsset {
     if (!style.mTheme.IsIDValid()) return null;
     const theme = style.mTheme.GetAsset(engine_context, ThemeAsset, .Now) catch return null;
     if (std.mem.indexOfScalar(AssetHandle.Type, self.mThemesUsed.items, style.mTheme.mID) == null) {
-        try self.mThemesUsed.append(engine_context.Keep(), style.mTheme.mID);
+        try self.mThemesUsed.append(self.UI().Keep(), style.mTheme.mID);
     }
     return theme;
 }
