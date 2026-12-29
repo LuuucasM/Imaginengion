@@ -1,139 +1,149 @@
-//! Undo's recording (Undo/Recorder.zig): an action run through RunRecorded leaves one step in the history, holding what
-//! it changed of each object as it was and as it is now. Run with `zig build test-engine`.
+//! What becomes a step (Undo/Histories.zig): an action that changed something, whole, called what it was named, and none for
+//! one that failed or changed nothing, which leaves what was undone to be redone. And what can be changed by one: any
+//! component there is. Run with `zig build test-engine`.
 const std = @import("std");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
 const Scene = @import("../../ECSObjects/Scene.zig");
-const HistoryECS = @import("../../Undo/HistoryECS.zig");
-const HistoryBuffer = @import("../../Undo/HistoryBuffer.zig");
+const Player = @import("../../ECSObjects/Player.zig");
+const GameContext = @import("../../ECSObjects/GameContext.zig");
+const Histories = @import("../../Undo/Histories.zig");
+const UIManager = @import("../../UI/UIManager.zig");
 const TestUndo = @import("TestUndo.zig").TestUndo;
 
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
-const NameComponent = EntityComponents.NameComponent;
+const UIComponents = @import("../../ECSComponents/UIComponents.zig");
 const TransformComponent = EntityComponents.TransformComponent;
-const AttribComponent = EntityComponents.AttribComponent;
-const UUIDComponent = EntityComponents.UUIDComponent;
 
 fn Rename(engine_context: *EngineContext, entity: Entity, name: []const u8) !void {
     try entity.SetName(engine_context, name);
 }
 
-test "a kept change is recorded with its value before and after, and lands" {
+test "an action that changed something is one step, called what it was named" {
     const fixture = try TestUndo.Init();
     defer fixture.Deinit();
     const player = try fixture.NewEntity("Player");
+    try std.testing.expect(fixture.Buffer().ToUndo() == null);
 
-    try fixture.Record("Rename Player", Rename, .{ fixture.mEngineContext, player, "Hero" });
-
-    try std.testing.expectEqualStrings("Rename Player", fixture.mBuffer.ToUndo().?.mName);
-    const row = try fixture.OnlyRow();
-    try std.testing.expectEqual(HistoryECS.ObjectKind.Entity, row.mKind);
-    try std.testing.expectEqual(player.GetUUID(), row.mUUID);
-    try std.testing.expectEqualStrings("Player", fixture.CopiedName(row.mBefore).?);
-    try std.testing.expectEqualStrings("Hero", fixture.CopiedName(row.mAfter).?);
-    //only what was touched is kept
-    try std.testing.expect(fixture.mHistory.Get(.Entity, TransformComponent, row.mBefore.?) == null);
+    //the name can be a temporary
+    var name = "Rename Player".*;
+    try fixture.Record(&name, Rename, .{ fixture.mEngineContext, player, "Hero" });
+    @memset(&name, 'x');
+    try std.testing.expectEqualStrings("Rename Player", fixture.Buffer().ToUndo().?.mName);
+    try std.testing.expectEqual(@as(usize, 1), fixture.Steps());
     try std.testing.expectEqualStrings("Hero", player.GetName());
 }
 
-fn RenameThenFail(engine_context: *EngineContext, entity: Entity) !void {
-    try entity.SetName(engine_context, "Hero");
-    return error.ChangedMyMind;
-}
-
-test "a dropped change records nothing" {
-    const fixture = try TestUndo.Init();
-    defer fixture.Deinit();
-    const player = try fixture.NewEntity("Player");
-
-    try std.testing.expectError(error.ChangedMyMind, fixture.Record("Rename Player", RenameThenFail, .{ fixture.mEngineContext, player }));
-
-    try std.testing.expect(fixture.mBuffer.ToUndo() == null);
-    try std.testing.expectEqualStrings("Player", player.GetName());
-}
-
-fn AddAttrib(engine_context: *EngineContext, entity: Entity) !void {
-    _ = try entity.AddComponent(engine_context, AttribComponent{ .mData = .{ .int32 = 5 } });
-}
-
-fn RemoveName(engine_context: *EngineContext, entity: Entity) !void {
-    try entity.RemoveComponent(engine_context, NameComponent);
-}
-
-test "an added component is only in the after copy, a removed one only in the before copy" {
-    const fixture = try TestUndo.Init();
-    defer fixture.Deinit();
-    const player = try fixture.NewEntity("Player");
-
-    try fixture.Record("Add Attrib", AddAttrib, .{ fixture.mEngineContext, player });
-    const added = try fixture.OnlyRow();
-    try std.testing.expect(fixture.mHistory.Get(.Entity, AttribComponent, added.mBefore.?) == null);
-    try std.testing.expectEqual(@as(i32, 5), fixture.mHistory.Get(.Entity, AttribComponent, added.mAfter.?).?.mData.int32);
-
-    try fixture.Record("Remove Name", RemoveName, .{ fixture.mEngineContext, player });
-    const removed = try fixture.OnlyRow();
-    try std.testing.expectEqualStrings("Player", fixture.CopiedName(removed.mBefore).?);
-    try std.testing.expect(fixture.CopiedName(removed.mAfter) == null);
-}
-
-fn Delete(engine_context: *EngineContext, entity: Entity) !void {
+fn BreakEverything(engine_context: *EngineContext, scene: Scene, entity: Entity) !void {
+    try entity.SetName(engine_context, "Half done");
+    const made = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
+    _ = try made.AddComponent(engine_context, EntityComponents.UIElementComponent{});
     try entity.Delete(engine_context);
-}
-
-test "a deleted entity is copied whole, and so is everything under it" {
-    const fixture = try TestUndo.Init();
-    defer fixture.Deinit();
-    const engine_context = fixture.mEngineContext;
-    const parent = try fixture.NewEntity("Parent");
-    const child = try parent.CreateChild(engine_context, .Entity, Entity.DefaultConfig);
-    try child.SetName(engine_context, "Child");
-    const parent_uuid = parent.GetUUID();
-    const child_uuid = child.GetUUID();
-
-    try fixture.Record("Delete Parent", Delete, .{ engine_context, parent });
-
-    const step = fixture.mBuffer.ToUndo().?;
-    try std.testing.expectEqual(@as(usize, 2), step.mRows.len);
-    const parent_row = fixture.RowFor(parent_uuid).?;
-    const child_row = fixture.RowFor(child_uuid).?;
-    try std.testing.expect(parent_row.mAfter == null);
-    try std.testing.expect(child_row.mAfter == null);
-    try std.testing.expectEqualStrings("Parent", fixture.CopiedName(parent_row.mBefore).?);
-    try std.testing.expectEqualStrings("Child", fixture.CopiedName(child_row.mBefore).?);
-    try std.testing.expect(fixture.mHistory.Get(.Entity, TransformComponent, parent_row.mBefore.?) != null);
-    try std.testing.expectEqual(parent_uuid, fixture.mHistory.Get(.Entity, UUIDComponent, parent_row.mBefore.?).?.ID);
-}
-
-fn MakeEntity(engine_context: *EngineContext, scene: Scene, made: *Entity) !void {
-    made.* = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
-    try made.SetName(engine_context, "Made");
-}
-
-test "a made entity has only an after copy, with everything it was made with" {
-    const fixture = try TestUndo.Init();
-    defer fixture.Deinit();
-    var made: Entity = .uninit;
-
-    try fixture.Record("Add Entity", MakeEntity, .{ fixture.mEngineContext, fixture.mScene, &made });
-
-    const row = fixture.RowFor(made.GetUUID()).?;
-    try std.testing.expect(row.mBefore == null);
-    try std.testing.expectEqualStrings("Made", fixture.CopiedName(row.mAfter).?);
-    try std.testing.expect(fixture.mHistory.Get(.Entity, TransformComponent, row.mAfter.?) != null);
+    return error.ChangedMyMind;
 }
 
 fn MarkDirty(engine_context: *EngineContext, entity: Entity) !void {
     try entity.MarkTransformDirty(engine_context);
 }
 
-test "a change to worked-out state only is not a step" {
+test "an action that fails is taken back whole, and like one that changes nothing it is no step and leaves redo alone" {
     const fixture = try TestUndo.Init();
     defer fixture.Deinit();
+    const engine_context = fixture.mEngineContext;
     const player = try fixture.NewEntity("Player");
-    try player.ClearTransformDirty(fixture.mEngineContext);
+    try player.ClearTransformDirty(engine_context);
+    try fixture.Record("Rename Player", Rename, .{ engine_context, player, "Hero" });
+    _ = try fixture.Undo();
+    const entities = fixture.World().NumEntitiesWith(TransformComponent);
 
-    try fixture.Record("Mark Dirty", MarkDirty, .{ fixture.mEngineContext, player });
+    try std.testing.expectError(error.ChangedMyMind, fixture.Record("Break", BreakEverything, .{ engine_context, fixture.mScene, player }));
+    try std.testing.expectEqualStrings("Player", player.GetName());
+    try std.testing.expectEqual(entities, fixture.World().NumEntitiesWith(TransformComponent));
+    try fixture.Record("Rename Player", Rename, .{ engine_context, player, "Player" });
+    //only asks for something to be worked out again
+    try fixture.Record("Mark Dirty", MarkDirty, .{ engine_context, player });
 
-    try std.testing.expect(fixture.mBuffer.ToUndo() == null);
+    try std.testing.expect(fixture.Buffer().ToUndo() == null);
+    try std.testing.expect(try fixture.Redo());
+    try std.testing.expectEqualStrings("Hero", player.GetName());
+}
+
+fn RenameByAnother(engine_context: *EngineContext, entity: Entity) !void {
+    try Histories.Record(engine_context, entity, "Inner", Rename, .{ engine_context, entity, "Inner" });
+    try entity.SetTranslation(engine_context, .{ .x = 4, .y = 0, .z = 0 });
+}
+
+test "an action done by another is part of its step" {
+    const fixture = try TestUndo.Init();
+    defer fixture.Deinit();
+    const engine_context = fixture.mEngineContext;
+    const player = try fixture.NewEntity("Player");
+    try fixture.Record("Outer", RenameByAnother, .{ engine_context, player });
+    try std.testing.expectEqual(@as(usize, 1), fixture.Steps());
+    try std.testing.expectEqualStrings("Outer", fixture.Buffer().ToUndo().?.mName);
+    _ = try fixture.Undo();
+    try std.testing.expectEqualStrings("Player", player.GetName());
+    try std.testing.expectEqual(@as(f32, 0), player.GetComponent(TransformComponent).?.GetTranslation().x);
+}
+
+test "something made without a step drops the steps there are, and what they changed is still not saved" {
+    const fixture = try TestUndo.Init();
+    defer fixture.Deinit();
+    const engine_context = fixture.mEngineContext;
+    const player = try fixture.NewEntity("Player");
+    try fixture.Record("Rename Player", Rename, .{ engine_context, player, "Hero" });
+    _ = try fixture.NewEntity("Made on the side");
+
+    try std.testing.expect(fixture.Buffer().ToUndo() == null);
+    try std.testing.expect(!try fixture.Undo());
+    try std.testing.expectEqualStrings("Hero", player.GetName());
+    try std.testing.expect(Histories.IsModified(engine_context, fixture.mScene));
+    //and it goes on from there
+    try fixture.Record("Rename Player", Rename, .{ engine_context, player, "Villain" });
+    try std.testing.expect(try fixture.Undo());
+    try std.testing.expectEqualStrings("Hero", player.GetName());
+}
+
+/// Adds one of each of `types` to `object`, then hands each out to be changed, as an edit of one of its fields does. The
+/// Timeline keeps what it was, and in a safe build panics on a type whose copy leaves something out
+fn EditEach(engine_context: *EngineContext, object: anytype, comptime types: []const type) !usize {
+    var count: usize = 0;
+    inline for (types) |component_type| {
+        if (comptime @sizeOf(component_type) == 0) continue;
+        if (!object.HasComponent(component_type)) {
+            const Add = struct {
+                fn Run(ec: *EngineContext, on: @TypeOf(object)) !void {
+                    _ = try on.AddComponent(ec, component_type{});
+                }
+            };
+            try Histories.Record(engine_context, object, "Add", Add.Run, .{ engine_context, object });
+        }
+        const Edit = struct {
+            fn Run(on: @TypeOf(object)) void {
+                _ = on.GetComponentMut(component_type).?;
+            }
+        };
+        Histories.Record(engine_context, object, "Edit", Edit.Run, .{object});
+        count += 1;
+    }
+    return count;
+}
+
+test "every component the panels show can be changed in a step, on every kind of object" {
+    const fixture = try TestUndo.Init();
+    defer fixture.Deinit();
+    const engine_context = fixture.mEngineContext;
+    const world = fixture.World();
+    const entity = try fixture.NewEntity("Everything");
+    try std.testing.expect(try EditEach(engine_context, entity, &EntityComponents.ComponentPanelList) > 15);
+    const element = UIManager.ElementOf(entity).?;
+    try std.testing.expect(try EditEach(engine_context, element, &UIComponents.SerializeList) > 5);
+    const player = try world.CreatePlayer(engine_context, Player.DefaultConfig);
+    try std.testing.expect(try EditEach(engine_context, player, &@import("../../ECSComponents/PComponents.zig").ComponentsPanelList) > 5);
+    const rules = try world.CreateGameContext(engine_context, GameContext.DefaultConfig);
+    try std.testing.expect(try EditEach(engine_context, rules, &@import("../../ECSComponents/GCComponents.zig").ComponentsPanelList) > 5);
+    try std.testing.expect(try EditEach(engine_context, fixture.mScene, &@import("../../ECSComponents/SComponents.zig").ComponentsPanelList) > 5);
+    while (try fixture.Undo()) {}
+    while (try fixture.Redo()) {}
 }

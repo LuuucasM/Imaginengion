@@ -27,7 +27,7 @@ pub const Command = enum {
     HandlesMove,
     HandlesRotate,
     HandlesScale,
-    /// take back the newest editor change, or make the next taken back one again (Undo/Apply.zig)
+    /// take back the newest editor change, or make the next taken back one again (Undo/Histories.zig)
     Undo,
     Redo,
     Save,

@@ -67,7 +67,7 @@ pub const TestWorld = struct {
         engine_context.mSimulateWorld.mPlayed = true;
         try engine_context.mEditorWorld.Init(engine_context);
         try engine_context.mTmplEditWorld.Init(engine_context);
-        try self.mHistories.Init(engine_context, engine_context.Keep());
+        self.mHistories.Init(engine_context.Keep());
         engine_context.mHistories = &self.mHistories;
         self.mLevel = try engine_context.mGameWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
         self.mSource = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
@@ -298,6 +298,55 @@ test "deleting an object while its script compiles, and undoing it, brings its s
     try ExpectSaved(try world.Saved(back));
     try world.BothCompiled();
     try ExpectReady(back, ChildOf(back));
+}
+
+/// Both files change, as AManager.OnUpdate notices it, and the scripts are caught up with that
+fn ChangeBoth(world: *TestWorld) !void {
+    const engine_context = world.mEngineContext;
+    const asset_manager = &engine_context.mAssetManager;
+    const load_ended = @import("../../ECSManagers/AManager.zig").ECSManagerT.ComponentInd(Assets.LoadEndedComponent);
+    for ([_]AssetHandle{ world.mChaser, world.mLooks }) |handle| {
+        try asset_manager.mECSManager.RemoveComponentSync(engine_context, handle.mID, load_ended);
+        try asset_manager.mEventManager.Insert(engine_context.Keep(), .EndOfFrame, .{ .FileUpdate = .{ .mAssetID = handle.mID } });
+    }
+    try asset_manager.ProcessDestroyedAssets(engine_context);
+    try world.Sync();
+    try asset_manager.ClearFileChanged(engine_context);
+}
+
+test "a script and data file only a deleted object has are built again when they change, for undo to bring it back with" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    world.mCompiling = try .Begin(world.mEngineContext);
+    const engine_context = world.mEngineContext;
+    const goblin = try world.Load(try world.WriteFile("Goblin.imen"));
+    try world.BothCompiled();
+    try Histories.Record(engine_context, goblin, "Delete Goblin", Entity.Delete, .{ goblin, engine_context });
+
+    try ChangeBoth(world);
+    try std.testing.expect(engine_context.mAssetManager.IsLoading(ScriptAsset, world.mChaser.mID));
+    try std.testing.expect(engine_context.mAssetManager.IsLoading(DataAsset, world.mLooks.mID));
+    try std.testing.expect(try Histories.Undo(engine_context, world.mHistories.Main(engine_context)));
+    try ExpectReady(goblin, ChildOf(goblin));
+}
+
+test "a script and data file that didn't compile, and changed while the object with them was deleted, are asked for again by undo" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    world.mCompiling = try .Begin(world.mEngineContext);
+    const engine_context = world.mEngineContext;
+    const goblin = try world.Load(try world.WriteFile("Goblin.imen"));
+    try world.mCompiling.?.DidNotCompile(ScriptAsset, world.mChaser);
+    try world.mCompiling.?.DidNotCompile(DataAsset, world.mLooks);
+    try world.Sync();
+    try Histories.Record(engine_context, goblin, "Delete Goblin", Entity.Delete, .{ goblin, engine_context });
+    try ChangeBoth(world);
+    try std.testing.expectEqual(@as(usize, 0), engine_context.mAssetManager.NumLoading());
+
+    try std.testing.expect(try Histories.Undo(engine_context, world.mHistories.Main(engine_context)));
+    try std.testing.expectEqual(@as(usize, 2), engine_context.mAssetManager.NumLoading());
+    try world.BothCompiled();
+    try ExpectReady(goblin, ChildOf(goblin));
 }
 
 /// A script whose OnGameTick is all there is to it, and the value it starts with

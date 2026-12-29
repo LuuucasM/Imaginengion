@@ -1007,9 +1007,10 @@ fn BuildChanged(engine_context: *EngineContext, worlds: []const *WorldManager) !
     defer zone.Deinit();
     const asset_manager = &engine_context.mAssetManager;
     const scratch_allocator = engine_context.Scratch();
-    //each changed file is built once, however many run it. Apart, as one file can be both
-    var scripts: std.AutoHashMapUnmanaged(AssetHandle.Type, void) = .empty;
-    var data_files: std.AutoHashMapUnmanaged(AssetHandle.Type, void) = .empty;
+    //every loaded one, whatever holds it: a deleted object's isn't in any world, but undo can bring it back
+    try BuildEachChanged(ScriptAsset, engine_context);
+    try BuildEachChanged(DataAsset, engine_context);
+    //and those that never built
     for (worlds) |world_manager| {
         inline for (.{ Entity, Scene, Player, GameContext }) |ObjectType| {
             const manager = world_manager.GetManager(ObjectType);
@@ -1017,36 +1018,34 @@ fn BuildChanged(engine_context: *EngineContext, worlds: []const *WorldManager) !
             for (script_ids.items) |script_id| {
                 const handle = manager.GetComponent(ScriptComponent, script_id).?.mScriptAssetHandle;
                 if (handle.mID == AssetHandle.NullObject) continue;
-                if (asset_manager.GetLoadedAsset(ScriptAsset, handle.mID)) |script_asset| {
-                    try BuildIfChanged(ScriptAsset, engine_context, handle, script_asset, &scripts);
-                } else if (asset_manager.FileChanged(handle.mID)) {
-                    try SetUpScript(ObjectType, .{ .mID = script_id, .mManager = world_manager }, engine_context);
-                }
+                if (asset_manager.IsLoaded(ScriptAsset, handle.mID) or !asset_manager.FileChanged(handle.mID)) continue;
+                try SetUpScript(ObjectType, .{ .mID = script_id, .mManager = world_manager }, engine_context);
             }
             const data_ids = try manager.GetGroup(scratch_allocator, GroupQuery{ .Component = DataComponent });
             for (data_ids.items) |id| {
                 const data = manager.GetComponent(DataComponent, id).?;
-                if (data.AssetOf()) |data_asset| {
-                    try BuildIfChanged(DataAsset, engine_context, data.mValuesFile, &data_asset.mBuild, &data_files);
-                } else if (data.mFile.IsIDValid() and asset_manager.FileChanged(data.mFile.mID)) {
-                    _ = try DataComponent.CatchUp(engine_context, ObjectType{ .mID = id, .mManager = world_manager }, .WhenReady);
-                }
+                if (data.AssetOf() != null or !data.mFile.IsIDValid() or !asset_manager.FileChanged(data.mFile.mID)) continue;
+                _ = try DataComponent.CatchUp(engine_context, ObjectType{ .mID = id, .mManager = world_manager }, .WhenReady);
             }
         }
     }
 }
 
-/// Has the file `handle` is of, loaded as an `asset_type` whose build is `build`, built again if it or one it imports
-/// changed, unless it is in `seen` already
-fn BuildIfChanged(comptime asset_type: type, engine_context: *EngineContext, handle: AssetHandle, build: *ScriptAsset, seen: *std.AutoHashMapUnmanaged(AssetHandle.Type, void)) !void {
+/// Has each file loaded as an `asset_type` built again if it or one it imports changed
+fn BuildEachChanged(comptime asset_type: type, engine_context: *EngineContext) !void {
     const asset_manager = &engine_context.mAssetManager;
-    const import_changed = build.DependencyChanged(engine_context);
-    if (!import_changed and !asset_manager.FileChanged(handle.mID)) return;
-    if ((try seen.getOrPut(engine_context.Scratch(), handle.mID)).found_existing) return;
-    if (!build.CanReload(handle.GetFileMetaData().mRelPath.items)) return;
-    build.mOutdated = false;
-    if (import_changed) build.mImportChanged = true;
-    try asset_manager.Reload(engine_context, asset_type, handle.mID, import_changed);
+    const ids = try asset_manager.mECSManager.GetGroup(engine_context.Scratch(), .{ .Component = asset_type });
+    for (ids.items) |id| {
+        const asset = asset_manager.GetLoadedAsset(asset_type, id).?;
+        const build: *ScriptAsset = if (asset_type == DataAsset) &asset.mBuild else asset;
+        const import_changed = build.DependencyChanged(engine_context);
+        if (!import_changed and !asset_manager.FileChanged(id)) continue;
+        const handle = AssetHandle{ .mID = id, .mManager = asset_manager };
+        if (!build.CanReload(handle.GetFileMetaData().mRelPath.items)) continue;
+        build.mOutdated = false;
+        if (import_changed) build.mImportChanged = true;
+        try asset_manager.Reload(engine_context, asset_type, id, import_changed);
+    }
 }
 
 /// Every script child and DataComponent in `worlds` whose file has just been loaded and that has been waiting for it: a
@@ -1161,8 +1160,13 @@ fn GetsTag(comptime ObjectType: type, comptime tag_type: type, asset: ?*const Sc
 pub fn CatchUpBuilds(comptime ObjectType: type, object: ObjectType, engine_context: *EngineContext) !void {
     if (object.HasComponent(DataComponent)) _ = try DataComponent.CatchUp(engine_context, object, .WhenReady);
     const component = object.GetComponent(ScriptComponent) orelse return;
-    //one still compiling, or that doesn't, is set up once it does (SetUpLoaded)
-    const asset = ScriptValues.AssetOf(component) orelse return;
+    const asset = ScriptValues.AssetOf(component) orelse {
+        //one that doesn't compile stays without one, and one still compiling is set up once it has (SetUpLoaded). Its file may
+        //have changed since it didn't, with nobody asking for it again
+        const handle = component.mScriptAssetHandle;
+        if (!handle.IsIDValid() or handle.mManager.IsLoading(ScriptAsset, handle.mID) or handle.mManager.HasLoadFailed(ScriptAsset, handle.mID)) return;
+        return try SetUpScript(ObjectType, object, engine_context);
+    };
     inline for (comptime SetUpTagsFor(ObjectType)) |tag_type| {
         if (object.HasComponent(tag_type) != GetsTag(ObjectType, tag_type, asset)) return try SetUpScript(ObjectType, object, engine_context);
     }

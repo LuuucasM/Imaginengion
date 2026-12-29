@@ -48,7 +48,7 @@ pub const Action = union(enum) {
     NewGameScene,
     NewOverlayScene,
     OpenScene,
-    /// take back the newest change made in the editor (Undo/Apply.zig)
+    /// take back the newest change made in the editor (Undo/Histories.zig)
     Undo,
     /// make the newest change taken back again
     Redo,

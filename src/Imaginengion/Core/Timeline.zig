@@ -299,7 +299,7 @@ fn World(self: *Timeline) *WorldManager {
 
 /// Something was made or deleted between two entries: ids have been given out in between, so the entries can't be gone over
 /// any more, back or forward, and are dropped. Nothing when nothing was
-fn DropCutOff(self: *Timeline, engine_context: *EngineContext) void {
+pub fn DropCutOff(self: *Timeline, engine_context: *EngineContext) void {
     var is_cut_off = false;
     inline for (&self.mTracks) |*track| {
         is_cut_off = is_cut_off or track.mIsCutOff;
@@ -336,6 +336,12 @@ pub fn DropOldest(self: *Timeline, engine_context: *EngineContext, count: usize)
     const dropped = @min(count, self.mDone);
     self.DropEntries(engine_context, 0, dropped);
     self.mDone -= dropped;
+}
+
+/// Whether entry `index` only changed values of what entry `of` changed too, as one frame of a drag does the frame before
+pub fn IsWithin(self: *const Timeline, index: usize, of: usize) bool {
+    inline for (&self.mTracks) |*track| if (!track.IsWithin(index, of)) return false;
+    return true;
 }
 
 /// How many objects entry `index` changed, made or deleted, 0 being the oldest entry

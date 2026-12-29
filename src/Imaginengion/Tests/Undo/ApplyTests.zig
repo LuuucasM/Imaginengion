@@ -1,5 +1,5 @@
-//! Undo and redo (Undo/Apply.zig): a recorded step taken back puts its objects as they were before it, and made again
-//! as they were after, found by UUID, deleted objects coming back with theirs. Run with `zig build test-engine`.
+//! Undo and redo (Undo/Histories.zig): a recorded step taken back puts its objects as they were before it, and made again
+//! as they were after, deleted objects coming back whole, their UI and their place with them. Run with `zig build test-engine`.
 const std = @import("std");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
@@ -13,6 +13,9 @@ const TransformComponent = EntityComponents.TransformComponent;
 const TransformDirtyTag = EntityComponents.TransformDirtyTag;
 const AttribComponent = EntityComponents.AttribComponent;
 const EntitySceneComponent = EntityComponents.EntitySceneComponent;
+const UIElementComponent = EntityComponents.UIElementComponent;
+const UIComponents = @import("../../ECSComponents/UIComponents.zig");
+const UIManager = @import("../../UI/UIManager.zig");
 
 fn Rename(engine_context: *EngineContext, entity: Entity, name: []const u8) !void {
     try entity.SetName(engine_context, name);
@@ -94,6 +97,8 @@ test "undoing a delete brings the entity back with its UUID, into its scene, and
 
     _ = try fixture.Undo();
     const back = fixture.Find(uuid).?;
+    //under the id it had, so whatever names it still does
+    try std.testing.expectEqual(player.mID, back.mID);
     try std.testing.expectEqual(uuid, back.GetUUID());
     try std.testing.expectEqualStrings("Player", back.GetName());
     try std.testing.expectEqual(@as(f32, 7), back.GetComponent(TransformComponent).?.GetTranslation().x);
@@ -121,4 +126,46 @@ test "undoing a made entity deletes it, and redo makes it again with the same UU
 
     _ = try fixture.Redo();
     try std.testing.expectEqualStrings("Made", fixture.Find(uuid).?.GetName());
+}
+
+test "undoing a delete brings a UI entity's element back with it, and what the element was given" {
+    const fixture = try TestUndo.Init();
+    defer fixture.Deinit();
+    const engine_context = fixture.mEngineContext;
+    const button = try fixture.NewEntity("Button");
+    _ = try button.AddComponent(engine_context, UIElementComponent{});
+    const style = try UIManager.ElementOf(button).?.AddComponent(engine_context, UIComponents.StyleComponent{});
+    try style.mStyle.appendSlice(UIManager.ElementOf(button).?.KeepFor(UIComponents.StyleComponent), "Danger");
+
+    try fixture.Record("Delete Button", Delete, .{ engine_context, button });
+    for (0..2) |_| {
+        try std.testing.expect(!button.IsActive());
+        _ = try fixture.Undo();
+        try std.testing.expectEqualStrings("Danger", UIManager.GetUIComponent(button, UIComponents.StyleComponent).?.mStyle.items);
+        try std.testing.expect(UIManager.ElementOf(button).?.GetOwner().Eq(button));
+        //nothing of the delete is still waiting to happen
+        try fixture.World().ProcessDeletes(engine_context);
+        try std.testing.expect(UIManager.ElementOf(button) != null);
+        _ = try fixture.Redo();
+    }
+}
+
+fn DeleteScene(engine_context: *EngineContext, scene: Scene) !void {
+    try scene.Delete(engine_context);
+}
+
+test "a deleted scene comes back in its old place among the others, not on top of them" {
+    const fixture = try TestUndo.Init();
+    defer fixture.Deinit();
+    const engine_context = fixture.mEngineContext;
+    const world = fixture.World();
+    const middle = try world.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    _ = try world.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    _ = try world.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
+    const before = try engine_context.Scratch().dupe(Scene.Type, (try world.mSManager.GetSceneStackIDs(engine_context.Scratch())).items);
+
+    try fixture.Record("Delete Middle", DeleteScene, .{ engine_context, middle });
+    try std.testing.expectEqual(@as(usize, 3), (try world.mSManager.GetSceneStackIDs(engine_context.Scratch())).items.len);
+    _ = try fixture.Undo();
+    try std.testing.expectEqualSlices(Scene.Type, before, (try world.mSManager.GetSceneStackIDs(engine_context.Scratch())).items);
 }

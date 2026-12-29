@@ -139,6 +139,7 @@ test {
     _ = @import("Tests/Undo/HistoryTests.zig");
     _ = @import("Tests/Undo/RecordTests.zig");
     _ = @import("Tests/Undo/ApplyTests.zig");
+    _ = @import("Tests/Undo/RandomTests.zig");
     _ = @import("Tests/Undo/EditTests.zig");
     _ = @import("Tests/Undo/LinkScriptTests.zig");
     _ = @import("Tests/Undo/TmplTests.zig");

@@ -366,7 +366,7 @@ pub const Snapshot = struct {
     }
 };
 
-const Change = enum {
+pub const Change = enum {
     NewEntity,
     NewChild,
     Delete,
@@ -390,7 +390,7 @@ const Change = enum {
 };
 
 /// Does `change` to something `random` picks, or nothing when there is nothing to do it to
-fn DoChange(engine_context: *EngineContext, world: *WorldManager, change: Change, random: std.Random) anyerror!void {
+pub fn DoChange(engine_context: *EngineContext, world: *WorldManager, change: Change, random: std.Random) anyerror!void {
     const scratch_allocator = engine_context.Scratch();
     const scenes = try world.GetSceneGroup(scratch_allocator, .{ .Component = StackPosComponent });
     const entities = try world.GetEntityGroup(scratch_allocator, .{ .Component = TransformComponent });

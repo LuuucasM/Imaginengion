@@ -80,51 +80,44 @@ pub const Update = struct {
     }
 };
 
-/// One of the frame's UI events: a bound widget's edit is written into its field
-pub const OnUIEvent = struct {
-    pub const Name = "BindingOnUIEvent";
-
-    pub fn Run(engine_context: *EngineContext, self: *BindingSystem, event: EntityUIEvent) !void {
-        //one event per entity in the chain: the bound widget's own
-        const widget = switch (event.mEvent) {
-            .ValueChanged => event.mEntity,
-            .TextSubmitted => |e| if (event.mEntity.mID == e.mTarget.mID) event.mEntity else return,
-            else => return,
-        };
-        const binding = (UIManager.GetUIComponent(widget, FieldBindingComponent) orelse return).*;
-        const value = ValueOf(binding, widget) orelse return;
-        try self.Write(engine_context, binding, value);
-    }
-};
+/// One of the frame's UI events: a bound widget's edit is written into its field. Not a system: the edit is an undo step of
+/// its own, which can't be in the middle of a run (Undo/Histories.zig)
+pub fn OnUIEvent(self: *BindingSystem, engine_context: *EngineContext, event: EntityUIEvent) !void {
+    //one event per entity in the chain: the bound widget's own
+    const widget = switch (event.mEvent) {
+        .ValueChanged => event.mEntity,
+        .TextSubmitted => |e| if (event.mEntity.mID == e.mTarget.mID) event.mEntity else return,
+        else => return,
+    };
+    const binding = (UIManager.GetUIComponent(widget, FieldBindingComponent) orelse return).*;
+    const value = ValueOf(binding, widget) orelse return;
+    try self.Write(engine_context, binding, value);
+}
 
 /// One of the frame's pointer events: a file dropped on an asset field that takes its kind becomes the field's asset, a
 /// hierarchy row dropped on a reference field that takes its kind becomes the field's object, a field's Clear
 /// clicked writes what it clears to, and a readout's Copy clicked puts its text on the clipboard
-pub const OnPointerEvent = struct {
-    pub const Name = "BindingOnPointerEvent";
-
-    pub fn Run(engine_context: *EngineContext, self: *BindingSystem, event: EntityPointerEvent) !void {
-        const dropped = switch (event.mEvent) {
-            .PointerDropped => |e| e,
-            .PointerClicked => |e| {
-                if (e.mButton != .BUTTON_LEFT) return;
-                const binding = (UIManager.GetUIComponent(event.mEntity, FieldBindingComponent) orelse return).*;
-                if (binding.mCopies) return try Copy(engine_context, binding);
-                const cleared = binding.mClear orelse return;
-                return try self.Write(engine_context, binding, cleared);
-            },
-            else => return,
-        };
-        const binding = (UIManager.GetUIComponent(event.mEntity, FieldBindingComponent) orelse return).*;
-        if (!binding.mWritesDrops) return;
-        if (dropped.mSource.GetComponent(ObjectRefComponent)) |object_ref| {
-            return try self.Write(engine_context, binding, .{ .Ref = object_ref.mObject });
-        }
-        const file_ref = dropped.mSource.GetComponent(FileRefComponent) orelse return;
-        const asset = try engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = file_ref.mRelPath.items, .path_type = file_ref.mPathType } });
-        try self.Write(engine_context, binding, .{ .Asset = asset });
+pub fn OnPointerEvent(self: *BindingSystem, engine_context: *EngineContext, event: EntityPointerEvent) !void {
+    const dropped = switch (event.mEvent) {
+        .PointerDropped => |e| e,
+        .PointerClicked => |e| {
+            if (e.mButton != .BUTTON_LEFT) return;
+            const binding = (UIManager.GetUIComponent(event.mEntity, FieldBindingComponent) orelse return).*;
+            if (binding.mCopies) return try Copy(engine_context, binding);
+            const cleared = binding.mClear orelse return;
+            return try self.Write(engine_context, binding, cleared);
+        },
+        else => return,
+    };
+    const binding = (UIManager.GetUIComponent(event.mEntity, FieldBindingComponent) orelse return).*;
+    if (!binding.mWritesDrops) return;
+    if (dropped.mSource.GetComponent(ObjectRefComponent)) |object_ref| {
+        return try self.Write(engine_context, binding, .{ .Ref = object_ref.mObject });
     }
-};
+    const file_ref = dropped.mSource.GetComponent(FileRefComponent) orelse return;
+    const asset = try engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = file_ref.mRelPath.items, .path_type = file_ref.mPathType } });
+    try self.Write(engine_context, binding, .{ .Asset = asset });
+}
 
 /// Writes a value into a binding's field, then what has to happen after an edit, as one undo step ("Edit Transform
 /// Player"). A number field being dragged writes every frame, and the frames of one drag merge into one step

@@ -1,5 +1,5 @@
 //! The editor's histories (Undo/Histories.zig): an action recorded into the history of the world its objects are in
-//! (the main one, a template window's, or none), a drag's frames merged into one step, and the editor's actions undone
+//! (the main one, the template windows', or none), a drag's frames merged into one step, and the editor's actions undone
 //! and redone whole, for every object type. Run with `zig build test-engine`.
 const std = @import("std");
 
@@ -36,7 +36,8 @@ const TestEdits = struct {
         self.* = .{ .mEngineContext = engine_context };
         try engine_context.mGameWorld.Init(engine_context);
         try engine_context.mTmplEditWorld.Init(engine_context);
-        try self.mHistories.Init(engine_context, engine_context.Keep());
+        try engine_context.mSimulateWorld.Init(engine_context);
+        self.mHistories.Init(engine_context.Keep());
         engine_context.mHistories = &self.mHistories;
         self.mScene = try engine_context.mGameWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
         return self;
@@ -47,6 +48,7 @@ const TestEdits = struct {
         engine_context.mHistories = null;
         self.mHistories.Deinit(engine_context);
         engine_context.mTmplEditWorld.Deinit(engine_context);
+        engine_context.mSimulateWorld.Deinit(engine_context);
         engine_context.mGameWorld.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
@@ -94,11 +96,11 @@ test "an edit of a game world object goes in the main history, and one with no h
     try std.testing.expectEqual(@as(usize, 1), fixture.MainSteps());
     try std.testing.expectEqualStrings("Rename Player", fixture.mHistories.mMain.ToUndo().?.mName);
 
-    // a template scene whose window has no history
-    const tmpl_scene = try engine_context.mTmplEditWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
-    const tmpl_entity = try fixture.NewEntity(tmpl_scene, "Coin");
-    try Histories.Record(engine_context, tmpl_entity, "Rename Coin", Rename, .{ engine_context, tmpl_entity, "Gem" });
-    try std.testing.expectEqualStrings("Gem", tmpl_entity.GetName());
+    // the game being played is a copy, which no history is for
+    const played_scene = try engine_context.mSimulateWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const played = try fixture.NewEntity(played_scene, "Coin");
+    try Histories.Record(engine_context, played, "Rename Coin", Rename, .{ engine_context, played, "Gem" });
+    try std.testing.expectEqualStrings("Gem", played.GetName());
     try std.testing.expectEqual(@as(usize, 1), fixture.MainSteps());
 
     // and outside the editor
@@ -109,25 +111,28 @@ test "an edit of a game world object goes in the main history, and one with no h
     try std.testing.expectEqual(@as(usize, 1), fixture.MainSteps());
 }
 
-test "a template window's edits go in its own history, undone in the template editing world" {
+test "the template windows' edits go in a history of their own, which all of them share" {
     const fixture = try TestEdits.Init();
     defer fixture.Deinit();
     const engine_context = fixture.mEngineContext;
-    const tmpl_scene = try engine_context.mTmplEditWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
-    const coin = try fixture.NewEntity(tmpl_scene, "Coin");
-    const root = Histories.TmplRoot{ .mKind = .Scene, .mID = tmpl_scene.mID };
-    try fixture.mHistories.AddTmpl(root);
+    const coin = try fixture.NewEntity(try engine_context.mTmplEditWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig), "Coin");
+    const goblin = try fixture.NewEntity(try engine_context.mTmplEditWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig), "Goblin");
 
     try Histories.Record(engine_context, coin, "Rename Coin", Rename, .{ engine_context, coin, "Gem" });
+    try Histories.Record(engine_context, goblin, "Rename Goblin", Rename, .{ engine_context, goblin, "Orc" });
     try std.testing.expectEqual(@as(usize, 0), fixture.MainSteps());
-    const target = fixture.mHistories.Tmpl(engine_context, root).?;
-    try std.testing.expectEqual(@as(usize, 1), target.mBuffer.mSteps.items.len);
+    const target = fixture.mHistories.Tmpls(engine_context);
+    try std.testing.expectEqual(@as(usize, 2), target.mBuffer.mSteps.items.len);
 
+    //the newest first, whichever template it was in
+    try std.testing.expect(try Histories.Undo(engine_context, target));
+    try std.testing.expectEqualStrings("Goblin", goblin.GetName());
+    try std.testing.expectEqualStrings("Gem", coin.GetName());
     try std.testing.expect(try Histories.Undo(engine_context, target));
     try std.testing.expectEqualStrings("Coin", coin.GetName());
 
-    fixture.mHistories.DropTmpl(engine_context, root);
-    try std.testing.expect(fixture.mHistories.Tmpl(engine_context, root) == null);
+    fixture.mHistories.ClearTmpls(engine_context);
+    try std.testing.expect(!try Histories.Redo(engine_context, target));
 }
 
 fn MoveTo(engine_context: *EngineContext, entity: Entity, x: f32) !void {
@@ -154,6 +159,61 @@ test "a drag's frames in one press are one step, from where it started to where 
     try std.testing.expectEqual(@as(f32, 0), player.GetComponent(TransformComponent).?.GetTranslation().x);
     _ = try fixture.Redo();
     try std.testing.expectEqual(@as(f32, 3), player.GetComponent(TransformComponent).?.GetTranslation().x);
+}
+
+fn MoveBoth(engine_context: *EngineContext, a: Entity, b: Entity, x: f32) !void {
+    try MoveTo(engine_context, a, x);
+    try MoveTo(engine_context, b, x);
+}
+
+fn Turn(engine_context: *EngineContext, entity: Entity) !void {
+    _ = try entity.AddComponent(engine_context, EntityComponents.AttribComponent{});
+}
+
+test "a drag's frame that changes something the drag didn't is a step of its own, and so is the first after an undo" {
+    const fixture = try TestEdits.Init();
+    defer fixture.Deinit();
+    const engine_context = fixture.mEngineContext;
+    const a = try fixture.NewEntity(fixture.mScene, "Coin");
+    const b = try fixture.NewEntity(fixture.mScene, "Coin");
+
+    try Histories.RecordDrag(engine_context, a, "Move Coin", MoveTo, .{ engine_context, a, 1 });
+    try Histories.RecordDrag(engine_context, a, "Move Coin", MoveBoth, .{ engine_context, a, b, 2 });
+    try std.testing.expectEqual(@as(usize, 2), fixture.MainSteps());
+    //less than it changed before is still the same drag
+    try Histories.RecordDrag(engine_context, a, "Move Coin", MoveTo, .{ engine_context, b, 3 });
+    try std.testing.expectEqual(@as(usize, 2), fixture.MainSteps());
+    try Histories.RecordDrag(engine_context, a, "Move Coin", Turn, .{ engine_context, b });
+    try std.testing.expectEqual(@as(usize, 3), fixture.MainSteps());
+
+    _ = try fixture.Undo();
+    _ = try fixture.Undo();
+    try std.testing.expectEqual(@as(f32, 0), b.GetComponent(TransformComponent).?.GetTranslation().x);
+    try Histories.RecordDrag(engine_context, a, "Move Coin", MoveTo, .{ engine_context, a, 7 });
+    try std.testing.expectEqual(@as(usize, 2), fixture.MainSteps());
+    _ = try fixture.Undo();
+    try std.testing.expectEqual(@as(f32, 1), a.GetComponent(TransformComponent).?.GetTranslation().x);
+}
+
+test "fifty steps are kept, long drags among them, and all of them can be undone" {
+    const fixture = try TestEdits.Init();
+    defer fixture.Deinit();
+    const engine_context = fixture.mEngineContext;
+    const player = try fixture.NewEntity(fixture.mScene, "Player");
+    var x: f32 = 0;
+    for (0..60) |_| {
+        fixture.mHistories.NewPress();
+        for (0..3) |_| {
+            x += 1;
+            try Histories.RecordDrag(engine_context, player, "Move Player", MoveTo, .{ engine_context, player, x });
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 50), fixture.MainSteps());
+    try std.testing.expectEqual(@as(usize, 150), fixture.World().mTimeline.mCount);
+    var undone: usize = 0;
+    while (try fixture.Undo()) undone += 1;
+    try std.testing.expectEqual(@as(usize, 50), undone);
+    try std.testing.expectEqual(@as(f32, 30), player.GetComponent(TransformComponent).?.GetTranslation().x);
 }
 
 test "dragging something layout pins is one step, and undo and redo put its offset back and have it laid out again" {

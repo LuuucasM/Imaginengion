@@ -318,8 +318,8 @@ mEditorUIRoot: Entity = .uninit,
 mShell: EditorShell = .{},
 /// The menus along the top, and which item does what (see EditorMenuBar.zig)
 mMenuBar: EditorMenuBar = .{},
-/// The undo histories: the main editor's, for the scenes being edited (the game world), and one per template window
-/// (.claude/notes/undo-plan.md). engine_context.mHistories points here
+/// The undo histories: the main editor's, for the scenes being edited (the game world), and the template windows'.
+/// engine_context.mHistories points here
 mHistories: Histories = .{},
 /// The template window Ctrl+Z and the Edit menu work on, by its window: the one last pressed in. Null for the main
 /// editor's history, pressing anywhere outside the template windows
@@ -353,7 +353,7 @@ pub fn Init(self: *EditorProgram, engine_context: *EngineContext, _: std.process
     const zone = Tracy.ZoneInit("EditorProgram::Init", @src());
     defer zone.Deinit();
     //first, so the Deinit of an Init that fails part way finds it whole
-    try self.mHistories.Init(engine_context, engine_context.ProgramKeep());
+    self.mHistories.Init(engine_context.ProgramKeep());
     engine_context.mHistories = &self.mHistories;
     engine_context.mAppWindow.SetIcon(@embedFile("../EngineAssets/textures/Cloud.png")) catch |err| {
         std.log.err("could not set the editor window icon: {s}", .{@errorName(err)});
@@ -1371,10 +1371,8 @@ fn OpenTmpl(self: *EditorProgram, engine_context: *EngineContext, tmpl: AssetHan
         return err;
     };
     try self.mTmplEditPanels.append(engine_context.ProgramKeep(), panel);
-    //without one its edits just aren't recorded
-    self.mHistories.AddTmpl(panel.HistoryRoot()) catch |err| {
-        std.log.err("The template window has no undo history: {s}", .{@errorName(err)});
-    };
+    //made without a step, so the template windows' steps before it can't be gone back over
+    self.mHistories.ClearTmpls(engine_context);
 }
 
 /// Saves and takes away the template windows that were closed, then updates the open ones
@@ -1400,7 +1398,8 @@ fn UpdateTmplEditPanels(self: *EditorProgram, engine_context: *EngineContext) !v
             continue;
         };
         try self.mSaveNotice.Show(engine_context, "Saved {s}", .{name});
-        self.mHistories.DropTmpl(engine_context, panel.HistoryRoot());
+        //deleted without a step
+        self.mHistories.ClearTmpls(engine_context);
         _ = self.mTmplEditPanels.orderedRemove(i);
     }
 }
@@ -1667,13 +1666,13 @@ fn IsPointerOverEditing(self: *const EditorProgram, engine_context: *EngineConte
     return false;
 }
 
-/// The history Ctrl+Z and the Edit menu work on: the template window last pressed in, or else the main editor's. None
+/// The history Ctrl+Z and the Edit menu work on: the template windows' when one was last pressed in, or else the main editor's. None
 /// while playing, when what is changed is the copy being played, which no history knows
 fn UndoTarget(self: *EditorProgram, engine_context: *EngineContext) ?Histories.Target {
     if (self.mEditorState != .Stop) return null;
     if (self.mUndoWindow) |window| {
         for (self.mTmplEditPanels.items) |panel| {
-            if (panel.mWindow.Eq(window)) return self.mHistories.Tmpl(engine_context, panel.HistoryRoot()) orelse break;
+            if (panel.mWindow.Eq(window)) return self.mHistories.Tmpls(engine_context);
         }
     }
     return self.mHistories.Main(engine_context);
@@ -2007,10 +2006,10 @@ fn RunMenuAction(self: *EditorProgram, engine_context: *EngineContext, action: E
             }
         },
         .Undo => if (self.UndoTarget(engine_context)) |target| {
-            _ = try Histories.Undo(engine_context, target);
+            if (try Histories.Undo(engine_context, target)) try target.mWorld.BuildBVH(engine_context);
         },
         .Redo => if (self.UndoTarget(engine_context)) |target| {
-            _ = try Histories.Redo(engine_context, target);
+            if (try Histories.Redo(engine_context, target)) try target.mWorld.BuildBVH(engine_context);
         },
         .Save => try self.SaveSelected(engine_context, false),
         .SaveAs => try self.SaveSelected(engine_context, true),

@@ -10,8 +10,8 @@
 //! This component picks the file and holds one value for each field, shown as typed rows in the editor and saved by
 //! name. The file is built as a data file (DataAsset), whose DLL keeps the values, the way a script's keeps its
 //! variables: ScriptValues shows, saves, reads, copies and relinks them, with this as their holder.
-//! A copy of the component (Clone) has values of its own, so a copied object can change its own, and an edit inside a
-//! transaction goes into the transaction's copy, leaving what was there for undo to keep. One per object; two data files
+//! A copy of the component (Clone) has values of its own, so a copied object can change its own, and a Timeline has the old
+//! ones for undo. One per object; two data files
 //! on one object = child entities
 const std = @import("std");
 const DataComponent = @This();

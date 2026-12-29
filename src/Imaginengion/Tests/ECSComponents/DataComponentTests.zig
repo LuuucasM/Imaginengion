@@ -68,7 +68,7 @@ const TestWorld = struct {
         try engine_context.mSimulateWorld.Init(engine_context);
         try engine_context.mEditorWorld.Init(engine_context);
         try engine_context.mTmplEditWorld.Init(engine_context);
-        try self.mHistories.Init(engine_context, engine_context.Keep());
+        self.mHistories.Init(engine_context.Keep());
         engine_context.mHistories = &self.mHistories;
         self.mLevel = try engine_context.mGameWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
         self.mSource = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);

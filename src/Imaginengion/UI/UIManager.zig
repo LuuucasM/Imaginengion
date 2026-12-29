@@ -230,7 +230,7 @@ pub fn OnPointerEvent(self: *UIManager, engine_context: *EngineContext, event: E
     try engine_context.mSystems.RunSystem(NumberFieldSystem.OnPointerEvent, engine_context, .{ &self.mNumberFieldSystem, event });
     try engine_context.mSystems.RunSystem(RectPickerSystem.OnPointerEvent, engine_context, .{ &self.mRectPickerSystem, event });
     //a file dropped on an asset field
-    try engine_context.mSystems.RunSystem(BindingSystem.OnPointerEvent, engine_context, .{ &self.mBindingSystem, event });
+    try self.mBindingSystem.OnPointerEvent(engine_context, event);
     switch (event.mEvent) {
         .PointerClicked => |e| try engine_context.mSystems.RunSystem(FocusSystem.OnClicked, engine_context, .{ &self.mFocusSystem, event.mEntity, e }),
         else => {},
@@ -264,7 +264,7 @@ fn OnOwnUIEvent(self: *UIManager, engine_context: *EngineContext, event: *const 
         else => return .Continue,
     };
     try engine_context.mSystems.RunSystem(NumberFieldSystem.OnUIEvent, engine_context, .{ &self.mNumberFieldSystem, entity_event });
-    try engine_context.mSystems.RunSystem(BindingSystem.OnUIEvent, engine_context, .{ &self.mBindingSystem, entity_event });
+    try self.mBindingSystem.OnUIEvent(engine_context, entity_event);
     return .Continue;
 }
 

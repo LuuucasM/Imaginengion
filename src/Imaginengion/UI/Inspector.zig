@@ -649,9 +649,8 @@ fn ResolveFor(comptime object_type: type, comptime component_type: type) *const 
 
 /// What has to happen after a component of one type is edited, the edits going straight into its fields: a transform's
 /// world transform worked out again, a layout setting laid out again, a rigid body kept in step with its mass, a text
-/// sized by its box's height given one (KeepTextHeight). True when that changed what the inspector shows. Undo runs it
-/// too, after it puts a
-/// component's old value back (Undo/Apply.zig)
+/// sized by its box's height given one (KeepTextHeight). True when that changed what the inspector shows. What
+/// going back over an edit has to do again is in Timeline.CatchUp
 pub fn AfterEditFor(comptime object_type: type, comptime component_type: type) *const fn (*EngineContext, ObjectRef) anyerror!bool {
     return &struct {
         fn AfterEdit(engine_context: *EngineContext, object: ObjectRef) anyerror!bool {
@@ -689,7 +688,7 @@ pub fn AfterEditFor(comptime object_type: type, comptime component_type: type) *
             if (component_type == LayoutComponent) try LayoutSystem.OnLayoutEdited(engine_context, entity);
             if (component_type == TextComponent) return KeepTextHeight(entity);
             if (component_type == RigidBodyComponent) try entity.SyncRigidBody(engine_context);
-            //a shape undo puts back has the size layout gave it then
+            //its size is layout's
             if (component_type == ShapeComponent and LayoutSystem.IsInLayout(entity)) try entity.MarkLayoutDirty(engine_context);
             return false;
         }

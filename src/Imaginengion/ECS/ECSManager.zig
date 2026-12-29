@@ -608,7 +608,6 @@ pub fn ECSManager(entity_t: type, comptime components_types: []const type, compt
             defer zone.Deinit();
 
             if (!self.HasComponent(ChildComponent, entity_id)) return error.NoParent;
-            try self._NoteMoved(entity_id);
             const child_component = self.GetComponentMut(ChildComponent, entity_id).?;
             const parent_id = child_component.mParent;
             const is_script = self.HasComponent(ScriptTagComponent, entity_id);
@@ -658,7 +657,6 @@ pub fn ECSManager(entity_t: type, comptime components_types: []const type, compt
 
             if (self.HasComponent(ScriptTagComponent, entity_id)) return error.IsScript;
             const old_parent_id: ?entity_t = if (self.GetComponent(ChildComponent, entity_id)) |child_component| child_component.mParent else null;
-            try self._NoteMoved(entity_id);
 
             if (new_parent_id) |parent_id| {
                 std.debug.assert(self.IsActiveEntity(parent_id));
@@ -728,21 +726,8 @@ pub fn ECSManager(entity_t: type, comptime components_types: []const type, compt
             transactions.CheckMainThread(what);
         }
 
-        // an open transaction writes down where a child sat before it first moves (Transaction.NoteMoved), since links
-        // change right away. One at the top sits under no parent
-        fn _NoteMoved(self: *Self, entity_id: entity_t) !void {
-            const transaction = self._OpenTransaction() orelse return;
-            const child_component = self.GetComponent(ChildComponent, entity_id);
-            try transaction.NoteMoved(.{
-                .mECS = self,
-                .mEntityID = entity_id,
-                .mParent = if (child_component) |child| child.mParent else null,
-                .mNext = if (child_component) |child| (if (child.mNext == child.mFirst) null else child.mNext) else null,
-            });
-        }
-
-        /// The transaction open now on the calling thread, null outside one: for code outside the ECSs that writes down
-        /// what it changes there (a script's variables, Transaction.NoteScriptValues)
+        /// The transaction open now on the calling thread, null outside one: for code outside the ECSs that has something
+        /// of its own to put back when it is dropped (Transaction.OnDiscard)
         pub fn OpenTransaction(self: Self) ?*Transaction {
             return self._OpenTransaction();
         }

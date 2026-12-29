@@ -11,10 +11,8 @@
 //!     a removal queued); Discard drops them, undoing what an add set off through the removal hook.
 //!   - Objects made (CreateEntity, CreateScript, AddChild): made at once, written down, and destroyed by Discard. Not
 //!     while speculating, see below.
-//!   - Links (SetParent, MoveBefore): changed right away, not held. Where each child that already was one sat the first
-//!     time it moved is written down (mMoved), for the undo recorder to know where it was (Undo/Recorder.zig).
-//!   - A script's variables, in its DLL: the code writing them writes down what they were the first time
-//!     (NoteScriptValues), for the undo recorder. A hook's are put back on discard by OnDiscard instead.
+//!   - Links (SetParent, MoveBefore): changed right away, not held.
+//!   - A script's variables, in its DLL: changed right away. A hook's are put back on discard by OnDiscard.
 //!   - Anything else: code outside the ECSs says what to do at commit (OnCommit, e.g. send an event it held back) or at
 //!     discard (OnDiscard, e.g. put a script's variables back).
 //!   - What can't be taken back at all (a file written, a popup's state): the code doing it marks the transaction
@@ -54,10 +52,6 @@ mOnCommit: std.ArrayList(Action) = .empty,
 mOnDiscard: std.ArrayList(Action) = .empty,
 /// Why the transaction can't be dropped, null while it still can (MarkIrrevocable)
 mIrrevocable: ?[]const u8 = null,
-/// Each child moved to another parent or place among its siblings, where it was the first time it moved (NoteMoved)
-mMoved: std.ArrayList(Moved) = .empty,
-/// Each script whose variables were written, what they were before the first write (NoteScriptValues)
-mScriptValues: std.ArrayList(ScriptValues) = .empty,
 
 /// One hook of a batch, which may be dropped and run again: nothing it does may happen for real before commit. Set by Open
 mSpeculating: bool = false,
@@ -172,23 +166,6 @@ pub const Op = struct {
     mDrop: *const fn (ecs: *anyopaque, engine_context: *EngineContext, op: *Op) void,
 };
 
-/// Where an object sat before it first moved in this transaction: its parent (null at the top), and the sibling after it
-/// in its list (null for the last). By id in its ECS
-pub const Moved = struct {
-    mECS: *anyopaque,
-    mEntityID: u64,
-    mParent: ?u64,
-    mNext: ?u64,
-};
-
-/// A script child's variables before they were first written in this transaction, in the arena, aligned as its DLL
-/// keeps them. By the script child's id in its ECS
-pub const ScriptValues = struct {
-    mECS: *anyopaque,
-    mEntityID: u64,
-    mBytes: []align(16) const u8,
-};
-
 /// One object made, and what destroys it
 pub const Undo = struct {
     mECS: *anyopaque,
@@ -269,8 +246,6 @@ pub fn Deinit(self: *Transaction, keep_allocator: std.mem.Allocator) void {
     self.mBeforeCommit.deinit(keep_allocator);
     self.mOnCommit.deinit(keep_allocator);
     self.mOnDiscard.deinit(keep_allocator);
-    self.mMoved.deinit(keep_allocator);
-    self.mScriptValues.deinit(keep_allocator);
     self.mReads.deinit(keep_allocator);
     self.mWrites.deinit(keep_allocator);
     self.mTypeReads.deinit(keep_allocator);
@@ -377,27 +352,6 @@ pub fn BeforeCommit(self: *Transaction, data: anytype, comptime run: fn (*Engine
 /// putting back something code outside the ECSs changed (a script's variables). `data` is copied as for OnCommit
 pub fn OnDiscard(self: *Transaction, data: anytype, comptime run: fn (*EngineContext, *@TypeOf(data)) void) !void {
     try self._AddAction(&self.mOnDiscard, data, run);
-}
-
-/// Writes down where a child sits now (see Moved), before it is moved, unless it has moved already in this transaction
-pub fn NoteMoved(self: *Transaction, moved: Moved) !void {
-    for (self.mMoved.items) |noted| {
-        if (noted.mECS == moved.mECS and noted.mEntityID == moved.mEntityID) return;
-    }
-    try self.mMoved.append(self.mEngineContext.?.Keep(), moved);
-}
-
-/// The first time in this transaction, writes down `bytes`, the variables of script child `entity_id` of `ecs` as
-/// they are before a write to them
-pub fn NoteScriptValues(self: *Transaction, ecs: *anyopaque, entity_id: u64, bytes: []const u8) !void {
-    for (self.mScriptValues.items) |noted| {
-        if (noted.mECS == ecs and noted.mEntityID == entity_id) return;
-    }
-    var arena = self.mArena.promote(self.mEngineContext.?.Keep());
-    defer self.mArena = arena.state;
-    const copy = try arena.allocator().alignedAlloc(u8, .@"16", bytes.len);
-    @memcpy(copy, bytes);
-    try self.mScriptValues.append(self.mEngineContext.?.Keep(), .{ .mECS = ecs, .mEntityID = entity_id, .mBytes = copy });
 }
 
 /// A copy of `bytes` in the transaction's arena, good until the transaction ends: for an action's data with a slice in it
@@ -600,8 +554,6 @@ fn _Reset(self: *Transaction, keep_allocator: std.mem.Allocator) void {
     self.mBeforeCommit.clearRetainingCapacity();
     self.mOnCommit.clearRetainingCapacity();
     self.mOnDiscard.clearRetainingCapacity();
-    self.mMoved.clearRetainingCapacity();
-    self.mScriptValues.clearRetainingCapacity();
     self.mIrrevocable = null;
     self.mSpeculating = false;
     self.mRunSerially = false;

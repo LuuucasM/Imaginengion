@@ -47,7 +47,7 @@ const TestUndoWorld = struct {
         });
         try engine_context.mAssetManager.Init(engine_context);
         try engine_context.mGameWorld.Init(engine_context);
-        try self.mHistories.Init(engine_context, engine_context.Keep());
+        self.mHistories.Init(engine_context.Keep());
         engine_context.mHistories = &self.mHistories;
         self.mScene = try engine_context.mGameWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
         self.mChaser = try self.MakeChaserAsset();

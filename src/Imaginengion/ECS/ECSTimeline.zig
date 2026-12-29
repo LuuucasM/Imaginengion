@@ -233,6 +233,21 @@ pub fn ECSTimeline(comptime ECS: type) type {
             return false;
         }
 
+        /// Whether entry `index` only changed values of what entry `of` did too: what is done in one goes on in the other
+        pub fn IsWithin(self: *const Self, index: usize, of: usize) bool {
+            for (self.RowsOf(index)) |row| {
+                if (!row.mBefore or !row.mAfter) return false;
+                const touched = row.mTouched.differenceWith(WORKED_OUT);
+                if (touched.count() == 0) continue;
+                for (self.RowsOf(of)) |other| {
+                    if (other.mEntity != row.mEntity) continue;
+                    if (!other.mBefore or !other.mAfter or !touched.subsetOf(other.mTouched)) return false;
+                    break;
+                } else return false;
+            }
+            return true;
+        }
+
         /// The value `row`'s grave holds of `component_type`: the one the object has on the other side of the entry
         pub fn OtherSideOf(self: *Self, comptime component_type: type, row: Row) ?*const component_type {
             return self.mGraves.mComponentManager.GetComponent(component_type, row.mGrave);

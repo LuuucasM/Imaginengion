@@ -685,10 +685,7 @@ fn Label(name: []const u8) []const u8 {
 }
 
 /// Finds a script child's variables again, for the rows that edit them: null once it, its script or its instance has gone.
-/// Inside a transaction (an edit being recorded for undo) what they are now is written down first, as GetComponentMut
-/// copies a component before it is changed (Transaction.NoteScriptValues). A DataComponent's fields need nothing written
-/// down: GetComponentMut copies the component, and its Clone copies the fields into an instance of their own, which the
-/// edit goes into
+/// They are about to be written to, so a Timeline keeps what they are now (ForEdit)
 fn ResolveFor(comptime Holder: type, comptime object_type: type) *const fn (Inspector.ObjectRef) ?*anyopaque {
     return &struct {
         fn Resolve(object: Inspector.ObjectRef) ?*anyopaque {
@@ -704,50 +701,13 @@ fn ResolveFor(comptime Holder: type, comptime object_type: type) *const fn (Insp
     }.Resolve;
 }
 
-/// `script`'s variables, about to be changed by an edit: inside a transaction what they are now is written down first
-/// (Transaction.NoteScriptValues), for undo. Null for a script with none
+/// `script`'s variables, about to be changed by an edit: a Timeline recording their world keeps what they are now first, for
+/// undo. Null for a script with none
 pub fn ForEdit(script: anytype) ?Instance {
     const component = script.GetComponent(ScriptComponent) orelse return null;
     const instance = InstanceOf(component) orelse return null;
-    NoteForTransaction(script, instance);
     KeepOld(ScriptComponent, script);
     return instance;
-}
-
-// writes down `script`'s variables in the open transaction, if there is one. Can't stop the edit: a failure is logged
-fn NoteForTransaction(script: anytype, instance: Instance) void {
-    const ecs = &script.mManager.GetManager(@TypeOf(script)).mECSManager;
-    const transaction = ecs.OpenTransaction() orelse return;
-    const bytes = @as([*]const u8, @ptrCast(instance.mData))[0..instance.mInfo.mDataSize];
-    transaction.NoteScriptValues(ecs, script.mID, bytes) catch |err| {
-        std.log.err("A script variable's edit couldn't be written down for undo: {s}", .{@errorName(err)});
-    };
-}
-
-/// Sets the variables of `script` the way Read does, and empties every object and file variable `values` leaves out,
-/// which is how Write leaves out an empty one: puts back variables Write wrote, as undo does
-pub fn Restore(engine_context: *EngineContext, script: anytype, values: std.json.Value) !void {
-    const component = script.GetComponentMut(ScriptComponent) orelse return;
-    const instance = InstanceOf(component) orelse return try ReadOrWait(engine_context, script, values);
-    const data = instance.mData;
-    for (instance.mInfo.Fields()) |field| {
-        if (field.IsHidden()) continue;
-        if (values == .object and values.object.get(field.Name()) != null) continue;
-        switch (field.mKind) {
-            inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |kind| {
-                const T = kind.ObjectType();
-                At(T, data, field).* = .{ .mID = T.NullObject, .mManager = script.mManager };
-                component.RemoveLink(field.Name());
-            },
-            inline .EntityTmpl, .SceneTmpl, .PlayerTmpl, .GameContextTmpl, .EntityFile, .SceneFile, .PlayerFile, .GameContextFile, .Texture, .Audio => |kind| {
-                const file_ref = At(kind.FileVarType(), data, field);
-                file_ref.Release();
-                file_ref.* = .{};
-            },
-            else => {},
-        }
-    }
-    try Read(engine_context, script, values);
 }
 
 /// A script's variables only matter to the script, all that has to catch up when one is edited is what it wants
