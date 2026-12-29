@@ -121,6 +121,36 @@ pub fn SparseSet(comptime entity_t: type, comptime index_t: type, comptime value
             self.mSparseToDense.items[index] = @intCast(self.mDenseToSparse.items.len);
         }
 
+        /// Takes back the last Remove there was, which has to have been `entity_id`'s: it is live again as the same id, of
+        /// the same generation, holding `value`. Adds and removes are taken back newest first (this and UndoAdd), so that
+        /// the ids handed out after are the ones that would have been. Never allocates, see AddValueToFreeID
+        pub fn UndoRemove(self: *Self, entity_id: entity_t, value: value_t) *value_t {
+            if (!track_free_ids) @compileError("UndoRemove requires track_free_ids");
+            std.debug.assert(self.mFreeCount > 0);
+            std.debug.assert(self.mDenseToSparse.unusedCapacitySlice()[0] == NextGeneration(entity_id));
+
+            self.mFreeCount -= 1;
+
+            const dense_ind = self.mDenseToSparse.items.len;
+
+            //goes where the id it was freed as was on the free list
+            self.mDenseToSparse.appendAssumeCapacity(entity_id);
+            self.mValues.appendAssumeCapacity(value);
+
+            self.mSparseToDense.items[GetIndexFrom(entity_id)] = @intCast(dense_ind);
+
+            return &self.mValues.items[dense_ind];
+        }
+
+        /// Takes back the last add there was, which has to have been `entity_id`'s: a Remove that leaves the id's
+        /// generation alone, so the next add gets the very same id. One that was new, rather than a free one used again,
+        /// goes on the free list too, which hands it out where it would have been made
+        pub fn UndoAdd(self: *Self, entity_id: entity_t) void {
+            if (!track_free_ids) @compileError("UndoAdd requires track_free_ids");
+            self.Remove(entity_id);
+            self.mDenseToSparse.unusedCapacitySlice()[0] = entity_id;
+        }
+
         /// returns the same index with the generation bits incremented (wrapping back to 0)
         pub fn NextGeneration(entity_id: entity_t) entity_t {
             var gen = GetGenFrom(entity_id);

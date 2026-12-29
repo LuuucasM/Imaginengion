@@ -146,3 +146,112 @@ test "generation wraps back to zero" {
 
     try std.testing.expectEqual(@as(u32, 5), TrackedSet.NextGeneration(entity_id));
 }
+
+test "UndoRemove brings an id back as it was, not as its next generation" {
+    const allocator = std.testing.allocator;
+    var set: TrackedSet = .empty;
+    defer set.Deinit(allocator);
+
+    for (0..4) |i| _ = try set.AddValue(allocator, @intCast(i), i);
+    set.Remove(1);
+    set.Remove(3);
+
+    const value = set.UndoRemove(3, 30);
+    try std.testing.expectEqual(@as(u64, 30), value.*);
+    try std.testing.expect(set.HasSparse(3) and !set.HasSparse(TrackedSet.NextGeneration(3)));
+    _ = set.UndoRemove(1, 10);
+    try std.testing.expectEqual(@as(usize, 0), set.mFreeCount);
+    for ([_]u64{ 0, 10, 2, 30 }, 0..) |expected, i| try std.testing.expectEqual(expected, set.GetValueBySparse(@intCast(i)).*);
+}
+
+test "UndoAdd has the next add get the same id, a new one and one used again" {
+    const allocator = std.testing.allocator;
+    var set: TrackedSet = .empty;
+    defer set.Deinit(allocator);
+
+    for (0..3) |i| _ = try set.AddValue(allocator, @intCast(i), i);
+    set.UndoAdd(2);
+    try std.testing.expect(!set.HasSparse(2));
+    try std.testing.expectEqual(@as(?u32, 2), set.AddValueToFreeID(20));
+
+    set.Remove(0);
+    const again = set.AddValueToFreeID(0).?;
+    try std.testing.expectEqual(TrackedSet.NextGeneration(0), again);
+    set.UndoAdd(again);
+    try std.testing.expect(!set.HasSparse(again));
+    try std.testing.expectEqual(@as(?u32, again), set.AddValueToFreeID(0));
+}
+
+/// A set with ids made the way an ECS makes them: a free one if there is any, else the next that never was
+const IDMaker = struct {
+    mSet: TrackedSet = .empty,
+    mNextID: u32 = 0,
+    mLive: std.ArrayList(u32) = .empty,
+
+    const Change = struct { mID: u32, mValue: u64, mAdded: bool };
+
+    fn Deinit(self: *IDMaker, allocator: std.mem.Allocator) void {
+        self.mSet.Deinit(allocator);
+        self.mLive.deinit(allocator);
+    }
+
+    /// Adds or removes one, whichever `random` says
+    fn Next(self: *IDMaker, allocator: std.mem.Allocator, random: std.Random) !Change {
+        const value = random.int(u64);
+        const pick = random.int(u32);
+        if (random.boolean() or self.mLive.items.len == 0) {
+            const id = self.mSet.AddValueToFreeID(value) orelse blk: {
+                const next_id = self.mNextID;
+                _ = try self.mSet.AddValue(allocator, next_id, value);
+                self.mNextID += 1;
+                break :blk next_id;
+            };
+            try self.mLive.append(allocator, id);
+            return .{ .mID = id, .mValue = value, .mAdded = true };
+        }
+        const id = self.mLive.orderedRemove(pick % self.mLive.items.len);
+        const removed = self.mSet.GetValueBySparse(id).*;
+        self.mSet.Remove(id);
+        return .{ .mID = id, .mValue = removed, .mAdded = false };
+    }
+};
+
+test "going back over random adds and removes and doing them again hands out the same ids" {
+    const allocator = std.testing.allocator;
+    //one goes back over every round of changes and does them again, the other only ever goes forward
+    var back: IDMaker = .{};
+    defer back.Deinit(allocator);
+    var forward: IDMaker = .{};
+    defer forward.Deinit(allocator);
+    var changes: std.ArrayList(IDMaker.Change) = .empty;
+    defer changes.deinit(allocator);
+
+    for (0..500) |round| {
+        const count = 1 + round % 23;
+        var live_before = try back.mLive.clone(allocator);
+        defer live_before.deinit(allocator);
+        changes.clearRetainingCapacity();
+        var first = std.Random.DefaultPrng.init(round);
+        for (0..count) |_| try changes.append(allocator, try back.Next(allocator, first.random()));
+
+        var i = count;
+        while (i > 0) {
+            i -= 1;
+            const change = changes.items[i];
+            if (change.mAdded) back.mSet.UndoAdd(change.mID) else _ = back.mSet.UndoRemove(change.mID, change.mValue);
+        }
+        back.mLive.clearRetainingCapacity();
+        try back.mLive.appendSlice(allocator, live_before.items);
+        //as it was before the round, which `forward` still is
+        try std.testing.expectEqual(forward.mSet.mDenseToSparse.items.len, back.mSet.mDenseToSparse.items.len);
+        for (forward.mLive.items) |id| try std.testing.expectEqual(forward.mSet.GetValueBySparse(id).*, back.mSet.GetValueBySparse(id).*);
+
+        var again = std.Random.DefaultPrng.init(round);
+        var once = std.Random.DefaultPrng.init(round);
+        for (changes.items) |change| {
+            try std.testing.expectEqual(change, try back.Next(allocator, again.random()));
+            try std.testing.expectEqual(change, try forward.Next(allocator, once.random()));
+        }
+    }
+    try std.testing.expect(forward.mLive.items.len > 0);
+}
