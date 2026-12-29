@@ -25,6 +25,8 @@ const ScriptValues = @import("../../Scripts/ScriptValues.zig");
 const WaitingValues = @import("../../Scripts/WaitingValues.zig");
 
 pub const Editable: bool = true;
+/// Not yet: a copy has values of its own (timeline plan, step 3)
+pub const InTimeline = false;
 pub const Name: []const u8 = "DataComponent";
 
 /// The data file picked, what is saved. Its values follow it (Follow) after it is changed

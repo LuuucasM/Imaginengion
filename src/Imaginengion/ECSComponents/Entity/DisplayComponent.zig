@@ -5,6 +5,8 @@ const Player = @import("../../ECSObjects/Player.zig");
 const DisplayComponent = @This();
 
 pub const Editable: bool = false;
+/// What this machine draws into, not something a Timeline goes back over
+pub const InTimeline = false;
 pub const Name: []const u8 = "DisplayComponent";
 
 /// On an entity with a quad shape (ShapeComponent): the quad shows what a player's camera sees, the player's render target

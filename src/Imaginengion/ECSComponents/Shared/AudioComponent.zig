@@ -20,6 +20,8 @@ pub const AudioType = enum(u8) {
 };
 
 pub const Editable: bool = true;
+/// Not yet: it holds the first of the voices playing it (timeline plan, step 4)
+pub const InTimeline = false;
 pub const Name: []const u8 = "AudioComponent";
 
 /// What it holds, and what as (AssetsUsed)

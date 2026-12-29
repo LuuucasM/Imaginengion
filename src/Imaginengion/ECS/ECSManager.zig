@@ -42,6 +42,7 @@ pub fn ECSManager(entity_t: type, comptime components_types: []const type, compt
         pub const ComponentManagerT = ComponentManager(entity_t, components_types);
         /// A component's slot in THIS manager's arrays; see ComponentManager.ComponentInd.
         pub const ComponentInd = ComponentManagerT.ComponentInd;
+        pub const EntityT = entity_t;
         /// The components this ECS was made with, builtins not included.
         pub const ComponentTypes = components_types;
         pub const ECSCallbackList = ECSEventManager.CallbackList;
@@ -408,7 +409,8 @@ pub fn ECSManager(entity_t: type, comptime components_types: []const type, compt
         }
 
         /// GetComponentSlice for changing them. Not while a transaction is open: a change made straight to storage
-        /// couldn't be taken back, and safe builds panic
+        /// couldn't be taken back, and safe builds panic. Nor does a Timeline write it down, so in a game it is only for what
+        /// isn't part of it (DrawBlend)
         pub fn GetComponentSliceMut(self: Self, comptime component_type: type) []component_type {
             _ValidateType(component_type);
             if (std.debug.runtime_safety and (comptime _Copies(component_type)) and self._OpenTransaction() != null) {
@@ -1194,6 +1196,7 @@ pub fn ECSManager(entity_t: type, comptime components_types: []const type, compt
             }
             if (comptime _Copies(component_type)) {
                 if (self._OpenTransaction()) |transaction| return self._CopyInto(transaction, component_type, entity_id);
+                self.mComponentManager.KeepOld(component_type, entity_id);
             }
             return self._FindComponent(component_type, entity_id);
         }

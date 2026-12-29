@@ -3,6 +3,14 @@ const SparseSet = @import("../Core/SparseSet.zig").SparseSet;
 const EngineContext = @import("../Core/EngineContext.zig");
 const MemoryNode = @import("../Core/Allocators.zig").MemoryNode;
 
+/// How a Timeline gets a component's old value (InternalComponentArray.KeepOld)
+pub const TakeHow = enum {
+    /// a copy of it: it is about to be changed where it is
+    Copy,
+    /// it itself, with what it owns: another value is about to be put in its place
+    Move,
+};
+
 pub fn InternalComponentArray(comptime entity_t: type, comptime component_type: type) type {
     return struct {
         const Self = @This();
@@ -17,15 +25,51 @@ pub fn InternalComponentArray(comptime entity_t: type, comptime component_type: 
         /// This array's node of the memory tree, under its ECS's, that mKeep takes through. Unused (detached) when the ECS
         /// was given an allocator that isn't a node's
         mMemory: MemoryNode = .{},
+        /// Where what the components own is taken from, and given back to by their Deinit: mKeep, but for a Timeline's
+        /// graveyard, whose components are the recorded array's (ECSTimeline.Start)
+        mValueKeep: std.mem.Allocator,
+        /// Told of each value before it changes, while a Timeline records this array's ECS (ECSTimeline). A pointer into the
+        /// engine's own code, as Transaction.CopyFns are
+        mRecorder: ?Recorder = null,
         /// What the array itself was made with, its ECS's Keep, to give it back with
         mArrayKeep: std.mem.Allocator,
+
+        pub const Recorder = struct {
+            mCtx: *anyopaque,
+            /// Has the old value of the entity's component, if this is its first change of an entry. True when it was, and
+            /// for .Move the value is no longer the array's
+            mTake: *const fn (ctx: *anyopaque, entity_id: entity_t, component: *component_type, how: TakeHow) bool,
+        };
+
+        /// Before the entity's component, at `component` in this array, is changed or written over: has a Timeline keep the old
+        /// value if one records it. True when it took it over (.Move), so that it mustn't be deinitialized
+        pub fn KeepOld(self: *const Self, entity_id: entity_t, component: *component_type, how: TakeHow) bool {
+            const recorder = self.mRecorder orelse return false;
+            return recorder.mTake(recorder.mCtx, entity_id, component, how);
+        }
+
+        /// A copy of `source` with everything in it, to go on as it (a transaction's copy, an old value). A type whose Clone
+        /// makes a fresh start of some of it, for a copy that becomes another object's, has a CloneExact too
+        pub fn CopyExact(self: *const Self, engine_context: *EngineContext, source: *const component_type) !component_type {
+            if (@hasDecl(component_type, "CloneExact")) return try source.CloneExact(engine_context, self.mValueKeep);
+            if (@hasDecl(component_type, "Clone")) return try source.Clone(engine_context, self.mValueKeep);
+            return source.*;
+        }
+
+        /// CopyExact into `arena`, erased for Transaction.CopyFns.mClone
+        pub fn CopyExactStaged(erased: *anyopaque, engine_context: *EngineContext, arena: std.mem.Allocator, source: *const anyopaque) !*anyopaque {
+            const self: *Self = @ptrCast(@alignCast(erased));
+            const copy = try arena.create(component_type);
+            copy.* = try self.CopyExact(engine_context, @ptrCast(@alignCast(source)));
+            return copy;
+        }
 
         /// Runs every component's Deinit without freeing the storage. A component's Deinit can reach into
         /// other arrays of the same ECS (a ThemeAsset releasing its font handle), so the ComponentManager
         /// calls this on every array before any of them are freed.
         pub fn DeinitComponents(self: *Self, engine_context: *EngineContext) void {
             for (self.mComponents.mValues.items) |*component| {
-                component.Deinit(engine_context, self.mKeep);
+                component.Deinit(engine_context, self.mValueKeep);
             }
         }
         /// Frees the storage only, DeinitComponents has to have run first
@@ -44,7 +88,7 @@ pub fn InternalComponentArray(comptime entity_t: type, comptime component_type: 
             const source_component: *const component_type = @ptrCast(@alignCast(source));
             const staged_component = try arena.create(component_type);
             staged_component.* = if (@hasDecl(component_type, "Clone"))
-                try source_component.Clone(engine_context, self.mKeep)
+                try source_component.Clone(engine_context, self.mValueKeep)
             else
                 source_component.*;
             return staged_component;
@@ -78,7 +122,7 @@ pub fn InternalComponentArray(comptime entity_t: type, comptime component_type: 
         pub fn RemoveComponent(self: *Self, engine_context: *EngineContext, entityID: entity_t) void {
             std.debug.assert(self.mComponents.HasSparse(entityID));
             const component = self.mComponents.GetValueBySparse(entityID);
-            component.Deinit(engine_context, self.mKeep);
+            component.Deinit(engine_context, self.mValueKeep);
             self.mComponents.Remove(entityID);
         }
         pub fn HasComponent(self: Self, entityID: entity_t) bool {
@@ -96,7 +140,7 @@ pub fn InternalComponentArray(comptime entity_t: type, comptime component_type: 
         }
         pub fn ResetComponent(self: *Self, engine_context: *EngineContext, entity_id: entity_t, component: component_type) void {
             const old_component = self.mComponents.GetValueBySparse(entity_id);
-            old_component.Deinit(engine_context, self.mKeep);
+            if (!self.KeepOld(entity_id, old_component, .Move)) old_component.Deinit(engine_context, self.mValueKeep);
             old_component.* = component;
         }
         pub fn NumOfComponents(self: *Self) usize {
@@ -127,10 +171,10 @@ pub fn InternalComponentArray(comptime entity_t: type, comptime component_type: 
             const self: *Self = @ptrCast(@alignCast(erased));
             const typed_copy: *component_type = @ptrCast(@alignCast(copy));
             const component = self.GetComponent(@intCast(entity_id)) orelse {
-                typed_copy.Deinit(engine_context, self.mKeep);
+                typed_copy.Deinit(engine_context, self.mValueKeep);
                 return;
             };
-            component.Deinit(engine_context, self.mKeep);
+            if (!self.KeepOld(@intCast(entity_id), component, .Move)) component.Deinit(engine_context, self.mValueKeep);
             component.* = typed_copy.*;
         }
         /// The value at `source` moved into `arena`: a plain copy, and the value at `source` is no longer owned by anyone
@@ -144,7 +188,7 @@ pub fn InternalComponentArray(comptime entity_t: type, comptime component_type: 
         pub fn DeinitStaged(erased: *anyopaque, engine_context: *EngineContext, staged: *anyopaque) void {
             const self: *Self = @ptrCast(@alignCast(erased));
             const staged_component: *component_type = @ptrCast(@alignCast(staged));
-            staged_component.Deinit(engine_context, self.mKeep);
+            staged_component.Deinit(engine_context, self.mValueKeep);
         }
     };
 }

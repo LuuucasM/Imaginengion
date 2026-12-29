@@ -8,6 +8,8 @@ const RefMap = @import("../../ECSObjects/ECSObject.zig").RefMap;
 const UIElementComponent = @This();
 
 pub const Editable: bool = true;
+/// Only which UI element is the entity's, which never changes: the element's own components are gone back over
+pub const InTimeline = false;
 pub const Name: []const u8 = "UIElementComponent";
 
 /// Gives the entity a UI element: the UI-only side of it, kept in its world's UIManager (see UIElement.zig), which holds

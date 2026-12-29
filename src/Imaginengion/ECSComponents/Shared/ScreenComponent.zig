@@ -6,6 +6,8 @@ const GPUCounts = @import("../../Core/GPUCounts.zig");
 const ScreenComponent = @This();
 
 pub const Editable = false;
+/// What this machine draws into, not something a Timeline goes back over
+pub const InTimeline = false;
 pub const Name: []const u8 = "ScreenComponent";
 
 /// What the player's view is drawn into. Its GPU image is made by the renderer, never by making the component (loading,

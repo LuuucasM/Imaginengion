@@ -31,6 +31,8 @@ pub const Link = struct {
 };
 
 pub const Editable: bool = false;
+/// Not yet: a copy has variables of its own (timeline plan, step 3)
+pub const InTimeline = false;
 pub const Name: []const u8 = "ScriptComponent";
 
 pub fn Deinit(self: *ScriptComponent, engine_context: *EngineContext, keep_allocator: std.mem.Allocator) void {

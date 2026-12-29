@@ -251,6 +251,15 @@ pub fn ComponentManager(entity_t: type, comptime components_types: []const type)
             return internal_array.GetComponent(entityID);
         }
 
+        /// Before the entity's component is changed where it is: a Timeline recording this ECS keeps it as it was. Nothing for
+        /// an entity without one
+        pub fn KeepOld(self: Self, comptime component_type: type, entity_id: entity_t) void {
+            const internal_array = self._InternalArray(component_type);
+            if (internal_array.mRecorder == null) return;
+            const component = internal_array.GetComponent(entity_id) orelse return;
+            _ = internal_array.KeepOld(entity_id, component, .Copy);
+        }
+
         /// ArrayOf for a component known only by its slot
         pub fn ArrayOfInd(self: Self, component_ind: usize) *anyopaque {
             return self.mComponentsArrays.items[component_ind].mPtr;

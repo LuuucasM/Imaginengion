@@ -17,6 +17,7 @@ pub fn ComponentArray(entity_t: type) type {
         AddStaged: *const fn (*anyopaque, entity_t, *anyopaque) anyerror!void,
         DeinitStaged: *const fn (*anyopaque, *EngineContext, *anyopaque) void,
         CloneStaged: *const fn (*anyopaque, *EngineContext, std.mem.Allocator, *const anyopaque) anyerror!*anyopaque,
+        CopyExactStaged: *const fn (*anyopaque, *EngineContext, std.mem.Allocator, *const anyopaque) anyerror!*anyopaque,
         CommitCopy: *const fn (*anyopaque, *EngineContext, u64, *anyopaque) void,
         MoveStaged: *const fn (std.mem.Allocator, *const anyopaque) anyerror!*anyopaque,
     };
@@ -74,19 +75,23 @@ pub fn ComponentArray(entity_t: type) type {
                 fn DeinitStaged(ptr: *anyopaque, engine_context: *EngineContext, staged: *anyopaque) void {
                     internal_type.DeinitStaged(ptr, engine_context, staged);
                 }
+                fn CopyExactStaged(ptr: *anyopaque, engine_context: *EngineContext, arena: std.mem.Allocator, source: *const anyopaque) anyerror!*anyopaque {
+                    return try internal_type.CopyExactStaged(ptr, engine_context, arena, source);
+                }
                 fn CloneStaged(ptr: *anyopaque, engine_context: *EngineContext, arena: std.mem.Allocator, source: *const anyopaque) anyerror!*anyopaque {
                     return try internal_type.CloneStaged(ptr, engine_context, arena, source);
                 }
             };
 
             const new_component_array = try keep_allocator.create(internal_type);
-            new_component_array.* = .{ .mKeep = keep_allocator, .mArrayKeep = keep_allocator };
+            new_component_array.* = .{ .mKeep = keep_allocator, .mValueKeep = keep_allocator, .mArrayKeep = keep_allocator };
             //a node of its own under its ECS's, when the ECS has one: the array's struct is its ECS's memory, so the node's
             //size is nothing
             if (MemoryNode.FromAllocator(keep_allocator)) |parent| {
                 new_component_array.mMemory.Init(parent.Context(), component_type.Name);
                 new_component_array.mMemory.Attach(parent, 0, false);
                 new_component_array.mKeep = new_component_array.mMemory.Keep();
+                new_component_array.mValueKeep = new_component_array.mKeep;
             }
 
             return Self{
@@ -104,6 +109,7 @@ pub fn ComponentArray(entity_t: type) type {
                     .AddStaged = impl.AddStaged,
                     .DeinitStaged = impl.DeinitStaged,
                     .CloneStaged = impl.CloneStaged,
+                    .CopyExactStaged = impl.CopyExactStaged,
                     .CommitCopy = internal_type.CommitCopy,
                     .MoveStaged = internal_type.MoveStaged,
                 },
@@ -158,7 +164,7 @@ pub fn ComponentArray(entity_t: type) type {
         /// Pointers into the engine's own code, made when the ECS was: a script DLL's copy of the ECS code goes through
         /// these rather than compiling every component type's Clone and Deinit itself
         pub fn CopyFns(self: Self) Transaction.CopyFns {
-            return .{ .mClone = self.mVtable.CloneStaged, .mCommit = self.mVtable.CommitCopy, .mDiscard = self.mVtable.DeinitStaged };
+            return .{ .mClone = self.mVtable.CopyExactStaged, .mCommit = self.mVtable.CommitCopy, .mDiscard = self.mVtable.DeinitStaged };
         }
         /// A copy of a staged component in `arena`, cloned if the type has a Clone. `source` has to point at a value
         /// of this array's component type.

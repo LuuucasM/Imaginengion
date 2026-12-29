@@ -80,6 +80,13 @@ pub fn Clone(self: *const ActionComponent, _: *EngineContext, _: std.mem.Allocat
     return .{ .mAction = self.mAction.Clone(), .mFiresOn = self.mFiresOn };
 }
 
+/// A copy to go on as this port, held or not: a hook's own while it changes it (Transaction), or what it was (Timeline)
+pub fn CloneExact(self: *const ActionComponent, _: *EngineContext, _: std.mem.Allocator) !ActionComponent {
+    var copy = self.*;
+    copy.mAction = self.mAction.Clone();
+    return copy;
+}
+
 /// Which action it is, `none` while none is picked
 pub fn Id(self: *const ActionComponent) ActionId {
     return @enumFromInt(self.mAction.Hash());

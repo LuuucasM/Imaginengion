@@ -35,6 +35,7 @@ test {
     _ = @import("Tests/Physics/TransformPassTests.zig");
     _ = @import("Tests/Core/DrawBlendTests.zig");
     _ = @import("Tests/Core/WorldHashTests.zig");
+    _ = @import("Tests/Core/TimelineTests.zig");
     _ = @import("Tests/Core/RadixSortTests.zig");
     _ = @import("Tests/Core/RunLogTests.zig");
     _ = @import("Tests/Physics/BodyTagTests.zig");

@@ -12,6 +12,7 @@ const DrawBlend = @import("DrawBlend.zig");
 const WorldClocks = @import("WorldClocks.zig");
 const WorldRandom = @import("WorldRandom.zig");
 const CodeTimers = @import("CodeTimers.zig");
+const Timeline = @import("Timeline.zig");
 const ActionInput = @import("../Inputs/ActionInput.zig");
 const MemoryNode = @import("Allocators.zig").MemoryNode;
 const ESceneComponents = @import("../ECSComponents/SComponents.zig").EComponents;
@@ -118,6 +119,9 @@ mPointerSystem: PointerSystem = .empty,
 mPointerEventManager: PointerEventManagerT = .empty,
 /// This world's UI land: the UI-only side of its entities that have UI, and what the UI does (see UI/UIManager.zig)
 mUIManager: UIManager = .empty,
+
+/// What happened in this world, to go back and forward over. Off until something starts it (Core/Timeline.zig)
+mTimeline: Timeline = .empty,
 
 /// Everything in this world that takes up space, one tree per layer: built at the start of each frame (BuildBVH), refit
 /// as things move. Names entities by id, so it goes with them
@@ -249,6 +253,8 @@ pub fn QuitGame(self: *WorldManager, engine_context: *EngineContext) !void {
 }
 
 pub fn Deinit(self: *WorldManager, engine_context: *EngineContext) void {
+    //it holds components of the ECSs'
+    self.mTimeline.Stop(engine_context);
     inline for (self.ECSs()) |ecs| {
         engine_context.mSystems.Unregister(engine_context.Keep(), ecs);
         if (self != &engine_context.mAssetWorld) engine_context.mTransactions.Unregister(engine_context.Keep(), ecs);
@@ -374,6 +380,9 @@ pub fn clearAndFree(self: *WorldManager, engine_context: *EngineContext, options
     std.debug.assert(engine_context.mSystems.mRunDepth == 0);
     const zone = Tracy.ZoneInit("WorldManager::clearAndFree", @src());
     defer zone.Deinit();
+
+    //what it would go back over goes. Whoever wants another for what comes next starts it again
+    self.mTimeline.Stop(engine_context);
 
     //the physics state names entities by id, so it goes whenever they do
     if (options == .All or options == .EManager) self.mPhysicsManager.Reset(self.Keep());
