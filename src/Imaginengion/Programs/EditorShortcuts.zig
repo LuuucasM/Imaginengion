@@ -12,6 +12,9 @@ const InputManager = @import("../Inputs/Input.zig");
 pub const Command = enum {
     PlayStop,
     TogglePause,
+    /// the paused game a game step back, or forward (GameStepper)
+    StepBack,
+    StepForward,
     /// the shader heatmap: off, each count in turn, then off again
     NextHeatmap,
     /// the editor UI's next render writes its camera, shapes and BVH to a file (Renderer/BVHDump.zig)
@@ -77,6 +80,8 @@ pub const Shortcut = struct {
     Mods: Mods = .{},
     When: When = .Always,
     Over: Over = .Anywhere,
+    /// runs again and again while its key is held down, as fast as the OS repeats a key
+    Repeats: bool = false,
 };
 
 /// What a press's command depends on besides its keys
@@ -91,11 +96,13 @@ pub const Place = struct {
 };
 
 /// Common things on the left side of the keyboard (5 T G B and leftward, Esc, Tab, Space, the modifiers, F1-F5), the
-/// right hand being on the mouse; rare ones (the debug views) anywhere. Bare F4 stays free: Alt is the camera's key,
-/// and Alt+F4 closes the window
+/// right hand being on the mouse; rare ones (the debug views) anywhere. Bare F4 is only ever something harmless: Alt
+/// is the camera's key, and Alt+F4 closes the window
 pub const SHORTCUTS = std.EnumArray(Command, Shortcut).init(.{
     .PlayStop = .{ .Key = .F5 },
     .TogglePause = .{ .Key = .F5, .Mods = .{ .Shift = true } },
+    .StepBack = .{ .Key = .F3, .Repeats = true },
+    .StepForward = .{ .Key = .F4, .Repeats = true },
     .NextHeatmap = .{ .Key = .F6 },
     .DumpBVH = .{ .Key = .F7 },
     .ToggleShowColliders = .{ .Key = .F9 },

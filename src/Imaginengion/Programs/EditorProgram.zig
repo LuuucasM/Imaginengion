@@ -98,6 +98,7 @@ const EditorMenuBar = @import("EditorMenuBar.zig");
 const Histories = @import("../Undo/Histories.zig");
 const GameExport = @import("GameExport.zig");
 const GameTick = @import("GameTick.zig");
+const GameStepper = @import("GameStepper.zig");
 const PlayerInput = @import("PlayerInput.zig");
 const DrawBlend = @import("../Core/DrawBlend.zig");
 const AssetHandlesPanel = @import("../EditorPanels/AssetHandlesPanel.zig");
@@ -284,6 +285,8 @@ mHoveredPart: ?TransformGizmo.Part = null,
 mPressOnHandle: bool = false,
 
 mEditorState: EditorState = .Stop,
+/// The game being played stepped back and forward while it is paused
+mStepper: GameStepper = .empty,
 /// Play was pressed and starts once everything the game uses is loaded (StartPlay)
 mPlayWhenLoaded: bool = false,
 /// Since the game's memory was last set against the target platform's budgets (TargetPlatforms.Check)
@@ -474,6 +477,7 @@ pub fn Deinit(self: *EditorProgram, engine_context: *EngineContext) void {
     self.mHistories.Deinit(engine_context);
     self.mInput.Deinit(engine_context.Keep());
     self.mGameInput.Deinit(engine_context.Keep());
+    self.mStepper.Deinit(engine_context.Keep());
 }
 
 //Note other systems to consider in the on update loop
@@ -498,8 +502,8 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
     callback_list.last = null;
 
     //what of the timed work runs this pass, asked by each part where it runs. Only the played world's game runs: the
-    //world being edited stands still
-    const running_worlds: []const EngineContext.WorldType = if (self.mEditorState == .Play) &.{.Simulate} else &.{};
+    //world being edited stands still, and so does a game stepped by hand
+    const running_worlds: []const EngineContext.WorldType = if (self.mEditorState == .Play and !self.mStepper.mIsHeld) &.{.Simulate} else &.{};
     engine_context.mScheduler.BeginLoop(engine_context, std.Io.Timestamp.now(engine_context.Io(), .awake).toNanoseconds(), running_worlds);
 
     //--------------Incoming network packets
@@ -556,7 +560,11 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
     //-------------Game Begin--------------
     //the ticks that are due, none on many passes. None on the pass Play was pressed, the world only just made
     if (self.mEditorState == .Play) {
-        try GameTick.Run(.Simulate, engine_context, self, &self.mGameInput);
+        if (self.mStepper.mIsHeld) {
+            //what is done to a game standing still isn't kept for when it goes on
+            self.mGameInput.Clear();
+            try self.mStepper.TakeSteps(.Simulate, engine_context);
+        } else try GameTick.Run(.Simulate, engine_context, self, &self.mGameInput);
         try self.UpdateMouseLock(engine_context);
     }
     {
@@ -744,6 +752,15 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
 /// Whether the game still plays after its input (GameTick.Run): a press can stop it, and its world is gone then
 pub fn IsPlaying(self: *const EditorProgram) bool {
     return self.mEditorState == .Play;
+}
+
+/// Around each tick of the played game (GameTick.Run)
+pub fn BeforeTick(self: *EditorProgram, engine_context: *EngineContext) !void {
+    try self.mStepper.BeforeTick(engine_context, &engine_context.mSimulateWorld);
+}
+
+pub fn AfterTick(self: *EditorProgram, engine_context: *EngineContext) !void {
+    try self.mStepper.AfterTick(engine_context, &engine_context.mSimulateWorld);
 }
 
 /// Hands what the user did to the played game to it, as part of its tick (GameTick.Tick)
@@ -1504,17 +1521,15 @@ pub fn OnKeyboardPressedEvent(self: *EditorProgram, engine_context: *EngineConte
     }
 
     //an editor shortcut is the editor's alone: the game never hears it, the key only held for the game's modifiers as
-    //one the editor's UI took is. Once per press, not again while the key repeats
+    //one the editor's UI took is. Once per press, not again while the key repeats, but for the ones that do (Repeats)
     const place = EditorShortcuts.Place{
         .Stopped = self.mEditorState == .Stop,
         .OverEditing = self.IsPointerOverEditing(engine_context),
         .Flying = engine_context.mInputManager.mEditorCamera.Flying,
     };
     if (EditorShortcuts.Find(e._InputCode, mods, place)) |command| {
-        if (e._Repeat == 0) {
-            try self.TakenFromGame(engine_context, e);
-            try self.RunShortcut(engine_context, command);
-        }
+        if (e._Repeat == 0) try self.TakenFromGame(engine_context, e);
+        if (e._Repeat == 0 or EditorShortcuts.SHORTCUTS.get(command).Repeats) try self.RunShortcut(engine_context, command);
         return true;
     }
 
@@ -1543,7 +1558,8 @@ fn TakeBackKeys(self: *EditorProgram, engine_context: *EngineContext) void {
 /// newly locking it (an FPS's mouse look) gets the keyboard too: the editor's UI can't be used with the mouse locked
 /// anyway. Only a new lock, so taking the keyboard back while the game still wants one keeps it, the mouse free
 fn UpdateMouseLock(self: *EditorProgram, engine_context: *EngineContext) !void {
-    const locks = self.mEditorState == .Play and engine_context.mSimulateWorld.mActionInput.mLocksMouse;
+    //one stepped by hand has nothing to lock it for, and would take the keys it is stepped with
+    const locks = self.mEditorState == .Play and !self.mStepper.mIsHeld and engine_context.mSimulateWorld.mActionInput.mLocksMouse;
     if (locks and !self.mGameLocksMouse) try self.GiveGameKeys(engine_context);
     self.mGameLocksMouse = locks;
     if (locks and self.mGameHasKeys) engine_context.mInputManager.RequestRelativeMouse();
@@ -1554,6 +1570,8 @@ fn RunShortcut(self: *EditorProgram, engine_context: *EngineContext, command: Ed
     switch (command) {
         .PlayStop => try self.RunMenuAction(engine_context, .PlayStop),
         .TogglePause => try self.RunMenuAction(engine_context, .TogglePause),
+        .StepBack => try self.RunMenuAction(engine_context, .StepBack),
+        .StepForward => try self.RunMenuAction(engine_context, .StepForward),
         //works however hard the heatmap makes the menus to read
         .NextHeatmap => engine_context.mRenderer.mHeatmap = Renderer.HeatMetric.Next(engine_context.mRenderer.mHeatmap),
         .DumpBVH => self.mDumpBVH = true,
@@ -1712,6 +1730,7 @@ pub fn OnChangeEditorStateEvent(self: *EditorProgram, engine_context: *EngineCon
         self.mActiveWorldType = .Game;
         //what was done to the game that no tick has taken is about the world that's about to go
         self.mGameInput.Clear();
+        self.mStepper.Reset();
         self.mPointerCamera = null;
         //the editor has the keyboard and mouse again, for the next play too
         self.TakeBackKeys(engine_context);
@@ -1769,11 +1788,15 @@ fn StartPlayWhenLoaded(self: *EditorProgram, engine_context: *EngineContext) !vo
 
 /// Pauses the game being played, or goes on with it: the same Game clock pause its own scripts set (WorldClocks), so
 /// what goes by the Unscaled clock (input, a pause menu's timers) keeps going, and the game can unpause it. Nothing while
-/// stopped: Play starts a fresh world, unpaused
-fn TogglePause(self: *EditorProgram, engine_context: *EngineContext) void {
+/// stopped: Play starts a fresh world, unpaused. One stepped back or forward goes on from there
+fn TogglePause(self: *EditorProgram, engine_context: *EngineContext) !void {
     if (self.mEditorState != .Play) return;
-    const clocks = &engine_context.mSimulateWorld.mClocks;
-    clocks.SetPaused(!clocks.IsPaused());
+    try self.mStepper.TogglePause(engine_context, &engine_context.mSimulateWorld, &self.mGameInput);
+}
+
+/// The paused game a game step back (-1) or forward (1). Nothing while it runs or is stopped
+fn StepGame(self: *EditorProgram, engine_context: *EngineContext, steps: i32) void {
+    if (self.mEditorState == .Play) self.mStepper.Ask(&engine_context.mSimulateWorld, steps);
 }
 
 fn RenderRenderTargets(self: *EditorProgram, engine_context: *EngineContext) !void {
@@ -1836,7 +1859,9 @@ fn UpdateMenuBar(self: *EditorProgram, engine_context: *EngineContext) !void {
         .CanPlayStop = self.mEditorState == .Play or (if (self.mRunPlayer) |run_player| run_player.GetRenderView() != null else false),
         .NumLoading = engine_context.mAssetManager.NumLoading(),
         .Playing = self.mEditorState == .Play,
-        .Paused = engine_context.mSimulateWorld.mClocks.IsPaused(),
+        .Paused = self.mStepper.IsPaused(&engine_context.mSimulateWorld),
+        .CanStepBack = self.mStepper.CanStepBack(&engine_context.mSimulateWorld),
+        .CanStepForward = self.mStepper.CanStepForward(&engine_context.mSimulateWorld),
         .PlayPreview = self.mShowPlayPreview,
         .VSync = engine_context.mRenderer.mPresentMode == .VSync,
         .Heatmap = engine_context.mRenderer.mHeatmap,
@@ -2037,7 +2062,9 @@ fn RunMenuAction(self: *EditorProgram, engine_context: *EngineContext, action: E
         },
         .PickTheme => try self.PickTheme(engine_context),
         .PlayStop => try self.OnChangeEditorStateEvent(engine_context),
-        .TogglePause => self.TogglePause(engine_context),
+        .TogglePause => try self.TogglePause(engine_context),
+        .StepBack => self.StepGame(engine_context, -1),
+        .StepForward => self.StepGame(engine_context, 1),
         .TogglePlayPreview => self.mShowPlayPreview = !self.mShowPlayPreview,
         //made at the start of the next pass, between frames, wherever in this one it was asked for
         .ToggleVSync => try engine_context.mSystemEventManager.Insert(keep_allocator, .FrameStart, .{

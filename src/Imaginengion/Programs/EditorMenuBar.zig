@@ -81,6 +81,9 @@ pub const Action = union(enum) {
     PlayStop,
     /// pause the game being played if it is going, go on with it if it is paused (its Game clock, WorldClocks)
     TogglePause,
+    /// the paused game a game step back, or forward (GameStepper)
+    StepBack,
+    StepForward,
     TogglePlayPreview,
     /// make the player the one the play preview follows, or stop following it if it already is
     FollowPlayer: Player,
@@ -136,6 +139,9 @@ pub const State = struct {
     Playing: bool = false,
     /// whether the game being played is paused
     Paused: bool = false,
+    /// whether there is anything to step it back to, and forward to
+    CanStepBack: bool = false,
+    CanStepForward: bool = false,
     PlayPreview: bool,
     /// whether frames wait for the screen's refresh (Renderer.mPresentMode)
     VSync: bool,
@@ -172,6 +178,8 @@ mLightChannels: Entity = .uninit,
 mExportGame: Entity = .uninit,
 mPlayStop: Entity = .uninit,
 mPause: Entity = .uninit,
+mStepBack: Entity = .uninit,
+mStepForward: Entity = .uninit,
 mPlayPreview: Entity = .uninit,
 mVSync: Entity = .uninit,
 /// The Shader Heatmap submenu's items: Off, and one per count it can show
@@ -232,6 +240,8 @@ pub fn Build(engine_context: *EngineContext, bar: Entity) !EditorMenuBar {
     self.mPlayStop = try self.Add(engine_context, play_menu, PLAY_STOP, .{ .Shortcut = EditorShortcuts.Text(.PlayStop) }, .PlayStop);
     //the same pause a game's own scripts set: what goes by the Unscaled clock (input, a pause menu) keeps going
     self.mPause = try self.Add(engine_context, play_menu, "Pause Game", .{ .Checkable = true, .Shortcut = EditorShortcuts.Text(.TogglePause) }, .TogglePause);
+    self.mStepBack = try self.Add(engine_context, play_menu, "Step Back", .{ .Shortcut = EditorShortcuts.Text(.StepBack) }, .StepBack);
+    self.mStepForward = try self.Add(engine_context, play_menu, "Step Forward", .{ .Shortcut = EditorShortcuts.Text(.StepForward) }, .StepForward);
     self.mPlayPreview = try self.Add(engine_context, editor, "Use Preview Panel", check_options, .TogglePlayPreview);
     self.mPlayersMenu = try Widgets.Submenu(engine_context, editor, "Player Camera");
     _ = try Widgets.Separator(engine_context, .{ .Entity = editor });
@@ -305,6 +315,8 @@ pub fn Update(self: *EditorMenuBar, engine_context: *EngineContext, state: State
     try ShowStep(engine_context, self.mRedo, "Redo", state.ToRedo);
     try WidgetActions.SetDisabled(engine_context, self.mPause, !state.Playing);
     try WidgetActions.SetChecked(engine_context, self.mPause, state.Playing and state.Paused);
+    try WidgetActions.SetDisabled(engine_context, self.mStepBack, !state.Playing or !state.Paused or !state.CanStepBack);
+    try WidgetActions.SetDisabled(engine_context, self.mStepForward, !state.Playing or !state.Paused or !state.CanStepForward);
 
     try self.UpdatePlayers(engine_context, state.Players);
     for (self.mPlayerItems.items) |entry| {

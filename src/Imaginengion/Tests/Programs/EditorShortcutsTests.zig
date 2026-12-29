@@ -29,6 +29,10 @@ test "the handle keys are the editor's while stopped and the game's in Play, F-k
     try std.testing.expectEqual(EditorShortcuts.Command.PlayStop, Find(.F5, .{}, STOPPED).?);
     try std.testing.expectEqual(EditorShortcuts.Command.PlayStop, Find(.F5, .{}, PLAYING).?);
     try std.testing.expectEqual(EditorShortcuts.Command.ToggleShowColliders, Find(.F9, .{}, PLAYING).?);
+    try std.testing.expectEqual(EditorShortcuts.Command.StepBack, Find(.F3, .{}, PLAYING).?);
+    try std.testing.expectEqual(EditorShortcuts.Command.StepForward, Find(.F4, .{}, PLAYING).?);
+    //Alt+F4 closes the window
+    try std.testing.expectEqual(@as(?EditorShortcuts.Command, null), Find(.F4, .{ .Alt = true }, PLAYING));
 }
 
 test "a command's keys as the menus show them" {
