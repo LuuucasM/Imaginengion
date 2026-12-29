@@ -6,6 +6,8 @@ const JsonUtils = @import("../../Serializer/JsonUtils.zig");
 
 
 pub const Editable: bool = true;
+//what saves, links and the unsaved marks know an object by
+pub const Removable: bool = false;
 pub const Name: []const u8 = "UUIDComponent";
 
 pub const empty: UUIDComponent = .{

@@ -1,4 +1,4 @@
-//! The file a Make Template step wrote (.claude/notes/undo-plan.md, step 6). Undoing the step brings the object back
+//! The file a Make Template step wrote (Undo/Histories.zig, RecordTmpl). Undoing the step brings the object back
 //! (its rows, Apply) and parks the template file in a hidden undo folder (`.undo`, beside the root the file is in: the
 //! project's, or the engine's assets), so the template is gone but not lost; redoing moves it back. A file that was
 //! already there under that name, which Make Template writes over, is parked when the step is made instead, and comes

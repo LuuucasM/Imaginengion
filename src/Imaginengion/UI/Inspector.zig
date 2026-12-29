@@ -745,7 +745,7 @@ pub fn AccessFor(comptime T: type) *const Access {
             };
         }
 
-        fn Write(_: *EngineContext, keep_allocator: std.mem.Allocator, field: *anyopaque, written: Value) anyerror!void {
+        fn Write(engine_context: *EngineContext, keep_allocator: std.mem.Allocator, field: *anyopaque, written: Value) anyerror!void {
             const value: *T = @ptrCast(@alignCast(field));
             switch (T) {
                 f32 => value.* = @floatCast(written.Number),
@@ -762,6 +762,8 @@ pub fn AccessFor(comptime T: type) *const Access {
                 AssetHandle => {
                     value.ReleaseAsset();
                     value.* = written.Asset;
+                    //one cleared still asks it for what stands in for none, as in a component just added
+                    value.mManager = &engine_context.mAssetManager;
                 },
                 std.ArrayList(u8) => {
                     value.clearRetainingCapacity();

@@ -6,6 +6,8 @@ const Inspector = @import("../../UI/Inspector.zig");
 const JsonUtils = @import("../../Serializer/JsonUtils.zig");
 
 pub const Editable: bool = true;
+//the panels and undo steps call every object by it
+pub const Removable: bool = false;
 pub const Name: []const u8 = "NameComponent";
 pub const empty: NameComponent = .{
     .mName = .empty,

@@ -6,6 +6,7 @@
 const std = @import("std");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
+const AssetHandle = @import("../../ECSObjects/AssetHandle.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
 const Scene = @import("../../ECSObjects/Scene.zig");
 const Player = @import("../../ECSObjects/Player.zig");
@@ -143,6 +144,35 @@ test "the lines say what is selected, and each kind of object gets a header per 
     try test_panel.Update(.{ .player = player });
     try std.testing.expect(test_panel.mPanel.mBuiltFor.? == .player);
     try std.testing.expect(test_panel.Contains("NameComponent"));
+}
+
+test "an object's name and UUID can't be taken off it, which the editor can't do without" {
+    const test_panel = try TestPanel.Init();
+    defer test_panel.Deinit();
+    const engine_context = test_panel.mEngineContext;
+    const entity = try test_panel.mGameScene.CreateEntity(engine_context, Entity.DefaultConfig);
+    try test_panel.Update(.{ .entity = entity });
+    var deletes: usize = 0;
+    for (test_panel.mPanel.mEntityList.mItems.items) |entry| {
+        if (entry.Action != .Delete) continue;
+        deletes += 1;
+        inline for (EntityComponents.ComponentPanelList, 0..) |component_type, i| {
+            const is_kept = component_type == EntityComponents.NameComponent or component_type == EntityComponents.UUIDComponent;
+            if (is_kept) try std.testing.expect(entry.Action.Delete != i);
+        }
+    }
+    try std.testing.expect(deletes > 0);
+}
+
+test "a cleared asset field still has the asset manager, which it is drawn through" {
+    const test_panel = try TestPanel.Init();
+    defer test_panel.Deinit();
+    const engine_context = test_panel.mEngineContext;
+    const entity = try test_panel.mGameScene.CreateEntity(engine_context, Entity.DefaultConfig);
+    const surface = try entity.AddComponent(engine_context, EntityComponents.SurfaceComponent{});
+    const cleared = @import("../../UI/Inspector.zig").Value{ .Asset = .{ .mID = AssetHandle.NullObject, .mManager = @ptrFromInt(@alignOf(@TypeOf(engine_context.mAssetManager)) * 64) } };
+    try @import("../../UI/Inspector.zig").AccessFor(AssetHandle).Write(engine_context, engine_context.Keep(), &surface.mTexture, cleared);
+    try std.testing.expectEqual(&engine_context.mAssetManager, surface.mTexture.mManager);
 }
 
 test "Add and Delete through the menus, built again when the components change" {
