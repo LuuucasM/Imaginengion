@@ -296,6 +296,11 @@ pub fn IsPlaying(self: *const GameProgram) bool {
     return !(RunCheck.enabled and self.mCheck.mDone);
 }
 
+/// A tick of the game world is about to start (GameTick.Run)
+pub fn BeforeTick(self: *GameProgram, engine_context: *EngineContext) !void {
+    if (RunCheck.enabled and self.mCheck.IsOn()) try self.mCheck.BeforeTick(engine_context, &engine_context.mGameWorld);
+}
+
 /// A tick of the game world is over (GameTick.Run)
 pub fn AfterTick(self: *GameProgram, engine_context: *EngineContext) !void {
     if (RunCheck.enabled and self.mCheck.IsOn()) try self.mCheck.AfterTick(engine_context, &engine_context.mGameWorld);

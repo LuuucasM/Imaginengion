@@ -195,8 +195,8 @@ fn FindStockScripts(b: *std.Build, folder: []const u8) ![]const []const u8 {
 ///   only reads from a compile step in the build.zig above a file
 /// - `zig build game`, or just `zig build`: the game in zig-out/<name>/, a folder that runs with no zig or engine source,
 ///   holding only what ProjectWalk finds it needs. Anything else in that folder is deleted, so it's no place to keep files
-/// - `zig build rungame`: builds the game and runs it. With `-Dcheckruns` it plays itself twice with the same made up input,
-///   and says what came out differently the second time (Programs/RunCheck.zig)
+/// - `zig build rungame`: builds the game and runs it. With `-Dcheckruns` it plays itself again with the same made up input,
+///   the last time going back and forward meanwhile, and says what came out differently (Programs/RunCheck.zig)
 pub fn ProjectBuild(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     //a project's build is for playing unless asked for something else
@@ -358,7 +358,13 @@ fn AddProjectSteps(b: *std.Build, engine: *std.Build.Dependency, check_step: *st
         again.addArgs(&.{ project_file, "compare", run_file });
         again.has_side_effects = true;
         again.step.dependOn(&run.step);
-        run_step.dependOn(&again.step);
+        //and with the world going back and forward as it goes
+        const over = b.addRunArtifact(exe);
+        over.setCwd(b.graph.path(.install_prefix, game_name));
+        over.addArgs(&.{ project_file, "goback", run_file });
+        over.has_side_effects = true;
+        over.step.dependOn(&again.step);
+        run_step.dependOn(&over.step);
     }
 }
 

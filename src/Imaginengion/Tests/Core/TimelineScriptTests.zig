@@ -6,6 +6,7 @@ const std = @import("std");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
 const WorldManager = @import("../../Core/WorldManager.zig");
+const WorldHash = @import("../../Core/WorldHash.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
 const Scene = @import("../../ECSObjects/Scene.zig");
 const AssetHandle = @import("../../ECSObjects/AssetHandle.zig");
@@ -265,6 +266,32 @@ test "a variable the engine sets goes back too, and a script that changed nothin
     try std.testing.expectEqual(@as(u32, 40), VariablesOf(walker).mSteps);
     try std.testing.expectEqual(other.mID, VariablesOf(walker).mTarget.mID);
     try std.testing.expectEqual(@as(i32, 3), walker.GetData(Stats).?.Health);
+}
+
+test "a world is compared by its scripts' hidden variables and the objects their file variables loaded too" {
+    var world = try TestWorld.Init();
+    defer world.Deinit();
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const variables = VariablesOf(try world.NewWalker());
+    const hidden = try HashNamed(world, arena.allocator(), "_Hidden");
+    const loaded = try HashNamed(world, arena.allocator(), "Level's loaded object");
+
+    variables._Hidden += 1;
+    variables.Level.mObject = world.mScene;
+    try std.testing.expect(hidden != try HashNamed(world, arena.allocator(), "_Hidden"));
+    try std.testing.expect(loaded != try HashNamed(world, arena.allocator(), "Level's loaded object"));
+    variables._Hidden -= 1;
+    variables.Level.mObject = .uninit;
+    try std.testing.expectEqual(hidden, try HashNamed(world, arena.allocator(), "_Hidden"));
+    try std.testing.expectEqual(loaded, try HashNamed(world, arena.allocator(), "Level's loaded object"));
+}
+
+fn HashNamed(world: TestWorld, arena: std.mem.Allocator, field: []const u8) !u64 {
+    for (try WorldHash.Gather(arena, world.mWorld)) |entry| {
+        if (std.mem.eql(u8, entry.mField, field)) return entry.mHash;
+    }
+    return error.NotCompared;
 }
 
 test "a script built again keeps what is in the graveyard good, and dropping it gives everything back" {

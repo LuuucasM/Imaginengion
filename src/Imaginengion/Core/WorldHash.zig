@@ -6,12 +6,15 @@
 //! What a pointer points at isn't followed, only lists and text are: a handle counts as its object's id, an asset as its
 //! file. Left out is what is worked out again from the rest, and what is only this machine's (Skipped, IsSkippedField,
 //! IsLayouts): what it draws into, and what layout works out, which goes by the window's size. A script's variables go in
-//! by name as they are saved (ScriptValues.Write), so ones that are never saved (a name starting with _) don't.
+//! by name as they are saved (ScriptValues.Write), and besides those the ones never saved (a name starting with _) and which
+//! object an object's file variable has loaded.
 const std = @import("std");
 const Tracy = @import("Tracy.zig");
 const WorldManager = @import("WorldManager.zig");
 const WorldRandom = @import("WorldRandom.zig");
 const ScriptValues = @import("../Scripts/ScriptValues.zig");
+const ScriptABI = @import("../Scripts/ScriptABI.zig");
+const CodeTimer = @import("../ECSObjects/CodeTimer.zig");
 const GameEvents = @import("../Scripts/GameEvents.zig");
 
 const LayoutSystem = @import("../UI/LayoutSystem.zig");
@@ -208,6 +211,33 @@ const Gatherer = struct {
         while (iter.next()) |variable| {
             const text = try std.json.Stringify.valueAlloc(self.mScratch, variable.value_ptr.*, .{});
             try self.Add(kind, component_ind, id, std.fs.path.basename(handle.GetFileMetaData().mRelPath.items), variable.key_ptr.*, HashOf(&text));
+        }
+        for (instance.mInfo.Fields()) |field| {
+            const name = std.fs.path.basename(handle.GetFileMetaData().mRelPath.items);
+            const data = @as([*]const u8, @ptrCast(instance.mData)) + field.mOffset;
+            switch (field.mKind) {
+                inline .EntityFile, .SceneFile, .PlayerFile, .GameContextFile => |file_kind| {
+                    const variable: *const file_kind.FileVarType() = @ptrCast(@alignCast(data));
+                    try self.Add(kind, component_ind, id, name, try std.fmt.allocPrint(self.mScratch, "{s}'s loaded object", .{field.Name()}), HashOf(&variable.mObject));
+                },
+                else => if (field.IsHidden()) try self.Add(kind, component_ind, id, name, field.Name(), HashOfHidden(field, data)),
+            }
+        }
+    }
+
+    fn HashOfHidden(field: ScriptABI.FieldDesc, data: [*]const u8) u64 {
+        switch (field.mKind) {
+            .F32, .I32, .U32, .Bool, .Enum, .Bits, .EnumSet, .CollisionMask, .Vec2, .Vec3, .Vec4 => {
+                const bytes: []const u8 = data[0..field.mSize];
+                return HashOf(&bytes);
+            },
+            .CodeTimer => return HashOf(@as(*const CodeTimer, @ptrCast(@alignCast(data)))),
+            //a link is its object
+            inline .Entity, .Scene, .Player, .GameContext, .EntityTimerLink, .SceneTimerLink, .PlayerTimerLink, .GameContextTimerLink, .EntityActionLink, .SceneActionLink, .PlayerActionLink, .GameContextActionLink => |object_kind| {
+                return HashOf(@as(*const object_kind.ObjectType(), @ptrCast(@alignCast(data))));
+            },
+            //no hidden variable is a file (ScriptExport)
+            else => return 0,
         }
     }
 };
