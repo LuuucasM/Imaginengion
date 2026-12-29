@@ -473,6 +473,11 @@ test "whenever the player does things, each is in one tick, in order, and the ga
     const game = try TimelineTickTests.Game.Init();
     defer game.Deinit();
     for (stayed.items, 1..) |*tick, number| {
+        //what was clicked is the first game's, which is gone: the same thing in this one
+        for (tick.mInput.mEntries.items) |*entry| {
+            if (entry.* != .Pointer) continue;
+            if (entry.Pointer.mAt.Target) |*target| target.* = game.mWorld.GetEntity(target.mID);
+        }
         try game.BuildTree();
         try GameTick.Tick(.Game, game.mEngineContext, game, &tick.mInput);
         tick.mWorld.ExpectNow(allocator, game.mWorld) catch |err| {

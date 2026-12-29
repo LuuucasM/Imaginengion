@@ -196,16 +196,16 @@ fn FindStockScripts(b: *std.Build, folder: []const u8) ![]const []const u8 {
 /// - `zig build game`, or just `zig build`: the game in zig-out/<name>/, a folder that runs with no zig or engine source,
 ///   holding only what ProjectWalk finds it needs. Anything else in that folder is deleted, so it's no place to keep files
 /// - `zig build rungame`: builds the game and runs it. With `-Dcheckruns` it plays itself again with the same made up input,
-///   the last time going back and forward meanwhile, and says what came out differently (Programs/RunCheck.zig)
+///   once going back and forward meanwhile and once with every press coming late, and says what came out differently (Programs/RunCheck.zig)
 pub fn ProjectBuild(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     //a project's build is for playing unless asked for something else
     const optimize = b.option(std.builtin.OptimizeMode, "optimize", "Build mode, fast if not given") orelse .fast;
     //the stats window, Ctrl+Shift+F12 in the game (Programs/GameStats.zig)
     const stats = b.option(bool, "stats", "Build the stats window in: Ctrl+Shift+F12 in the game shows the profiler's time and memory trees") orelse false;
-    //the game played twice with the same made up input, to see that it comes out the same (Programs/RunCheck.zig)
+    //the game played again with the same made up input, to see that it comes out the same (Programs/RunCheck.zig)
     const check_ticks = b.option(u32, "checkticks", "How many ticks -Dcheckruns plays, 60 a second (3600 if not given)") orelse 3600;
-    const check_runs: ?u32 = if (b.option(bool, "checkruns", "Have rungame play the game twice with the same input and say what came out differently") orelse false) check_ticks else null;
+    const check_runs: ?u32 = if (b.option(bool, "checkruns", "Have rungame play the game four times with the same input and say what came out differently") orelse false) check_ticks else null;
     //a -Dstats game writes the engine's measured baseline back into its project
     const project_path = if (stats) b.root.root_dir.handle.realPathFileAlloc(b.graph.io, ".", b.allocator) catch "" else "";
     //the platform whose memory budgets the game is held to, crashing if it goes over (Core/MemoryLimits.zig)
@@ -364,7 +364,13 @@ fn AddProjectSteps(b: *std.Build, engine: *std.Build.Dependency, check_step: *st
         over.addArgs(&.{ project_file, "goback", run_file });
         over.has_side_effects = true;
         over.step.dependOn(&again.step);
-        run_step.dependOn(&over.step);
+        //and with every tick run again for its presses
+        const late = b.addRunArtifact(exe);
+        late.setCwd(b.graph.path(.install_prefix, game_name));
+        late.addArgs(&.{ project_file, "rerun", run_file });
+        late.has_side_effects = true;
+        late.step.dependOn(&over.step);
+        run_step.dependOn(&late.step);
     }
 }
 

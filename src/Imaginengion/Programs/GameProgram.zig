@@ -182,7 +182,7 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
     callback_list.first = null;
     callback_list.last = null;
 
-    if (RunCheck.enabled and self.mCheck.IsOn()) engine_context.mDT = self.mCheck.PassSeconds();
+    if (RunCheck.enabled and self.mCheck.IsOn()) engine_context.mDT = self.mCheck.PassSeconds(engine_context);
     //what of the timed work runs this pass, asked by each part where it runs
     engine_context.mScheduler.BeginLoop(engine_context, std.Io.Timestamp.now(engine_context.Io(), .awake).toNanoseconds(), &.{.Game});
 
@@ -194,14 +194,16 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         //what the pointer is over, found in the last frame as the player sees it: before the tree is built again
         try self.mInput.Gather(engine_context, .{ .mAt = try PointerInput(engine_context), .mOverGame = true }, true);
         if (GameStats.enabled) try self.TakeStatsKey(engine_context);
-        if (RunCheck.enabled and self.mCheck.IsOn()) self.mInput.Clear();
+        if (RunCheck.enabled and self.mCheck.IsOn()) try self.mCheck.GatherInput(engine_context, game_world, &self.mInput);
     }
     //---------------Inputs End-------------------
 
     //-------------Game Begin--------------
     //the ticks that are due, none on many passes: the input gathered waits for the next one, or if something
     //was pressed has the newest one run again
+    if (RunCheck.enabled and self.mCheck.IsOn()) self.mCheck.BeforeTicks(engine_context);
     try GameTick.Run(.Game, engine_context, self, &self.mInput, &self.mRerun);
+    if (RunCheck.enabled and self.mCheck.IsOn()) try self.mCheck.AfterTicks(engine_context, game_world);
     if (game_world.mActionInput.mLocksMouse) engine_context.mInputManager.RequestRelativeMouse();
     //-------------Game End----------------
 
@@ -331,7 +333,7 @@ fn TakeStatsKey(self: *GameProgram, engine_context: *EngineContext) !void {
 
 /// Hands out what the player did, as part of the game world's tick (GameTick.Tick)
 pub fn HandOutInput(self: *GameProgram, engine_context: *EngineContext, gathered: *const TickInput) !void {
-    const input = if (RunCheck.enabled and self.mCheck.IsOn()) try self.mCheck.InputForTick(engine_context, &engine_context.mGameWorld) else gathered;
+    const input = if (RunCheck.enabled and self.mCheck.IsOn()) try self.mCheck.InputForTick(engine_context, &engine_context.mGameWorld, gathered) else gathered;
     try PlayerInput.HandOut(engine_context, &engine_context.mGameWorld, self, input);
 }
 

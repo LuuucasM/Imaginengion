@@ -1,4 +1,4 @@
-//! Whether a game plays out the same twice: `zig build rungame -Dcheckruns` in the project's folder. The game is run three
+//! Whether a game plays out the same twice: `zig build rungame -Dcheckruns` in the project's folder. The game is run four
 //! times, each a fresh start of it, with the same input, and its world is compared after every tick (Core/RunLog.zig):
 //!   - the first makes the input up, from a fixed seed: the keys and buttons its players have controls for, and clicks on
 //!     what has a script for them. It writes that and what the world was after each tick into a file
@@ -7,13 +7,17 @@
 //!   - the third does what the second does with the world's Timeline on (Core/Timeline.zig), an entry a tick. After every tick
 //!     it goes back one and forward one, and the world has to be what it was before the tick and after it. Now and then it
 //!     goes back a second and plays that again, which has to come out as it did
+//!   - the fourth has every press come too late for its tick, as most do when somebody plays (TickRerun): each tick is first
+//!     run with nothing pressed, and in a later pass taken back and run again with what the player did in it, which has to come
+//!     out as in the first run. A press that has to wait for the next tick gets it all the same here, or the game would go
+//!     another way than the first run's: the check takes the tick back itself and has it run with the press from the start
 //! All also see that nothing is made or deleted in the world between two ticks, and say how long a tick took. The third says
-//! what the Timeline takes too.
+//! what the Timeline takes too, the fourth what running a tick again does.
 //! The game's random numbers start from the first run's seed in all (WorldRandom), which is written in the file: it is part
 //! of what a run starts from, like its scene.
 //! They go as fast as the machine can. The real keyboard and mouse do nothing meanwhile, and the game can't quit itself.
-//! Without -Dcheckruns none of this is compiled in, and a game built with it but started without `record`, `compare` or
-//! `goback` plays as always.
+//! Without -Dcheckruns none of this is compiled in, and a game built with it but started without `record`, `compare`,
+//! `goback` or `rerun` plays as always.
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
@@ -21,6 +25,7 @@ const WorldManager = @import("../Core/WorldManager.zig");
 const WorldHash = @import("../Core/WorldHash.zig");
 const RunLog = @import("../Core/RunLog.zig");
 const GameTick = @import("GameTick.zig");
+const TickRerun = @import("TickRerun.zig");
 const TickInput = @import("../Inputs/TickInput.zig");
 const InputEnums = @import("../Inputs/InputEnums.zig");
 const Entity = @import("../ECSObjects/Entity.zig");
@@ -39,6 +44,8 @@ const DEFAULT_TICKS: u32 = 3600;
 const SEED: u64 = 0x1A6E;
 /// How long the second run's passes are, over and over: about 240, 100, 37 and 61 a second
 const UNEVEN_PASSES = [_]f32{ 1.0 / 240.0, 1.0 / 240.0, 1.0 / 100.0, 1.0 / 37.0, 1.0 / 61.0 };
+/// How long the fourth run's are, in ticks. All under half of one, so there is always a pass with no tick due before the next tick
+const SHORT_PASSES = [_]f32{ 0.3, 0.45, 0.2, 0.48 };
 /// The most differences shown
 const SHOWN = 30;
 
@@ -48,7 +55,17 @@ const PLAYED_AGAIN = 60;
 const TICKS_BETWEEN = 150;
 const KEPT = 600;
 
-const Mode = enum { Off, Record, Compare, GoBack };
+const Mode = enum { Off, Record, Compare, GoBack, Rerun };
+
+/// What the fourth run does with the tick that runs next
+const Turn = enum {
+    /// a new one, with nothing pressed
+    Without,
+    /// that one again, with its presses
+    Again,
+    /// its presses had to wait: it was taken back, and is run as if new with them in it
+    With,
+};
 
 /// What a world was after a tick
 const State = struct {
@@ -133,13 +150,29 @@ mForwardTimes: Times = .{},
 mHeldMost: i64 = 0,
 mHeldSum: i64 = 0,
 mHeldCount: i64 = 0,
+/// The fourth run's: what runs next and what ran in this pass, if anything did, whether that has a real press, what the world was
+/// with nothing pressed (HashAll), and how many ticks' presses changed it and how many had to wait
+mTurn: Turn = .Without,
+mRan: ?Turn = null,
+mIsPressed: bool = false,
+mWithoutHash: u64 = 0,
+mPressed: usize = 0,
+mPressesMattered: usize = 0,
+mPressesWaited: usize = 0,
+/// How long the game took in a pass (GameTick.Run) with no tick, with a tick, and with one run again for a press. mPassStart is when
+/// this pass's started, moved on by what was done here
+mEmptyPassTimes: Times = .{},
+mTickPassTimes: Times = .{},
+mRerunPassTimes: Times = .{},
+mPassStart: i96 = 0,
 
 /// Before the game starts, which then keeps the seed it gets here. `args` are the game's after its project file:
-/// `record <file> [ticks] [seed]`, `compare <file>` or `goback <file>`. Anything else is a game played as always
+/// `record <file> [ticks] [seed]`, `compare <file>`, `goback <file>` or `rerun <file>`. Anything else is a game played as always
 pub fn Start(self: *RunCheck, engine_context: *EngineContext, args: []const []const u8) !void {
     if (args.len < 2) return;
     const keep_allocator = engine_context.Keep();
-    self.mMode = if (std.mem.eql(u8, args[0], "record")) .Record else if (std.mem.eql(u8, args[0], "compare")) .Compare else if (std.mem.eql(u8, args[0], "goback")) .GoBack else return;
+    const modes = std.StaticStringMap(Mode).initComptime(.{ .{ "record", .Record }, .{ "compare", .Compare }, .{ "goback", .GoBack }, .{ "rerun", .Rerun } });
+    self.mMode = modes.get(args[0]) orelse return;
     self.mFile = try keep_allocator.dupe(u8, args[1]);
     const world = &engine_context.mGameWorld;
     if (self.mMode == .Record) {
@@ -163,7 +196,9 @@ pub fn Start(self: *RunCheck, engine_context: *EngineContext, args: []const []co
     @memcpy(std.mem.sliceAsBytes(self.mActs.items), bytes[@sizeOf(Header)..][0..acts_len]);
     try self.mLog.mRecords.resize(keep_allocator, @intCast(header.mRecords));
     @memcpy(std.mem.sliceAsBytes(self.mLog.mRecords.items), bytes[@sizeOf(Header) + acts_len ..]);
-    if (self.mMode != .GoBack) return;
+    if (self.mMode == .Compare) return;
+    //also for a project that has it off
+    if (self.mMode == .Rerun) engine_context.mTickRates.SetInstantPresses(true);
     self.mRandom = .init(self.mSeed);
     self.mStates = try keep_allocator.alloc(State, PLAYED_AGAIN + 2);
     for (self.mStates) |*state| state.* = .{ .mArena = .init(keep_allocator) };
@@ -177,7 +212,7 @@ pub fn Deinit(self: *RunCheck, keep_allocator: std.mem.Allocator) void {
     self.mLog.Deinit(keep_allocator);
     for (self.mStates) |*state| state.mArena.deinit();
     keep_allocator.free(self.mStates);
-    for ([_]*Times{ &self.mTickTimes, &self.mBeginTimes, &self.mEndTimes, &self.mBackTimes, &self.mForwardTimes }) |times| times.mTimes.deinit(keep_allocator);
+    for ([_]*Times{ &self.mTickTimes, &self.mBeginTimes, &self.mEndTimes, &self.mBackTimes, &self.mForwardTimes, &self.mEmptyPassTimes, &self.mTickPassTimes, &self.mRerunPassTimes }) |times| times.mTimes.deinit(keep_allocator);
     self.* = .{};
 }
 
@@ -186,44 +221,64 @@ pub fn IsOn(self: *const RunCheck) bool {
 }
 
 /// How long the pass starting now counts as, in place of how long the last one took
-pub fn PassSeconds(self: *RunCheck) f32 {
+pub fn PassSeconds(self: *RunCheck, engine_context: *const EngineContext) f32 {
     if (self.mMode == .Record) return 1.0 / 60.0;
     defer self.mPass += 1;
+    if (self.mMode == .Rerun) return SHORT_PASSES[self.mPass % SHORT_PASSES.len] * engine_context.mTickRates.mRates.StepSeconds();
     return UNEVEN_PASSES[self.mPass % UNEVEN_PASSES.len];
 }
 
-/// The input for the tick `world` is in, in place of the real one
-pub fn InputForTick(self: *RunCheck, engine_context: *EngineContext, world: *WorldManager) !*const TickInput {
-    const keep_allocator = engine_context.Keep();
+/// What the player did since the last pass, into `input` in place of what the real one did: nothing, but in the fourth run what they
+/// did in the tick that just ran without it
+pub fn GatherInput(self: *RunCheck, engine_context: *EngineContext, world: *WorldManager, input: *TickInput) !void {
+    input.Clear();
+    self.mIsPressed = false;
+    if (self.mMode != .Rerun or self.mTurn == .Without) return;
+    if (self.mTurn == .Again) try self.CheckIDs(engine_context, world);
+    const tick: u32 = @intCast(world.mClocks.mTick + @intFromBool(self.mTurn == .With));
+    self.ActAgainAfter(tick - 1);
+    try self.AddActs(engine_context, world, input, tick);
+    self.mIsPressed = input.mEntries.items.len > 0;
+    //every tick is run again, for a key that does nothing if there is no other
+    if (!self.mIsPressed) try input.mEntries.append(engine_context.Keep(), .{ .Event = .{ .KeyboardReleased = .{ ._InputCode = .UNKNOWN } } });
+}
+
+/// The input for the tick `world` is in, in place of `taken`, what the tick has: the fourth run's has been in there all along
+/// (GatherInput)
+pub fn InputForTick(self: *RunCheck, engine_context: *EngineContext, world: *WorldManager, taken: *const TickInput) !*const TickInput {
+    if (self.mMode == .Rerun) return taken;
     const tick: u32 = @intCast(world.mClocks.mTick);
-    //nothing of the tick has run yet. What takes or frees an id between ticks does it by the frame rate, and the game's next
-    //objects get other ids
-    if (self.mIDsAfterTick) |after| {
-        if (after != try WorldHash.HashIDs(engine_context.Scratch(), world)) {
-            if (self.mBetweenTicks == 0) std.log.err("Check runs: something was made or deleted in the world between ticks {d} and {d}", .{ tick - 1, tick });
-            self.mBetweenTicks += 1;
-        }
-    }
     if (self.mMode == .Record) try self.MakeUp(engine_context, world, tick);
     self.mInput.Clear();
+    try self.AddActs(engine_context, world, &self.mInput, tick);
+    return &self.mInput;
+}
+
+/// The player does all of what they did after `tick` again
+fn ActAgainAfter(self: *RunCheck, tick: u32) void {
+    while (self.mActed > 0 and self.mActs.items[self.mActed - 1].mTick > tick) self.mActed -= 1;
+}
+
+/// Adds what the player did up to and in `tick` to `input`
+fn AddActs(self: *RunCheck, engine_context: *EngineContext, world: *WorldManager, input: *TickInput, tick: u32) !void {
+    const keep_allocator = engine_context.Keep();
     while (self.mActed < self.mActs.items.len and self.mActs.items[self.mActed].mTick <= tick) : (self.mActed += 1) {
         const act = self.mActs.items[self.mActed];
-        const entries = &self.mInput.mEntries;
+        const entries = &input.mEntries;
         switch (act.mKind) {
             .KeyDown => try entries.append(keep_allocator, .{ .Event = .{ .KeyboardPressed = .{ ._InputCode = @enumFromInt(act.mCode), ._Repeat = 0 } } }),
             .KeyUp => try entries.append(keep_allocator, .{ .Event = .{ .KeyboardReleased = .{ ._InputCode = @enumFromInt(act.mCode) } } }),
             .MouseDown => try entries.append(keep_allocator, .{ .Event = .{ .MousePressed = .{ ._ButtonCode = @enumFromInt(act.mCode) } } }),
             .MouseUp => try entries.append(keep_allocator, .{ .Event = .{ .MouseReleased = .{ ._ButtonCode = @enumFromInt(act.mCode) } } }),
             .Click => {
-                try self.mInput.AddPointer(keep_allocator, .{ .mAt = .{ .Target = world.GetEntity(act.mCode) }, .mOverGame = true });
+                try input.AddPointer(keep_allocator, .{ .mAt = .{ .Target = world.GetEntity(act.mCode) }, .mOverGame = true });
                 try entries.append(keep_allocator, .{ .Event = .{ .MousePressed = .{ ._ButtonCode = .BUTTON_LEFT } } });
                 try entries.append(keep_allocator, .{ .Event = .{ .MouseReleased = .{ ._ButtonCode = .BUTTON_LEFT } } });
                 try entries.append(keep_allocator, .{ .Event = .{ .MouseClicked = .{ ._ButtonCode = .BUTTON_LEFT, ._MouseX = 0, ._MouseY = 0, ._Clicks = 1 } } });
-                try self.mInput.AddPointer(keep_allocator, .{ .mOverGame = true });
+                try input.AddPointer(keep_allocator, .{ .mOverGame = true });
             },
         }
     }
-    return &self.mInput;
 }
 
 /// Something the player does this tick, or most often nothing: a button one of its controls has goes down or up, or
@@ -263,8 +318,42 @@ fn Now(engine_context: *EngineContext) i96 {
     return std.Io.Timestamp.now(engine_context.Io(), .awake).toNanoseconds();
 }
 
+/// The game's part of a pass of the loop is about to run (GameTick.Run)
+pub fn BeforeTicks(self: *RunCheck, engine_context: *EngineContext) void {
+    self.mRan = null;
+    self.mPassStart = Now(engine_context);
+}
+
+/// It is over. In the fourth run the newest tick may have been meant to run again and hasn't
+pub fn AfterTicks(self: *RunCheck, engine_context: *EngineContext, world: *WorldManager) !void {
+    if (self.mMode != .Rerun) return;
+    const took = Now(engine_context) - self.mPassStart;
+    const keep_allocator = engine_context.Keep();
+    if (self.mRan) |ran| switch (ran) {
+        .Without => try self.mTickPassTimes.Add(keep_allocator, took),
+        .Again => if (self.mIsPressed) try self.mRerunPassTimes.Add(keep_allocator, took),
+        .With => {},
+    } else if (self.mTurn != .Again) {
+        try self.mEmptyPassTimes.Add(keep_allocator, took);
+    } else {
+        if (self.mIsPressed) self.mPressesWaited += 1;
+        if (!world.mTimeline.Back(engine_context)) return error.CantGoBack;
+        try GameTick.BuildTree(.Game, engine_context);
+        self.mTurn = .With;
+    }
+}
+
 /// A tick is about to start in `world`
 pub fn BeforeTick(self: *RunCheck, engine_context: *EngineContext, world: *WorldManager) !void {
+    const start_check = Now(engine_context);
+    const last_tick = world.mClocks.mTick;
+    //one taken back has left the ids it made to be handed out again, which isn't what the last one left
+    if (self.mTurn == .Without) try self.CheckIDs(engine_context, world);
+    if (self.mMode == .Rerun) {
+        if (self.mTurn == .Without) try self.Keep(world, last_tick) else try self.ExpectState(engine_context, world, last_tick, "the one after it taken back for a press");
+        self.mPassStart += Now(engine_context) - start_check;
+        try TickRerun.BeginEntry(engine_context, world);
+    }
     if (self.mMode == .GoBack) {
         const timeline = &world.mTimeline;
         if (!timeline.mIsOn) try timeline.Start(engine_context);
@@ -275,6 +364,15 @@ pub fn BeforeTick(self: *RunCheck, engine_context: *EngineContext, world: *World
         try self.mBeginTimes.Add(engine_context.Keep(), Now(engine_context) - start);
     }
     self.mTickStart = Now(engine_context);
+}
+
+/// Nothing may have been made or deleted in `world` since its newest tick: what takes or frees an id between ticks does it by the
+/// frame rate, and the game's next objects get other ids
+fn CheckIDs(self: *RunCheck, engine_context: *EngineContext, world: *WorldManager) !void {
+    const after = self.mIDsAfterTick orelse return;
+    if (after == try WorldHash.HashIDs(engine_context.Scratch(), world)) return;
+    if (self.mBetweenTicks == 0) std.log.err("Check runs: something was made or deleted in the world after tick {d}, before the next", .{world.mClocks.mTick});
+    self.mBetweenTicks += 1;
 }
 
 fn StateOf(self: *const RunCheck, tick: u64) *State {
@@ -355,12 +453,41 @@ fn GoOver(self: *RunCheck, engine_context: *EngineContext, world: *WorldManager,
             if (!timeline.Back(engine_context)) return error.CantGoBack;
         }
         try self.ExpectState(engine_context, world, tick - PLAYED_AGAIN, "gone back to from a second later");
-        //the player does the same again
-        while (self.mActed > 0 and self.mActs.items[self.mActed - 1].mTick > tick - PLAYED_AGAIN) self.mActed -= 1;
+        self.ActAgainAfter(tick - PLAYED_AGAIN);
     }
     //whoever goes back or forward does this (Timeline)
     try GameTick.BuildTree(.Game, engine_context);
     return is_new;
+}
+
+/// The fourth run's part of AfterTick, `entries` being what the world is now. True if the tick had its presses
+fn HadPresses(self: *RunCheck, tick: u32, entries: []const WorldHash.Entry) !bool {
+    const turn = self.mTurn;
+    self.mRan = turn;
+    if (turn == .Without) {
+        self.mFurthest = tick;
+        self.mWithoutHash = HashAll(entries);
+        self.mTurn = .Again;
+        return false;
+    }
+    if (tick != self.mFurthest) return error.WrongTickAgain;
+    if (self.mIsPressed) {
+        self.mPressed += 1;
+        if (HashAll(entries) != self.mWithoutHash) self.mPressesMattered += 1;
+    }
+    self.mTurn = .Without;
+    return true;
+}
+
+/// All of a world's state in one number, whatever order it is in
+fn HashAll(entries: []const WorldHash.Entry) u64 {
+    var all: u64 = 0;
+    for (entries) |entry| {
+        var hash = std.hash.Wyhash.init(entry.mHash);
+        std.hash.autoHash(&hash, entry.mKey);
+        all +%= hash.final();
+    }
+    return all;
 }
 
 /// The tick `world` was in is over: writes down what it left, or holds it against the first run's. After the last one the
@@ -376,6 +503,9 @@ pub fn AfterTick(self: *RunCheck, engine_context: *EngineContext, world: *WorldM
         try world.mTimeline.End(engine_context);
         try self.mEndTimes.Add(keep_allocator, Now(engine_context) - tick_end);
     }
+    if (self.mMode == .Rerun) try TickRerun.EndEntry(engine_context, world);
+    const start_check = Now(engine_context);
+    defer self.mPassStart += Now(engine_context) - start_check;
     //of its own: a run goes on far longer than a pass's scratch is meant for
     var arena = std.heap.ArenaAllocator.init(keep_allocator);
     defer arena.deinit();
@@ -385,9 +515,10 @@ pub fn AfterTick(self: *RunCheck, engine_context: *EngineContext, world: *WorldM
         .Record => try self.mLog.Add(keep_allocator, tick, entries),
         .Compare => try self.mLog.Compare(keep_allocator, tick, entries),
         .GoBack => if (try self.GoOver(engine_context, world, tick)) try self.mLog.Compare(keep_allocator, tick, entries),
+        .Rerun => if (try self.HadPresses(tick, entries)) try self.mLog.Compare(keep_allocator, tick, entries),
     }
     self.mIDsAfterTick = try WorldHash.HashIDs(arena.allocator(), world);
-    if (tick < self.mTicks) return;
+    if (tick < self.mTicks or self.mTurn == .Again) return;
     self.mDone = true;
     engine_context.mIsRunning = false;
     if (self.mBetweenTicks > 0) {
@@ -397,6 +528,7 @@ pub fn AfterTick(self: *RunCheck, engine_context: *EngineContext, world: *WorldM
     std.log.info("Check runs: a tick took {f}", .{self.mTickTimes});
     if (self.mMode == .Record) return try self.WriteFile(engine_context);
     if (self.mMode == .GoBack) self.SayTimeline();
+    if (self.mMode == .Rerun) self.SayReruns();
     try self.Report(engine_context, world);
 }
 
@@ -407,6 +539,13 @@ fn SayTimeline(self: *const RunCheck) void {
     if (self.mHeldCount == 0) return;
     const mean = @divTrunc(self.mHeldSum, self.mHeldCount);
     std.log.info("Check runs: the last {d} ticks took {d} KB on average and {d} KB at most", .{ KEPT, @divTrunc(mean, 1024), @divTrunc(self.mHeldMost, 1024) });
+}
+
+fn SayReruns(self: *const RunCheck) void {
+    std.log.info("Check runs: every tick was first run without its presses. Of the {d} with any, {d} came out different with them, and {d} had to wait for the next tick", .{ self.mPressed, self.mPressesMattered, self.mPressesWaited });
+    std.log.info("Check runs: the game's part of a pass took, with no tick {f}", .{self.mEmptyPassTimes});
+    std.log.info("Check runs:   with a tick {f}", .{self.mTickPassTimes});
+    std.log.info("Check runs:   with one run again for a press {f}", .{self.mRerunPassTimes});
 }
 
 fn WriteFile(self: *const RunCheck, engine_context: *EngineContext) !void {
