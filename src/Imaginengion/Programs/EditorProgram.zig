@@ -1996,13 +1996,17 @@ fn RunMenuAction(self: *EditorProgram, engine_context: *EngineContext, action: E
     defer zone.Deinit();
     const keep_allocator = engine_context.Keep();
     switch (action) {
-        .NewGameScene => _ = try engine_context.mGameWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig),
-        .NewOverlayScene => _ = try engine_context.mGameWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig),
+        .NewGameScene, .NewOverlayScene => {
+            const world = &engine_context.mGameWorld;
+            const is_game = action == .NewGameScene;
+            const layer: @import("../ECSComponents/Scene/SceneComponent.zig").LayerType = if (is_game) .GameLayer else .OverlayLayer;
+            _ = try Histories.Record(engine_context, world, if (is_game) "New Game Scene" else "New Overlay Scene", WorldManager.NewScene, .{ world, engine_context, layer, Scene.DefaultConfig });
+        },
         .OpenScene => {
             const abs_path = try engine_context.mFileDialogs.OpenFile(engine_context.ProgramScratch(), ".imsc");
             if (abs_path.len > 0) {
                 const source = engine_context.mAssetManager.FileSourceOf(abs_path);
-                _ = try engine_context.mGameWorld.Load(Scene, engine_context, source.rel_path, source.path_type);
+                HierarchyParts.OpenFile(Scene, engine_context, &engine_context.mGameWorld, source.rel_path, source.path_type);
             }
         },
         .Undo => if (self.UndoTarget(engine_context)) |target| {

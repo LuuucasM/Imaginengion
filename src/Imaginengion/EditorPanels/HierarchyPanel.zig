@@ -18,6 +18,7 @@ const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
 const EditorShortcuts = @import("../Programs/EditorShortcuts.zig");
 const WorldManager = @import("../Core/WorldManager.zig");
+const PathType = @import("../ECSManagers/AManager.zig").PathType;
 const Entity = @import("../ECSObjects/Entity.zig");
 const Scene = @import("../ECSObjects/Scene.zig");
 const Player = @import("../ECSObjects/Player.zig");
@@ -455,8 +456,8 @@ pub fn HierarchyPanel(comptime T: type) type {
         /// A drop on the panel. One of its rows dropped on another row is moved under that row's object, keeping its
         /// local transform (SetParent), and dropped on the panel around the rows it is taken off its parent (to the top
         /// of its scene, for an entity). Let go over its own row it stays where it was. A move that can't be made (under
-        /// itself, into another scene) is logged and nothing changes. An object file of its type is loaded into
-        /// `world`, as Open Scene does. An entity goes into the selected scene, as New Entity does. The selection stays
+        /// itself, into another scene) is logged and nothing changes. An object file of its type is opened in
+        /// `world` (OpenFile), as Open Scene does. An entity goes into the selected scene, as New Entity does. The selection stays
         /// as it was, so more can be dropped into that scene
         pub fn OnDrop(self: *const Self, engine_context: *EngineContext, on: Entity, dropped: PointerDroppedEvent, world: *WorldManager, selected: ?SelectedObject) !void {
             if (dropped.mSource.GetComponent(ObjectRefComponent)) |object_ref| {
@@ -488,9 +489,9 @@ pub fn HierarchyPanel(comptime T: type) type {
                         std.log.warn("Select a scene to load {s} into", .{rel_path});
                         return;
                     }
-                    _ = try scene.?.LoadEntity(engine_context, rel_path, file_ref.mPathType);
+                    OpenFile(Entity, engine_context, scene.?, rel_path, file_ref.mPathType);
                 },
-                else => _ = try world.Load(T, engine_context, rel_path, file_ref.mPathType),
+                else => OpenFile(T, engine_context, world, rel_path, file_ref.mPathType),
             }
         }
 
@@ -709,13 +710,7 @@ pub fn HierarchyPanel(comptime T: type) type {
         }
 
         fn TypeName() []const u8 {
-            return switch (T) {
-                Entity => "Entity",
-                Scene => "Scene",
-                Player => "Player",
-                GameContext => "Game Context",
-                else => unreachable,
-            };
+            return ObjectTypeName(T);
         }
 
         // "Delete Player": what the action does and what to, in the program's Scratch (the history copies it)
@@ -737,6 +732,30 @@ pub fn HierarchyPanel(comptime T: type) type {
                 else => unreachable,
             };
         }
+    };
+}
+
+fn ObjectTypeName(comptime T: type) []const u8 {
+    return switch (T) {
+        Entity => "Entity",
+        Scene => "Scene",
+        Player => "Player",
+        GameContext => "Game Context",
+        else => unreachable,
+    };
+}
+
+/// Loads the object file at `rel_path` under `path_type`'s root `in` a world, or for an entity a scene, as it was saved, as
+/// one undo step ("Open Scene Level1"). A file that can't be read is logged, and nothing of it is left behind
+pub fn OpenFile(comptime T: type, engine_context: *EngineContext, in: if (T == Entity) Scene else *WorldManager, rel_path: []const u8, path_type: PathType) void {
+    const Load = struct {
+        fn Run(where: @TypeOf(in), context: *EngineContext, path: []const u8, root: PathType) !void {
+            _ = if (T == Entity) try where.LoadEntity(context, path, root) else try where.Load(T, context, path, root);
+        }
+    };
+    const name = std.fmt.allocPrint(engine_context.ProgramScratch(), "Open {s} {s}", .{ ObjectTypeName(T), std.fs.path.stem(rel_path) }) catch "Open " ++ comptime ObjectTypeName(T);
+    Histories.Record(engine_context, in, name, Load.Run, .{ in, engine_context, rel_path, path_type }) catch |err| {
+        std.log.err("{s} couldn't be opened: {s}", .{ rel_path, @errorName(err) });
     };
 }
 

@@ -207,10 +207,23 @@ fn End(engine_context: *EngineContext, target: Target, name: []const u8, press: 
 fn EndOrErr(engine_context: *EngineContext, target: Target, name: []const u8, press: ?u32, file: ?*?TmplFile, failed: bool) !void {
     const buffer = target.mBuffer;
     const timeline = &target.mWorld.mTimeline;
+    defer buffer.mSavedInStep.clearRetainingCapacity();
     //what it deleted goes with it: the UI elements of what is gone wait for the end of the frame otherwise
     try target.mWorld.ProcessDeletes(engine_context);
-    if (failed) return try timeline.Cancel(engine_context);
-    if (!try timeline.EndIfChanged(engine_context)) return;
+    if (failed) {
+        try timeline.Cancel(engine_context);
+        //what it loaded isn't there any more to wait for anything
+        return engine_context.mSerializer.ResolveUUIDs();
+    }
+    const is_changed = try timeline.EndIfChanged(engine_context);
+    if (is_changed) try AddStep(engine_context, target, name, press, file);
+    for (buffer.mSavedInStep.items) |saved| try buffer.MarkSaved(saved);
+}
+
+// the Timeline's newest entry becomes a step, or part of the newest one
+fn AddStep(engine_context: *EngineContext, target: Target, name: []const u8, press: ?u32, file: ?*?TmplFile) !void {
+    const buffer = target.mBuffer;
+    const timeline = &target.mWorld.mTimeline;
 
     const newest = timeline.mCount - 1;
     const files = try StepFiles.Of(engine_context.Scratch(), target.mWorld, newest);
@@ -228,6 +241,7 @@ fn EndOrErr(engine_context: *EngineContext, target: Target, name: []const u8, pr
     timeline.DropOldest(engine_context, try buffer.Push(engine_context, name, files, press, if (file) |made| made.* else null));
     //the step's from here
     if (file) |made| made.* = null;
+    try buffer.HoldWaiting(engine_context, target.mWorld, buffer.ToUndo().?);
 }
 
 /// Takes back the newest step of `target`'s history. False when there was nothing to undo. The tree of its world has to be
@@ -241,6 +255,7 @@ pub fn Undo(engine_context: *EngineContext, target: Target) !bool {
     }
     buffer.mDone -= 1;
     if (step.mFile) |*file| file.Undo(engine_context);
+    try buffer.HoldWaiting(engine_context, target.mWorld, step);
     return true;
 }
 
@@ -254,6 +269,7 @@ pub fn Redo(engine_context: *EngineContext, target: Target) !bool {
         std.debug.assert(went);
     }
     buffer.mDone += 1;
+    try buffer.HoldWaiting(engine_context, target.mWorld, step);
     return true;
 }
 
@@ -263,7 +279,9 @@ pub fn MarkSaved(engine_context: *EngineContext, object: anytype) void {
     const self = engine_context.mHistories orelse return;
     const target = self.TargetOf(engine_context, object) orelse return;
     const file = FileOf(object) orelse return;
-    target.mBuffer.MarkSaved(file) catch |err| {
+    //opened by an action: it changes the file's version once it is a step
+    const marked = if (target.mWorld.mTimeline.mIsOpen) target.mBuffer.mSavedInStep.append(target.mBuffer.mKeep, file) else target.mBuffer.MarkSaved(file);
+    marked catch |err| {
         std.log.warn("Undo lost track of whether {s} is saved: {s}", .{ object.GetName(), @errorName(err) });
     };
 }

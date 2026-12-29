@@ -207,20 +207,26 @@ fn SwapEntry(self: *Timeline, engine_context: *EngineContext, index: usize, back
 
     //a UUID is looked up in its manager's map, which goes by which objects there are: out as they are now, in as they will be
     const managers = .{ &world.mEManager, &world.mGCManager, &world.mPManager, &world.mSManager };
+    var gone: [managers.len]std.AutoHashMapUnmanaged(u64, void) = @splat(.empty);
     inline for (managers, 0..) |manager, i| {
         for (self.mTracks[i].RowsOf(index)) |row| {
             const uuid = UUIDOf(manager, row.mEntity) orelse continue;
-            if (manager.GetWorldID(uuid) == row.mEntity) manager.RemoveUUID(uuid);
+            if (manager.GetWorldID(uuid) != row.mEntity) continue;
+            manager.RemoveUUID(uuid);
+            //the editor can have a file open twice: the one still there is looked up again below. A game has one of each
+            if (!world.mPlayed) gone[i].put(engine_context.Scratch(), uuid, {}) catch |err| OutOfMemory(err);
         }
     }
     inline for (&self.mTracks) |*track| track.Swap(engine_context, index, back);
     inline for (managers, 0..) |manager, i| {
         for (self.mTracks[i].RowsOf(index)) |row| {
             const uuid = UUIDOf(manager, row.mEntity) orelse continue;
+            _ = gone[i].remove(uuid);
             //another object with the same UUID keeps it
             if (manager.GetWorldID(uuid) != null) continue;
             manager.AddUUID(manager.mECSManager.Keep(), uuid, row.mEntity) catch |err| OutOfMemory(err);
         }
+        if (gone[i].count() > 0) FindAnother(engine_context, manager, &gone[i]) catch |err| OutOfMemory(err);
     }
 
     const state = &self.mStates.items[index];
@@ -275,6 +281,15 @@ fn CatchUp(self: *Timeline, engine_context: *EngineContext, index: usize) !void 
             const object = ObjectType{ .mID = row.mEntity, .mManager = world };
             if (object.IsActive()) try ScriptsProcessor.CatchUpBuilds(ObjectType, object, engine_context);
         }
+    }
+}
+
+/// Has each of the UUIDs in `gone` looked up to another object that has it, if there is one
+fn FindAnother(engine_context: *EngineContext, manager: anytype, gone: *const std.AutoHashMapUnmanaged(u64, void)) !void {
+    const ids = try manager.mECSManager.GetGroup(engine_context.Scratch(), .{ .Component = UUIDComponent });
+    for (ids.items) |id| {
+        const uuid = UUIDOf(manager, id) orelse continue;
+        if (gone.contains(uuid) and manager.GetWorldID(uuid) == null) try manager.AddUUID(manager.mECSManager.Keep(), uuid, id);
     }
 }
 

@@ -11,6 +11,8 @@
 //! the save too. Changes made without a step don't count.
 const std = @import("std");
 const EngineContext = @import("../Core/EngineContext.zig");
+const WorldManager = @import("../Core/WorldManager.zig");
+const ResolveReq = @import("../Serializer/Serializer.zig").ResolveReq;
 pub const TmplFile = @import("TmplFile.zig");
 
 const HistoryBuffer = @This();
@@ -32,6 +34,9 @@ pub const Step = struct {
     mID: u64,
     /// The files it changed, each once
     mFiles: std.ArrayList(u64) = .empty,
+    /// The references still waiting for what they name to be loaded, of the objects that aren't there on this side of the step
+    /// (HoldWaiting)
+    mWaiting: std.ArrayList(ResolveReq) = .empty,
 };
 
 /// The Keep of whoever owns the history, for the step list and each step's name and files
@@ -49,6 +54,9 @@ mNextID: u64 = 1,
 mDropped: std.AutoHashMapUnmanaged(u64, u64) = .empty,
 /// Each file's version when it was last saved or opened. One not in it was at 0
 mSaved: std.AutoHashMapUnmanaged(u64, u64) = .empty,
+/// The files saved or opened by the action being recorded, which are only as they are saved once it is a step
+/// (Histories.MarkSaved)
+mSavedInStep: std.ArrayList(u64) = .empty,
 
 pub fn Init(keep_allocator: std.mem.Allocator) HistoryBuffer {
     return .{ .mKeep = keep_allocator };
@@ -60,6 +68,7 @@ pub fn Deinit(self: *HistoryBuffer, engine_context: *EngineContext) void {
     self.mSteps = .empty;
     self.mDropped.deinit(self.mKeep);
     self.mSaved.deinit(self.mKeep);
+    self.mSavedInStep.deinit(self.mKeep);
 }
 
 /// Drops every step and forgets what was saved: for when what they were about is gone (another project opened)
@@ -170,6 +179,27 @@ pub fn ToRedo(self: *const HistoryBuffer) ?*Step {
     return &self.mSteps.items[self.mDone];
 }
 
+/// After `step` was done, undone or redone in `world`: the references waiting for something to be loaded go with the objects
+/// that have them. An object made after an undo can have the id of one that went, and would be given what that one waited for
+pub fn HoldWaiting(self: *HistoryBuffer, engine_context: *EngineContext, world: *const WorldManager, step: *Step) !void {
+    const pending = &engine_context.mSerializer.mPendingResolves;
+    try pending.ensureUnusedCapacity(engine_context.Keep(), step.mWaiting.items.len);
+    try step.mWaiting.ensureUnusedCapacity(self.mKeep, pending.items.len);
+    MoveWaiting(&step.mWaiting, pending, world, true);
+    MoveWaiting(pending, &step.mWaiting, world, false);
+    //what they wait for can have been loaded meanwhile
+    engine_context.mSerializer.ResolveUUIDs();
+}
+
+// moves the ones of `world`'s objects that are there, or that aren't
+fn MoveWaiting(from: *std.ArrayList(ResolveReq), to: *std.ArrayList(ResolveReq), world: *const WorldManager, there: bool) void {
+    var i: usize = 0;
+    while (i < from.items.len) {
+        const requester = from.items[i].Requester;
+        if (requester.IsOf(world) and requester.IsActive() == there) to.appendAssumeCapacity(from.swapRemove(i)) else i += 1;
+    }
+}
+
 fn _NewID(self: *HistoryBuffer) u64 {
     defer self.mNextID += 1;
     return self.mNextID;
@@ -187,6 +217,7 @@ fn _KeepVersions(self: *HistoryBuffer, step: *const Step) void {
 fn _DropStep(self: *HistoryBuffer, engine_context: *EngineContext, step: *Step) void {
     self.mEntries -= step.mEntries;
     step.mFiles.deinit(self.mKeep);
+    step.mWaiting.deinit(self.mKeep);
     if (step.mFile) |*file| file.Drop(engine_context, self.mKeep);
     self.mKeep.free(step.mName);
 }

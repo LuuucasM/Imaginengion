@@ -10,6 +10,7 @@ const Scene = @import("../ECSObjects/Scene.zig");
 const Bus = @import("../ECSObjects/Bus.zig");
 
 const TextSerializer = @import("TextSerializer.zig");
+const WorldManager = @import("../Core/WorldManager.zig");
 const PathType = @import("../ECSManagers/AManager.zig").PathType;
 
 
@@ -50,6 +51,14 @@ pub const Requester = union(enum(u16)) {
     pub fn IsActive(self: Requester) bool {
         return switch (self) {
             inline else => |object| object.IsActive(),
+        };
+    }
+
+    /// Whether it is, or was, one of `world`'s objects
+    pub fn IsOf(self: Requester, world: *const WorldManager) bool {
+        return switch (self) {
+            .Bus => false,
+            inline else => |object| object.mManager == world,
         };
     }
 };
