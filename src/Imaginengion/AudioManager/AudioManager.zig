@@ -63,7 +63,7 @@ const VoiceState = union(enum) {
     /// Plays from this AudioComponent, its source's
     Attached: *const AudioComponent,
     /// Was attached, but its source object or AudioComponent is gone, or the component stopped its voices. Fades out
-    /// what it played last (VoiceComponent's mAssetID, mLastVolume, mLastPitch)
+    /// what it played last (VoiceComponent's mAssetID, mLastVolume, mLastPitch), once that is sure (mStopWaits)
     Orphaned,
 };
 
@@ -90,8 +90,45 @@ mEventManager: EventManagerT = .empty,
 /// Bus UUID -> the bus, for turning a saved bus reference back into a bus
 mUUIDToWorldID: std.AutoHashMapUnmanaged(u64, Bus.Type) = .empty,
 
+/// A tick of a game is running that may still be taken back (HoldTick)
+mHolds: bool = false,
+/// What it set of a sound or bus that is there already
+mChanged: std.ArrayList(Changed) = .empty,
+
 /// The root of the bus tree, made in Init. Everything is mixed through it, and it can not be deleted
 mMasterBus: Bus = .uninit,
+
+/// How a voice or bus is set to sound, null for what it has none of
+const Setting = struct {
+    mVolume: ?f32,
+    mPitch: ?f32,
+    mPaused: ?bool,
+
+    fn Of(self: *AudioManager, id: Voice.Type) Setting {
+        return .{
+            .mVolume = if (self.GetComponent(VolumeComponent, id)) |volume| volume.mVolume else null,
+            .mPitch = if (self.GetComponent(VoicePitchComponent, id)) |pitch| pitch.mPitch else null,
+            .mPaused = if (self.GetComponent(BusComponent, id)) |bus| bus.mPaused else null,
+        };
+    }
+
+};
+
+/// What a tick made of the setting of one voice or bus
+const Changed = struct {
+    mID: Voice.Type,
+    mBefore: Setting,
+    mAfter: Setting,
+
+    /// As it was before the tick, but for what something else has set since: the editor's panels
+    fn PutBack(self: Changed, audio: *AudioManager) void {
+        const now = Setting.Of(audio, self.mID);
+        const before, const after = .{ self.mBefore, self.mAfter };
+        if (now.mVolume != null and now.mVolume == after.mVolume) audio.GetComponentMut(VolumeComponent, self.mID).?.mVolume = before.mVolume orelse after.mVolume.?;
+        if (now.mPitch != null and now.mPitch == after.mPitch) audio.GetComponentMut(VoicePitchComponent, self.mID).?.mPitch = before.mPitch orelse after.mPitch.?;
+        if (now.mPaused != null and now.mPaused == after.mPaused) audio.GetComponentMut(BusComponent, self.mID).?.mPaused = before.mPaused orelse after.mPaused.?;
+    }
+};
 
 pub fn Init(self: *AudioManager, engine_context: *EngineContext) !void {
     try self.InitMixer(engine_context);
@@ -122,6 +159,8 @@ pub fn DeinitMixer(self: *AudioManager, engine_context: *EngineContext) void {
     self.mECSManager.Deinit(engine_context);
     self.mEventManager.Deinit(engine_context.Keep());
     self.mUUIDToWorldID.deinit(engine_context.Keep());
+    self.mChanged.deinit(engine_context.Keep());
+    self.mChanged = .empty;
     //a world cleared after this has no sounds to stop (OrphanVoices)
     self.mMasterBus = .uninit;
 }
@@ -175,6 +214,7 @@ pub fn PlayVoice(self: *AudioManager, engine_context: *EngineContext, source: an
 
     _ = try self.mECSManager.AddComponent(engine_context, voice.mID, VoiceComponent{
         .mSource = if (is_attached) ObjectRef.Of(source) else null,
+        .mStartWaits = self.mHolds,
         //so a voice orphaned before its first mix still knows what to fade out, and does not slide in from silence
         .mAssetID = audio_component.mAudioAsset.mID,
         .mLastVolume = audio_component.mVolume,
@@ -201,6 +241,10 @@ pub fn PlayVoice(self: *AudioManager, engine_context: *EngineContext, source: an
 /// already finished or is already stopping does nothing
 pub fn StopVoice(self: *AudioManager, engine_context: *EngineContext, voice: Voice) !void {
     if (!voice.IsActive()) return;
+    if (self.mHolds) {
+        self.GetComponentMut(VoiceComponent, voice.mID).?.mStopWaits = true;
+        return;
+    }
     try self.StartFade(engine_context, voice.mID);
 }
 
@@ -237,9 +281,85 @@ fn OrphanVoices(self: *AudioManager, scratch_allocator: std.mem.Allocator, of: u
         };
         if (!is_of) continue;
         const voice_component = self.GetComponentMut(VoiceComponent, voice_id).?;
-        voice_component.mSource = null;
-        voice_component.mOrphaned = true;
+        if (self.mHolds) voice_component.mStopWaits = true else LetGo(voice_component);
     }
+}
+
+fn LetGo(voice_component: *VoiceComponent) void {
+    voice_component.mSource = null;
+    voice_component.mOrphaned = true;
+}
+
+//----------------a tick that may still be taken back (Programs/TickRerun.zig)----------------
+//what is heard can't be, so what such a tick starts and stops waits. Once it is sure (SettleTick) it all happens, and if
+//the tick is taken back (TakeBackTick) none of it has. Volumes, pitches and paused buses change at once, and are put back
+
+/// Such a tick is about to run
+pub fn HoldTick(self: *AudioManager, engine_context: *EngineContext) !void {
+    //an engine with no mixer
+    if (!self.mMasterBus.IsIDValid()) return;
+    self.mHolds = true;
+    self.mChanged.clearRetainingCapacity();
+    //MAX_VOICES and the buses at most. One with both components is in it twice, which is no harm
+    inline for (.{ VolumeComponent, BusComponent }) |component_type| {
+        const ids = try self.GetGroup(engine_context.Scratch(), .{ .Component = component_type });
+        for (ids.items) |id| {
+            const setting = Setting.Of(self, id);
+            try self.mChanged.append(engine_context.Keep(), .{ .mID = id, .mBefore = setting, .mAfter = setting });
+        }
+    }
+}
+
+/// It has run
+pub fn EndHold(self: *AudioManager) void {
+    self.mHolds = false;
+    var kept: usize = 0;
+    for (self.mChanged.items) |*changed| {
+        if (!self.mECSManager.IsActiveEntity(changed.mID)) continue;
+        changed.mAfter = Setting.Of(self, changed.mID);
+        if (std.meta.eql(changed.mBefore, changed.mAfter)) continue;
+        self.mChanged.items[kept] = changed.*;
+        kept += 1;
+    }
+    self.mChanged.shrinkRetainingCapacity(kept);
+}
+
+/// It stays: what it started is heard from the next mix on, and what it stopped fades out. Nothing when it did neither
+pub fn SettleTick(self: *AudioManager, engine_context: *EngineContext) !void {
+    if (!self.mMasterBus.IsIDValid()) return;
+    self.mChanged.clearRetainingCapacity();
+    const voices = try self.GetGroup(engine_context.Scratch(), .{ .Component = VoiceComponent });
+    for (voices.items) |voice_id| {
+        const voice_component = self.GetComponentMut(VoiceComponent, voice_id).?;
+        const stops = voice_component.mStopWaits;
+        if (voice_component.mStartWaits and (stops or voice_component.mOrphaned)) {
+            //stopped before any of it was heard. It is there until the end of the pass, so it goes on waiting
+            try self.DeleteVoice(engine_context, voice_id);
+            continue;
+        }
+        voice_component.mStartWaits = false;
+        voice_component.mStopWaits = false;
+        if (stops) {
+            if (voice_component.mSource != null) LetGo(voice_component) else try self.StartFade(engine_context, voice_id);
+        }
+    }
+}
+
+/// It was taken back, and its world with it: what it started never was, and what it stopped goes on
+pub fn TakeBackTick(self: *AudioManager, engine_context: *EngineContext) !void {
+    if (!self.mMasterBus.IsIDValid()) return;
+    for (self.mChanged.items) |changed| {
+        if (self.mECSManager.IsActiveEntity(changed.mID)) changed.PutBack(self);
+    }
+    self.mChanged.clearRetainingCapacity();
+    const voices = try self.GetGroup(engine_context.Scratch(), .{ .Component = VoiceComponent });
+    for (voices.items) |voice_id| {
+        const voice_component = self.GetComponentMut(VoiceComponent, voice_id).?;
+        voice_component.mStopWaits = false;
+        if (voice_component.mStartWaits) try self.DeleteVoice(engine_context, voice_id);
+    }
+    //gone at once, so they don't count as in use (MAX_VOICES) when the tick is run again
+    try self.ProcessDestroyedVoices(engine_context);
 }
 
 /// The root bus. Everything is mixed through it, and it can not be deleted
@@ -528,10 +648,13 @@ fn MixBus(self: *AudioManager, bus_id: Bus.Type, bus_buffers: []f32, samples_per
 /// Reads the next frames of one voice into voice_buffer and returns how many were read. Starts the fade of a voice that
 /// has just been orphaned, and queues the destroy of one that reached the end without looping
 fn ReadVoice(self: *AudioManager, engine_context: *EngineContext, voice_id: Voice.Type, voice_buffer: []f32) !u64 {
+    //the tick that started it may still be taken back
+    if (self.GetComponent(VoiceComponent, voice_id).?.mStartWaits) return 0;
     const voice_state = self.GetVoiceState(voice_id);
 
-    //it has lost what it was playing from, so it fades out what it played last rather than being cut off
-    if (voice_state == .Orphaned) {
+    //it has lost what it was playing from, so it fades out what it played last rather than being cut off. Not while the
+    //tick that did that may still be taken back
+    if (voice_state == .Orphaned and !self.GetComponent(VoiceComponent, voice_id).?.mStopWaits) {
         try self.StartFade(engine_context, voice_id);
     }
 
@@ -545,9 +668,10 @@ fn ReadVoice(self: *AudioManager, engine_context: *EngineContext, voice_id: Voic
             self.GetComponent(VoicePitchComponent, voice_id).?.mPitch,
             false,
         },
-        .Orphaned => .{ voice_component.mAssetID, voice_component.mLastPitch, false },
+        .Orphaned => .{ voice_component.mAssetID, voice_component.mLastPitch, voice_component.mStopWaits and voice_component.mLastLoop },
     };
     voice_component.mAssetID = asset_id;
+    voice_component.mLastLoop = loop;
     voice_component.mLastPitch = pitch;
 
     const bus_id = switch (voice_state) {

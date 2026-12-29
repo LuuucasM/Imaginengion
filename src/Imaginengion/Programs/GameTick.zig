@@ -60,13 +60,22 @@ pub fn Run(comptime world_type: WorldType, engine_context: *EngineContext, progr
     Tracy.Plot("Game/Ticks Per Pass", .{ .color = 0xF44336 }, ticks);
     const is_rerun = ticks == 0 and try rerun.TakeBack(engine_context, world, input);
     Tracy.Plot("Game/Tick Reruns", .{ .color = 0xFF9800 }, @intFromBool(is_rerun));
+    //it won't be taken back after all
+    if (ticks == 0 and rerun.mTick == null) try rerun.Settle(engine_context, world);
     try BuildTree(world_type, engine_context);
     for (0..if (is_rerun) 1 else ticks) |i| {
         if (i > 0) try BuildTree(world_type, engine_context);
-        if (!is_rerun) rerun.Take(world, input);
+        if (!is_rerun) {
+            try rerun.Settle(engine_context, world);
+            rerun.Take(world, input);
+        }
         if (comptime @hasDecl(@TypeOf(program.*), "BeforeTick")) try program.BeforeTick(engine_context);
-        try Tick(world_type, engine_context, program, &rerun.mTaken);
-        if (!program.IsPlaying()) return;
+        {
+            try TickRerun.Hold(engine_context, world);
+            defer TickRerun.EndHold(engine_context, world);
+            try Tick(world_type, engine_context, program, &rerun.mTaken);
+        }
+        if (!program.IsPlaying()) return try rerun.Settle(engine_context, world);
         if (comptime @hasDecl(@TypeOf(program.*), "AfterTick")) {
             try program.AfterTick(engine_context);
             if (!program.IsPlaying()) return;

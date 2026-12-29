@@ -566,6 +566,7 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         if (self.mStepper.mIsHeld) {
             //what is done to a game standing still isn't kept for when it goes on
             self.mGameInput.Clear();
+            try self.mRerun.Settle(engine_context, &engine_context.mSimulateWorld);
             try GameTick.BuildTree(.Simulate, engine_context);
             try self.mStepper.TakeSteps(.Simulate, engine_context);
         } else {
@@ -1692,7 +1693,7 @@ pub fn OnChangeEditorStateEvent(self: *EditorProgram, engine_context: *EngineCon
         //what was done to the game that no tick has taken is about the world that's about to go
         self.mGameInput.Clear();
         self.mStepper.Reset();
-        self.mRerun.Forget();
+        try self.mRerun.Settle(engine_context, &engine_context.mSimulateWorld);
         self.mPointerCamera = null;
         //the editor has the keyboard and mouse again, for the next play too
         self.TakeBackKeys(engine_context);

@@ -8,6 +8,8 @@
 //! the same (WhoHears: what was clicked was only made in the newest tick, a menu opened in it), the press waits for the next tick.
 //!   - Only a pass of the loop with no tick due runs one again, so none has more to do than one with a tick has anyway
 //!   - The mouse moving never does: it comes nearly every pass, and goes in the next tick
+//!   - What can't be taken back, a sound heard (AudioManager.HoldTick) and quitting (WorldManager.QuitGame), waits until the
+//!     tick can't be either: until the next one starts, or it is said not to be run again (Settle)
 //!   - Whoever changes the world between ticks (the editor, on a game being played) has to say so (Forget), or going back
 //!     would take that away
 const std = @import("std");
@@ -36,12 +38,34 @@ pub fn Deinit(self: *TickRerun, keep_allocator: std.mem.Allocator) void {
     self.* = .empty;
 }
 
-/// The newest tick isn't run again any more: a press waits for the next one
+/// The newest tick isn't run again any more: a press waits for the next one. GameTick.Run settles it next pass (Settle)
 pub fn Forget(self: *TickRerun) void {
     self.mTick = null;
 }
 
-/// The next tick of `world` takes all of `input`, leaving it empty. It is mTaken from here
+/// Forget, and what waited for that happens: the sounds the tick started and stopped, and quitting
+pub fn Settle(self: *TickRerun, engine_context: *EngineContext, world: *WorldManager) !void {
+    self.Forget();
+    try engine_context.mAudioManager.SettleTick(engine_context);
+    if (!world.mQuitWaits) return;
+    world.mQuitWaits = false;
+    try world.QuitGame(engine_context);
+}
+
+/// Around a tick of `world`, a rerun too: with Instant Presses on, what it does that can't be taken back waits
+pub fn Hold(engine_context: *EngineContext, world: *WorldManager) !void {
+    if (!world.mClocks.Rates().mInstantPresses) return;
+    try engine_context.mAudioManager.HoldTick(engine_context);
+    world.mHoldsQuit = true;
+}
+
+pub fn EndHold(engine_context: *EngineContext, world: *WorldManager) void {
+    engine_context.mAudioManager.EndHold();
+    world.mHoldsQuit = false;
+}
+
+/// The next tick of `world` takes all of `input`, leaving it empty. It is mTaken from here. The one before is settled first
+/// (Settle)
 pub fn Take(self: *TickRerun, world: *const WorldManager, input: *TickInput) void {
     self.mTaken.Clear();
     std.mem.swap(TickInput, &self.mTaken, input);
@@ -68,6 +92,8 @@ pub fn TakeBack(self: *TickRerun, engine_context: *EngineContext, world: *WorldM
         self.Forget();
         return false;
     }
+    try engine_context.mAudioManager.TakeBackTick(engine_context);
+    world.mQuitWaits = false;
     try self.mTaken.TakePresses(engine_context.Keep(), input);
     return true;
 }

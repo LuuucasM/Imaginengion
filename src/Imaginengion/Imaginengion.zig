@@ -133,6 +133,7 @@ test {
     _ = @import("Tests/Programs/GameTickTests.zig");
     _ = @import("Tests/Programs/GameStepperTests.zig");
     _ = @import("Tests/Programs/TickRerunTests.zig");
+    _ = @import("Tests/Programs/TickHoldTests.zig");
     _ = @import("Tests/Programs/GameStatsTests.zig");
     _ = @import("Tests/Programs/EditorShortcutsTests.zig");
     _ = @import("Tests/Programs/GameExportTests.zig");

@@ -123,6 +123,11 @@ mUIManager: UIManager = .empty,
 /// What happened in this world, to go back and forward over. Off until something starts it (Core/Timeline.zig)
 mTimeline: Timeline = .empty,
 
+/// A tick of its game is running that may still be taken back, so quitting in it waits until it can't (Programs/TickRerun.zig)
+mHoldsQuit: bool = false,
+/// The newest tick asked to quit, and that waits
+mQuitWaits: bool = false,
+
 /// Everything in this world that takes up space, one tree per layer: built at the start of each frame (BuildBVH), refit
 /// as things move. Names entities by id, so it goes with them
 mBVH: WorldBVH = .{},
@@ -249,6 +254,10 @@ pub fn RelinkRefs(self: *WorldManager, engine_context: *EngineContext) !void {
 /// Asks to quit the game this world is playing, handled at the end of the frame (see WorldEventData.QuitGameEvent)
 pub fn QuitGame(self: *WorldManager, engine_context: *EngineContext) !void {
     _ = engine_context;
+    if (self.mHoldsQuit) {
+        self.mQuitWaits = true;
+        return;
+    }
     try self.mEventManager.Insert(self.Keep(), .EndOfFrame, .{ .QuitGame = .{ .mWorld = self } });
 }
 
@@ -398,6 +407,7 @@ pub fn clearAndFree(self: *WorldManager, engine_context: *EngineContext, options
     if (options == .All or options == .EManager) self.mPhysicsManager.Reset(self.Keep());
     //a world cleared out starts its game over
     if (options == .All) self.mClocks.Reset();
+    if (options == .All) self.mQuitWaits = false;
     //and its timers from code, which go by those clocks
     if (options == .All) self.mCodeTimers.clearAndFree(engine_context);
     if (options == .All) self.mActionInput.Reset(self.Keep());

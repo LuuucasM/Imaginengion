@@ -19,6 +19,12 @@ mSource: ?ObjectRef = null,
 /// Was attached, and has lost its source (mSource is null). Fades out what it played last
 mOrphaned: bool = false,
 
+//what a tick of the game did to it that may still be taken back (AudioManager.HoldTick). Both over once the tick is settled
+/// It was started: it isn't heard yet
+mStartWaits: bool = false,
+/// It was stopped, or its source's component went: it plays on as it did
+mStopWaits: bool = false,
+
 /// Frames into the asset this voice has played. Fractional, since a pitch other than 1 moves it by part of a frame
 mCursor: f64 = 0.0,
 
@@ -32,6 +38,8 @@ mAssetID: AssetHandle.Type = AssetHandle.NullObject,
 mLastVolume: f32 = 1.0,
 /// The pitch it read at
 mLastPitch: f32 = 1.0,
+/// Whether it looped
+mLastLoop: bool = false,
 /// The bus it played into, or NullObject for Master. Set once for a detached voice, which keeps the bus its source
 /// had when it started
 mBusID: Bus.Type = Bus.NullObject,
