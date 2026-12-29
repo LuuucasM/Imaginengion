@@ -48,6 +48,9 @@ mMain: HistoryBuffer = undefined,
 mTmpls: HistoryBuffer = undefined,
 /// Moved on at each press of a key or mouse button: the steps of one press merge (HistoryBuffer.Step.mPress)
 mPress: u32 = 0,
+/// Moved on at each action on an object of the game being played, which has no history: going back over its newest tick would
+/// take that away (Programs/TickRerun.zig)
+mPlayedEdits: u32 = 0,
 
 /// `keep_allocator` is the editor's Keep
 pub fn Init(self: *Histories, keep_allocator: std.mem.Allocator) void {
@@ -118,6 +121,7 @@ fn CaughtUp(engine_context: *EngineContext, target: Target) Target {
 pub fn TargetOf(self: *Histories, engine_context: *EngineContext, on: anytype) ?Target {
     const On = @TypeOf(on);
     if (On == *WorldManager) {
+        if (on == &engine_context.mSimulateWorld) self.mPlayedEdits +%= 1;
         if (on == &engine_context.mGameWorld) return self.Main(engine_context);
         return if (on == &engine_context.mTmplEditWorld) self.Tmpls(engine_context) else null;
     }

@@ -98,6 +98,7 @@ const EditorMenuBar = @import("EditorMenuBar.zig");
 const Histories = @import("../Undo/Histories.zig");
 const GameExport = @import("GameExport.zig");
 const GameTick = @import("GameTick.zig");
+const TickRerun = @import("TickRerun.zig");
 const GameStepper = @import("GameStepper.zig");
 const PlayerInput = @import("PlayerInput.zig");
 const DrawBlend = @import("../Core/DrawBlend.zig");
@@ -264,6 +265,10 @@ mEventScripts: ScriptsProcessor.EventScripts = .{},
 mInput: TickInput = .empty,
 /// While playing: what of that was done to the game, waiting for its next tick to take it (HandOutInput)
 mGameInput: TickInput = .empty,
+/// While playing: the game's newest tick, run again when something is pressed before the next
+mRerun: TickRerun = .empty,
+/// How many edits there had been of the game being played by the end of that tick (Histories.mPlayedEdits)
+mEditsAtTick: u32 = 0,
 /// Whether the play preview is shown under the viewport (the menu bar's Play Preview)
 mShowPlayPreview: bool = true,
 
@@ -475,6 +480,7 @@ pub fn Deinit(self: *EditorProgram, engine_context: *EngineContext) void {
     self.mHistories.Deinit(engine_context);
     self.mInput.Deinit(engine_context.Keep());
     self.mGameInput.Deinit(engine_context.Keep());
+    self.mRerun.Deinit(engine_context.Keep());
     self.mStepper.Deinit(engine_context.Keep());
 }
 
@@ -544,7 +550,6 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         if (self.mEditorState == .Play) {
             try self.mGameInput.AddPointer(keep_allocator, pointer.Game);
             if (pointer.Game.mOverGame or self.mGameHasKeys) self.mGameInput.GatherMouse(engine_context);
-            try GameTick.BuildTree(.Simulate, engine_context);
         }
 
         //for the editor camera's script this pass, set again below by what is handed out
@@ -561,8 +566,13 @@ pub fn OnUpdate(self: *EditorProgram, engine_context: *EngineContext) !void {
         if (self.mStepper.mIsHeld) {
             //what is done to a game standing still isn't kept for when it goes on
             self.mGameInput.Clear();
+            try GameTick.BuildTree(.Simulate, engine_context);
             try self.mStepper.TakeSteps(.Simulate, engine_context);
-        } else try GameTick.Run(.Simulate, engine_context, self, &self.mGameInput);
+        } else {
+            //edited since its newest tick, which taking the tick back would undo
+            if (self.mHistories.mPlayedEdits != self.mEditsAtTick) self.mRerun.Forget();
+            try GameTick.Run(.Simulate, engine_context, self, &self.mGameInput, &self.mRerun);
+        }
         try self.UpdateMouseLock(engine_context);
     }
     {
@@ -759,6 +769,7 @@ pub fn BeforeTick(self: *EditorProgram, engine_context: *EngineContext) !void {
 
 pub fn AfterTick(self: *EditorProgram, engine_context: *EngineContext) !void {
     try self.mStepper.AfterTick(engine_context, &engine_context.mSimulateWorld);
+    self.mEditsAtTick = self.mHistories.mPlayedEdits;
 }
 
 /// Hands what the user did to the played game to it, as part of its tick (GameTick.Tick)
@@ -1681,6 +1692,7 @@ pub fn OnChangeEditorStateEvent(self: *EditorProgram, engine_context: *EngineCon
         //what was done to the game that no tick has taken is about the world that's about to go
         self.mGameInput.Clear();
         self.mStepper.Reset();
+        self.mRerun.Forget();
         self.mPointerCamera = null;
         //the editor has the keyboard and mouse again, for the next play too
         self.TakeBackKeys(engine_context);
@@ -1741,6 +1753,8 @@ fn StartPlayWhenLoaded(self: *EditorProgram, engine_context: *EngineContext) !vo
 /// stopped: Play starts a fresh world, unpaused. One stepped back or forward goes on from there
 fn TogglePause(self: *EditorProgram, engine_context: *EngineContext) !void {
     if (self.mEditorState != .Play) return;
+    //the pause isn't in any tick: taking the newest back would undo it
+    self.mRerun.Forget();
     try self.mStepper.TogglePause(engine_context, &engine_context.mSimulateWorld, &self.mGameInput);
 }
 

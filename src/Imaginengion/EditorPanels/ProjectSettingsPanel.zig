@@ -6,7 +6,8 @@
 //!   - a row per project entry (Project.Entry: the scene, player and game context the game starts from)
 //!   - the game's screen (ScreenFit): the shape it is made for, as two whole numbers, and a dropdown for what fills a
 //!     window of another shape, more of the world or black bars, each with a line saying what it does
-//!   - the game's rates (TickRates): how many times a second it ticks, and the physics' substeps, as whole numbers
+//!   - the game's rates (TickRates): how many times a second it ticks, and the physics' substeps, as whole numbers, and a
+//!     checkbox for presses showing at once
 //!   - the target platforms (TargetPlatforms), a row each: a button making it the target the editor checks the game's
 //!     memory against, its name, its CPU and video memory budgets in MB, and a Remove button; and an Add Platform button
 //!   - the take-back combo (PlayKeyboard): the key that gets the keyboard back from a game played in the editor, in a
@@ -37,6 +38,7 @@ const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
 const TextComponent = EntityComponents.TextComponent;
 const FileRefComponent = EntityComponents.FileRefComponent;
+const SelectedTag = EntityComponents.SelectedTag;
 const MathTypes = @import("../Math/MathTypes.zig");
 const Vec2 = MathTypes.Vec2;
 
@@ -123,6 +125,8 @@ mShownScreen: ?u32 = null,
 /// The game's rates' text fields' texts, which TextSubmitted is sent from
 mTicksPerSecond: Entity = .uninit,
 mSubSteps: Entity = .uninit,
+/// The box of the Instant Presses checkbox
+mInstantPresses: Entity = .uninit,
 /// The rates the fields were last given (TickRates.mVersion)
 mShownRates: ?u32 = null,
 /// The take-back combo's "press a key" box (PlayKeyboard) and its Default button
@@ -173,6 +177,8 @@ pub fn Build(engine_context: *EngineContext, scene: Scene) !ProjectSettingsPanel
     const sub_steps = try Widgets.TextField(engine_context, .{ .Entity = sub_steps_row }, "");
     sub_steps.GetComponentMut(LayoutComponent).?.mWidth = .{ .Fixed = RATE_WIDTH };
     self.mSubSteps = UIManager.LabelOf(sub_steps).?;
+    self.mInstantPresses = Widgets.CheckboxBox(try Widgets.Checkbox(engine_context, .{ .Entity = content }, "Instant Presses"));
+    _ = try Widgets.Label(engine_context, .{ .Entity = content }, "A key or button pressed between two ticks shows at once: the newest tick is taken back and run again with it. Off, it waits for the next tick");
 
     _ = try Widgets.Separator(engine_context, .{ .Entity = content });
     _ = try Widgets.Label(engine_context, .{ .Entity = content }, "Target platforms: memory budgets in MB, the game's memory checked against the target's. CPU, video, and the GPU scratch part of video (per-frame data and uploads), which the game takes when it starts");
@@ -304,6 +310,7 @@ fn ShowRates(self: *ProjectSettingsPanel, engine_context: *EngineContext) !void 
     var number: [16]u8 = undefined;
     try WidgetActions.SetText(engine_context, self.mTicksPerSecond, try std.fmt.bufPrint(&number, "{d}", .{tick_rates.mRates.mTicksPerSecond}));
     try WidgetActions.SetText(engine_context, self.mSubSteps, try std.fmt.bufPrint(&number, "{d}", .{tick_rates.mRates.mSubSteps}));
+    try self.mInstantPresses.SetTag(engine_context, SelectedTag, tick_rates.mRates.mInstantPresses);
     self.mShownRates = tick_rates.mVersion;
 }
 
@@ -388,7 +395,8 @@ pub fn OnDrop(self: *const ProjectSettingsPanel, engine_context: *EngineContext,
     }
 }
 
-/// One of the frame's UI events: the name field's text kept renames the game, a pick in the extra space dropdown sets it
+/// One of the frame's UI events: the name field's text kept renames the game, a pick in the extra space dropdown sets it, and so
+/// does a click on the Instant Presses checkbox
 pub fn OnUIEvent(self: *ProjectSettingsPanel, engine_context: *EngineContext, event: EntityUIEvent) !void {
     const submitted = switch (event.mEvent) {
         .TextSubmitted => |e| e.mTarget,
@@ -400,6 +408,9 @@ pub fn OnUIEvent(self: *ProjectSettingsPanel, engine_context: *EngineContext, ev
                     error.NotAKey => std.log.warn("The take-back combo has to be a key, maybe with modifier keys: the game's view takes mouse buttons as the game's clicks", .{}),
                 };
                 return;
+            }
+            if (event.mEntity.Eq(self.mInstantPresses)) {
+                return engine_context.mTickRates.SetInstantPresses(self.mInstantPresses.HasComponent(SelectedTag));
             }
             //the dropdown's own
             if (!event.mEntity.Eq(self.mExtraSpace)) return;

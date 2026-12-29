@@ -226,6 +226,9 @@ pub fn OnKeyTaken(self: *UIManager, engine_context: *EngineContext, taker: KeyTa
 pub fn OnPointerEvent(self: *UIManager, engine_context: *EngineContext, event: EntityPointerEvent) !void {
     const zone = Tracy.ZoneInit("UIManager::OnPointerEvent", @src());
     defer zone.Deinit();
+    //an event before it deleted what this one is for: a click that closed its menu, then the pointer leaving the button.
+    //The end of a drag or press still lets go of it
+    if (!event.mEntity.IsActive() and event.mEvent != .PointerDragEnd and event.mEvent != .PointerReleased) return;
     try engine_context.mSystems.RunSystem(ScrollSystem.OnPointerEvent, engine_context, .{ &self.mScrollSystem, event });
     try engine_context.mSystems.RunSystem(NumberFieldSystem.OnPointerEvent, engine_context, .{ &self.mNumberFieldSystem, event });
     try engine_context.mSystems.RunSystem(RectPickerSystem.OnPointerEvent, engine_context, .{ &self.mRectPickerSystem, event });

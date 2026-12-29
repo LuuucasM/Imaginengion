@@ -7,6 +7,7 @@ const EngineContext = @import("../../Core/EngineContext.zig");
 const DrawBlend = @import("../../Core/DrawBlend.zig");
 const TransformSystem = @import("../../Physics/TransformSystem.zig");
 const GameTick = @import("../../Programs/GameTick.zig");
+const TickRerun = @import("../../Programs/TickRerun.zig");
 const TickInput = @import("../../Inputs/TickInput.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
 const Scene = @import("../../ECSObjects/Scene.zig");
@@ -23,6 +24,7 @@ const SPEED: f32 = 6;
 const TestGame = struct {
     mEngineContext: *EngineContext,
     mInput: TickInput = .empty,
+    mRerun: TickRerun = .empty,
     mScene: Scene = .uninit,
     mMover: Entity = .uninit,
 
@@ -44,6 +46,7 @@ const TestGame = struct {
     fn Deinit(self: *TestGame) void {
         const engine_context = self.mEngineContext;
         self.mInput.Deinit(engine_context.Keep());
+        self.mRerun.Deinit(engine_context.Keep());
         engine_context.mGameWorld.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
@@ -61,8 +64,7 @@ const TestGame = struct {
         const world = &engine_context.mGameWorld;
         engine_context.mDT = seconds;
         engine_context.mScheduler.BeginLoop(engine_context, 0, &.{.Game});
-        try GameTick.BuildTree(.Game, engine_context);
-        try GameTick.Run(.Game, engine_context, self, &self.mInput);
+        try GameTick.Run(.Game, engine_context, self, &self.mInput, &self.mRerun);
         try engine_context.mSystems.RunSystem(TransformSystem, engine_context, .{world});
         try DrawBlend.Blend(engine_context, world);
     }

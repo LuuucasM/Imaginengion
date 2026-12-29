@@ -74,6 +74,7 @@ const Game = struct {
             try GameTick.BuildTree(.Simulate, self.mEngineContext);
             try self.mStepper.BeforeTick(self.mEngineContext, self.mWorld);
             try GameTick.Tick(.Simulate, self.mEngineContext, self, &self.mInput);
+            self.mInput.Clear();
             try self.mStepper.AfterTick(self.mEngineContext, self.mWorld);
         }
     }

@@ -928,8 +928,8 @@ fn RunEndedCodeTimer(comptime ObjectType: type, engine_context: *EngineContext, 
     _ = RunFunction(engine_context, OwnRandom(world, script_component, .CodeTimer, ended_call.mFnHash), Call.Run, .{ engine_context, ObjectType{ .mID = ended_call.mScript, .mManager = world }, timer_fn.mFn, info, &owner, instance });
 }
 
-/// Runs the function of every action link in `world` that `pick` picks (Scripts/ActionLink.zig): `pick.PlayerFor(port)`
-/// is the player to run a link pointing at `port` for, null for one not to run. Which port a link points at is read from
+/// Runs the function of every action link in `world` that `pick` picks (Scripts/ActionLink.zig): `pick.PlayerFor(script_id, port)`
+/// is the player to run the script child's link pointing at `port` for, null for one not to run. Which port a link points at is read from
 /// it now. Game contexts' scripts first, then players', scenes' and entities', top of the scene stack first, the way
 /// RunScript orders them, each function in a transaction of its own like a hook. Run inside a system (ActionInput's),
 /// whose run holds what they change. .Handled if one of them handed it back; the rest run all the same
@@ -968,7 +968,7 @@ fn RunPickedLinks(comptime ObjectType: type, engine_context: *EngineContext, wor
             },
             else => continue,
         };
-        const player = pick.PlayerFor(port) orelse continue;
+        const player = pick.PlayerFor(script_id, port) orelse continue;
 
         const script_zone = Tracy.ZoneInit("ScriptsProcessor::ActionLink", @src());
         defer script_zone.Deinit();

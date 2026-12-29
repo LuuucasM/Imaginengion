@@ -15,6 +15,7 @@ const WidgetActions = @import("../../UI/WidgetActions.zig");
 const UIManager = @import("../../UI/UIManager.zig");
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const TextComponent = EntityComponents.TextComponent;
+const SelectedTag = EntityComponents.SelectedTag;
 const FileRefComponent = EntityComponents.FileRefComponent;
 
 const TestEngine = struct {
@@ -210,7 +211,7 @@ test "the engine's baseline a game recorded in the project is read, and none is 
     try std.testing.expectEqualStrings("2026-11-19", platforms.RecordedOn());
 }
 
-test "the rates typed in are kept within their limits and saved with the project" {
+test "the rates typed in and the Instant Presses checkbox are kept within their limits and saved with the project" {
     const engine = try TestEngine.Init();
     defer engine.Deinit();
     const engine_context = engine.mEngineContext;
@@ -231,18 +232,30 @@ test "the rates typed in are kept within their limits and saved with the project
     try panel.Update(engine_context);
     try std.testing.expectEqualStrings("30", TestEngine.Shown(panel.mTicksPerSecond));
 
+    //a click on the checkbox: its box is checked or unchecked, then it says so
+    try std.testing.expect(panel.mInstantPresses.HasComponent(SelectedTag));
+    try panel.mInstantPresses.SetTag(engine_context, SelectedTag, false);
+    try panel.OnUIEvent(engine_context, .{ .mEntity = panel.mInstantPresses, .mEvent = .{ .ValueChanged = .{ .mTarget = panel.mInstantPresses } } });
+    try std.testing.expect(!rates.mInstantPresses);
+    try std.testing.expectEqual(30, rates.mTicksPerSecond);
+
     try engine_context.mProject.Save(engine_context);
     engine_context.mTickRates.SetTicksPerSecond(100);
+    engine_context.mTickRates.SetInstantPresses(true);
     const contents = try engine_context.mProject.GetDirectory().readFileAlloc(engine_context.Io(), Project.SETTINGS_FOLDER ++ "/Ticks.json", engine_context.Scratch(), .unlimited);
     var scanner = std.json.Scanner.initCompleteInput(engine_context.Scratch(), contents);
     defer scanner.deinit();
     try engine_context.mTickRates.LoadProjectSettings(engine_context, &scanner);
     try std.testing.expectEqual(30, rates.mTicksPerSecond);
     try std.testing.expectEqual(16, rates.mSubSteps);
+    try std.testing.expect(!rates.mInstantPresses);
+    try panel.Update(engine_context);
+    try std.testing.expect(!panel.mInstantPresses.HasComponent(SelectedTag));
 
     var empty = std.json.Scanner.initCompleteInput(engine_context.Scratch(), "{}");
     defer empty.deinit();
     try engine_context.mTickRates.LoadProjectSettings(engine_context, &empty);
     try std.testing.expectEqual(60, rates.mTicksPerSecond);
     try std.testing.expectEqual(2, rates.mSubSteps);
+    try std.testing.expect(rates.mInstantPresses);
 }

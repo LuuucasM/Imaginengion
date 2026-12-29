@@ -6,6 +6,8 @@
 //!   - A game step (GameStep) is a fixed length of game time, inside a tick: timers, OnGameTick, physics, animation,
 //!     OnLateGameTick. One a tick at normal speed, fewer in slow motion, more sped up, none while paused (WorldClocks)
 //!
+//! A press that comes with no tick due has the newest tick taken back and run again with it (TickRerun).
+//!
 //! What is this machine's own rather than the game's stays with the programs, once a pass: reading the window's events,
 //! assets, layout, drawing, sound. A frame draws the game between two steps, so it moves smoothly (Core/DrawBlend.zig).
 const std = @import("std");
@@ -16,6 +18,7 @@ const WorldType = EngineContext.WorldType;
 const TimerSystem = @import("../Core/TimerSystem.zig");
 const ActionInput = @import("../Inputs/ActionInput.zig");
 const TickInput = @import("../Inputs/TickInput.zig");
+const TickRerun = @import("TickRerun.zig");
 const DrawBlend = @import("../Core/DrawBlend.zig");
 const PhysicsManager = @import("../Physics/PhysicsManager.zig");
 const TransformSystem = @import("../Physics/TransformSystem.zig");
@@ -33,8 +36,8 @@ const PlayerComponents = @import("../ECSComponents/PComponents.zig");
 const GameContextComponents = @import("../ECSComponents/GCComponents.zig");
 
 /// The world's tree of what takes up space, for physics and drawing. Right after the deletes, so what is in the world can't
-/// change until the next ones. Once a pass, and again between two ticks of one pass. After the input is gathered: what the
-/// pointer is over is found in the last frame as it was drawn, this puts the exact places back (DrawBlend)
+/// change until the next ones. Once a pass (Run), and again between two ticks of one pass. After the input is gathered: what
+/// the pointer is over is found in the last frame as it was drawn, this puts the exact places back (DrawBlend)
 pub fn BuildTree(comptime world_type: WorldType, engine_context: *EngineContext) !void {
     const zone = Tracy.ZoneInit("Build BVH", @src());
     defer zone.Deinit();
@@ -43,20 +46,26 @@ pub fn BuildTree(comptime world_type: WorldType, engine_context: *EngineContext)
     @field(engine_context.mEngineStats, @tagName(world_type) ++ "WorldStats").mBVHStats.Collect(world.mBVH);
 }
 
-/// Runs the world's ticks that are due this pass (Scheduler). The first takes all of `input`; with none due it stays, for
-/// the next pass to add to. `program` has HandOutInput (see Tick) and IsPlaying(): false once the input or a script has
+/// Builds the world's tree and runs its ticks that are due this pass (Scheduler), or with none due the newest one again if
+/// something was pressed (`rerun`). The first takes all of `input`; with nothing run it stays, for the next pass to add to.
+/// `program` has HandOutInput (see Tick) and IsPlaying(): false once the input or a script has
 /// ended the game, when nothing more of it runs. It can have BeforeTick(engine_context) and AfterTick(engine_context) too,
-/// run around each
-pub fn Run(comptime world_type: WorldType, engine_context: *EngineContext, program: anytype, input: *TickInput) !void {
+/// run around each, a rerun as well: a tick can only be run again if they keep an entry of the world's Timeline for it
+pub fn Run(comptime world_type: WorldType, engine_context: *EngineContext, program: anytype, input: *TickInput, rerun: *TickRerun) !void {
     const zone = Tracy.ZoneInit("GameTick::Run(" ++ @tagName(world_type) ++ ")", @src());
     defer zone.Deinit();
+    const world = engine_context.World(world_type);
     const ticks = engine_context.mScheduler.HowMany(.Tick, world_type);
     //normally 0 or 1, and climbing means the game is falling behind real time
     Tracy.Plot("Game/Ticks Per Pass", .{ .color = 0xF44336 }, ticks);
-    for (0..ticks) |i| {
+    const is_rerun = ticks == 0 and try rerun.TakeBack(engine_context, world, input);
+    Tracy.Plot("Game/Tick Reruns", .{ .color = 0xFF9800 }, @intFromBool(is_rerun));
+    try BuildTree(world_type, engine_context);
+    for (0..if (is_rerun) 1 else ticks) |i| {
         if (i > 0) try BuildTree(world_type, engine_context);
+        if (!is_rerun) rerun.Take(world, input);
         if (comptime @hasDecl(@TypeOf(program.*), "BeforeTick")) try program.BeforeTick(engine_context);
-        try Tick(world_type, engine_context, program, input);
+        try Tick(world_type, engine_context, program, &rerun.mTaken);
         if (!program.IsPlaying()) return;
         if (comptime @hasDecl(@TypeOf(program.*), "AfterTick")) {
             try program.AfterTick(engine_context);
@@ -65,10 +74,10 @@ pub fn Run(comptime world_type: WorldType, engine_context: *EngineContext, progr
     }
 }
 
-/// One tick. Takes all of `input`, leaving it empty: `program.HandOutInput(engine_context, input)` hands it out, what the
+/// One tick, with all of `input` in it: `program.HandOutInput(engine_context, input)` hands it out, what the
 /// pointer is over, the presses, the clicks and what the UI makes of them, to the ports, the UI and the scripts they are
 /// for. Nothing in here looks at the window, the mouse or the real clock as they are now, only at `input`
-pub fn Tick(comptime world_type: WorldType, engine_context: *EngineContext, program: anytype, input: *TickInput) !void {
+pub fn Tick(comptime world_type: WorldType, engine_context: *EngineContext, program: anytype, input: *const TickInput) !void {
     const zone = Tracy.ZoneInit("GameTick::Tick(" ++ @tagName(world_type) ++ ")", @src());
     defer zone.Deinit();
     const world = engine_context.World(world_type);
@@ -81,10 +90,7 @@ pub fn Tick(comptime world_type: WorldType, engine_context: *EngineContext, prog
     //before this tick's presses
     try engine_context.mSystems.RunSystem(ActionInput.NewTick, engine_context, .{world});
     action_input.AddMouse(input.mMouse);
-    {
-        defer input.Clear();
-        try program.HandOutInput(engine_context, input);
-    }
+    try program.HandOutInput(engine_context, input);
     if (!program.IsPlaying()) return;
     //the links of the action ports still held from an earlier tick, after this tick's presses
     try engine_context.mSystems.RunSystem(ActionInput.RunHeldLinks, engine_context, .{world});

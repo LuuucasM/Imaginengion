@@ -138,6 +138,7 @@ const Game = struct {
         for (0..ticks) |_| {
             const step = clocks.mGameStep;
             try GameTick.Tick(.Game, self.mEngineContext, self, &self.mInput);
+            self.mInput.Clear();
             //the tick's last step has drawn nothing of its own, so these are its first
             if (clocks.mGameStep != step) try self.Note(&self.mInSteps);
         }
@@ -273,6 +274,7 @@ const Maker = struct {
         for (0..12) |tick| {
             if (tick % 3 == 0) try world.SeedRandom(engine_context, 77);
             try GameTick.Tick(.Game, engine_context, self, &self.mInput);
+            self.mInput.Clear();
             try self.Make();
             //in the middle of a step's too
             try world.SeedRandom(engine_context, 77);

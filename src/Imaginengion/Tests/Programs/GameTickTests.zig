@@ -8,6 +8,7 @@ const EngineContext = @import("../../Core/EngineContext.zig");
 const WorldManager = @import("../../Core/WorldManager.zig");
 const Timer = @import("../../Core/Timer.zig");
 const GameTick = @import("../../Programs/GameTick.zig");
+const TickRerun = @import("../../Programs/TickRerun.zig");
 const DrawBlend = @import("../../Core/DrawBlend.zig");
 const TransformSystem = @import("../../Physics/TransformSystem.zig");
 const TickInput = @import("../../Inputs/TickInput.zig");
@@ -83,6 +84,7 @@ fn TestGame(comptime world_type: EngineContext.WorldType) type {
         const Self = @This();
         mEngineContext: *EngineContext,
         mInput: TickInput = .empty,
+        mRerun: TickRerun = .empty,
         mHandle: AssetHandle = .uninit,
         mBody: Entity = .uninit,
         mRecorder: *Recorder = undefined,
@@ -130,6 +132,7 @@ fn TestGame(comptime world_type: EngineContext.WorldType) type {
             const engine_context = self.mEngineContext;
             const keep_allocator = engine_context.Keep();
             self.mInput.Deinit(keep_allocator);
+            self.mRerun.Deinit(keep_allocator);
             self.World().Deinit(engine_context);
             self.mHandle.ReleaseAsset();
             engine_context.mSerializer.Deinit(keep_allocator);
@@ -167,8 +170,7 @@ fn TestGame(comptime world_type: EngineContext.WorldType) type {
             const engine_context = self.mEngineContext;
             engine_context.mDT = seconds;
             engine_context.mScheduler.BeginLoop(engine_context, 0, &.{world_type});
-            try GameTick.BuildTree(world_type, engine_context);
-            try GameTick.Run(world_type, engine_context, self, &self.mInput);
+            try GameTick.Run(world_type, engine_context, self, &self.mInput, &self.mRerun);
             //up to where its frame is drawn, which must change nothing for the game
             try engine_context.mSystems.RunSystem(TransformSystem, engine_context, .{self.World()});
             try DrawBlend.Blend(engine_context, self.World());

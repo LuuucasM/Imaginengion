@@ -172,6 +172,7 @@ const Game = struct {
 
     fn Tick(self: *Game) !void {
         try GameTick.Tick(.Game, self.mEngineContext, self, &self.mInput);
+        self.mInput.Clear();
     }
 };
 

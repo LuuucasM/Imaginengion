@@ -463,7 +463,7 @@ pub fn ChainOf(scratch_allocator: std.mem.Allocator, entity: ?Entity) !Chain {
 
 /// ChainOf, starting from the first entity that isn't disabled or inside a disabled one: what the pointer is over when
 /// `entity` is under it
-fn EnabledChainOf(scratch_allocator: std.mem.Allocator, entity: ?Entity) !Chain {
+pub fn EnabledChainOf(scratch_allocator: std.mem.Allocator, entity: ?Entity) !Chain {
     var chain = try ChainOf(scratch_allocator, entity);
     //everything up to the outermost disabled entity goes, that one included
     var outermost: ?usize = null;

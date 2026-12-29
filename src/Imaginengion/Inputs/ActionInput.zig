@@ -397,7 +397,7 @@ const PortLinks = struct {
     mRef: PortRef,
     mPlayer: Player,
 
-    pub fn PlayerFor(self: PortLinks, port: PortRef) ?Player {
+    pub fn PlayerFor(self: PortLinks, _: u32, port: PortRef) ?Player {
         return if (port.Eql(self.mRef)) self.mPlayer else null;
     }
 };
@@ -407,7 +407,7 @@ const HeldLinks = struct {
     mWorld: *WorldManager,
     mInput: *const ActionInput,
 
-    pub fn PlayerFor(self: HeldLinks, ref: PortRef) ?Player {
+    pub fn PlayerFor(self: HeldLinks, _: u32, ref: PortRef) ?Player {
         const port = ref.Port(self.mWorld) orelse return null;
         if (port.mFiresOn != .WhileHeld or !port.mOn or port.mDownThisTick) return null;
         //pushed down by code after last pass's pushed links ran: they run with this pass's
@@ -480,6 +480,28 @@ fn Pressed(self: *ActionInput, engine_context: *EngineContext, world: *WorldMana
         }
     }
     return result;
+}
+
+/// Every port a press of `button` can reach in `world` as it is now, in the order they would hear it, whichever modifiers are held
+/// and whatever keeps it from the ports after (a link, the UI): to tell whether it is for the same ones at another time
+/// (Programs/TickRerun.zig)
+pub fn CouldReach(world: *WorldManager, scratch_allocator: std.mem.Allocator, button: Button) ![]const PortRef {
+    const zone = Tracy.ZoneInit("ActionInput::CouldReach", @src());
+    defer zone.Deinit();
+    var ports: std.ArrayList(PortRef) = .empty;
+    if (button == .None) return ports.items;
+    var table: ?PortTable = null;
+    const control_ids = try world.GetPlayerGroup(scratch_allocator, GroupQuery{ .Component = ControlComponent });
+    for (control_ids.items) |control_id| {
+        const control_object = Player{ .mID = control_id, .mManager = world };
+        const control = control_object.GetComponent(ControlComponent).?;
+        if (!control.mInput.mButton.Eql(button) or control.Id() == .none) continue;
+        if (table == null) table = try PortTable.Build(world, scratch_allocator);
+        for (try table.?.Walk(scratch_allocator, control_object.GetMainObject(), .All)) |entry| {
+            if (entry.mAction == control.Id()) try ports.append(scratch_allocator, entry.mRef);
+        }
+    }
+    return ports.items;
 }
 
 /// Whether one of `owner`'s matches with `level` modifiers presses `action`

@@ -9,6 +9,7 @@ const RunLog = @import("../../Core/RunLog.zig");
 const DrawBlend = @import("../../Core/DrawBlend.zig");
 const TransformSystem = @import("../../Physics/TransformSystem.zig");
 const GameTick = @import("../../Programs/GameTick.zig");
+const TickRerun = @import("../../Programs/TickRerun.zig");
 const TickInput = @import("../../Inputs/TickInput.zig");
 const Entity = @import("../../ECSObjects/Entity.zig");
 const Scene = @import("../../ECSObjects/Scene.zig");
@@ -23,6 +24,7 @@ const TICKS = 240;
 const Pile = struct {
     mEngineContext: *EngineContext,
     mInput: TickInput = .empty,
+    mRerun: TickRerun = .empty,
     mBoxes: [12]Entity = undefined,
     /// the tick a box is pushed a hair, 0 for never
     mPushAt: u64 = 0,
@@ -61,6 +63,7 @@ const Pile = struct {
     fn Deinit(self: *Pile) void {
         const engine_context = self.mEngineContext;
         self.mInput.Deinit(engine_context.Keep());
+        self.mRerun.Deinit(engine_context.Keep());
         engine_context.mGameWorld.Deinit(engine_context);
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
@@ -91,8 +94,7 @@ const Pile = struct {
         while (self.IsPlaying()) : (pass += 1) {
             engine_context.mDT = passes[pass % passes.len];
             engine_context.mScheduler.BeginLoop(engine_context, 0, &.{.Game});
-            try GameTick.BuildTree(.Game, engine_context);
-            try GameTick.Run(.Game, engine_context, self, &self.mInput);
+            try GameTick.Run(.Game, engine_context, self, &self.mInput, &self.mRerun);
             try engine_context.mSystems.RunSystem(TransformSystem, engine_context, .{world});
             try DrawBlend.Blend(engine_context, world);
         }

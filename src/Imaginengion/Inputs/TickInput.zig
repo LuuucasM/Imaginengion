@@ -7,7 +7,7 @@
 //! checkbox ticked, a slider's value, a text field's text) isn't kept: the widget does it again inside the tick.
 //!
 //!     try input.Gather(engine_context, pointer, true);
-//!     try GameTick.Run(.Game, engine_context, program, &input);
+//!     try GameTick.Run(.Game, engine_context, program, &input, &rerun);
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
@@ -95,6 +95,38 @@ pub fn GatherMouse(self: *TickInput, engine_context: *EngineContext) void {
 
 fn Sum(a: Vec2(f32), b: Vec2(f32)) Vec2(f32) {
     return .{ .x = a.x + b.x, .y = a.y + b.y };
+}
+
+/// Whether the player did something in it that shouldn't wait for the next tick (Programs/TickRerun.zig): anything but moving the
+/// mouse, a key held down repeating, and what the editor took
+pub fn HasPress(self: *const TickInput) bool {
+    for (self.mEntries.items) |entry| switch (entry) {
+        .Event => |event| switch (event) {
+            .KeyboardPressed => |e| if (e._Repeat == 0) return true,
+            .KeyboardReleased, .MousePressed, .MouseReleased, .MouseClicked, .MouseScrolled, .TextTyped => return true,
+            else => {},
+        },
+        .Paste => return true,
+        .Pointer, .Taken => {},
+    };
+    return false;
+}
+
+/// Moves everything in `later` to after what is in here, but how the mouse moved, which stays there for the next tick
+pub fn TakePresses(self: *TickInput, keep_allocator: std.mem.Allocator, later: *TickInput) !void {
+    try self.mEntries.ensureUnusedCapacity(keep_allocator, later.mEntries.items.len);
+    try self.mPasted.ensureUnusedCapacity(keep_allocator, later.mPasted.items.len);
+    const pasted_before = self.mPasted.items.len;
+    self.mPasted.appendSliceAssumeCapacity(later.mPasted.items);
+    for (later.mEntries.items) |entry| {
+        var moved = entry;
+        if (moved == .Paste) moved.Paste.mStart += pasted_before;
+        self.mEntries.appendAssumeCapacity(moved);
+    }
+    self.mMouse.Add(.{ .mScrolled = later.mMouse.mScrolled });
+    const moved = later.mMouse.mMoved;
+    later.Clear();
+    later.mMouse.mMoved = moved;
 }
 
 /// Where the pointer is now. In place of where it was, if nothing has happened there

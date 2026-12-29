@@ -42,7 +42,7 @@ const TICKS = 300;
 
 /// A game being played. What the player does in a tick goes by the tick's number and nothing else, so playing one again is
 /// the same
-const Game = struct {
+pub const Game = struct {
     mEngineContext: *EngineContext,
     mWorld: *WorldManager,
     mInput: TickInput = .empty,
@@ -52,7 +52,7 @@ const Game = struct {
     mNumber: Entity = undefined,
     mPort: Entity = undefined,
 
-    fn Init() !*Game {
+    pub fn Init() !*Game {
         const engine_context = try std.heap.page_allocator.create(EngineContext);
         engine_context.* = .{};
         engine_context._Internal.ThreadPool = std.Io.Threaded.init(engine_context._Internal.KeepHeap.allocator(), .{
@@ -99,7 +99,7 @@ const Game = struct {
         return self;
     }
 
-    fn Deinit(self: *Game) void {
+    pub fn Deinit(self: *Game) void {
         const engine_context = self.mEngineContext;
         self.mInput.Deinit(engine_context.Keep());
         self.mWorld.Deinit(engine_context);
@@ -131,7 +131,7 @@ const Game = struct {
     }
 
     /// The input of tick `number`
-    fn AddInput(self: *Game, number: u64) !void {
+    pub fn AddInput(self: *Game, number: u64) !void {
         var prng = std.Random.DefaultPrng.init(number);
         const random = prng.random();
         const pixel: @FieldType(@import("../../Pointer/PointerSystem.zig").Input, "Pixel") = .{ .x = random.float(f32) * 200, .y = random.float(f32) * 200 };
@@ -183,20 +183,26 @@ const Game = struct {
         return true;
     }
 
-    fn Tick(self: *Game, number: u64) !void {
+    /// GameTick.BuildTree, with a stand in font
+    pub fn BuildTree(self: *Game) !void {
         const engine_context = self.mEngineContext;
-        //GameTick.BuildTree, with a stand in font
         try engine_context.mSystems.RunSystem(TransformSystem, engine_context, .{self.mWorld});
         try engine_context.mSystems.RunSystem(BVHBuildSystem, engine_context, .{ self.mWorld, TestFonts{} });
+    }
+
+    fn Tick(self: *Game, number: u64) !void {
+        const engine_context = self.mEngineContext;
+        try self.BuildTree();
         try self.AddInput(number);
         const timeline = &self.mWorld.mTimeline;
         if (timeline.mIsOn) timeline.Begin(engine_context);
         try GameTick.Tick(.Game, engine_context, self, &self.mInput);
+        self.mInput.Clear();
         if (timeline.mIsOn) try timeline.End(engine_context);
     }
 
     /// What a pass does after its ticks: layout, and the drawn places in place of the exact ones
-    fn Frame(self: *Game) !void {
+    pub fn Frame(self: *Game) !void {
         const engine_context = self.mEngineContext;
         const world = self.mWorld;
         try engine_context.mSystems.RunSystem(LayoutSystem, engine_context, .{world});

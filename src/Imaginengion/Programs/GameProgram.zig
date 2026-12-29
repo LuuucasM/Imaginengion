@@ -25,6 +25,7 @@ const UIManager = @import("../UI/UIManager.zig");
 const PointerSystem = @import("../Pointer/PointerSystem.zig");
 const GameStats = @import("GameStats.zig");
 const GameTick = @import("GameTick.zig");
+const TickRerun = @import("TickRerun.zig");
 const PlayerInput = @import("PlayerInput.zig");
 const RunCheck = @import("RunCheck.zig");
 const DrawBlend = @import("../Core/DrawBlend.zig");
@@ -72,6 +73,8 @@ const GameProgram = @This();
 
 /// What the player did since the last tick took it
 mInput: TickInput = .empty,
+/// The newest tick, run again when something is pressed before the next
+mRerun: TickRerun = .empty,
 /// The stats overlay, in a game built with -Dstats (GameStats)
 mStats: if (GameStats.enabled) GameStats else void = if (GameStats.enabled) .{} else {},
 /// Playing the game twice to see that it comes out the same, in a game built with -Dcheckruns (RunCheck)
@@ -104,6 +107,7 @@ pub fn Init(self: *GameProgram, engine_context: *EngineContext, args: std.proces
 
 pub fn Deinit(self: *GameProgram, engine_context: *EngineContext) void {
     self.mInput.Deinit(engine_context.Keep());
+    self.mRerun.Deinit(engine_context.Keep());
     if (RunCheck.enabled) self.mCheck.Deinit(engine_context.Keep());
     if (GameStats.enabled) self.mStats.Deinit(engine_context);
 }
@@ -191,13 +195,13 @@ pub fn OnUpdate(self: *GameProgram, engine_context: *EngineContext) !void {
         try self.mInput.Gather(engine_context, .{ .mAt = try PointerInput(engine_context), .mOverGame = true }, true);
         if (GameStats.enabled) try self.TakeStatsKey(engine_context);
         if (RunCheck.enabled and self.mCheck.IsOn()) self.mInput.Clear();
-        try GameTick.BuildTree(.Game, engine_context);
     }
     //---------------Inputs End-------------------
 
     //-------------Game Begin--------------
-    //the ticks that are due, none on many passes: the input gathered waits for the next one
-    try GameTick.Run(.Game, engine_context, self, &self.mInput);
+    //the ticks that are due, none on many passes: the input gathered waits for the next one, or if something
+    //was pressed has the newest one run again
+    try GameTick.Run(.Game, engine_context, self, &self.mInput, &self.mRerun);
     if (game_world.mActionInput.mLocksMouse) engine_context.mInputManager.RequestRelativeMouse();
     //-------------Game End----------------
 
@@ -298,12 +302,14 @@ pub fn IsPlaying(self: *const GameProgram) bool {
 
 /// A tick of the game world is about to start (GameTick.Run)
 pub fn BeforeTick(self: *GameProgram, engine_context: *EngineContext) !void {
-    if (RunCheck.enabled and self.mCheck.IsOn()) try self.mCheck.BeforeTick(engine_context, &engine_context.mGameWorld);
+    if (RunCheck.enabled and self.mCheck.IsOn()) return try self.mCheck.BeforeTick(engine_context, &engine_context.mGameWorld);
+    try TickRerun.BeginEntry(engine_context, &engine_context.mGameWorld);
 }
 
 /// A tick of the game world is over (GameTick.Run)
 pub fn AfterTick(self: *GameProgram, engine_context: *EngineContext) !void {
-    if (RunCheck.enabled and self.mCheck.IsOn()) try self.mCheck.AfterTick(engine_context, &engine_context.mGameWorld);
+    if (RunCheck.enabled and self.mCheck.IsOn()) return try self.mCheck.AfterTick(engine_context, &engine_context.mGameWorld);
+    try TickRerun.EndEntry(engine_context, &engine_context.mGameWorld);
 }
 
 /// The stats overlay's key is never the game's: it does what it does as it comes in, and the tick doesn't get it

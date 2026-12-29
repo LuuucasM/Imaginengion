@@ -66,6 +66,7 @@ const TestGame = struct {
 
     fn Tick(self: *TestGame) !void {
         try GameTick.Tick(.Game, self.mEngineContext, &self.mProgram, &self.mInput);
+        self.mInput.Clear();
     }
 
     fn Text(self: *const TestGame) []const u8 {
@@ -173,4 +174,30 @@ test "a key is the game's scripts' to read while it is held, unless it is typed 
     try game.Event(.{ .MousePressed = .{ ._ButtonCode = .BUTTON_LEFT } });
     try game.Tick();
     try std.testing.expect(owner.IsMouseHeld(.BUTTON_LEFT));
+}
+
+test "presses taken from later input come after what was there, each paste with its own text" {
+    const game = try TestGame.Init();
+    defer game.Deinit();
+    const keep_allocator = game.mEngineContext.Keep();
+    var earlier: TickInput = .empty;
+    defer earlier.Deinit(keep_allocator);
+    try earlier.AddPaste(keep_allocator, "first");
+    earlier.mMouse = .{ .mMoved = .{ .x = 1, .y = 0 } };
+    try game.At(game.mText);
+    try std.testing.expect(!game.mInput.HasPress());
+    try game.mInput.AddPaste(keep_allocator, "second one");
+    try std.testing.expect(game.mInput.HasPress());
+    game.mInput.mMouse = .{ .mMoved = .{ .x = 5, .y = 0 }, .mScrolled = .{ .x = 0, .y = 2 } };
+
+    try earlier.TakePresses(keep_allocator, &game.mInput);
+    try std.testing.expectEqual(@as(usize, 3), earlier.mEntries.items.len);
+    try std.testing.expectEqualStrings("first", earlier.TextOf(earlier.mEntries.items[0].Paste));
+    try std.testing.expectEqualStrings("second one", earlier.TextOf(earlier.mEntries.items[2].Paste));
+    try std.testing.expectEqual(@as(f32, 1), earlier.mMouse.mMoved.x);
+    try std.testing.expectEqual(@as(f32, 2), earlier.mMouse.mScrolled.y);
+    //the movement is still to come
+    try std.testing.expectEqual(@as(usize, 0), game.mInput.mEntries.items.len);
+    try std.testing.expectEqual(@as(f32, 5), game.mInput.mMouse.mMoved.x);
+    try std.testing.expectEqual(@as(f32, 0), game.mInput.mMouse.mScrolled.y);
 }

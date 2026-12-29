@@ -144,6 +144,7 @@ const TestWorlds = struct {
         const engine_context = self.mEngineContext;
         const world = self.mGame.mWorld;
         try GameTick.Tick(.Simulate, engine_context, self, &self.mInput);
+        self.mInput.Clear();
         const after_tick = try WorldHash.HashIDs(engine_context.Scratch(), world);
         try engine_context.mSystems.RunSystem(LayoutSystem, engine_context, .{world});
         try engine_context.mSystems.RunSystem(PopupSystem.Update, engine_context, .{&world.mUIManager.mPopupSystem});
@@ -357,4 +358,19 @@ fn CountUI(entries: []const WorldHash.Entry) usize {
         if (std.mem.eql(u8, entry.mComponent, "UI")) count += 1;
     }
     return count;
+}
+
+test "a pointer event for what an earlier one in the tick deleted is dropped, with nothing logged" {
+    const worlds = try TestWorlds.Init();
+    defer worlds.Deinit();
+    const world = worlds.mGame.mWorld;
+    const scene = try world.NewScene(worlds.mEngineContext, .OverlayLayer, Scene.DefaultConfig);
+    const button = try scene.CreateEntity(worlds.mEngineContext, Entity.DefaultConfig);
+    try button.Delete(worlds.mEngineContext);
+    try world.ProcessDeletes(worlds.mEngineContext);
+    try std.testing.expect(!button.IsActive());
+    //an error logged fails the test
+    for ([_]@FieldType(PointerEvent, "mEvent"){ .{ .PointerExit = .{} }, .{ .PointerClicked = .{ .mButton = .BUTTON_LEFT, .mPosition = .{ .x = 0, .y = 0, .z = 0 }, .mTarget = button, .mClicks = 1 } } }) |event| {
+        try world.mUIManager.OnPointerEvent(worlds.mEngineContext, .{ .mEntity = button, .mEvent = event });
+    }
 }
