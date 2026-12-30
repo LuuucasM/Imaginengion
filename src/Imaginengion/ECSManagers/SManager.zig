@@ -78,6 +78,20 @@ pub const Deinit = Core.Deinit;
 
 pub fn CreateScene(self: *SManager, engine_context: *EngineContext, layer_type: LayerType, config: Scene.CreateConfig) !Scene {
     const new_scene: Scene = try Core.CreateObj(self, engine_context, config);
+    try self.PutInStack(engine_context, new_scene, layer_type);
+    return new_scene;
+}
+
+/// A new scene under `parent_id` that is in the scene stack, so it can have entities like any other scene. CreateChild
+/// makes one that isn't, which only holds more components for its parent
+pub fn CreateStackedChild(self: *SManager, engine_context: *EngineContext, parent_id: Scene.Type, layer_type: LayerType, config: Scene.CreateConfig) !Scene {
+    const new_scene: Scene = try Core.CreateChild(self, engine_context, parent_id, .Entity, config);
+    try self.PutInStack(engine_context, new_scene, layer_type);
+    return new_scene;
+}
+
+/// Gives a new scene its layer and its place in the stack
+fn PutInStack(self: *SManager, engine_context: *EngineContext, new_scene: Scene, layer_type: LayerType) !void {
     _ = try new_scene.AddComponent(engine_context, SceneComponent{});
     //nothing else gives a new scene its layer, and the stack bookkeeping below reads it
     switch (layer_type) {
@@ -85,7 +99,6 @@ pub fn CreateScene(self: *SManager, engine_context: *EngineContext, layer_type: 
         .OverlayLayer => _ = try new_scene.AddComponent(engine_context, OverlayLayerTag{}),
     }
     try self.InsertScene(engine_context, new_scene);
-    return new_scene;
 }
 
 /// A scene with no components that is not in the scene stack yet, for scenes whose components all come from
@@ -171,10 +184,19 @@ pub fn ProcessEvents(self: *SManager, comptime event_data: type, comptime event_
     }
 }
 
-/// Deletes a scene, from Scene.Delete through Core.DeleteObj: its top level entities first, each taking the rest of its
-/// tree along, then its stack slot and the scene itself. Each of those deletes waits if it has to (see
-/// ECSManager.DestroyEntity), the stack slot is given up right away
+/// Deletes a scene, from Scene.Delete through Core.DeleteObj: the entities and stack slots of it and every scene under
+/// it, then the scene itself, which takes the scenes under it along. Each of those deletes waits if it has to (see
+/// ECSManager.DestroyEntity), the stack slots are given up right away
 pub fn DestroyScene(self: *SManager, engine_context: *EngineContext, scene: Scene) !void {
+    try self.EmptyScene(engine_context, scene);
+    try self.mECSManager.DestroyEntity(engine_context, scene.mID);
+}
+
+/// Deletes the entities of a scene and of every scene under it, and gives up their stack slots
+fn EmptyScene(self: *SManager, engine_context: *EngineContext, scene: Scene) anyerror!void {
+    var child_iter = scene.GetIterator(.Child);
+    while (child_iter.next()) |child| try self.EmptyScene(engine_context, child);
+
     //the scene's entities are not its ECS children, they point at it through EntitySceneComponent.
     //only the top level ones are deleted here, the ECS takes everything below them along
     const EntitySceneQuery = GroupQuery{ .Component = EntitySceneComponent };
@@ -191,7 +213,6 @@ pub fn DestroyScene(self: *SManager, engine_context: *EngineContext, scene: Scen
 
     //while the scene still has its stack position to close the gap with
     try self.RemoveScene(engine_context.Scratch(), scene);
-    try self.mECSManager.DestroyEntity(engine_context, scene.mID);
 }
 
 pub fn OnManagerEvents(_: *SManager, _: *EngineContext, event: EventData.EventT) anyerror!EventResult {
@@ -300,10 +321,11 @@ pub fn InsertScene(self: *SManager, engine_context: *EngineContext, scene_layer:
     self.StackChanged();
 }
 
+/// Closes the gap the scene leaves in the scene stack. Nothing for one that isn't in it: a child scene made with
+/// CreateChild that never got a layer, or a script on a scene
 fn RemoveScene(self: *SManager, scratch_allocator: std.mem.Allocator, scene_layer: Scene) !void {
+    const destroy_stack_pos = scene_layer.GetComponent(SceneStackPos) orelse return;
     try self.KeepStackForDiscard();
-    //next realign the scene stack so that everything is in the right position after this one is destroyed
-    const destroy_stack_pos = scene_layer.GetComponent(SceneStackPos).?;
 
     var stack_pos_group = try self.mECSManager.GetGroup(scratch_allocator, .{ .Component = SceneStackPos });
     defer stack_pos_group.deinit(scratch_allocator);

@@ -9,6 +9,7 @@ const EntityComponents = @import("../ECSComponents/EComponents.zig");
 const SceneUUIDComponent = SceneComponents.UUIDComponent;
 const SceneScriptComponent = SceneComponents.ScriptComponent;
 const SceneComponent = SceneComponents.SceneComponent;
+const StackPosComponent = SceneComponents.StackPosComponent;
 const SceneNameComponent = SceneComponents.NameComponent;
 const TagComponents = @import("../ECSComponents/Shared/TagComponents.zig");
 pub const LayerType = TagComponents.LayerType;
@@ -115,7 +116,14 @@ pub const MakeTmpl = Core.MakeTmpl;
 
 pub const Duplicate = Core.Duplicate;
 
+/// A child that isn't in the scene stack: it only holds more components for this scene, and can't have entities
 pub const CreateChild = Core.CreateChild;
+
+/// A child in the scene stack, on top of the scenes in its layer: a regular scene, entities and all, that goes when this
+/// one does. Its layer needn't be this scene's
+pub fn CreateStackedChild(self: Scene, engine_context: *EngineContext, layer_type: LayerType, config: CreateConfig) !Scene {
+    return try self.mManager.mSManager.CreateStackedChild(engine_context, self.mID, layer_type, config);
+}
 
 pub const GetIterator = Core.GetIterator;
 
@@ -151,6 +159,12 @@ pub const AddComponentScript = Core.AddComponentScript;
 pub const IsActive = Core.IsActive;
 pub const Invalidate = Core.Invalidate;
 
+/// Whether it is in the scene stack, so has a layer and can have entities. A child scene made with CreateChild isn't: it
+/// only holds more components for its parent (a second sound, an action port)
+pub fn IsInStack(self: Scene) bool {
+    return self.HasComponent(StackPosComponent);
+}
+
 /// The layer this scene is drawn in, from its layer tag. Every scene in the stack has one: it is added
 /// with the SceneComponent (SManager.CreateScene) or read from the scene's file or template
 pub fn GetLayer(self: Scene) LayerType {
@@ -169,7 +183,9 @@ pub const PushAction = Core.PushAction;
 
 //======================for the entities in the scenes=====================================
 
+/// A new top level entity of this scene. error.SceneNotInStack for a scene that can't have any (IsInStack)
 pub fn CreateEntity(self: Scene, engine_context: *EngineContext, new_entity_config: NewEntityConfig) !Entity {
+    if (!self.IsInStack()) return error.SceneNotInStack;
     var new_entity = try self.mManager.mEManager.CreateEntity(engine_context, new_entity_config);
     _ = try new_entity.AddComponent(engine_context, EntitySceneComponent{ .mScene = self });
     //an entity is in its scene's layer, see GameLayerTag

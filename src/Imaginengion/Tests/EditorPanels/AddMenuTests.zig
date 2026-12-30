@@ -63,6 +63,13 @@ test "an entity gets New Child and New Action, a scene New Entity and New Action
     try std.testing.expect(IsShown(menu, .NewEntity));
     try std.testing.expect(!IsShown(menu, .NewChild));
     try std.testing.expectEqual(AddMenu.Item.NewEntity, menu.KeyItem(.N).?);
+
+    //a scene that isn't in the scene stack can't have entities, but can have an action
+    const sounds = try world.mScene.CreateChild(engine_context, .Entity, Scene.DefaultConfig);
+    try menu.Open(engine_context, .{ .scene_layer = sounds }, world.mScene);
+    try std.testing.expect(menu.mItems.get(.NewEntity).HasComponent(DisabledTag));
+    try std.testing.expectEqual(@as(?AddMenu.Item, null), menu.KeyItem(.N));
+    try std.testing.expectEqual(AddMenu.Item.NewAction, menu.KeyItem(.A).?);
 }
 
 test "with nothing selected New Entity goes in the scene last worked in, greyed out while there is none" {

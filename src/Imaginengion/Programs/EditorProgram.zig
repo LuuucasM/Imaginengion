@@ -1601,7 +1601,7 @@ fn MakeAddItem(self: *EditorProgram, engine_context: *EngineContext, item: AddMe
                 .scene_layer => |scene| scene,
                 else => break :scene null,
             } else self.mWorkingScene orelse break :scene null;
-            if (!scene.IsActive()) break :scene null;
+            if (!scene.IsActive() or !scene.IsInStack()) break :scene null;
             break :scene .{ .entity = try scene.CreateEntity(engine_context, Entity.DefaultConfig) };
         },
         .NewAction => if (selected) |object| switch (object) {
@@ -1614,13 +1614,15 @@ fn MakeAddItem(self: *EditorProgram, engine_context: *EngineContext, item: AddMe
     };
 }
 
-/// Keeps the scene the selection is in, or is, as the scene last worked in
+/// Keeps the scene the selection is in, or is, as the scene last worked in, if entities can go in it
 fn NoteWorkingScene(self: *EditorProgram) void {
     const selected = self.mSelectedObj orelse return;
     if (!selected.IsActive()) return;
     switch (selected) {
         .entity => |entity| self.mWorkingScene = entity.GetComponent(EntitySceneComponent).?.mScene,
-        .scene_layer => |scene| self.mWorkingScene = scene,
+        .scene_layer => |scene| if (scene.IsInStack()) {
+            self.mWorkingScene = scene;
+        },
         else => {},
     }
 }

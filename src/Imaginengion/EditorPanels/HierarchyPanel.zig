@@ -116,8 +116,11 @@ pub fn HierarchyPanel(comptime T: type) type {
             Select: T,
             /// a row's stripe clicked: the scene it is the color of selected
             SelectScene: Scene,
-            /// from a row's menu, for the object it was opened on
+            /// from a row's menu, for the object it was opened on. A scene's NewChild isn't in the scene stack and only
+            /// holds more components for it, the other two are, in the game or the overlay layer
             NewChild,
+            NewGameChild,
+            NewOverlayChild,
             NewEntity,
             MakeTemplate,
             Duplicate,
@@ -208,7 +211,11 @@ pub fn HierarchyPanel(comptime T: type) type {
             self.mRowMenu = try Widgets.NewContextMenu(engine_context, self.mArea);
             const type_name = TypeName();
             try self.AddRowItem(engine_context, try std.fmt.allocPrint(engine_context.ProgramScratch(), "New Child {s}", .{type_name}), .NewChild);
-            if (T == Scene) try self.AddRowItem(engine_context, "New Entity", .NewEntity);
+            if (T == Scene) {
+                try self.AddRowItem(engine_context, "New Game Child Scene", .NewGameChild);
+                try self.AddRowItem(engine_context, "New Overlay Child Scene", .NewOverlayChild);
+                try self.AddRowItem(engine_context, "New Entity", .NewEntity);
+            }
             if (T == Entity or T == Scene) {
                 const ui_menu = try Widgets.Submenu(engine_context, self.mRowMenu, if (T == Entity) "New UI Child" else "New UI Entity");
                 for (std.enums.values(UIKind)) |kind| {
@@ -264,7 +271,7 @@ pub fn HierarchyPanel(comptime T: type) type {
 
         /// Once a frame, before layout, while its page is shown: `world`'s tree built again if its shape changed, each row named after its
         /// object, the selected object's row highlighted, and the panel's menu's items greyed out when they can't be
-        /// done (New Entity and the New UI Entity ones need a scene selected)
+        /// done (New Entity and the New UI Entity ones need a scene in the scene stack selected)
         pub fn Update(self: *Self, engine_context: *EngineContext, world: *WorldManager, selected: ?SelectedObject) !void {
             if (!self.IsOpen()) return;
             const zone = Tracy.ZoneInit("HierarchyPanel::Update", @src());
@@ -277,7 +284,7 @@ pub fn HierarchyPanel(comptime T: type) type {
             try Walk(scratch_allocator, world, &objects, &shape);
             try self.Sync(engine_context, world, objects.items, shape.items, selected);
             if (T == Entity) {
-                const has_scene = if (selected) |object| object == .scene_layer and object.scene_layer.IsActive() else false;
+                const has_scene = SelectedSceneOf(selected) != null;
                 for (self.mAreaItems.items) |item| try WidgetActions.SetDisabled(engine_context, item.Item, !has_scene);
             }
         }
@@ -336,17 +343,19 @@ pub fn HierarchyPanel(comptime T: type) type {
 
         /// A right click on `entity`: on a row, the row menu is about to open for its object, and its items are greyed
         /// out for what can't be done to it (Make Template with no project open, for a copy of a template, or for a
-        /// template's own root, which it would delete)
+        /// template's own root, which it would delete, or an entity in a scene that isn't in the scene stack)
         pub fn OnRightClick(self: *Self, engine_context: *EngineContext, entity: Entity) !void {
             for (self.mRows.items) |row| {
                 if (!row.Header.Eq(entity)) continue;
                 self.mMenuObject = row.Object;
                 //a template's own root can't go, or have a copy next to it: the template is it
                 const can_delete = self.mMode == .World or row.Depth > 0;
+                const can_have_entities = T != Scene or row.Object.IsInStack();
                 const can_make_template = engine_context.mProject.IsOpen() and !row.Object.HasComponent(TmplRefComponent) and can_delete;
                 for (self.mRowItems.items) |item| {
                     if (item.Action == .MakeTemplate) try WidgetActions.SetDisabled(engine_context, item.Item, !can_make_template);
                     if (item.Action == .Delete or item.Action == .Duplicate) try WidgetActions.SetDisabled(engine_context, item.Item, !can_delete);
+                    if (item.Action == .NewEntity or item.Action == .NewUIChild) try WidgetActions.SetDisabled(engine_context, item.Item, !can_have_entities);
                 }
                 return;
             }
@@ -370,9 +379,16 @@ pub fn HierarchyPanel(comptime T: type) type {
         /// The undo step an action that changes objects is: its name, and the history it goes in (null for none)
         const StepInfo = struct { Target: ?Histories.Target, Name: []const u8 };
 
-        // null for an action that does nothing: a menu whose object has gone, or nothing selected to make it in
+        // the selected scene if entities can go in it, null for anything else
+        fn SelectedSceneOf(selected: ?SelectedObject) ?Scene {
+            const object = selected orelse return null;
+            if (object != .scene_layer or !object.scene_layer.IsActive() or !object.scene_layer.IsInStack()) return null;
+            return object.scene_layer;
+        }
+
+        // null for an action that does nothing: a menu whose object has gone, or no scene for the entity to go in
         fn StepOf(self: *const Self, engine_context: *EngineContext, action: Action, world: *WorldManager, selected: ?SelectedObject) ?StepInfo {
-            const selected_scene: ?Scene = if (selected) |object| (if (object == .scene_layer) object.scene_layer else null) else null;
+            const selected_scene = SelectedSceneOf(selected);
             switch (action) {
                 .Select, .SelectScene, .MakeTemplate => unreachable,
                 .New => {
@@ -387,11 +403,14 @@ pub fn HierarchyPanel(comptime T: type) type {
                     const scene = selected_scene orelse return null;
                     return .{ .Target = Histories.TargetFor(engine_context, scene), .Name = StepName(engine_context, "New", kind.Name()) };
                 },
-                .NewChild, .NewEntity, .Duplicate, .Delete, .NewUIChild, .NewAction, .NewControl => {
+                .NewChild, .NewGameChild, .NewOverlayChild, .NewEntity, .Duplicate, .Delete, .NewUIChild, .NewAction, .NewControl => {
                     const object = self.mMenuObject orelse return null;
                     if (!object.IsActive()) return null;
+                    if (T == Scene and (action == .NewEntity or action == .NewUIChild) and !object.IsInStack()) return null;
                     const name = switch (action) {
                         .NewChild => StepName(engine_context, "New Child of", NameOf(object)),
+                        .NewGameChild => StepName(engine_context, "New Game Child of", NameOf(object)),
+                        .NewOverlayChild => StepName(engine_context, "New Overlay Child of", NameOf(object)),
                         .NewEntity => StepName(engine_context, "New Entity in", NameOf(object)),
                         .Duplicate => StepName(engine_context, "Duplicate", NameOf(object)),
                         .Delete => StepName(engine_context, "Delete", NameOf(object)),
@@ -427,11 +446,14 @@ pub fn HierarchyPanel(comptime T: type) type {
                         if (object == .scene_layer) _ = try self.NewUIEntity(engine_context, kind, .{ .Scene = object.scene_layer });
                     }
                 },
-                .NewChild, .NewEntity, .MakeTemplate, .Duplicate, .Delete, .NewUIChild, .NewAction, .NewControl => {
+                .NewChild, .NewGameChild, .NewOverlayChild, .NewEntity, .MakeTemplate, .Duplicate, .Delete, .NewUIChild, .NewAction, .NewControl => {
                     const object = self.mMenuObject orelse return;
                     if (!object.IsActive()) return;
                     switch (action) {
                         .NewChild => _ = try object.CreateChild(engine_context, .Entity, T.DefaultConfig),
+                        .NewGameChild, .NewOverlayChild => if (T == Scene) {
+                            _ = try object.CreateStackedChild(engine_context, if (action == .NewGameChild) .GameLayer else .OverlayLayer, Scene.DefaultConfig);
+                        },
                         .NewEntity => if (T == Scene) {
                             _ = try object.CreateEntity(engine_context, Entity.DefaultConfig);
                         },
@@ -484,12 +506,11 @@ pub fn HierarchyPanel(comptime T: type) type {
             const rel_path = file_ref.mRelPath.items;
             switch (T) {
                 Entity => {
-                    const scene: ?Scene = if (selected) |object| (if (object == .scene_layer and object.scene_layer.IsActive()) object.scene_layer else null) else null;
-                    if (scene == null) {
-                        std.log.warn("Select a scene to load {s} into", .{rel_path});
+                    const scene = SelectedSceneOf(selected) orelse {
+                        std.log.warn("Select a scene in the scene stack to load {s} into", .{rel_path});
                         return;
-                    }
-                    OpenFile(Entity, engine_context, scene.?, rel_path, file_ref.mPathType);
+                    };
+                    OpenFile(Entity, engine_context, scene, rel_path, file_ref.mPathType);
                 },
                 else => OpenFile(T, engine_context, world, rel_path, file_ref.mPathType),
             }
@@ -519,7 +540,7 @@ pub fn HierarchyPanel(comptime T: type) type {
         // null for a kind of template that can't go under the object
         fn NewShell(engine_context: *EngineContext, object: T, kind: Serializer.ObjectKind, tmpl: AssetHandle) !?SelectedObject {
             return switch (kind) {
-                .Entity => if (T == Entity or T == Scene) .{ .entity = try object.NewTmplShell(Entity, engine_context, tmpl) } else null,
+                .Entity => if (T == Entity or (T == Scene and object.IsInStack())) .{ .entity = try object.NewTmplShell(Entity, engine_context, tmpl) } else null,
                 .Scene => if (T == Scene) .{ .scene_layer = try object.NewTmplShell(Scene, engine_context, tmpl) } else null,
                 .Player => if (T == Player) .{ .player = try object.NewTmplShell(Player, engine_context, tmpl) } else null,
                 .GameContext => if (T == GameContext) .{ .gamecontext = try object.NewTmplShell(GameContext, engine_context, tmpl) } else null,

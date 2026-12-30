@@ -289,6 +289,49 @@ test "a deleted scene comes back with its entities in it, and in the scene stack
     try std.testing.expect(fixture.Find(Scene, level_uuid) == null);
 }
 
+test "a deleted child scene, and one deleted with its parent, come back under it with their entities" {
+    const fixture = try TestEdits.Init();
+    defer fixture.Deinit();
+    const engine_context = fixture.mEngineContext;
+    const world = fixture.World();
+    const level = try world.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const level_uuid = level.GetUUID();
+
+    //as New Child makes one, which isn't in the scene stack
+    const child = try level.CreateChild(engine_context, .Entity, Scene.DefaultConfig);
+    const child_uuid = child.GetUUID();
+    try Histories.Record(engine_context, child, "Delete Child", Scene.Delete, .{ child, engine_context });
+    try std.testing.expect(fixture.Find(Scene, child_uuid) == null);
+    _ = try fixture.Undo();
+    try std.testing.expect(fixture.Find(Scene, child_uuid).?.GetParent().?.Eq(level));
+
+    //one dragged under another, which is
+    const cave = try world.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    try cave.SetParent(engine_context, level);
+    const cave_uuid = cave.GetUUID();
+    const coin_uuid = (try fixture.NewEntity(cave, "Coin")).GetUUID();
+    const before = world.mSManager.mNumofLayers;
+
+    try Histories.Record(engine_context, level, "Delete Level", Scene.Delete, .{ level, engine_context });
+    for ([_]u64{ level_uuid, child_uuid, cave_uuid }) |uuid| try std.testing.expect(fixture.Find(Scene, uuid) == null);
+    try std.testing.expect(fixture.Find(Entity, coin_uuid) == null);
+    try std.testing.expectEqual(before - 2, world.mSManager.mNumofLayers);
+
+    _ = try fixture.Undo();
+    const level_back = fixture.Find(Scene, level_uuid).?;
+    const cave_back = fixture.Find(Scene, cave_uuid).?;
+    try std.testing.expect(cave_back.GetParent().?.Eq(level_back));
+    try std.testing.expect(fixture.Find(Scene, child_uuid).?.GetParent().?.Eq(level_back));
+    try std.testing.expect(fixture.Find(Entity, coin_uuid).?.GetComponent(EntitySceneComponent).?.mScene.Eq(cave_back));
+    try std.testing.expectEqual(before, world.mSManager.mNumofLayers);
+    const stack = try world.mSManager.GetSceneStackIDs(engine_context.Scratch());
+    try std.testing.expectEqual(before, stack.items.len);
+
+    _ = try fixture.Redo();
+    try std.testing.expect(fixture.Find(Scene, cave_uuid) == null);
+    try std.testing.expect(fixture.Find(Entity, coin_uuid) == null);
+}
+
 test "a duplicate and a new child are taken away by undo and come back by redo" {
     const fixture = try TestEdits.Init();
     defer fixture.Deinit();
@@ -348,4 +391,26 @@ test "a new scene is taken out of the scene stack by undo and put back by redo" 
     const stack = try world.mSManager.GetSceneStackIDs(engine_context.Scratch());
     try std.testing.expectEqual(@as(usize, 2), stack.items.len);
     try std.testing.expect(std.mem.indexOfScalar(Scene.Type, stack.items, back.mID) != null);
+}
+
+test "a new child scene in the scene stack goes and comes back with its place in it" {
+    const fixture = try TestEdits.Init();
+    defer fixture.Deinit();
+    const engine_context = fixture.mEngineContext;
+    const world = fixture.World();
+    const level = fixture.mScene;
+
+    const cave = try Histories.Record(engine_context, level, "New Game Child of Level", Scene.CreateStackedChild, .{ level, engine_context, .GameLayer, Scene.DefaultConfig });
+    const cave_uuid = cave.GetUUID();
+    try std.testing.expectEqual(@as(usize, 2), world.mSManager.mNumofLayers);
+
+    _ = try fixture.Undo();
+    try std.testing.expect(fixture.Find(Scene, cave_uuid) == null);
+    try std.testing.expectEqual(@as(usize, 1), world.mSManager.mNumofLayers);
+
+    _ = try fixture.Redo();
+    const back = fixture.Find(Scene, cave_uuid).?;
+    try std.testing.expect(back.GetParent().?.Eq(level));
+    try std.testing.expectEqualSlices(Scene.Type, &.{ back.mID, level.mID }, (try world.GetSceneStackIDs(engine_context.Scratch())).items);
+    _ = try fixture.NewEntity(back, "Bat");
 }

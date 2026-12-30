@@ -344,3 +344,27 @@ test "a click on a widget is taken at its scene's turn, and a key at a focused t
     const taker = @import("../../UI/UIManager.zig").KeyTaker{ .StackPos = 3, .Kind = .Focus };
     try std.testing.expectEqual(@as(usize, 3), ActionInput.KeyReach(taker).Above);
 }
+
+test "a child scene in the scene stack has its own turn, and one that isn't has its parent's" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const player = try world.NewPlayer();
+    const cave = try world.mGame.CreateStackedChild(engine_context, .GameLayer, Scene.DefaultConfig);
+    //Port makes each on a child that isn't in the stack
+    const on_game = try world.Port(world.mGame, .Pause);
+    const on_cave = try world.Port(cave, .Pause);
+    try world.Control(player, .Pause, .ESCAPE, &.{});
+
+    //taken by the UI in the game scene: only the cave, above it, still hears it
+    try world.DownReaching(.ESCAPE, .{ .Above = world.mGame.GetComponent(@import("../../ECSComponents/SComponents.zig").StackPosComponent).?.mPosition });
+    try std.testing.expect(A(on_cave).IsHeld() and !A(on_game).IsHeld());
+    try world.Up(.ESCAPE);
+
+    try world.NewPass();
+    try world.Down(.ESCAPE);
+    const changed = world.Changed();
+    try std.testing.expectEqual(@as(usize, 2), changed.len);
+    try std.testing.expectEqual(A(on_cave), changed[0].Port(world.World()).?);
+    try std.testing.expectEqual(A(on_game), changed[1].Port(world.World()).?);
+}

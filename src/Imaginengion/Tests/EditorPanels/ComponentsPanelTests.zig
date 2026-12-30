@@ -355,3 +355,26 @@ test "a rigid body's type is picked under it, a scene shows its layer, and audio
     }
     try std.testing.expect(found_layer);
 }
+
+test "a scene that isn't in the scene stack can be given every component the panel offers" {
+    const test_panel = try TestPanel.Init();
+    defer test_panel.Deinit();
+    const engine_context = test_panel.mEngineContext;
+    const panel = &test_panel.mPanel;
+    const sounds = try test_panel.mGameScene.CreateChild(engine_context, .Entity, Scene.DefaultConfig);
+    try test_panel.Update(.{ .scene_layer = sounds });
+
+    //the list is built again after each, with one item less
+    var added: usize = 0;
+    while (true) : (added += 1) {
+        const add = for (panel.mSceneList.mItems.items) |entry| {
+            if (entry.Action == .Add) break panel.ActionOf(entry.Item).?;
+        } else break;
+        try panel.Run(engine_context, add);
+        try test_panel.Update(.{ .scene_layer = sounds });
+    }
+    try std.testing.expect(added > 0);
+    try std.testing.expect(sounds.HasComponent(AudioComponent));
+    try std.testing.expect(test_panel.Contains("SceneComponent"));
+    try std.testing.expect(!sounds.IsInStack());
+}

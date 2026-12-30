@@ -1,7 +1,7 @@
 //! The Add menu, in the editor's own UI: what can be made for the selected object, opened where the mouse is by its
 //! shortcut (Shift+A, EditorShortcuts). Which items it shows depends on what is selected:
 //!   - an entity: New Child, New Action
-//!   - a scene: New Entity, New Action
+//!   - a scene: New Entity (greyed out for one that isn't in the scene stack), New Action
 //!   - a player: New Action, New Control
 //!   - a game context: New Action
 //!   - nothing: New Entity, in the scene last worked in, greyed out while there is none
@@ -77,7 +77,7 @@ pub fn Open(self: *AddMenu, engine_context: *EngineContext, selected: ?SelectedO
             .NewAction => true,
             .NewControl => o == .player,
         } else item == .NewEntity;
-        const usable = shown and (object != null or (working_scene != null and working_scene.?.IsActive()));
+        const usable = shown and (item != .NewEntity or CanHaveEntities(if (object) |o| o.scene_layer else working_scene));
         const entity = self.mItems.get(item);
         const layout_item = entity.GetComponentMut(LayoutComponent).?;
         if (layout_item.mCollapsed == shown) {
@@ -90,6 +90,11 @@ pub fn Open(self: *AddMenu, engine_context: *EngineContext, selected: ?SelectedO
     const popups = &UIManager.Of(self.mMenu).mPopupSystem;
     const point = PopupSystem.PointerPoint(self.mMenu, self.mMenu.mManager.mPointerSystem.mInput) orelse return;
     try popups.Open(engine_context, self.mMenu, .{ .Point = point });
+}
+
+fn CanHaveEntities(scene: ?Scene) bool {
+    const in = scene orelse return false;
+    return in.IsActive() and in.IsInStack();
 }
 
 pub fn IsOpen(self: AddMenu) bool {

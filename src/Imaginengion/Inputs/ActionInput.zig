@@ -668,7 +668,7 @@ const PortTable = struct {
             if (!self.OverlayFor(scene_id, player)) continue;
             for (self.mScenePorts) |id| {
                 const port_scene = Scene{ .mID = id, .mManager = world };
-                if (TopOf(port_scene).mID != scene_id) continue;
+                if (StackedSceneOf(port_scene).mID != scene_id) continue;
                 try Add(scratch_allocator, &walk, .{ .Scene = id }, world);
             }
         }
@@ -717,10 +717,11 @@ fn Add(scratch_allocator: std.mem.Allocator, walk: *std.ArrayList(WalkEntry), re
     try walk.append(scratch_allocator, .{ .mRef = ref, .mAction = port.Id() });
 }
 
-/// The scene at the top of `scene`'s hierarchy: the one in the scene stack that a child scene's ports belong to
-fn TopOf(scene: Scene) Scene {
+/// The scene in the scene stack that `scene`'s ports belong to: itself, or for one that isn't in the stack the nearest
+/// above it that is
+fn StackedSceneOf(scene: Scene) Scene {
     var current = scene;
-    while (current.GetParent()) |parent| current = parent;
+    while (!current.IsInStack()) current = current.GetParent() orelse return current;
     return current;
 }
 

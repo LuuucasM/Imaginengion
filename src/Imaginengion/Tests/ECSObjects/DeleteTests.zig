@@ -180,6 +180,64 @@ test "deleting a scene twice in a frame only closes the gap once" {
     try std.testing.expectEqual(@as(usize, 0), game_b.GetComponent(StackPosComponent).?.mPosition);
 }
 
+test "deleting a child scene that isn't in the scene stack leaves the stack as it was" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const scene_manager = &engine_context.mEditorWorld.mSManager;
+
+    const game = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const overlay = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
+    //as New Child in the Scenes panel makes one: no layer and no stack position
+    const child = try game.CreateChild(engine_context, .Entity, Scene.DefaultConfig);
+    const child_uuid = child.GetUUID();
+
+    try child.Delete(engine_context);
+
+    try std.testing.expect(!child.IsActive());
+    try std.testing.expect(engine_context.mEditorWorld.GetObjectByUUID(Scene, child_uuid) == null);
+    try std.testing.expect(game.IsActive());
+    try std.testing.expectEqual(@as(usize, 2), scene_manager.mNumofLayers);
+    try std.testing.expectEqual(@as(usize, 1), scene_manager.mGameLayerInsertIndex);
+    try std.testing.expectEqual(@as(usize, 0), game.GetComponent(StackPosComponent).?.mPosition);
+    try std.testing.expectEqual(@as(usize, 1), overlay.GetComponent(StackPosComponent).?.mPosition);
+}
+
+test "deleting a scene takes the scenes under it along, with their entities and stack positions" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const scene_manager = &engine_context.mEditorWorld.mSManager;
+
+    //scenes dragged under another in the Scenes panel, which keep their stack positions
+    const child = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const parent = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const other = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const grandchild = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
+    const overlay = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
+    try child.SetParent(engine_context, parent);
+    try grandchild.SetParent(engine_context, child);
+    _ = try parent.CreateChild(engine_context, .Entity, Scene.DefaultConfig);
+
+    const child_entity = try child.CreateEntity(engine_context, Entity.DefaultConfig);
+    const grandchild_entity = try grandchild.CreateEntity(engine_context, Entity.DefaultConfig);
+    const other_entity = try other.CreateEntity(engine_context, Entity.DefaultConfig);
+
+    try parent.Delete(engine_context);
+
+    try std.testing.expect(!parent.IsActive());
+    try std.testing.expect(!child.IsActive());
+    try std.testing.expect(!grandchild.IsActive());
+    try std.testing.expect(!child_entity.IsActive());
+    try std.testing.expect(!grandchild_entity.IsActive());
+    try std.testing.expect(other_entity.IsActive());
+
+    try std.testing.expectEqual(@as(usize, 2), scene_manager.mNumofLayers);
+    try std.testing.expectEqual(@as(usize, 1), scene_manager.mGameLayerInsertIndex);
+    try std.testing.expectEqual(@as(usize, 0), other.GetComponent(StackPosComponent).?.mPosition);
+    try std.testing.expectEqual(@as(usize, 1), overlay.GetComponent(StackPosComponent).?.mPosition);
+}
+
 test "players and game contexts delete the same way" {
     const world = try TestWorld.Init();
     defer world.Deinit();

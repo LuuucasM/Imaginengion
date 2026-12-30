@@ -84,6 +84,8 @@ mBuiltPresent: u64 = 0,
 mBuiltLayerNames: u64 = 0,
 /// The build of the data file its DataComponent's rows were made for (DataVersion): a new build can move the fields
 mBuiltData: u64 = 0,
+/// The styles its StyleComponent's dropdown was made from (StyleComponent.StylesHash): the theme window can change them
+mBuiltStyles: u64 = 0,
 /// Which of its numbers layout set then, shown without being editable. It can change with no component of its own
 /// changing: its parent becoming a container, or it moving to another
 mBuiltOwned: LayoutSystem.Owned = .{},
@@ -144,7 +146,7 @@ pub fn Update(self: *ComponentsPanel, engine_context: *EngineContext, selected: 
 
     const present = PresentOf(object);
     const layer_names = NamesVersion(engine_context);
-    const stale = if (self.mBuiltFor) |built| !built.Eq(object) or present != self.mBuiltPresent or layer_names != self.mBuiltLayerNames or DataVersion(object) != self.mBuiltData or !std.meta.eql(OwnedOf(object), self.mBuiltOwned) or EnumFileChanged(engine_context, object) or self.TakeRebuild() else true;
+    const stale = if (self.mBuiltFor) |built| !built.Eq(object) or present != self.mBuiltPresent or layer_names != self.mBuiltLayerNames or DataVersion(object) != self.mBuiltData or StylesHash(object) != self.mBuiltStyles or !std.meta.eql(OwnedOf(object), self.mBuiltOwned) or EnumFileChanged(engine_context, object) or self.TakeRebuild() else true;
     if (stale) try self.Rebuild(engine_context, object, present);
     try WidgetActions.ShowLine(engine_context, self.mTitle, object.Name());
     try WidgetActions.ShowLine(engine_context, self.mMessage, if (present == 0) "No components yet. Right click to add one" else "");
@@ -279,7 +281,8 @@ pub fn After(self: *ComponentsPanel, comptime component_type: type, ui: *Inspect
     }
     if (comptime component_type == SceneComponent and Object == Scene) {
         //shown, not edited: the scene stack slots a scene by its layer when it is made
-        try ui.Note(try std.fmt.allocPrint(ui.mEngineContext.ProgramScratch(), "Layer: {s}", .{@tagName(object.GetLayer())}));
+        const layer = if (object.IsInStack()) @tagName(object.GetLayer()) else "none, it isn't in the scene stack";
+        try ui.Note(try std.fmt.allocPrint(ui.mEngineContext.ProgramScratch(), "Layer: {s}", .{layer}));
     }
     if (comptime component_type == AudioComponent) {
         const buttons = try ui.Buttons(&.{ "Preview", "Stop" });
@@ -315,6 +318,8 @@ fn Rebuild(self: *ComponentsPanel, engine_context: *EngineContext, object: Selec
     self.mBuiltLayerNames = NamesVersion(engine_context);
     self.mBuiltData = DataVersion(object);
     self.mBuiltOwned = OwnedOf(object);
+    //after its rows are built, which reads its theme in
+    defer self.mBuiltStyles = StylesHash(object);
     switch (object) {
         .entity => |entity| try self.mEntityList.Build(engine_context, self.mArea, self.mArea, entity, self),
         .scene_layer => |scene| try self.mSceneList.Build(engine_context, self.mArea, self.mArea, scene, self),
@@ -411,6 +416,13 @@ fn DataVersion(object: SelectedObject) u64 {
             break :blk (@as(u64, data.mValuesFile.mID) << 32) | asset.Generation();
         },
     };
+}
+
+/// The styles the selected entity's StyleComponent can pick from, 0 for none
+fn StylesHash(object: SelectedObject) u64 {
+    if (object != .entity) return 0;
+    const style = UIManager.GetUIComponent(object.entity, UIComponents.StyleComponent) orelse return 0;
+    return style.StylesHash();
 }
 
 /// Which of the selected object's numbers layout sets: none for anything but an entity

@@ -1,7 +1,8 @@
 //! The theme editor window (EditorPanels/ThemeEditorPanel.zig) and the theme file it writes (ThemeAsset.ToJson): a theme
 //! written and read back the same, options ticked and changed showing on what is styled by the theme straight away, the
 //! file only written by Save, an edit thrown away by closing, styles added, duplicated, renamed and deleted, another theme
-//! kept from opening over edits, and a file changed on disk caught up with. The theme files are real ones, in a temporary
+//! kept from opening over edits, and a file changed on disk caught up with. Also a StyleComponent's dropdown of its theme's
+//! styles in the Components panel, which the window's changes show in. The theme files are real ones, in a temporary
 //! folder. Run with `zig build test-engine`.
 const std = @import("std");
 const TestAssetManager = @import("../TestAssetManager.zig");
@@ -12,6 +13,8 @@ const Entity = @import("../../ECSObjects/Entity.zig");
 const Scene = @import("../../ECSObjects/Scene.zig");
 const ThemeAsset = @import("../../ECSComponents/AComponents.zig").ThemeAsset;
 const ThemeEditorPanel = @import("../../EditorPanels/ThemeEditorPanel.zig");
+const ComponentsPanel = @import("../../EditorPanels/ComponentsPanel.zig");
+const Widgets = @import("../../UI/Widgets.zig");
 const StyleSystem = @import("../../UI/StyleSystem.zig");
 const UIManager = @import("../../UI/UIManager.zig");
 const WidgetActions = @import("../../UI/WidgetActions.zig");
@@ -21,12 +24,14 @@ const Vec4 = @import("../../Math/MathTypes.zig").Vec4;
 
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const AttribComponent = EntityComponents.AttribComponent;
+const LayoutComponent = EntityComponents.LayoutComponent;
 const FileRefComponent = EntityComponents.FileRefComponent;
 const SelectedTag = EntityComponents.SelectedTag;
 const ShapeComponent = EntityComponents.ShapeComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const TextComponent = EntityComponents.TextComponent;
 const StyleComponent = @import("../../ECSComponents/UIComponents.zig").StyleComponent;
+const ScrollComponent = @import("../../ECSComponents/UIComponents.zig").ScrollComponent;
 
 /// With no font: reading a theme's file starts loading its fonts, which need the GPU
 const THEME =
@@ -362,6 +367,112 @@ test "another theme opens in the window's place, but not over edits that aren't 
     try editor.Open("other.imtheme");
     try std.testing.expectEqualStrings("other", editor.mPanel.Name());
     try editor.ExpectStyles(&.{});
+}
+
+/// The button's StyleComponent as the Components panel shows it
+const StyleRows = struct {
+    mEditor: *TestEditor,
+    mPanel: ComponentsPanel,
+
+    fn Init(editor: *TestEditor) !StyleRows {
+        const engine_context = editor.mEngineContext;
+        const page = try editor.mPanel.mWindow.GetComponent(EntityComponents.EntitySceneComponent).?.mScene.CreateEntity(engine_context, Entity.DefaultConfig);
+        _ = try page.AddComponent(engine_context, LayoutComponent{ .mArrange = .Column });
+        return .{ .mEditor = editor, .mPanel = try ComponentsPanel.Build(engine_context, page) };
+    }
+
+    fn Update(self: *StyleRows) !void {
+        try self.mPanel.Update(self.mEditor.mEngineContext, .{ .entity = self.mEditor.mButton });
+    }
+
+    /// The row `from_last` before the last one, which is the dropdown's: 1 is the note over it, if there is one
+    fn Row(self: *StyleRows, from_last: usize) Entity {
+        const index = comptime for (ComponentsPanel.ENTITY_COMPONENTS, 0..) |component_type, i| {
+            if (component_type == StyleComponent) break i;
+        } else unreachable;
+        var rows: [8]Entity = undefined;
+        var count: usize = 0;
+        var children = self.mPanel.mEntityList.mSections[index].?.GetIterator(.Child);
+        while (children.next()) |child| : (count += 1) rows[count] = child;
+        return rows[count - 1 - from_last];
+    }
+
+    fn Dropdown(self: *StyleRows) Entity {
+        var parts = self.Row(0).GetIterator(.Child);
+        _ = parts.next().?; //its label
+        return parts.next().?;
+    }
+
+    fn ExpectChoices(self: *StyleRows, names: []const []const u8) !void {
+        var rows = WidgetActions.PopupOf(self.Dropdown()).?.GetIterator(.Child);
+        for (names) |name| try std.testing.expectEqualStrings(name, UIManager.LabelOf(rows.next().?).?.GetComponent(TextComponent).?.mText.items);
+        try std.testing.expect(rows.next() == null);
+    }
+
+    fn Pick(self: *StyleRows, index: usize) !void {
+        const engine_context = self.mEditor.mEngineContext;
+        try WidgetActions.TogglePopup(engine_context, self.Dropdown());
+        var rows = WidgetActions.PopupOf(self.Dropdown()).?.GetIterator(.Child);
+        for (0..index) |_| _ = rows.next().?;
+        try WidgetActions.Choose(engine_context, rows.next().?);
+        try engine_context.mEditorWorld.mUIManager.ProcessUIEvents(engine_context, .{});
+        try self.Update();
+        try self.mEditor.Frame();
+    }
+
+    fn Style(self: *StyleRows) []const u8 {
+        return UIManager.GetUIComponent(self.mEditor.mButton, StyleComponent).?.mStyle.items;
+    }
+};
+
+test "a StyleComponent's style is picked from its theme's, as the theme window has them now" {
+    const editor = try TestEditor.Init();
+    defer editor.Deinit();
+    const engine_context = editor.mEngineContext;
+    var rows = try StyleRows.Init(editor);
+    defer rows.mPanel.Deinit(engine_context.ProgramKeep());
+    try rows.Update();
+    try rows.ExpectChoices(&.{ "Button", "Title \"big\"", "Empty" });
+    try std.testing.expectEqual(0, WidgetActions.ChosenIndex(rows.Dropdown()).?);
+    const root = rows.mPanel.mEntityList.mRoot.?;
+    try rows.Update();
+    try std.testing.expect(root.Eq(rows.mPanel.mEntityList.mRoot.?));
+
+    //picking one styles the entity by it
+    try rows.Pick(2);
+    try std.testing.expectEqualStrings("Empty", rows.Style());
+
+    //one added in the theme window is there to pick, saved or not
+    try editor.Open("theme.imtheme");
+    try editor.Click(editor.mPanel.mAdd);
+    try editor.TypeName("Retry");
+    try editor.Tick(NORMAL, true);
+    try rows.Update();
+    try rows.ExpectChoices(&.{ "Button", "Title \"big\"", "Empty", "Retry" });
+    try rows.Pick(3);
+    try std.testing.expectEqualStrings("Retry", rows.Style());
+    try std.testing.expectEqual(ThemeEditorPanel.UNPICKED_COLOR, editor.ButtonColor());
+
+    //renamed there, the entity still has the old name: said, with nothing chosen, and kept until another is picked
+    try editor.TypeName("Again");
+    try rows.Update();
+    try std.testing.expectEqualStrings("\"Retry\" isn't a style in the theme", rows.Row(1).GetComponent(TextComponent).?.mText.items);
+    try std.testing.expect(WidgetActions.ChosenIndex(rows.Dropdown()) == null);
+    try std.testing.expectEqualStrings("Retry", rows.Style());
+    try rows.Pick(3);
+    try std.testing.expectEqualStrings("Again", rows.Style());
+}
+
+test "a dropdown with a long list scrolls, a short one fits its choices" {
+    const editor = try TestEditor.Init();
+    defer editor.Deinit();
+    const engine_context = editor.mEngineContext;
+    const parent = Widgets.Parent{ .Entity = editor.mPanel.mContent };
+    const names: [Widgets.DROPDOWN_ROWS + 1][]const u8 = @splat("Choice");
+    const long = WidgetActions.PopupOf(try Widgets.Dropdown(engine_context, parent, &names, 0)).?;
+    try std.testing.expect(UIManager.HasUIComponent(long, ScrollComponent));
+    const short = WidgetActions.PopupOf(try Widgets.Dropdown(engine_context, parent, names[1..], 0)).?;
+    try std.testing.expect(!UIManager.HasUIComponent(short, ScrollComponent));
 }
 
 test "a file changed on disk shows in the window, which keeps edits that aren't saved" {

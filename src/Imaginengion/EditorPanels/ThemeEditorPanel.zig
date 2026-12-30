@@ -42,7 +42,7 @@ const NAME_WIDTH: f32 = 120;
 pub const UNPICKED_COLOR = Vec4(f32){ .x = 0.6, .y = 0, .z = 1, .w = 1 };
 /// What a new style is called until it is named, with a number after it if there is one already
 const NEW_NAME = "NewStyle";
-const NO_STYLES = "No styles yet. Add one, then type its name into a StyleComponent's Style";
+const NO_STYLES = "No styles yet. Add one, then pick it as a StyleComponent's Style";
 /// Said under the sizes: a theme's are the editor's, and grow with where they are used (StyleSystem.ThemeUnit)
 const SIZES_NOTE = std.fmt.comptimePrint("In a game's overlay sizes are {d} times as big: a font size of 16 is {d} there", .{ ThemeAsset.GAME_OVERLAY_UNIT, 16 * ThemeAsset.GAME_OVERLAY_UNIT });
 

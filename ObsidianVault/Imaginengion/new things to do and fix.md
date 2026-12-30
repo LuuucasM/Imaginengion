@@ -10,3 +10,10 @@
 - is it possible to pause on reciving sdl input events like if there are none then we wait until we do?
 	- I noticed that even when idle the editor is always taking 20%~ of the cpu when other programs usually dont but maybe completely pausing on no events would be bad but theres another way to decrease computer resource usage
 	- i mean its not a big deal but was just curious how other programs can hit 0%
+- make script templates a bit more clear
+	- like its cool to explain different kinds of member variables but its a lot maybe just examples without the explanation with it and we can create other documentation later about actual use case
+	- then hook functions but we dont need them to be filled in it can just be myfunc(stuff){} instead of properly filled in
+	- again for hook functions theres too much explanation maybe a one liner and additional documentation outside the engine LATER
+	- then a section for events, then a section for events again with just a small one liner i think
+	- and make the sections clear 
+- 

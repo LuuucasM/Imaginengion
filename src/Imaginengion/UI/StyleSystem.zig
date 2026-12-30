@@ -109,6 +109,8 @@ pub const Update = struct {
 
             const style_component = element.GetComponent(StyleComponent) orelse continue;
             const name = style_component.mStyle.items;
+            //none picked yet
+            if (name.len == 0) continue;
             const style_theme = try self.ThemeOf(engine_context, style_component.*) orelse theme;
             const style = style_theme.GetStyle(name) orelse {
                 try self.WarnMissing(ui_manager.Keep(), name);

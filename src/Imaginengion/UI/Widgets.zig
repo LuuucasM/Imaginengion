@@ -140,6 +140,8 @@ pub const MENU_CHECK_SIZE: f32 = 10;
 /// About how tall a menu row is: a line of text (a little more than its font size) and the row's padding. Only for
 /// sizing a ScrollingMenu, so being a little off shows part of a row, which hints there is more
 pub const MENU_ROW_HEIGHT: f32 = TEXT_SIZE * 1.25 + PADDING;
+/// How many choices a dropdown's list shows at once: with more it scrolls
+pub const DROPDOWN_ROWS: usize = 12;
 
 /// What TreeNode and CollapsingHeader make
 pub const Fold = struct {
@@ -494,6 +496,7 @@ pub fn Dropdown(engine_context: *EngineContext, parent: Parent, choices: []const
         const row = try SelectableRowWith(engine_context, .{ .Entity = list }, choice, .Choose);
         if (chosen == i) _ = try row.AddComponent(engine_context, EntityComponents.SelectedTag{});
     }
+    if (choices.len > DROPDOWN_ROWS) try ScrollingMenu(engine_context, list, DROPDOWN_ROWS);
 
     //the button: the choice, and an arrow
     const button = try Box(engine_context, parent, .{

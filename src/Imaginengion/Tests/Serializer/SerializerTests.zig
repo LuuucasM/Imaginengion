@@ -132,6 +132,37 @@ test "a scene round trips with its entities and takes its slot in the scene stac
     }
 }
 
+test "a scene's children round trip in the scene stack or out of it, as they were saved" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const scene_manager = &engine_context.mEditorWorld.mSManager;
+
+    const level = try engine_context.mEditorWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    _ = try level.CreateChild(engine_context, .Entity, Scene.DefaultConfig);
+    const cave = try level.CreateStackedChild(engine_context, .GameLayer, Scene.DefaultConfig);
+    _ = try cave.CreateEntity(engine_context, Entity.DefaultConfig);
+    const map = try level.CreateStackedChild(engine_context, .OverlayLayer, Scene.DefaultConfig);
+    _ = try map.CreateEntity(engine_context, Entity.DefaultConfig);
+    const path = try world.FilePath("level.imsc");
+    try TextSerializer.SerializeECSObject(engine_context, level, path);
+    try level.Delete(engine_context);
+    try std.testing.expectEqual(@as(usize, 0), scene_manager.mNumofLayers);
+
+    const loaded = try scene_manager.CreateBlankScene(engine_context);
+    try TextSerializer.DeserializeECSObj(engine_context, loaded, path);
+    var children = loaded.GetIterator(.Child);
+    try std.testing.expect(!children.next().?.IsInStack());
+    const loaded_cave = children.next().?;
+    const loaded_map = children.next().?;
+    try std.testing.expectEqualSlices(Scene.Type, &.{ loaded_map.mID, loaded_cave.mID, loaded.mID }, (try scene_manager.GetSceneStackIDs(engine_context.Scratch())).items);
+    for ([_]Scene{ loaded_cave, loaded_map }) |child| {
+        const entities = try child.GetEntityGroup(engine_context.Scratch(), .{ .Component = EntitySceneComponent });
+        try std.testing.expectEqual(@as(usize, 1), entities.items.len);
+        try std.testing.expectEqual(child.GetLayer(), child.GetEntity(entities.items[0]).GetLayer());
+    }
+}
+
 test "a player round trips, children included" {
     const world = try TestWorld.Init();
     defer world.Deinit();

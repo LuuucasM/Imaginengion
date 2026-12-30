@@ -526,3 +526,94 @@ test "a file dropped on the panel: another type's file not taken, an entity file
     try entities.Update(engine_context, game_world, null);
     try std.testing.expectEqual(@as(usize, 0), entities.mRows.items.len);
 }
+
+test "no entity goes into a scene that isn't in the scene stack, from either panel, a file or code" {
+    //the refused drop is logged as a warning
+    std.testing.log_level = .err;
+    defer std.testing.log_level = .warn;
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const game_world = &engine_context.mGameWorld;
+    const level = try game_world.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    //holds a second sound for the level, say
+    const sounds = try level.CreateChild(engine_context, .Entity, Scene.DefaultConfig);
+    try std.testing.expect(level.IsInStack() and !sounds.IsInStack());
+    var selected: ?SelectedObject = .{ .scene_layer = sounds };
+
+    var scenes = try world.Panel(Scene);
+    defer scenes.Deinit(engine_context.ProgramKeep());
+    try scenes.Update(engine_context, game_world, selected);
+    //greyed out on its row only
+    for (scenes.mRows.items) |row| {
+        try scenes.OnRightClick(engine_context, row.Header);
+        for (scenes.mRowItems.items) |item| switch (item.Action) {
+            .NewEntity, .NewUIChild => try std.testing.expectEqual(row.Object.Eq(sounds), item.Item.HasComponent(DisabledTag)),
+            .NewChild, .NewAction, .Delete => try std.testing.expect(!item.Item.HasComponent(DisabledTag)),
+            else => {},
+        };
+    }
+    scenes.mMenuObject = sounds;
+    try scenes.Run(engine_context, .NewEntity, game_world, &selected);
+
+    var entities = try world.Panel(Entity);
+    defer entities.Deinit(engine_context.ProgramKeep());
+    try entities.Update(engine_context, game_world, selected);
+    for (entities.mAreaItems.items) |item| try std.testing.expect(item.Item.HasComponent(DisabledTag));
+    try entities.Run(engine_context, .New, game_world, &selected);
+    const ui_scene = world.mPage.GetComponent(EntityComponents.EntitySceneComponent).?.mScene;
+    const goblin_file = try ui_scene.CreateEntity(engine_context, Entity.DefaultConfig);
+    _ = try goblin_file.AddComponent(engine_context, try FileRefComponent.Init(goblin_file.KeepFor(FileRefComponent), "goblin.imen", .Prj));
+    try entities.OnDrop(engine_context, entities.mArea, .{ .mSource = goblin_file, .mPosition = .{ .x = 0, .y = 0, .z = 0 } }, game_world, selected);
+
+    try std.testing.expectError(error.SceneNotInStack, sounds.CreateEntity(engine_context, Entity.DefaultConfig));
+    try entities.Update(engine_context, game_world, selected);
+    try std.testing.expectEqual(@as(usize, 0), entities.mRows.items.len);
+}
+
+test "a scene's row makes a child outside the scene stack, or a game or overlay one in it that takes entities" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const game_world = &engine_context.mGameWorld;
+    const level = try game_world.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
+    const hud = try game_world.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
+    var selected: ?SelectedObject = null;
+    var scenes = try world.Panel(Scene);
+    defer scenes.Deinit(engine_context.ProgramKeep());
+    try scenes.Update(engine_context, game_world, selected);
+    scenes.mMenuObject = level;
+    //only a scene has the two
+    var stacked_items: usize = 0;
+    for (scenes.mRowItems.items) |item| {
+        if (item.Action == .NewGameChild or item.Action == .NewOverlayChild) stacked_items += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 2), stacked_items);
+
+    try scenes.Run(engine_context, .NewChild, game_world, &selected);
+    try scenes.Run(engine_context, .NewGameChild, game_world, &selected);
+    try scenes.Run(engine_context, .NewOverlayChild, game_world, &selected);
+    var children = level.GetIterator(.Child);
+    const holder = children.next().?;
+    const cave = children.next().?;
+    const map = children.next().?;
+    try std.testing.expect(children.next() == null);
+
+    //each on top of its layer, the one that isn't in the stack taking no place
+    try std.testing.expect(!holder.IsInStack());
+    try std.testing.expectEqual(.GameLayer, cave.GetLayer());
+    try std.testing.expectEqual(.OverlayLayer, map.GetLayer());
+    const stack = try game_world.GetSceneStackIDs(engine_context.Scratch());
+    try std.testing.expectEqualSlices(Scene.Type, &.{ map.mID, hud.mID, cave.mID, level.mID }, stack.items);
+
+    //entities go in as in any scene, in its own layer
+    scenes.mMenuObject = map;
+    try scenes.Run(engine_context, .NewEntity, game_world, &selected);
+    const in_map = try map.GetEntityGroup(engine_context.Scratch(), .{ .Component = EntityComponents.EntitySceneComponent });
+    try std.testing.expectEqual(@as(usize, 1), in_map.items.len);
+    try std.testing.expectEqual(.OverlayLayer, map.GetEntity(in_map.items[0]).GetLayer());
+
+    var entities = try world.Panel(Entity);
+    defer entities.Deinit(engine_context.ProgramKeep());
+    for (entities.mRowItems.items) |item| try std.testing.expect(item.Action != .NewGameChild and item.Action != .NewOverlayChild);
+}
