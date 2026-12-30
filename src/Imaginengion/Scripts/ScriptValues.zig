@@ -307,9 +307,13 @@ pub fn TakeWaiting(comptime Holder: type, engine_context: *EngineContext, script
 }
 
 /// Links every waiting object variable of every script in `world` whose object is loaded now, see ObjectLink.Relink
-pub fn Relink(_: *EngineContext, world: *WorldManager) !void {
+pub fn Relink(engine_context: *EngineContext, world: *WorldManager) !void {
     const zone = Tracy.ZoneInit("ScriptValues::Relink", @src());
     defer zone.Deinit();
+
+    //a hook that loads a file has changed some of its variables by now: a Timeline has to get those as they were before the
+    //hook (ChangedValues), not as KeepOld would find them here
+    if (engine_context.mTransactions.OpenTransaction()) |transaction| transaction.RunBeforeCommit(engine_context);
 
     inline for (.{ Entity, Scene, Player, GameContext }) |ObjectType| {
         inline for (.{ ScriptComponent, DataComponent }) |Holder| try RelinkHeld(Holder, world, ObjectType);

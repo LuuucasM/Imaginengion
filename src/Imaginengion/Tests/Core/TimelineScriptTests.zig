@@ -45,12 +45,19 @@ const Walker = struct {
     mTarget: Entity = .uninit,
     /// what it is told to do: fail once it has changed everything
     mFails: bool = false,
+    /// or to do what loading a file does to the world's scripts, once it has changed some of it
+    mRelinks: bool = false,
     /// one that is never saved
     _Hidden: u32 = 7,
     Level: ObjectFile(Scene) = .uninit,
 
-    pub fn OnGameTick(self: *Walker, _: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
+    pub fn OnGameTick(self: *Walker, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
         self.mSteps += 1;
+        if (self.mRelinks) {
+            //as ObjectFile.Get: not in a batch, the hook runs again on its own
+            if (engine_context.mTransactions.RefuseSpeculative()) |err| return err;
+            try owner.GetWorld().RelinkRefs(engine_context);
+        }
         self._Hidden *%= 31;
         self.Level.mObject = owner.GetComponent(EntityComponents.EntitySceneComponent).?.mScene;
         if (owner.GetDataMut(Stats)) |stats| stats.Health -= 1;
@@ -214,6 +221,43 @@ test "what hooks change of their variables and data goes back and forward, and n
         while (world.Forward()) step += 1;
         try std.testing.expectEqual(@as(u32, 3), step);
     }
+}
+
+test "what a hook changed of its variables before it loaded a file goes back too" {
+    var world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const walker = try world.NewWalker();
+    const failing = try world.NewWalker();
+    for ([_]Entity{ walker, failing }) |entity| {
+        //only a script with a link is looked at when a file is loaded
+        VariablesOf(entity).mTarget = walker;
+        try ScriptValues.SyncLinks(ScriptOn(entity));
+        VariablesOf(entity).mRelinks = true;
+    }
+    VariablesOf(failing).mFails = true;
+    const timeline = &world.mWorld.mTimeline;
+    try timeline.Start(engine_context);
+
+    for (0..3) |_| {
+        world.Begin();
+        try world.Tick();
+        try world.End();
+    }
+    //the script child, and its object for the data: nothing of the one that failed
+    try std.testing.expectEqual(@as(usize, 2), timeline.ChangedIn(0));
+    try std.testing.expectEqual(@as(u32, 0), VariablesOf(failing).mSteps);
+    const hidden = [_]u32{ 7, 7 * 31, 7 * 31 * 31, 7 * 31 * 31 * 31 };
+    var step: u32 = 3;
+    while (true) : (step -= 1) {
+        try std.testing.expectEqual(step, VariablesOf(walker).mSteps);
+        try std.testing.expectEqual(hidden[step], VariablesOf(walker)._Hidden);
+        if (!world.Back()) break;
+    }
+    try std.testing.expectEqual(@as(u32, 0), step);
+    while (world.Forward()) step += 1;
+    try std.testing.expectEqual(@as(u32, 3), step);
+    try std.testing.expectEqual(@as(u32, 3), VariablesOf(walker).mSteps);
 }
 
 test "a script on a deleted object comes back with its variables, and runs on from there" {

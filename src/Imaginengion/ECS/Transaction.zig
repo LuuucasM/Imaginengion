@@ -343,9 +343,16 @@ pub fn OnCommit(self: *Transaction, data: anytype, comptime run: fn (*EngineCont
     try self._AddAction(&self.mOnCommit, data, run);
 }
 
-/// OnCommit, but before the copies are in and anything else is kept: for what has to see the ECSs as they still are
+/// OnCommit, but before the copies are in and anything else is kept: for what has to see the ECSs as they still are. It can
+/// run sooner as well (RunBeforeCommit), even if the transaction is dropped after all, so running it again mustn't matter
 pub fn BeforeCommit(self: *Transaction, data: anytype, comptime run: fn (*EngineContext, *@TypeOf(data)) void) !void {
     try self._AddAction(&self.mBeforeCommit, data, run);
+}
+
+/// Runs what is to happen before the transaction is kept (BeforeCommit) now, for code that is about to do something in the
+/// middle of it that has to come after. It runs again when the transaction is kept, for what changes from here on
+pub fn RunBeforeCommit(self: *const Transaction, engine_context: *EngineContext) void {
+    for (self.mBeforeCommit.items) |action| action.mRun(engine_context, action.mData);
 }
 
 /// Runs `run(engine_context, &data)` if the transaction is dropped, before anything else is undone, newest first: for
@@ -471,7 +478,7 @@ pub fn Commit(self: *Transaction, engine_context: *EngineContext) void {
     const zone = Tracy.ZoneInit("Transaction::Commit", @src());
     defer zone.Deinit();
     zone.Value(self.mEntries.items.len + self.mOps.items.len);
-    for (self.mBeforeCommit.items) |action| action.mRun(engine_context, action.mData);
+    self.RunBeforeCommit(engine_context);
     for (self.mEntries.items) |entry| entry.mFns.mCommit(entry.mKey.mArray, engine_context, entry.mKey.mEntityID, entry.mCopy);
     for (self.mOps.items) |*op| self._Apply(engine_context, op);
     for (self.mOnCommit.items) |action| action.mRun(engine_context, action.mData);
