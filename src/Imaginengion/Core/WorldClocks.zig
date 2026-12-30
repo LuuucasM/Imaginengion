@@ -4,7 +4,7 @@
 //! at 0 (Reset, when Play copies a world into it).
 //!
 //!   - A tick is a fixed length of real time, at the rate the project says (TickRates), whatever the game does. The
-//!     Unscaled clock moves on by one at the start of each (BeginTick), for what has to keep going while the game is
+//!     Always clock moves on by one at the start of each (BeginTick), for what has to keep going while the game is
 //!     paused: a pause menu's own timers, and input
 //!   - A game step is always the same length of game time, a tick's. The Game clock moves on by one at the start of each
 //!     (NextStep), which gameplay goes by: timers, physics, animations and scripts' OnGameTick (owner.GameStep()). A tick
@@ -14,7 +14,7 @@
 //!
 //! Each clock keeps where it was before it last moved too, so "did this happen now" is a compare between the two, with
 //! nothing written to what is being checked. While one moves the other stands still: at the start of a tick only what goes
-//! by the Unscaled clock happens, and in a game step only what goes by the Game clock.
+//! by the Always clock happens, and in a game step only what goes by the Game clock.
 const std = @import("std");
 const TickRates = @import("TickRates.zig");
 
@@ -24,7 +24,7 @@ pub const Clock = enum {
     /// What gameplay runs on
     Game,
     /// Moves every tick, whatever the game's pause or speed
-    Unscaled,
+    Always,
 };
 
 /// The most ticks one pass of the loop runs. Time past it is dropped: a hitch, or a machine that can't keep up, slows the
@@ -82,12 +82,12 @@ pub fn TakeDueTicks(self: *WorldClocks, dt_ns: i64) u32 {
     return @intCast(@min(@divFloor(passed, std.time.ns_per_s), MAX_TICKS_PER_PASS));
 }
 
-/// The start of a tick: the Unscaled clock moves on, the Game clock stands still
+/// The start of a tick: the Always clock moves on, the Game clock stands still
 pub fn BeginTick(self: *WorldClocks) void {
     self.mTick += 1;
     const step = self.Rates().StepSeconds();
-    self.Move(.Unscaled, self.mTick);
-    self.mClocks.getPtr(.Unscaled).mStepSeconds = step;
+    self.Move(.Always, self.mTick);
+    self.mClocks.getPtr(.Always).mStepSeconds = step;
     self.Hold(.Game);
     //what a script run by the tick itself (an action port held down) moves gameplay by
     self.mClocks.getPtr(.Game).mStepSeconds = if (self.mPaused) 0 else step * self.mScale;
@@ -100,7 +100,7 @@ pub fn AddGameTime(self: *WorldClocks) void {
     self.mStepLeftover +|= self.StepShare();
 }
 
-/// Whether the tick has a game step to run, and starts it: the Game clock moves on, the Unscaled clock stands still. Asked
+/// Whether the tick has a game step to run, and starts it: the Game clock moves on, the Always clock stands still. Asked
 /// again after each, since a step can pause the game
 pub fn NextStep(self: *WorldClocks) bool {
     if (self.mPaused or self.mStepLeftover < WHOLE_STEP) return false;
@@ -110,7 +110,7 @@ pub fn NextStep(self: *WorldClocks) bool {
     self.mSteppedTick = self.mTick;
     self.mTicksToNext = @max(std.math.divCeil(u64, WHOLE_STEP -| self.mStepLeftover, @max(self.StepShare(), 1)) catch unreachable, 1);
     self.mClocks.getPtr(.Game).mStepSeconds = self.Rates().StepSeconds();
-    self.Hold(.Unscaled);
+    self.Hold(.Always);
     return true;
 }
 
@@ -191,7 +191,7 @@ pub fn LastNow(self: *const WorldClocks, clock: Clock) i64 {
     return self.mClocks.get(clock).mLast;
 }
 
-/// What to move something by now, in seconds. Unscaled: a tick's length. Game: a game step's length, always the same, or
+/// What to move something by now, in seconds. Always: a tick's length. Game: a game step's length, always the same, or
 /// in what a tick runs outside its game steps (a held port's link) the game time the tick covers, 0 while paused
 pub fn StepSeconds(self: *const WorldClocks, clock: Clock) f32 {
     return self.mClocks.get(clock).mStepSeconds;

@@ -20,7 +20,7 @@ pub const Clock = WorldClocks.Clock;
 mLength: i64 = std.time.ns_per_s,
 /// Starts over each time it ends (never Done), or ends once
 mRepeat: bool = false,
-/// The clock it goes by: Game for gameplay, Unscaled for what keeps going while the game is paused
+/// The clock it goes by: Game for gameplay, Always for what keeps going while the game is paused
 mClock: Clock = .Game,
 /// How fast it goes compared with its clock: 1 as made, 0.5 half as fast, 0 held still, -1 backwards
 mSpeed: f32 = 1,

@@ -1756,7 +1756,7 @@ fn StartPlayWhenLoaded(self: *EditorProgram, engine_context: *EngineContext) !vo
 }
 
 /// Pauses the game being played, or goes on with it: the same Game clock pause its own scripts set (WorldClocks), so
-/// what goes by the Unscaled clock (input, a pause menu's timers) keeps going, and the game can unpause it. Nothing while
+/// what goes by the Always clock (input, a pause menu's timers) keeps going, and the game can unpause it. Nothing while
 /// stopped: Play starts a fresh world, unpaused. One stepped back or forward goes on from there
 fn TogglePause(self: *EditorProgram, engine_context: *EngineContext) !void {
     if (self.mEditorState != .Play) return;

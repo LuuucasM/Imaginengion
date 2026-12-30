@@ -92,18 +92,18 @@ test "a code timer's handle pauses it, resumes it and changes its speed" {
     try std.testing.expectEqual(@as(i64, S - STEP), held.Left());
 }
 
-test "a code timer on the unscaled clock keeps going while the game is paused" {
+test "a code timer on the always clock keeps going while the game is paused" {
     const tw = try TestWorld.Init();
     defer tw.Deinit();
     const engine_context = tw.mEngineContext;
     const world = &engine_context.mEditorWorld;
 
     const game = try CodeTimers.Start(world, engine_context, .{ .mLength = S }, null);
-    const unscaled = try CodeTimers.Start(world, engine_context, .{ .mLength = S, .mClock = .Unscaled }, null);
+    const always = try CodeTimers.Start(world, engine_context, .{ .mLength = S, .mClock = .Always }, null);
     world.mClocks.SetPaused(true);
     TestClocks.Advance(&world.mClocks, STEP);
     try std.testing.expectEqual(@as(i64, S), game.Left());
-    try std.testing.expectEqual(@as(i64, S - STEP), unscaled.Left());
+    try std.testing.expectEqual(@as(i64, S - STEP), always.Left());
 }
 
 test "a cancelled code timer has gone, and its old handle never reaches the timer made in its place" {

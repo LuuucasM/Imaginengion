@@ -1,8 +1,8 @@
 //! What a world being played does, written once for a built game (GameProgram, on mGameWorld) and for the editor's Play
 //! (EditorProgram, on mSimulateWorld). It goes by fixed ticks, not by passes of the loop: a pass runs the ones that are due
 //! (Run), often none on a fast machine, and draws whatever they left.
-//!   - A tick (Tick) is a fixed length of real time: the player's input, the ports, the UI, timers on the Unscaled clock,
-//!     and the deletes asked for. They keep coming while the game is paused or slowed, so a pause menu works
+//!   - A tick (Tick) is a fixed length of real time: the player's input, the ports, the UI, timers on the Always clock,
+//!     OnAlwaysTick, and the deletes asked for. They keep coming while the game is paused or slowed, so a pause menu works
 //!   - A game step (GameStep) is a fixed length of game time, inside a tick: timers, OnGameTick, physics, animation,
 //!     OnLateGameTick. One a tick at normal speed, fewer in slow motion, more sped up, none while paused (WorldClocks)
 //!
@@ -104,8 +104,9 @@ pub fn Tick(comptime world_type: WorldType, engine_context: *EngineContext, prog
     if (!program.IsPlaying()) return;
     //the links of the action ports still held from an earlier tick, after this tick's presses
     try engine_context.mSystems.RunSystem(ActionInput.RunHeldLinks, engine_context, .{world});
-    //the timers on the Unscaled clock: only that one has moved
+    //the timers on the Always clock: only that one has moved
     try RunTimers(engine_context, world);
+    try RunAlwaysTickScripts(world_type, engine_context);
 
     var steps: u32 = 0;
     clocks.AddGameTime();
@@ -116,7 +117,7 @@ pub fn Tick(comptime world_type: WorldType, engine_context: *EngineContext, prog
     }
     if (steps == 0) {
         //what the input and the timers set off is still seen to: a menu that opened, an event its button sent
-        try ScriptsProcessor.RunSpawnHooks(engine_context, world);
+        try ScriptsProcessor.RunSpawnHooks(engine_context, world, .All);
         try RunSentThings(engine_context, world);
         try ScriptsProcessor.ProcessGameEvents(engine_context, world, .AfterPhysics);
         //in slow motion a press waits for the OnGameTick that reads it. Paused, it isn't kept for when the game goes on
@@ -196,9 +197,22 @@ pub fn RunGameTickScripts(comptime world_type: WorldType, engine_context: *Engin
     _ = try ScriptsProcessor.RunScript(Player, PlayerComponents.OnGameTickScript, world_type, engine_context, .{});
     _ = try ScriptsProcessor.RunScript(Scene, SceneComponents.OnGameTickScript, world_type, engine_context, .{});
     //entities spawned since the last time, every one on the first: OnSpawn before their first OnGameTick
-    try ScriptsProcessor.RunSpawnHooks(engine_context, world);
+    try ScriptsProcessor.RunSpawnHooks(engine_context, world, .All);
     _ = try ScriptsProcessor.RunScript(Entity, EntityComponents.OnGameTickScript, world_type, engine_context, .{});
     try RunSentThings(engine_context, world);
+}
+
+/// The world's OnAlwaysTick scripts, whether or not a game step comes after, in the order of the OnGameTick ones. What they
+/// push and send is seen to with the rest of the tick's: in its first game step, or after with none
+fn RunAlwaysTickScripts(comptime world_type: WorldType, engine_context: *EngineContext) !void {
+    const zone = Tracy.ZoneInit("Always Tick Section", @src());
+    defer zone.Deinit();
+    _ = try ScriptsProcessor.RunScript(GameContext, GameContextComponents.OnAlwaysTickScript, world_type, engine_context, .{});
+    _ = try ScriptsProcessor.RunScript(Player, PlayerComponents.OnAlwaysTickScript, world_type, engine_context, .{});
+    _ = try ScriptsProcessor.RunScript(Scene, SceneComponents.OnAlwaysTickScript, world_type, engine_context, .{});
+    //only these scripts' OnSpawn: the others' waits for the game step, as in a world with none of these
+    try ScriptsProcessor.RunSpawnHooks(engine_context, engine_context.World(world_type), .WithAlwaysTick);
+    _ = try ScriptsProcessor.RunScript(Entity, EntityComponents.OnAlwaysTickScript, world_type, engine_context, .{});
 }
 
 /// The links of the ports code pushed, then the game events sent

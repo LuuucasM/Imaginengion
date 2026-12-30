@@ -38,6 +38,7 @@ const GameEventScript = @import("../ECSComponents/Shared/ScriptTags.zig").GameEv
 const TimerLinkScript = @import("../ECSComponents/Shared/ScriptTags.zig").TimerLinkScript;
 const ActionLinkScript = @import("../ECSComponents/Shared/ScriptTags.zig").ActionLinkScript;
 const OnSpawnScript = EComponents.OnSpawnScript;
+const OnAlwaysTickScript = EComponents.OnAlwaysTickScript;
 const SpawnedScript = EComponents.SpawnedScript;
 const PortRef = @import("../Inputs/ActionInput.zig").PortRef;
 const TimerSystem = @import("../Core/TimerSystem.zig");
@@ -204,7 +205,10 @@ fn ScriptLoop(comptime ObjectType: type, comptime script_type: type, comptime wo
 /// step, in no order anything relies on. The rest (keys, pointer, UI, collisions, game events, starts) run one after
 /// another, since they rely on .Handled stopping the line and on order. In a batch .Handled stops nothing
 fn IsBatched(comptime script_type: type) bool {
-    return script_type.Hook == .OnGameTick or script_type.Hook == .OnLateGameTick;
+    return switch (script_type.Hook) {
+        .OnGameTick, .OnLateGameTick, .OnAlwaysTick => true,
+        else => false,
+    };
 }
 
 /// A loop over one object's own script children of one type, until one hands back .Handled: what it reads is their
@@ -773,18 +777,28 @@ fn RunEndedLinks(comptime ObjectType: type, engine_context: *EngineContext, worl
 /// next round, so a chain of spawns this deep all run before their first OnGameTick. Deeper ones wait for the next pass
 const SPAWN_ROUNDS = 8;
 
+/// Which scripts RunSpawnHooks is for
+pub const SpawnHooksOf = enum {
+    All,
+    /// those with an OnAlwaysTick, which comes before the rest of the tick
+    WithAlwaysTick,
+};
+
 /// Runs OnSpawn once for every entity script child in `world` that hasn't run it yet (EntityOnSpawnScript without
 /// SpawnedScript): the entities spawned since the last pass, and on the first pass every entity in the scenes. Each
 /// is marked SpawnedScript before its hook runs, so it never runs again, even when the hook fails. Once a pass, right
 /// before the entities' OnGameTick, so anything spawned by the game context, the players, the scenes or a timer this pass
-/// runs OnSpawn first. One after another, top scene first, like the start hooks
-pub fn RunSpawnHooks(engine_context: *EngineContext, world: *WorldManager) !void {
+/// runs OnSpawn first. One after another, top scene first, like the start hooks. Those of scripts with an OnAlwaysTick
+/// (`of`) are run before that
+pub fn RunSpawnHooks(engine_context: *EngineContext, world: *WorldManager, comptime of: SpawnHooksOf) !void {
     if (comptime !ScriptAsset.HookIsUsed(Entity, .OnSpawn)) return;
+    if (comptime of == .WithAlwaysTick and !ScriptAsset.HookIsUsed(Entity, .OnAlwaysTick)) return;
+    if (of == .WithAlwaysTick and world.NumEntitiesWith(OnAlwaysTickScript) == 0) return;
     //which have run, so a round can't run one again while its mark is still waiting to land (a run inside another)
     var ran: std.AutoHashMapUnmanaged(Entity.Type, void) = .empty;
     for (0..SPAWN_ROUNDS) |_| {
         //each round its own system run, so what one spawned has landed for the next to find
-        const count = try engine_context.mSystems.RunSystem(SpawnHooksLoop, engine_context, .{ world, &ran });
+        const count = try engine_context.mSystems.RunSystem(SpawnHooksLoop, engine_context, .{ world, &ran, of });
         if (count == 0) return;
     }
 }
@@ -793,7 +807,7 @@ pub fn RunSpawnHooks(engine_context: *EngineContext, world: *WorldManager) !void
 const SpawnHooksLoop = struct {
     pub const Name = "ScriptsProcessor::RunSpawnHooks";
 
-    pub fn Run(engine_context: *EngineContext, world: *WorldManager, ran: *std.AutoHashMapUnmanaged(Entity.Type, void)) !usize {
+    pub fn Run(engine_context: *EngineContext, world: *WorldManager, ran: *std.AutoHashMapUnmanaged(Entity.Type, void), of: SpawnHooksOf) !usize {
         const scratch = world.Scratch();
         const manager = world.GetManager(Entity);
         const OnSpawnQuery = GroupQuery{ .Component = OnSpawnScript };
@@ -804,8 +818,9 @@ const SpawnHooksLoop = struct {
         var count: usize = 0;
         for (script_ids.items) |script_id| {
             if (!manager.mECSManager.IsActiveEntity(script_id)) continue;
-            if ((try ran.getOrPut(scratch, script_id)).found_existing) continue;
             const script = Entity{ .mID = script_id, .mManager = world };
+            if (of == .WithAlwaysTick and !script.HasComponent(OnAlwaysTickScript)) continue;
+            if ((try ran.getOrPut(scratch, script_id)).found_existing) continue;
             _ = try script.AddComponent(engine_context, SpawnedScript{});
             count += 1;
 

@@ -31,6 +31,14 @@ pub fn OnSceneStart(self: *Script, engine_context: *IM.EngineContext, owner: IM.
 //    return .Continue;
 //}
 
+//60 times a second, also while the game is paused or in slow motion, before the scene's entities': only for what has to keep moving then, like a
+//menu, a fade or a loading screen. Anything of the game itself goes in OnGameTick, or pausing won't stop it
+//owner.AlwaysStep() is how long it is between two of them, in seconds. For presses use an action link or a pointer event
+//pub fn OnAlwaysTick(self: *Script, engine_context: *IM.EngineContext, owner: IM.SceneLayer) !IM.ScriptResult {
+//    _ = .{ self, engine_context, owner };
+//    return .Continue;
+//}
+
 //Game events: import one by its file name, send it with owner.GetWorld().Emit(engine_context, ScoreEvent{}), and handle
 //it with a function of any name whose last parameter is it
 //const ScoreEvent = @import("ScoreEvent");

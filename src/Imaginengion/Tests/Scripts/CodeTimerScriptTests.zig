@@ -203,10 +203,10 @@ test "After and Every start a timer that remembers its script and its function" 
     try std.testing.expectEqual(script.mID, call.mScript);
     try std.testing.expectEqual(CodeTimerFns.NameHash("Explode"), call.mFnHash);
 
-    const ticker = try entity.Every(engine_context, bomb, Timer.Seconds(0.5), .Tick, .{ .Clock = .Unscaled });
+    const ticker = try entity.Every(engine_context, bomb, Timer.Seconds(0.5), .Tick, .{ .Clock = .Always });
     const tick = world_manager.mCodeTimers.mECSManager.GetComponent(CodeTimerComponent, ticker.mID).?;
     try std.testing.expect(tick.mTimer.mRepeat);
-    try std.testing.expectEqual(Timer.Clock.Unscaled, tick.mTimer.mClock);
+    try std.testing.expectEqual(Timer.Clock.Always, tick.mTimer.mClock);
     try std.testing.expectEqual(CodeTimerFns.NameHash("Tick"), CallOf(ticker).mFnHash);
 }
 

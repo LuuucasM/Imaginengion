@@ -1,5 +1,5 @@
 //! Which of a world's timers (TimerComponent) ended now: each one's EndedBetween over the stretch its clock last moved
-//! (WorldClocks). Nothing is written to the timers. Run at the start of each tick, for the ones on the Unscaled clock, and
+//! (WorldClocks). Nothing is written to the timers. Run at the start of each tick, for the ones on the Always clock, and
 //! at the start of each game step, before the OnGameTick scripts, for the ones on the Game clock (Programs/GameTick.zig):
 //!     const ended = try engine_context.mSystems.RunSystem(TimerSystem, engine_context, .{world});
 //! What it hands back is in the world's Scratch, so it is gone by the next pass of the loop.

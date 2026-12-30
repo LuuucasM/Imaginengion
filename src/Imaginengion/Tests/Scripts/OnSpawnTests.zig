@@ -132,7 +132,7 @@ const TestWorld = struct {
     /// One pass's entity scripts, as the game's loop runs them: OnSpawn, then OnGameTick
     fn Pass(self: *TestWorld) !void {
         const engine_context = self.mEngineContext;
-        try ScriptsProcessor.RunSpawnHooks(engine_context, &engine_context.mGameWorld);
+        try ScriptsProcessor.RunSpawnHooks(engine_context, &engine_context.mGameWorld, .All);
         _ = try ScriptsProcessor.RunScript(Entity, OnGameTickScript, .Game, engine_context, .{});
     }
 };

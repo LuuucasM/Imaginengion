@@ -179,7 +179,7 @@ test "a key pressed between two ticks is in the newest one, which is run again" 
     try std.testing.expectEqual(@as(u64, 3), clocks.mTick);
     try std.testing.expectEqual(@as(u64, 3), clocks.mGameStep);
     try std.testing.expect(TestGame.IsDown(game.mPort));
-    try std.testing.expectEqual(clocks.Now(.Unscaled), TestGame.WentDownAt(game.mPort));
+    try std.testing.expectEqual(clocks.Now(.Always), TestGame.WentDownAt(game.mPort));
     try std.testing.expectEqual(@as(usize, 0), game.mInput.mEntries.items.len);
     //once: the next pass has nothing new
     try game.Pass(SHORT, 0);

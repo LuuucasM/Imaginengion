@@ -21,7 +21,7 @@ const WorldRandom = @This();
 const Part = enum(u64) {
     /// the seed being set
     Seed,
-    /// what is in a tick but in none of its game steps: the input, the timers on the Unscaled clock
+    /// what is in a tick but in none of its game steps: the input, the timers on the Always clock
     Tick,
     Step,
 };

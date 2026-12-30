@@ -1,7 +1,7 @@
 //! Plays one of a .flip file's animations (SpriteAnimAsset) on its entity: the sprite animation system
 //! (Animation/SpriteAnimSystem.zig) sets the entity's SurfaceComponent's UVs to the frame that is showing each pass.
 //! How far in it is is a timer (Core/Timer.zig) on one of its world's clocks, so pausing or slowing the game does the
-//! same to it, and one on the Unscaled clock keeps going while the game is paused.
+//! same to it, and one on the Always clock keeps going while the game is paused.
 //!
 //! Play, Restart, Stop, the inspector and loading only set what it should be doing (mSpeed, mLoop, mPlaying, mClock,
 //! mRestart): a timer needs its clock's reading to start over, stop or change speed, which the component can't look
@@ -67,7 +67,7 @@ mSpeed: f32 = 1,
 mLoop: bool = true,
 /// Whether it moves on. Turned off when what doesn't loop reaches its end
 mPlaying: bool = true,
-/// The world clock it goes by: Game, or Unscaled to keep going while the game is paused
+/// The world clock it goes by: Game, or Always to keep going while the game is paused
 mClock: Timer.Clock = .Game,
 /// It is to start over on the next pass (Play, Restart). Set as made and loaded, so it starts when the pass first sees
 /// it, on its world's clock

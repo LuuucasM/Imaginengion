@@ -93,9 +93,9 @@ test "a timer starts on its world's clock when added, and saves only its setting
         //added 5 s into the game: it starts there, not at 0
         world.RunFor(5);
         const object = try world.New(obj_t, false);
-        _ = try object.AddComponent(engine_context, TimerComponent{ .mTimer = .{ .mLength = Timer.Seconds(1.5), .mRepeat = true, .mClock = .Unscaled } });
+        _ = try object.AddComponent(engine_context, TimerComponent{ .mTimer = .{ .mLength = Timer.Seconds(1.5), .mRepeat = true, .mClock = .Always } });
         const timer = object.GetComponent(TimerComponent).?.mTimer;
-        try std.testing.expectEqual(@as(i64, 0), timer.Elapsed(clocks.Now(.Unscaled)));
+        try std.testing.expectEqual(@as(i64, 0), timer.Elapsed(clocks.Now(.Always)));
 
         const path = try world.FilePath(FileName(obj_t));
         try TextSerializer.SerializeECSObject(engine_context, object, path);
@@ -107,12 +107,12 @@ test "a timer starts on its world's clock when added, and saves only its setting
         const loaded_timer = loaded.GetComponent(TimerComponent).?.mTimer;
         try std.testing.expectEqual(Timer.Seconds(1.5), loaded_timer.mLength);
         try std.testing.expect(loaded_timer.mRepeat);
-        try std.testing.expectEqual(Timer.Clock.Unscaled, loaded_timer.mClock);
-        try std.testing.expectEqual(@as(i64, 0), loaded_timer.Elapsed(clocks.Now(.Unscaled)));
+        try std.testing.expectEqual(Timer.Clock.Always, loaded_timer.mClock);
+        try std.testing.expectEqual(@as(i64, 0), loaded_timer.Elapsed(clocks.Now(.Always)));
 
         //and goes on with the clock
         world.RunFor(1);
-        try std.testing.expectEqual(@as(i64, S), loaded.GetComponent(TimerComponent).?.mTimer.Elapsed(clocks.Now(.Unscaled)));
+        try std.testing.expectEqual(@as(i64, S), loaded.GetComponent(TimerComponent).?.mTimer.Elapsed(clocks.Now(.Always)));
     }
 }
 

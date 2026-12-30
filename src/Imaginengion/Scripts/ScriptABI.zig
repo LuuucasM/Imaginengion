@@ -72,6 +72,9 @@ pub const Hook = enum(u8) {
     OnGameTick,
     /// once a game step, after the physics and the animations: where everything ended up
     OnLateGameTick,
+    /// once a tick, 60 times a second of real time (TickRates), also while the game is paused, and as often in slow motion: for
+    /// what has to keep moving then, a menu or a loading screen. After the tick's input, before its game step
+    OnAlwaysTick,
     /// the owner's collider started touching another
     OnCollisionBegin,
     /// the owner's collider stopped touching another
@@ -94,19 +97,19 @@ pub const Hook = enum(u8) {
     pub fn Takes(self: Hook, owner: OwnerKind) bool {
         return switch (owner) {
             .Entity => switch (self) {
-                .OnGameTick, .OnLateGameTick, .OnCollisionBegin, .OnCollisionEnd, .OnPreSolve, .OnPointerEvent, .OnUIEvent, .OnSpawn => true,
+                .OnGameTick, .OnLateGameTick, .OnAlwaysTick, .OnCollisionBegin, .OnCollisionEnd, .OnPreSolve, .OnPointerEvent, .OnUIEvent, .OnSpawn => true,
                 else => false,
             },
             .Scene => switch (self) {
-                .OnGameTick, .OnLateGameTick, .OnSceneStart => true,
+                .OnGameTick, .OnLateGameTick, .OnAlwaysTick, .OnSceneStart => true,
                 else => false,
             },
             .Player => switch (self) {
-                .OnGameTick, .OnLateGameTick => true,
+                .OnGameTick, .OnLateGameTick, .OnAlwaysTick => true,
                 else => false,
             },
             .GameContext => switch (self) {
-                .OnGameTick, .OnLateGameTick, .OnGameStart => true,
+                .OnGameTick, .OnLateGameTick, .OnAlwaysTick, .OnGameStart => true,
                 else => false,
             },
         };
@@ -115,7 +118,7 @@ pub const Hook = enum(u8) {
     /// What the hook is handed after (self, engine context, owner), as the script writes it
     pub fn Params(comptime self: Hook) []const type {
         return switch (self) {
-            .OnGameTick, .OnLateGameTick, .OnSceneStart, .OnGameStart, .OnSpawn => &.{},
+            .OnGameTick, .OnLateGameTick, .OnAlwaysTick, .OnSceneStart, .OnGameStart, .OnSpawn => &.{},
             //the other entity, and the contact as the owner sees it
             .OnCollisionBegin, .OnCollisionEnd => &.{ Entity, *const CollisionInfo },
             //the contact can be switched off through the info

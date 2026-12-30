@@ -15,7 +15,7 @@ pub const NullObject: Type = std.math.maxInt(Type);
 
 /// How a timer started from code (owner.After, owner.Every) runs
 pub const Options = struct {
-    /// Game for gameplay, Unscaled for what keeps going while the game is paused (a pause menu's)
+    /// Game for gameplay, Always for what keeps going while the game is paused (a pause menu's)
     Clock: Timer.Clock = .Game,
 };
 

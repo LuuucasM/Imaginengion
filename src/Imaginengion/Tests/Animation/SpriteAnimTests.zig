@@ -110,24 +110,24 @@ test "an animation goes by its world's clock: one that loops wraps round, one th
     try std.testing.expect(!once.IsStopped());
 }
 
-test "pausing the game holds an animation on the Game clock, one on the Unscaled clock goes on" {
+test "pausing the game holds an animation on the Game clock, one on the Always clock goes on" {
     var clocks: WorldClocks = .{};
     var game: SpriteAnimComponent = .{};
-    var unscaled: SpriteAnimComponent = .{ .mClock = .Unscaled };
+    var always: SpriteAnimComponent = .{ .mClock = .Always };
     _ = game.Update(&clocks, 1000);
-    _ = unscaled.Update(&clocks, 1000);
+    _ = always.Update(&clocks, 1000);
 
     clocks.SetPaused(true);
     TestClocks.Advance(&clocks, 100 * ms);
     try std.testing.expectEqual(@as(u32, 0), game.Update(&clocks, 1000));
-    try std.testing.expectEqual(@as(u32, 100), unscaled.Update(&clocks, 1000));
+    try std.testing.expectEqual(@as(u32, 100), always.Update(&clocks, 1000));
 
     //slow motion
     clocks.SetPaused(false);
     clocks.SetScale(0.5);
     TestClocks.Advance(&clocks, 100 * ms);
     try std.testing.expectEqual(@as(u32, 50), game.Update(&clocks, 1000));
-    try std.testing.expectEqual(@as(u32, 200), unscaled.Update(&clocks, 1000));
+    try std.testing.expectEqual(@as(u32, 200), always.Update(&clocks, 1000));
 }
 
 test "a speed change, a stop or another clock carries on from the frame it is on" {
@@ -152,11 +152,11 @@ test "a speed change, a stop or another clock carries on from the frame it is on
     TestClocks.Advance(&clocks, 100 * ms);
     try std.testing.expectEqual(@as(u32, 500), anim.Update(&clocks, 1000));
 
-    //the game paused, so the two clocks read differently: onto the Unscaled one, from the same point
+    //the game paused, so the two clocks read differently: onto the Always one, from the same point
     clocks.SetPaused(true);
     TestClocks.Advance(&clocks, 100 * ms);
     try std.testing.expectEqual(@as(u32, 500), anim.Update(&clocks, 1000));
-    anim.mClock = .Unscaled;
+    anim.mClock = .Always;
     try std.testing.expectEqual(@as(u32, 500), anim.Update(&clocks, 1000));
     TestClocks.Advance(&clocks, 100 * ms);
     try std.testing.expectEqual(@as(u32, 700), anim.Update(&clocks, 1000));
@@ -234,13 +234,13 @@ test "a sprite animation is saved with its animation by name and read back" {
     anim.Play("Flap");
     anim.mSpeed = -1.5;
     anim.mLoop = false;
-    anim.mClock = .Unscaled;
+    anim.mClock = .Always;
 
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
     var write_stream: std.json.Stringify = .{ .writer = &out.writer };
     try write_stream.write(anim);
-    try std.testing.expectEqualStrings("{\"File\":null,\"Anim\":\"Flap\",\"Speed\":-1.5,\"Loop\":false,\"Playing\":true,\"Clock\":\"Unscaled\"}", out.written());
+    try std.testing.expectEqualStrings("{\"File\":null,\"Anim\":\"Flap\",\"Speed\":-1.5,\"Loop\":false,\"Playing\":true,\"Clock\":\"Always\"}", out.written());
 
     const parsed = try std.json.parseFromSlice(SpriteAnimComponent, std.testing.allocator, out.written(), .{});
     defer parsed.deinit();
@@ -248,7 +248,7 @@ test "a sprite animation is saved with its animation by name and read back" {
     try std.testing.expectEqual(SpriteAnimAsset.NameHash("Flap"), parsed.value.mHash);
     try std.testing.expectEqual(@as(f32, -1.5), parsed.value.mSpeed);
     try std.testing.expect(!parsed.value.mLoop);
-    try std.testing.expectEqual(WorldClocks.Clock.Unscaled, parsed.value.mClock);
+    try std.testing.expectEqual(WorldClocks.Clock.Always, parsed.value.mClock);
     //a loaded one starts over when it is first seen
     try std.testing.expect(parsed.value.mRestart);
     try std.testing.expect(!parsed.value.mFile.IsIDValid());

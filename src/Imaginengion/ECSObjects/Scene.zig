@@ -95,6 +95,7 @@ pub const SetName = Core.SetName;
 pub const PlayAudio = Core.PlayAudio;
 pub const StopAudio = Core.StopAudio;
 pub const GameStep = Core.GameStep;
+pub const AlwaysStep = Core.AlwaysStep;
 pub const IsKeyHeld = Core.IsKeyHeld;
 pub const IsMouseHeld = Core.IsMouseHeld;
 pub const MouseMoved = Core.MouseMoved;

@@ -299,6 +299,11 @@ pub fn Core(comptime Self: type) type {
             return self.GetWorld().mClocks.StepSeconds(.Game);
         }
 
+        /// How long a tick is, in seconds: the dt for OnAlwaysTick, the same whether or not the game is paused or slowed
+        pub fn AlwaysStep(self: Self) f32 {
+            return self.GetWorld().mClocks.StepSeconds(.Always);
+        }
+
         /// Whether a key is held for the game, by this tick's input: not one being typed into a text field, nor one the
         /// editor took. For a key the player can pick, use an action port (ActionComponent) instead. Never
         /// engine_context.mInputManager in a game: that is this machine's keyboard as it is now, which a replay hasn't got

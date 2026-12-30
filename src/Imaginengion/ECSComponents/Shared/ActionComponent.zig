@@ -66,7 +66,7 @@ mStarted: bool = false,
 mEnded: bool = false,
 /// Whether it went down in this tick: its links have run for it already (ActionInput.RunHeldLinks)
 mDownThisTick: bool = false,
-/// When it last went down, on its world's Unscaled clock (WorldClocks, ns), so input keeps time while the game is paused
+/// When it last went down, on its world's Always clock (WorldClocks, ns), so input keeps time while the game is paused
 mStartTime: i64 = 0,
 /// The player whose input pushed it last, none when it was something else (an AI, a UI button)
 mDriver: Player = .uninit,
@@ -97,7 +97,7 @@ pub fn Is(self: *const ActionComponent, comptime value: anytype) bool {
     return self.Id() == ActionId.Of(value);
 }
 
-/// Pushes it down (`on`) or lets it up, at `now` on its world's Unscaled clock, by `driver` (a player, or .uninit for
+/// Pushes it down (`on`) or lets it up, at `now` on its world's Always clock, by `driver` (a player, or .uninit for
 /// anything else). Pushing it the way it already is changes nothing but who drove it
 pub fn Push(self: *ActionComponent, on: bool, now: i64, driver: Player) void {
     self.mDriver = driver;
@@ -132,7 +132,7 @@ pub fn IsHeld(self: *const ActionComponent) bool {
     return self.mOn;
 }
 
-/// How long it has been held at `now` on its world's Unscaled clock, in ns. 0 while it isn't held
+/// How long it has been held at `now` on its world's Always clock, in ns. 0 while it isn't held
 pub fn HeldFor(self: *const ActionComponent, now: i64) i64 {
     return if (self.mOn) now - self.mStartTime else 0;
 }

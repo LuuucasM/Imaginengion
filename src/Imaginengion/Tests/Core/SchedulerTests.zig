@@ -70,20 +70,20 @@ test "the stats are refreshed on the first pass, then every STATS_REFRESH_SECOND
 
 const TICK_NS = std.time.ns_per_s / 60;
 
-test "a tick moves the Unscaled clock, a game step the Game clock, and each stands still while the other moves" {
+test "a tick moves the Always clock, a game step the Game clock, and each stands still while the other moves" {
     var clocks: WorldClocks = .{};
     clocks.BeginTick();
-    try std.testing.expectEqual(@as(i64, TICK_NS), clocks.Now(.Unscaled));
-    try std.testing.expectEqual(@as(i64, 0), clocks.LastNow(.Unscaled));
+    try std.testing.expectEqual(@as(i64, TICK_NS), clocks.Now(.Always));
+    try std.testing.expectEqual(@as(i64, 0), clocks.LastNow(.Always));
     try std.testing.expectEqual(@as(i64, 0), clocks.Now(.Game));
 
     clocks.AddGameTime();
     try std.testing.expect(clocks.NextStep());
     try std.testing.expectEqual(@as(i64, TICK_NS), clocks.Now(.Game));
     try std.testing.expectEqual(@as(i64, 0), clocks.LastNow(.Game));
-    try std.testing.expectEqual(clocks.Now(.Unscaled), clocks.LastNow(.Unscaled));
+    try std.testing.expectEqual(clocks.Now(.Always), clocks.LastNow(.Always));
     try std.testing.expectEqual(STEP_SECONDS, clocks.StepSeconds(.Game));
-    try std.testing.expectEqual(STEP_SECONDS, clocks.StepSeconds(.Unscaled));
+    try std.testing.expectEqual(STEP_SECONDS, clocks.StepSeconds(.Always));
     try std.testing.expect(!clocks.NextStep());
 
     clocks.BeginTick();
@@ -95,19 +95,19 @@ test "a tick moves the Unscaled clock, a game step the Game clock, and each stan
     for (std.enums.values(WorldClocks.Clock)) |clock| try std.testing.expectEqual(@as(i64, 3600 * std.time.ns_per_s), clocks.Now(clock));
 }
 
-test "a paused game's Game clock stands still while the Unscaled clock moves on" {
+test "a paused game's Game clock stands still while the Always clock moves on" {
     var clocks: WorldClocks = .{};
     clocks.SetPaused(true);
     TestClocks.Advance(&clocks, TestClocks.QUARTER);
     try std.testing.expectEqual(@as(i64, 0), clocks.Now(.Game));
     try std.testing.expectEqual(@as(f32, 0), clocks.StepSeconds(.Game));
-    try std.testing.expectEqual(TestClocks.QUARTER, clocks.Now(.Unscaled));
+    try std.testing.expectEqual(TestClocks.QUARTER, clocks.Now(.Always));
 
     //going on is from there, without the paused time
     clocks.SetPaused(false);
     TestClocks.Advance(&clocks, TestClocks.QUARTER);
     try std.testing.expectEqual(TestClocks.QUARTER, clocks.Now(.Game));
-    try std.testing.expectEqual(2 * TestClocks.QUARTER, clocks.Now(.Unscaled));
+    try std.testing.expectEqual(2 * TestClocks.QUARTER, clocks.Now(.Always));
 }
 
 test "at another speed the game steps are as long, and only come more or less often" {
@@ -142,15 +142,15 @@ test "a step that pauses the game is the last one of its tick" {
     try std.testing.expect(!clocks.NextStep());
 }
 
-test "a timer on the Game clock doesn't end while the game is paused, one on the Unscaled clock does" {
+test "a timer on the Game clock doesn't end while the game is paused, one on the Always clock does" {
     var clocks: WorldClocks = .{};
     const game_timer = Timer.Init(clocks.Now(.Game), TICK_NS, false, .Game);
-    const unscaled_timer = Timer.Init(clocks.Now(.Unscaled), TICK_NS, false, .Unscaled);
+    const always_timer = Timer.Init(clocks.Now(.Always), TICK_NS, false, .Always);
     clocks.SetPaused(true);
     TestClocks.Tick(&clocks);
     try std.testing.expect(!game_timer.EndedBetween(clocks.LastNow(.Game), clocks.Now(.Game)));
     try std.testing.expect(!game_timer.Done(clocks.Now(.Game)));
-    try std.testing.expect(unscaled_timer.EndedBetween(clocks.LastNow(.Unscaled), clocks.Now(.Unscaled)));
+    try std.testing.expect(always_timer.EndedBetween(clocks.LastNow(.Always), clocks.Now(.Always)));
 }
 
 test "a game starting over is unpaused at speed 1" {

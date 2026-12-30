@@ -28,11 +28,13 @@ const ScriptABI = @import("../../Scripts/ScriptABI.zig");
 const ScriptExport = @import("../../Scripts/ScriptExport.zig");
 const ScriptValues = @import("../../Scripts/ScriptValues.zig");
 
-const Ran = enum { Input, Fuse, GameTick, LateGameTick };
+const Ran = enum { Input, Fuse, AlwaysTick, GameTick, LateGameTick };
 
 /// What ran, in order. One script and one program write to it, never at once
 var gRan: [64]Ran = undefined;
 var gRanCount: usize = 0;
+/// Whether OnAlwaysTick is noted: the tests of the rest are clearer without
+var gNotesAlways: bool = false;
 
 fn Note(ran: Ran) void {
     gRan[gRanCount] = ran;
@@ -52,6 +54,11 @@ const Recorder = struct {
     mBefore: f32 = 0,
     mAfter: f32 = 0,
     mWantsLock: bool = false,
+    /// OnAlwaysTick: how many there were, the time they say went by, and whether OnSpawn had run before the first
+    mAlways: u32 = 0,
+    mAlwaysSeconds: f32 = 0,
+    mSpawned: bool = false,
+    mSpawnedFirst: bool = false,
 
     pub fn OnGameTick(self: *Recorder, engine_context: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
         Note(.GameTick);
@@ -64,6 +71,19 @@ const Recorder = struct {
     pub fn OnLateGameTick(self: *Recorder, _: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
         Note(.LateGameTick);
         self.mAfter = HeightOf(owner);
+        return .Continue;
+    }
+
+    pub fn OnAlwaysTick(self: *Recorder, _: *EngineContext, owner: Entity) !ScriptABI.ScriptResult {
+        if (gNotesAlways) Note(.AlwaysTick);
+        if (self.mAlways == 0) self.mSpawnedFirst = self.mSpawned;
+        self.mAlways += 1;
+        self.mAlwaysSeconds += owner.AlwaysStep();
+        return .Continue;
+    }
+
+    pub fn OnSpawn(self: *Recorder, _: *EngineContext, _: Entity) !ScriptABI.ScriptResult {
+        self.mSpawned = true;
         return .Continue;
     }
 
@@ -207,11 +227,11 @@ test "the editor's played world runs in the same order" {
     try ExpectOrder(.Simulate);
 }
 
-test "paused, the input and Unscaled timers go on and the game doesn't, and a press then isn't kept for after" {
+test "paused, the input and Always timers go on and the game doesn't, and a press then isn't kept for after" {
     const game = try TestGame(.Game).Init();
     defer game.Deinit();
     game.mPause = true;
-    _ = try game.mBody.After(game.mEngineContext, game.mRecorder, Timer.Seconds(0.001), .Fuse, .{ .Clock = .Unscaled });
+    _ = try game.mBody.After(game.mEngineContext, game.mRecorder, Timer.Seconds(0.001), .Fuse, .{ .Clock = .Always });
     game.mPress = true;
     try game.Pass(TICK);
     try ExpectRan(&.{ .Input, .Fuse });
@@ -225,6 +245,31 @@ test "paused, the input and Unscaled timers go on and the game doesn't, and a pr
     try game.Pass(TICK);
     try ExpectRan(&.{ .Input, .GameTick, .LateGameTick });
     try std.testing.expectEqual(@as(u32, 0), game.mRecorder.mPresses);
+}
+
+test "OnAlwaysTick runs once every tick, before the game steps, however fast the game goes and while it is paused" {
+    const game = try TestGame(.Game).Init();
+    defer game.Deinit();
+    gNotesAlways = true;
+    defer gNotesAlways = false;
+    const recorder = game.mRecorder;
+    _ = try game.mBody.After(game.mEngineContext, recorder, Timer.Seconds(0.001), .Fuse, .{ .Clock = .Always });
+
+    game.mPause = true;
+    try game.Pass(TICK);
+    try ExpectRan(&.{ .Input, .Fuse, .AlwaysTick });
+    try std.testing.expect(recorder.mSpawnedFirst);
+    game.mPause = false;
+    try game.Pass(TICK);
+    try ExpectRan(&.{ .Input, .AlwaysTick, .GameTick, .LateGameTick });
+    game.World().mClocks.SetScale(0.5);
+    try game.Pass(2 * TICK);
+    try ExpectRan(&.{ .Input, .AlwaysTick, .Input, .AlwaysTick, .GameTick, .LateGameTick });
+    game.World().mClocks.SetScale(2);
+    try game.Pass(TICK);
+    try ExpectRan(&.{ .Input, .AlwaysTick, .GameTick, .LateGameTick, .GameTick, .LateGameTick });
+    try std.testing.expectEqual(@as(u32, 5), recorder.mAlways);
+    try std.testing.expectApproxEqAbs(@as(f32, 5.0 / 60.0), recorder.mAlwaysSeconds, 0.0001);
 }
 
 test "a press is read by exactly one OnGameTick, however often they come" {

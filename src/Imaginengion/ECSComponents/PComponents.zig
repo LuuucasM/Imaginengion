@@ -18,6 +18,7 @@ pub const TmplRefComponent = @import("Shared/TmplRefComponent.zig");
 const ScriptTags = @import("Shared/ScriptTags.zig");
 pub const OnGameTickScript = ScriptTags.PlayerOnGameTickScript;
 pub const OnLateGameTickScript = ScriptTags.PlayerOnLateGameTickScript;
+pub const OnAlwaysTickScript = ScriptTags.PlayerOnAlwaysTickScript;
 pub const UntypedScriptTag = ScriptTags.UntypedScriptTag;
 pub const GameEventScript = ScriptTags.GameEventScript;
 pub const TimerLinkScript = ScriptTags.TimerLinkScript;
@@ -43,6 +44,7 @@ pub const ComponentsList = [_]type{
     //Scripts
     OnGameTickScript,
     OnLateGameTickScript,
+    OnAlwaysTickScript,
     UntypedScriptTag,
     GameEventScript,
     TimerLinkScript,
@@ -87,6 +89,7 @@ pub const SerializeList = [_]type{
 pub const ScriptsList = [_]type{
     OnGameTickScript,
     OnLateGameTickScript,
+    OnAlwaysTickScript,
 };
 
 pub const EComponents = enum(u16) {
@@ -107,6 +110,7 @@ pub const EComponents = enum(u16) {
     ScriptComponent = ListInd(&ComponentsList, ScriptComponent),
     OnGameTickScript = ListInd(&ComponentsList, OnGameTickScript),
     OnLateGameTickScript = ListInd(&ComponentsList, OnLateGameTickScript),
+    OnAlwaysTickScript = ListInd(&ComponentsList, OnAlwaysTickScript),
     UntypedScriptTag = ListInd(&ComponentsList, UntypedScriptTag),
     GameEventScript = ListInd(&ComponentsList, GameEventScript),
     TimerLinkScript = ListInd(&ComponentsList, TimerLinkScript),

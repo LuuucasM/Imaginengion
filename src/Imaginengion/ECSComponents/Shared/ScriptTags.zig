@@ -22,6 +22,15 @@ pub const EntityOnLateGameTickScript = struct {
     pub fn Deinit(_: *EntityOnLateGameTickScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
+/// Runs once a tick, whether or not the game is paused or slowed: for what has to keep moving then, like a menu or a
+/// loading screen. After the tick's input and before its game step, and after the scenes' always ticks
+pub const EntityOnAlwaysTickScript = struct {
+    pub const Editable: bool = false;
+    pub const Name: []const u8 = "EntityOnAlwaysTickScript";
+    pub const Hook: ScriptHook = .OnAlwaysTick;
+    pub fn Deinit(_: *EntityOnAlwaysTickScript, _: *EngineContext, _: std.mem.Allocator) void {}
+};
+
 /// Runs once for the owner when it comes into the running game, before its first OnGameTick: when it is spawned (a
 /// template's copy, an entity made from code), and for every entity already in the scenes when the game starts. See
 /// ScriptsProcessor.RunSpawnHooks, which marks each script child it has run with SpawnedScript
@@ -152,6 +161,14 @@ pub const SceneOnLateGameTickScript = struct {
     pub fn Deinit(_: *SceneOnLateGameTickScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
+/// EntityOnAlwaysTickScript for a scene: after the players' always ticks and before the entities'
+pub const SceneOnAlwaysTickScript = struct {
+    pub const Editable: bool = false;
+    pub const Name: []const u8 = "SceneOnAlwaysTickScript";
+    pub const Hook: ScriptHook = .OnAlwaysTick;
+    pub fn Deinit(_: *SceneOnAlwaysTickScript, _: *EngineContext, _: std.mem.Allocator) void {}
+};
+
 //PLAYER SCRIPTS
 /// Runs once a game step for each player, after the game context's OnGameTick scripts and before the scenes'
 pub const PlayerOnGameTickScript = struct {
@@ -167,6 +184,14 @@ pub const PlayerOnLateGameTickScript = struct {
     pub const Name: []const u8 = "PlayerOnLateGameTickScript";
     pub const Hook: ScriptHook = .OnLateGameTick;
     pub fn Deinit(_: *PlayerOnLateGameTickScript, _: *EngineContext, _: std.mem.Allocator) void {}
+};
+
+/// EntityOnAlwaysTickScript for a player: after the game context's always ticks and before the scenes'
+pub const PlayerOnAlwaysTickScript = struct {
+    pub const Editable: bool = false;
+    pub const Name: []const u8 = "PlayerOnAlwaysTickScript";
+    pub const Hook: ScriptHook = .OnAlwaysTick;
+    pub fn Deinit(_: *PlayerOnAlwaysTickScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };
 
 //GAME CONTEXT SCRIPTS
@@ -193,4 +218,12 @@ pub const GameContextOnLateGameTickScript = struct {
     pub const Name: []const u8 = "GameContextOnLateGameTickScript";
     pub const Hook: ScriptHook = .OnLateGameTick;
     pub fn Deinit(_: *GameContextOnLateGameTickScript, _: *EngineContext, _: std.mem.Allocator) void {}
+};
+
+/// EntityOnAlwaysTickScript for the game context, first of all the always ticks
+pub const GameContextOnAlwaysTickScript = struct {
+    pub const Editable: bool = false;
+    pub const Name: []const u8 = "GameContextOnAlwaysTickScript";
+    pub const Hook: ScriptHook = .OnAlwaysTick;
+    pub fn Deinit(_: *GameContextOnAlwaysTickScript, _: *EngineContext, _: std.mem.Allocator) void {}
 };

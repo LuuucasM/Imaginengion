@@ -27,6 +27,14 @@ pub fn OnGameTick(self: *Script, engine_context: *IM.EngineContext, owner: IM.Pl
 //    return .Continue;
 //}
 
+//60 times a second, also while the game is paused or in slow motion: only for what has to keep moving then, like a
+//menu, a fade or a loading screen. Anything of the game itself goes in OnGameTick, or pausing won't stop it
+//owner.AlwaysStep() is how long it is between two of them, in seconds. For presses use an action link or a pointer event
+//pub fn OnAlwaysTick(self: *Script, engine_context: *IM.EngineContext, owner: IM.Player) !IM.ScriptResult {
+//    _ = .{ self, engine_context, owner };
+//    return .Continue;
+//}
+
 //an action link's function (mPause above): when its port fires, for the player whose input it was (.uninit for a push
 //from code). .Handled keeps a press from the ports after this one
 //pub fn Pause(self: *Script, engine_context: *IM.EngineContext, owner: IM.Player, player: IM.Player) !IM.ScriptResult {

@@ -236,7 +236,7 @@ pub fn Build(engine_context: *EngineContext, bar: Entity) !EditorMenuBar {
     _ = try self.Add(engine_context, editor, "UI Theme...", item_options, .PickTheme);
     const play_menu = try Widgets.Submenu(engine_context, editor, "Play Menu");
     self.mPlayStop = try self.Add(engine_context, play_menu, PLAY_STOP, .{ .Shortcut = EditorShortcuts.Text(.PlayStop) }, .PlayStop);
-    //the same pause a game's own scripts set: what goes by the Unscaled clock (input, a pause menu) keeps going
+    //the same pause a game's own scripts set: what goes by the Always clock (input, a pause menu) keeps going
     self.mPause = try self.Add(engine_context, play_menu, "Pause Game", .{ .Checkable = true, .Shortcut = EditorShortcuts.Text(.TogglePause) }, .TogglePause);
     self.mStepBack = try self.Add(engine_context, play_menu, "Step Back", .{ .Shortcut = EditorShortcuts.Text(.StepBack) }, .StepBack);
     self.mStepForward = try self.Add(engine_context, play_menu, "Step Forward", .{ .Shortcut = EditorShortcuts.Text(.StepForward) }, .StepForward);
