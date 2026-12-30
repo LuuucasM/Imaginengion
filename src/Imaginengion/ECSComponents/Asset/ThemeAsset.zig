@@ -149,6 +149,97 @@ pub fn Deinit(self: *ThemeAsset, _: *EngineContext, keep_allocator: std.mem.Allo
     self.mStyles.deinit(keep_allocator);
 }
 
+/// A copy that holds its fonts itself, for the theme window to edit (EditorPanels/ThemeEditorPanel.zig)
+pub fn Clone(self: *const ThemeAsset, engine_context: *EngineContext, keep_allocator: std.mem.Allocator) !ThemeAsset {
+    var copy: ThemeAsset = .{};
+    errdefer copy.Deinit(engine_context, keep_allocator);
+    for (self.mStyles.keys(), self.mStyles.values()) |name, style| try copy.AddStyle(keep_allocator, name, style);
+    return copy;
+}
+
+/// Adds a style after the others, holding its font itself. The theme can't have one called `name` already
+pub fn AddStyle(self: *ThemeAsset, keep_allocator: std.mem.Allocator, name: []const u8, style: Style) !void {
+    std.debug.assert(!self.mStyles.contains(name));
+    const kept_name = try keep_allocator.dupe(u8, name);
+    errdefer keep_allocator.free(kept_name);
+    try self.mStyles.put(keep_allocator, kept_name, style);
+    style.Font.RetainAsset();
+}
+
+/// Renames the style at `index`, which stays where it is among the others. No other can be called `name`
+pub fn RenameStyle(self: *ThemeAsset, keep_allocator: std.mem.Allocator, index: usize, name: []const u8) !void {
+    const old_name = self.mStyles.keys()[index];
+    if (std.mem.eql(u8, old_name, name)) return;
+    std.debug.assert(!self.mStyles.contains(name));
+    self.mStyles.setKey(index, try keep_allocator.dupe(u8, name));
+    keep_allocator.free(old_name);
+}
+
+pub fn RemoveStyle(self: *ThemeAsset, keep_allocator: std.mem.Allocator, index: usize) void {
+    const name = self.mStyles.keys()[index];
+    self.mStyles.values()[index].Font.ReleaseAsset();
+    self.mStyles.orderedRemoveAt(index);
+    keep_allocator.free(name);
+}
+
+/// The theme as the text of a theme file, what FromJson reads: each style with only the options it has set, a color to
+/// a line
+pub fn ToJson(self: *const ThemeAsset, allocator: std.mem.Allocator) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try out.appendSlice(allocator, "{\n  \"Styles\": {");
+    for (self.mStyles.keys(), self.mStyles.values(), 0..) |name, *style, i| {
+        try out.print(allocator, "{s}\n    {f}: {{", .{ if (i > 0) "," else "", std.json.fmt(name, .{}) });
+        var options: usize = 0;
+        const fields = @typeInfo(Style).@"struct";
+        inline for (fields.field_types, fields.field_names) |field_type, option| {
+            const value = &@field(style, option);
+            if (IsSet(value.*)) {
+                try out.print(allocator, "{s}\n      \"{s}\": ", .{ if (options > 0) "," else "", option });
+                options += 1;
+                switch (field_type) {
+                    StateColors => try WriteColors(&out, allocator, value),
+                    AssetHandle => {
+                        const file = value.GetFileMetaData();
+                        try out.print(allocator, "{{ \"Path\": {f}, \"PathType\": \"{s}\" }}", .{ std.json.fmt(file.mRelPath.items, .{}), @tagName(file.mPathType) });
+                    },
+                    ?f32 => try out.print(allocator, "{d}", .{value.*.?}),
+                    else => @compileError("Not a kind of style option that is written: " ++ @typeName(field_type)),
+                }
+            }
+        }
+        try out.appendSlice(allocator, if (options > 0) "\n    }" else "}");
+    }
+    try out.appendSlice(allocator, if (self.mStyles.count() > 0) "\n  }\n}\n" else "}\n}\n");
+    return try out.toOwnedSlice(allocator);
+}
+
+fn WriteColors(out: *std.ArrayList(u8), allocator: std.mem.Allocator, colors: *const StateColors) !void {
+    try out.append(allocator, '{');
+    var states: usize = 0;
+    inline for (@typeInfo(StateColors).@"struct".field_names) |state| {
+        if (@field(colors, state)) |color| {
+            try out.print(allocator, "{s}\n        \"{s}\": [{d}, {d}, {d}, {d}]", .{ if (states > 0) "," else "", state, color.x, color.y, color.z, color.w });
+            states += 1;
+        }
+    }
+    try out.appendSlice(allocator, "\n      }");
+}
+
+/// Whether a style's option says anything: an option left out leaves the entity as it is
+fn IsSet(option: anytype) bool {
+    switch (@TypeOf(option)) {
+        AssetHandle => return option.IsIDValid(),
+        StateColors => {
+            inline for (@typeInfo(StateColors).@"struct".field_names) |state| {
+                if (@field(option, state) != null) return true;
+            }
+            return false;
+        },
+        else => return option != null,
+    }
+}
+
 /// The style called `name`, null if the theme has none by that name
 pub fn GetStyle(self: *const ThemeAsset, name: []const u8) ?*const Style {
     return self.mStyles.getPtr(name);

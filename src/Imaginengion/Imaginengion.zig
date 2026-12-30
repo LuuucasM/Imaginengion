@@ -100,6 +100,7 @@ test {
     _ = @import("Tests/EditorPanels/UIElementPanelTests.zig");
     _ = @import("Tests/UI/RectPickerTests.zig");
     _ = @import("Tests/EditorPanels/UVEditorPanelTests.zig");
+    _ = @import("Tests/EditorPanels/ThemeEditorPanelTests.zig");
     _ = @import("Tests/EditorPanels/PickingDebugPanelTests.zig");
     _ = @import("Tests/EditorPanels/ScriptsPanelTests.zig");
     _ = @import("Tests/EditorPanels/ContentBrowserPanelTests.zig");

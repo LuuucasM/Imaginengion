@@ -1,11 +1,12 @@
 //! The Content Browser, in the editor's own UI, in the shell's Content Browser pane: the open project's files, one
 //! folder at a time, as a grid of tiles (an icon and the file's name). Folders come first, then files, each by name,
 //! and only the kinds the editor uses are shown: folders, textures (.png, .jpg), object files (.imen, .imsc...), scripts
-//! (.zig), audio, fonts (.ttf, .otf), themes (.imtheme, for a StyleComponent's Theme) and sprite animations (.flip). Double clicking a folder goes into it, Back goes up a folder, and an object file opens as a
-//! template. Every file's tile can be dragged, carrying the file (FileRefComponent), e.g. a script onto the Scripts
+//! (.zig), audio, fonts (.ttf, .otf), themes (.imtheme, for a StyleComponent's Theme) and sprite animations (.flip). Double clicking a folder goes into it, Back goes up a folder, an object file opens as a
+//! template, and a theme opens in the theme editor. Every file's tile can be dragged, carrying the file (FileRefComponent), e.g. a script onto the Scripts
 //! panel. At the top of the project an EngineAssets tile goes into the engine's own assets (the white texture, the
 //! fonts...), browsed the same way, its files carried as engine files; Back from its top comes out to the project. Right clicking the pane offers New Folder, New Scene (a game or overlay scene), New Script: a copy of one of the engine's script
-//! templates, New Enum: an enum file with the enum named after the file, and Import Aseprite Sheet: a .flip file made
+//! templates, New Enum: an enum file with the enum named after the file, New Theme: a theme file with no
+//! styles yet, and Import Aseprite Sheet: a .flip file made
 //! from a .json Aseprite exported (Animation/AsepriteImport.zig), each named and put where the save dialog says (the
 //! folder being shown to start with). Every REFRESH_SECONDS, and straight away after going to another folder or
 //! making a file, the folder is listed and checked against the tiles, so files added or removed on disk show up
@@ -17,6 +18,7 @@ const Entity = @import("../ECSObjects/Entity.zig");
 const AssetHandle = @import("../ECSObjects/AssetHandle.zig");
 const AManager = @import("../ECSManagers/AManager.zig");
 const Serializer = @import("../Serializer/Serializer.zig");
+const ThemeAsset = @import("../ECSComponents/Asset/ThemeAsset.zig");
 const SpriteAnimAsset = @import("../ECSComponents/Asset/SpriteAnimAsset.zig");
 const AsepriteImport = @import("../Animation/AsepriteImport.zig");
 const UIManager = @import("../UI/UIManager.zig");
@@ -134,6 +136,8 @@ pub const Action = union(enum) {
     EnterEngineAssets,
     /// opens the object file of the tile at this place as a template
     Open: usize,
+    /// opens the theme file of the tile at this place in the theme editor
+    OpenTheme: usize,
     /// a new folder, named and put where the save dialog says, from the pane's right-click menu
     NewFolder,
     /// a new game scene or overlay scene, from the pane's right-click menu's New Scene
@@ -143,6 +147,8 @@ pub const Action = union(enum) {
     NewScript: usize,
     /// a new enum file, from the pane's right-click menu
     NewEnum,
+    /// a new theme file, from the pane's right-click menu
+    NewTheme,
     /// a .flip file made from an Aseprite sheet's .json, from the pane's right-click menu
     ImportAseprite,
 };
@@ -178,6 +184,8 @@ mNewOverlayScene: Entity = .uninit,
 mNewScripts: [SCRIPT_TEMPLATES.len]Entity = @splat(.uninit),
 /// The New Enum item of the pane's right-click menu
 mNewEnum: Entity = .uninit,
+/// The New Theme item of the pane's right-click menu
+mNewTheme: Entity = .uninit,
 /// The Import Aseprite Sheet item of the pane's right-click menu
 mImportAseprite: Entity = .uninit,
 /// The grid of tiles, null while none is built
@@ -221,6 +229,7 @@ pub fn Build(engine_context: *EngineContext, page: Entity, icons: Icons) !Conten
         self.mNewScripts[i] = try Widgets.MenuItem(engine_context, new_script, template.Name, .{});
     }
     self.mNewEnum = try Widgets.MenuItem(engine_context, menu, "New Enum", .{});
+    self.mNewTheme = try Widgets.MenuItem(engine_context, menu, "New Theme", .{});
     self.mImportAseprite = try Widgets.MenuItem(engine_context, menu, "Import Aseprite Sheet...", .{});
     return self;
 }
@@ -324,8 +333,8 @@ fn IsBuiltFrom(self: ContentBrowserPanel, listing: []const Listed) bool {
     return true;
 }
 
-/// What a click on `entity` does: a double click on a folder, Back, or an object file, or New Folder, a New Scene
-/// item, a New Script item, New Enum or Import Aseprite Sheet from the pane's menu. Null for anything else
+/// What a click on `entity` does: a double click on a folder, Back, an object file or a theme, or New Folder, a New Scene
+/// item, a New Script item, New Enum, New Theme or Import Aseprite Sheet from the pane's menu. Null for anything else
 pub fn ActionOf(self: *const ContentBrowserPanel, entity: Entity, clicks: u8) ?Action {
     if (entity.Eq(self.mNewFolder)) return .NewFolder;
     if (entity.Eq(self.mNewGameScene)) return .NewGameScene;
@@ -334,6 +343,7 @@ pub fn ActionOf(self: *const ContentBrowserPanel, entity: Entity, clicks: u8) ?A
         if (entity.Eq(item)) return .{ .NewScript = i };
     }
     if (entity.Eq(self.mNewEnum)) return .NewEnum;
+    if (entity.Eq(self.mNewTheme)) return .NewTheme;
     if (entity.Eq(self.mImportAseprite)) return .ImportAseprite;
     if (clicks != 2) return null;
     for (self.mTiles.items, 0..) |tile, i| {
@@ -343,7 +353,8 @@ pub fn ActionOf(self: *const ContentBrowserPanel, entity: Entity, clicks: u8) ?A
             .Folder => .{ .Enter = i },
             .EngineAssets => .EnterEngineAssets,
             .Object => .{ .Open = i },
-            .Texture, .Script, .Audio, .Font, .Theme, .Animation => null,
+            .Theme => .{ .OpenTheme = i },
+            .Texture, .Script, .Audio, .Font, .Animation => null,
         };
     }
     return null;
@@ -383,9 +394,12 @@ pub fn Run(self: *ContentBrowserPanel, engine_context: *EngineContext, action: A
             try self.mPath.appendSlice(engine_context.ProgramKeep(), self.mEngineRoot.items);
         },
         .Open => |index| {
-            const rel_path = try self.RelPath(engine_context.ProgramScratch(), self.NameOf(index));
-            const tmpl = try engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = rel_path, .path_type = self.CurrentPathType() } });
+            const tmpl = try self.HandleOf(engine_context, index);
             try engine_context.mEditorEventManager.Insert(engine_context.Keep(), .EndOfFrame, .{ .OpenTmplEvent = .{ .mTmpl = tmpl } });
+        },
+        .OpenTheme => |index| {
+            const theme = try self.HandleOf(engine_context, index);
+            try engine_context.mEditorEventManager.Insert(engine_context.Keep(), .EndOfFrame, .{ .OpenThemeEvent = .{ .mTheme = theme } });
         },
         .NewFolder => {
             if (self.mPath.items.len == 0) return;
@@ -410,6 +424,12 @@ pub fn Run(self: *ContentBrowserPanel, engine_context: *EngineContext, action: A
             if (abs_path.len == 0) return;
             const text = try EnumFileText(scratch_allocator, std.fs.path.stem(abs_path));
             try std.Io.Dir.cwd().writeFile(engine_context.Io(), .{ .sub_path = abs_path, .data = text });
+        },
+        .NewTheme => {
+            if (self.mPath.items.len == 0) return;
+            const abs_path = try engine_context.mFileDialogs.SaveFile(engine_context.ProgramScratch(), ".imtheme", self.mPath.items);
+            if (abs_path.len == 0) return;
+            try std.Io.Dir.cwd().writeFile(engine_context.Io(), .{ .sub_path = abs_path, .data = try (ThemeAsset{}).ToJson(engine_context.ProgramScratch()) });
         },
         .ImportAseprite => {
             if (self.mPath.items.len == 0) return;
@@ -438,6 +458,12 @@ pub fn Run(self: *ContentBrowserPanel, engine_context: *EngineContext, action: A
 /// What New Enum writes for an enum called `enum_name`, the new file's name, in a string from `allocator`
 pub fn EnumFileText(allocator: std.mem.Allocator, enum_name: []const u8) ![]const u8 {
     return try std.mem.replaceOwned(u8, allocator, ENUM_TEMPLATE, ENUM_TEMPLATE_NAME, enum_name);
+}
+
+/// The file of the tile at `index`, with a reference of its own
+fn HandleOf(self: ContentBrowserPanel, engine_context: *EngineContext, index: usize) !AssetHandle {
+    const rel_path = try self.RelPath(engine_context.ProgramScratch(), self.NameOf(index));
+    return try engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = rel_path, .path_type = self.CurrentPathType() } });
 }
 
 fn NameOf(self: ContentBrowserPanel, index: usize) []const u8 {

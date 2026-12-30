@@ -77,16 +77,19 @@ pub fn Run(engine_context: *EngineContext, world: *WorldManager) !void {
 }
 
 /// Has every text in `world` whose font was just loaded, or a new version of it, laid out again: until now it was sized by
-/// the font standing in for it, or the old version. Once a pass, after AManager.FinishLoads and before the layout
+/// the font standing in for it, or the old version. A text with no font goes by the default one. Once a pass, after
+/// AManager.FinishLoads and before the layout
 pub fn MarkFontsLoaded(engine_context: *EngineContext, world: *WorldManager) !void {
     if (!engine_context.mAssetManager.AnyLoadEnded()) return;
     const zone = Tracy.ZoneInit("LayoutSystem::MarkFontsLoaded", @src());
     defer zone.Deinit();
+    const default_ended = engine_context.mAssetManager.DefaultLoadEnded(TextAsset);
     const texts = try world.GetEntityGroup(world.Scratch(), .{ .Component = TextComponent });
     for (texts.items) |entity_id| {
         const entity = world.GetEntity(entity_id);
         const font = entity.GetComponent(TextComponent).?.mTextAssetHandle;
-        if (font.IsIDValid() and engine_context.mAssetManager.LoadEnded(font.mID)) try entity.MarkLayoutDirty(engine_context);
+        const ended = if (font.IsIDValid()) engine_context.mAssetManager.LoadEnded(font.mID) else default_ended;
+        if (ended) try entity.MarkLayoutDirty(engine_context);
     }
 }
 
@@ -468,12 +471,13 @@ fn ForgetMeasuredText(entity: Entity) void {
 }
 
 /// The room the entity's text takes on one line (or several, where it has line breaks) at its own font size, or at font
-/// size 1 if `unit`, or null if it has no text to measure. Scale is left out, like everything layout does: it is
-/// applied on top
+/// size 1 if `unit`, or null if it has no text to measure. With no font set it is measured in the default one, which is
+/// what it is drawn in. Scale is left out, like everything layout does: it is applied on top
 fn MeasureText(entity: Entity, unit: bool, engine_context: *EngineContext) !?TextLayout.Metrics {
     const text = entity.GetComponent(TextComponent) orelse return null;
-    if (!text.mTextAssetHandle.IsIDValid()) return null;
     const font = try text.mTextAssetHandle.GetAsset(engine_context, TextAsset, .WhenReady);
+    //the empty stand-in, when there is no default font either (tests)
+    if (!font.mHasGlyphs) return null;
     return TextLayout.Measure(TextAsset, text.mText.items, font, if (unit) 1 else text.mFontSize, 0);
 }
 

@@ -120,6 +120,7 @@ const HierarchyParts = @import("../EditorPanels/HierarchyPanel.zig");
 const PickingDebugPanel = @import("../EditorPanels/PickingDebugPanel.zig");
 const UIElementPanel = @import("../EditorPanels/UIElementPanel.zig");
 const UVEditorPanel = @import("../EditorPanels/UVEditorPanel.zig");
+const ThemeEditorPanel = @import("../EditorPanels/ThemeEditorPanel.zig");
 const UIManager = @import("../UI/UIManager.zig");
 const PopupComponent = @import("../ECSComponents/UIComponents.zig").PopupComponent;
 const UIECSEvent = UIManager.ECSManagerT.ECSEventManager.EventType;
@@ -259,6 +260,8 @@ mPickingDebugPanel: PickingDebugPanel = .{},
 mUIElementPanel: UIElementPanel = .{},
 /// The Edit UVs window, in the editor UI, opened from a textured SurfaceComponent
 mUVEditorPanel: UVEditorPanel = .{},
+/// The theme editor window, in the editor UI, opened by double clicking a theme in the Content Browser
+mThemeEditorPanel: ThemeEditorPanel = .{},
 /// Hands the pointer's and the UI's events to the editor's own UI's event scripts
 mEventScripts: ScriptsProcessor.EventScripts = .{},
 /// What the user did this pass, handed out to the editor (HandOutEditorInput)
@@ -414,6 +417,7 @@ pub fn Init(self: *EditorProgram, engine_context: *EngineContext, _: std.process
     self.mProjectSettingsPanel = try ProjectSettingsPanel.Build(engine_context, self.mEditorUIScene);
     self.mUIElementPanel = try UIElementPanel.Build(engine_context, self.mEditorUIScene);
     self.mUVEditorPanel = try UVEditorPanel.Build(engine_context, self.mEditorUIScene);
+    self.mThemeEditorPanel = try ThemeEditorPanel.Build(engine_context, self.mEditorUIScene);
     self.mPickingDebugPanel = try PickingDebugPanel.Build(engine_context, self.mEditorUIScene);
     //the move handles' pass, which only the editor draws
     try engine_context.mRenderer.mBackend.InitHandles(engine_context);
@@ -470,6 +474,7 @@ pub fn Deinit(self: *EditorProgram, engine_context: *EngineContext) void {
     self.mGameExport.Deinit(engine_context.ProgramKeep());
     self.mAudioBusesPanel.Deinit(engine_context.ProgramKeep());
     self.mUIElementPanel.Deinit(engine_context.ProgramKeep());
+    self.mThemeEditorPanel.Deinit(engine_context);
     self.mScriptsPanel.Deinit(engine_context.ProgramKeep());
     self.mComponentsPanel.Deinit(engine_context.ProgramKeep());
     self.mScenePanel.Deinit(engine_context.ProgramKeep());
@@ -999,6 +1004,9 @@ pub fn OnPointerEvent(editor_program: *anyopaque, engine_context: *EngineContext
             if (self.mEntityPanel.ActionOf(entity, click.mTarget)) |action| try self.mEntityPanel.Run(engine_context, action, self.mActiveWorld, &self.mSelectedObj);
             if (self.mPlayerPanel.ActionOf(entity, click.mTarget)) |action| try self.mPlayerPanel.Run(engine_context, action, self.mActiveWorld, &self.mSelectedObj);
             if (self.mGameContextPanel.ActionOf(entity, click.mTarget)) |action| try self.mGameContextPanel.Run(engine_context, action, self.mActiveWorld, &self.mSelectedObj);
+            if (self.mThemeEditorPanel.IsSaveButton(entity)) {
+                try self.NoticeSave(engine_context, self.mThemeEditorPanel.Name(), self.mThemeEditorPanel.Save(engine_context));
+            } else try self.mThemeEditorPanel.OnLeftClick(engine_context, entity);
             for (self.mTmplWindows.mPanels.items) |*panel| {
                 if (panel.IsSaveButton(entity)) {
                     try self.NoticeSave(engine_context, panel.Name(), panel.Save(engine_context));
@@ -1006,6 +1014,7 @@ pub fn OnPointerEvent(editor_program: *anyopaque, engine_context: *EngineContext
             }
         } else if (click.mButton == .BUTTON_RIGHT) {
             for (self.mTmplWindows.mPanels.items) |*panel| try panel.OnRightClick(engine_context, entity);
+            self.mThemeEditorPanel.OnRightClick(entity);
             //a hierarchy row's menu is one menu for every row: which row it opens on, before its script opens it
             try self.mScenePanel.OnRightClick(engine_context, entity);
             try self.mEntityPanel.OnRightClick(engine_context, entity);
@@ -1020,6 +1029,7 @@ pub fn OnPointerEvent(editor_program: *anyopaque, engine_context: *EngineContext
             try self.mPlayerPanel.OnDrop(engine_context, entity, dropped, self.mActiveWorld, self.mSelectedObj);
             try self.mGameContextPanel.OnDrop(engine_context, entity, dropped, self.mActiveWorld, self.mSelectedObj);
             for (self.mTmplWindows.mPanels.items) |*panel| try panel.OnDrop(engine_context, entity, dropped);
+            try self.mThemeEditorPanel.OnDrop(engine_context, entity, dropped);
         },
         else => {},
     }
@@ -1046,6 +1056,8 @@ pub fn OnUIEvent(editor_program: *anyopaque, engine_context: *EngineContext, eve
     try self.mProjectSettingsPanel.OnUIEvent(engine_context, entity_event);
     //pixels typed into the UV editor
     try self.mUVEditorPanel.OnUIEvent(engine_context, entity_event);
+    //a theme's options ticked, dragged and typed
+    try self.mThemeEditorPanel.OnUIEvent(engine_context, entity_event);
     for (self.mTmplWindows.mPanels.items) |panel| try panel.OnUIEvent(engine_context, entity_event);
     try self.mEventScripts.OnUIEvent(engine_context, entity_event);
     return .Continue;
@@ -1438,6 +1450,7 @@ pub fn OnEditorEvent(editor_program: *anyopaque, engine_context: *EngineContext,
             std.log.err("Failed to open template: {s}", .{@errorName(err)});
         },
         .OpenUVEditorEvent => |e| try self.mUVEditorPanel.Open(engine_context, e.mEntity),
+        .OpenThemeEvent => |e| try self.mThemeEditorPanel.Open(engine_context, e.mTheme, &self.mSaveNotice),
         .DefaultEvent => {},
     }
     return .Continue;
@@ -2094,6 +2107,7 @@ fn UpdateShell(self: *EditorProgram, engine_context: *EngineContext) !void {
     try self.mProjectSettingsPanel.Update(engine_context);
     try self.mUIElementPanel.Update(engine_context, self.mSelectedObj);
     try self.mUVEditorPanel.Update(engine_context);
+    try self.mThemeEditorPanel.Update(engine_context, &self.mSaveNotice);
     try self.mScriptsPanel.Update(engine_context, self.mSelectedObj);
     try self.mComponentsPanel.Update(engine_context, self.mSelectedObj);
     if (self.mRenameWanted) {

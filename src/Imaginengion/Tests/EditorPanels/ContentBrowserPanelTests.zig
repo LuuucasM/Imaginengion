@@ -1,7 +1,7 @@
 //! The Content Browser in the editor's own UI (EditorPanels/ContentBrowserPanel.zig), on a temporary folder: a tile per
 //! folder and shown file, folders first and each by name, other files left out, long names shortened, going into a
 //! folder and back up by double clicking, a new file showing up once the folder is listed again, files' tiles carrying their path when dragged, going
-//! into the engine's assets from the top of the project and back out, New Scene Layer, New Script and New Enum from the pane's menu, and the enum file New Enum writes. Also the Scripts panel taking a drop: which object a script type goes on, and a
+//! into the engine's assets from the top of the project and back out, New Scene Layer, New Script, New Enum and New Theme from the pane's menu, the enum file New Enum writes, and a theme opening in the theme editor. Also the Scripts panel taking a drop: which object a script type goes on, and a
 //! file that isn't a script ignored (adding a real script compiles it, so that part isn't run here). No window or
 //! renderer needed. Run with `zig build test-engine`.
 const std = @import("std");
@@ -146,6 +146,7 @@ fn GiveNamesStandInFont(browser: *TestBrowser, advance: f32, size: f32) !void {
         .mAdvance = advance,
         .mKernings = .init(engine_context.Keep()),
     };
+    asset_manager._internal.DefaultTextAsset.mHasGlyphs = true;
     //a font file that is there, as making a handle opens it, marked as failed so it is never read
     const font = try asset_manager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = EngineFiles.DEFAULT_FONT, .path_type = .Eng } });
     defer {
@@ -165,6 +166,7 @@ fn GiveNamesStandInFont(browser: *TestBrowser, advance: f32, size: f32) !void {
 
 fn FreeStandInFont(engine_context: *EngineContext) void {
     for (&engine_context.mAssetManager._internal.DefaultTextAsset.mGlyphs) |*glyph| glyph.mKernings.deinit();
+    engine_context.mAssetManager._internal.DefaultTextAsset.mHasGlyphs = false;
 }
 
 test "a long name goes on to a second line once it has a font, and is cut on that one, keeping its type" {
@@ -299,6 +301,17 @@ test "double clicking a folder goes into it, Back comes up again, and a single c
         try std.testing.expectEqual(i, browser.mPanel.ActionOf(item, 1).?.NewScript);
     }
     try std.testing.expect(browser.mPanel.ActionOf(browser.mPanel.mNewEnum, 1).? == .NewEnum);
+    try std.testing.expect(browser.mPanel.ActionOf(browser.mPanel.mNewTheme, 1).? == .NewTheme);
+}
+
+test "double clicking a theme opens it in the theme editor" {
+    const browser = try TestBrowser.Init();
+    defer browser.Deinit();
+    try browser.WriteFile("Menu.imtheme");
+    try browser.Open();
+    try browser.Update();
+    try std.testing.expect(browser.mPanel.ActionOf(browser.Tile(1), 1) == null);
+    try std.testing.expectEqual(1, browser.mPanel.ActionOf(browser.Tile(1), 2).?.OpenTheme);
 }
 
 test "New Enum writes an enum named after its file, which the editor can read the values of" {

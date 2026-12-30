@@ -616,6 +616,18 @@ pub fn MarkElementStyleDirty(self: *UIManager, engine_context: *EngineContext, e
     _ = try self.mECSManager.AddComponentSync(engine_context, element.mID, StyleDirtyTag{});
 }
 
+/// Asks for every entity that takes its style from the theme file `theme_id` to take it again: what is in the theme was
+/// changed while it is loaded (the theme window)
+pub fn MarkThemeDirty(self: *UIManager, engine_context: *EngineContext, theme_id: AssetHandle.Type) !void {
+    const styled = try self.GetGroup(engine_context.Scratch(), .{ .Component = StyleComponent });
+    for (styled.items) |element_id| {
+        const element = UIElement{ .mID = element_id, .mManager = self };
+        const theme = element.GetComponent(StyleComponent).?.mTheme;
+        const uses = if (theme.IsIDValid()) theme.mID else engine_context.mUITheme.mTheme.mID;
+        if (uses == theme_id) try self.MarkElementStyleDirty(engine_context, element);
+    }
+}
+
 /// Deletes the elements asked to be deleted, among them those whose UIElementComponent went (see
 /// UIElementComponent.Deinit): the last of its world's deletes (WorldManager.ProcessDeletes)
 pub fn ProcessDeletes(self: *UIManager, engine_context: *EngineContext) !void {

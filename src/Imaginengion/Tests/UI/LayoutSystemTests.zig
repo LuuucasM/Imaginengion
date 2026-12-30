@@ -76,6 +76,7 @@ const TestWorld = struct {
             .mAdvance = 0.6,
             .mKernings = .init(engine_context.Keep()),
         };
+        font.mHasGlyphs = true;
         font.mLineHeight = 1.2;
         font.mAscender = 0.9;
         font.mDescender = -0.2;
@@ -1018,6 +1019,13 @@ fn FitLabel(world: *TestWorld, scene: Scene, parent: ?Entity, text: []const u8, 
     return label;
 }
 
+/// Its text runs `half_width` to each side of where it is
+fn ExpectBounds(half_width: f32, entity: Entity) !void {
+    const bounds = entity.GetComponent(TextComponent).?.mBounds;
+    try std.testing.expectApproxEqAbs(half_width, bounds.x, eps);
+    try std.testing.expectApproxEqAbs(half_width, bounds.y, eps);
+}
+
 fn ExpectFontSize(expected: f32, entity: Entity) !void {
     try std.testing.expectApproxEqAbs(expected, entity.GetComponent(TextComponent).?.mFontSize, eps);
 }
@@ -1120,6 +1128,50 @@ test "picking Fit Height for a text in a box that fits it keeps the box's height
     try world.Update();
     try ExpectFontSize(10, label);
     try ExpectQuad(12, 11, label);
+}
+
+test "a text with no font is sized in the default font, which it is drawn in" {
+    const world = try TestWorld.InitWithFont();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const scene = try world.DrawnOverlay();
+
+    const label = try Element(engine_context, scene, null, .{ .mPlacement = .{ .Anchored = .{} } }, null);
+    const text = try label.AddComponent(engine_context, TextComponent{ .mFontSize = 10 });
+    try text.SetText(label.KeepFor(TextComponent), "abcd");
+    try world.Update();
+    try ExpectQuad(4 * LETTER_WIDTH * 10, LINE_HEIGHT * 10, label);
+    try ExpectBounds(4 * LETTER_WIDTH * 10 / 2.0, label);
+
+    //a share of the screen: the bounds follow its width, rather than staying as they were
+    label.GetComponentMut(LayoutComponent).?.mWidth = .{ .Percent = 0.5 };
+    try label.MarkLayoutDirty(engine_context);
+    try world.Update();
+    try ExpectQuad(960, LINE_HEIGHT * 10, label);
+    try ExpectBounds(480, label);
+}
+
+test "a text with no font is laid out again once the default font has loaded" {
+    const world = try TestWorld.InitWithFont();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const asset_manager = &engine_context.mAssetManager;
+    const editor_world = &engine_context.mEditorWorld;
+    const scene = try world.DrawnOverlay();
+    const no_font = try Element(engine_context, scene, null, .{}, null);
+    _ = try no_font.AddComponent(engine_context, TextComponent{});
+    try world.Update();
+    try std.testing.expect(!no_font.HasComponent(LayoutDirtyTag));
+
+    //a load that ended, but of some other font than the default
+    _ = try asset_manager.mECSManager.AddComponentSync(engine_context, world.mFont.?.mID, @import("../../ECSComponents/AComponents.zig").LoadEndedComponent{});
+    try LayoutSystem.MarkFontsLoaded(engine_context, editor_world);
+    try std.testing.expect(!no_font.HasComponent(LayoutDirtyTag));
+
+    asset_manager._internal.DefaultTextHandle = world.mFont.?;
+    defer asset_manager._internal.DefaultTextHandle = null;
+    try LayoutSystem.MarkFontsLoaded(engine_context, editor_world);
+    try std.testing.expect(no_font.HasComponent(LayoutDirtyTag));
 }
 
 test "a text is laid out again once its font has loaded, and no other is" {

@@ -383,7 +383,7 @@ test "the engine's default theme reads, with every style the editor's look needs
         }
     }
     try std.testing.expect(theme.GetStyle("AxisX").?.Font.IsIDValid());
-    //every label's style names a font: text with none takes up no room and draws nothing
+    //every label's style names a font, so a label that had another one goes back to the theme's
     try std.testing.expect(theme.GetStyle("Text").?.Font.IsIDValid());
     try std.testing.expect(theme.GetStyle("TextDim").?.Font.IsIDValid());
     try std.testing.expect(theme.GetStyle("Shortcut").?.Font.IsIDValid());

@@ -399,6 +399,9 @@ pub fn GetLoadedAsset(self: *AManager, comptime asset_type: type, asset_id: Asse
 pub fn GetAsset(self: *AManager, engine_context: *EngineContext, comptime asset_type: type, asset_id: AssetHandle.Type, option: LoadOption) !*asset_type {
     _ValidateAssetType(asset_type);
 
+    //no asset set
+    if (asset_id == AssetHandle.NullObject) return try self.GetDefaultAsset(engine_context, asset_type);
+
     if (self.mECSManager.IsActiveEntity(asset_id)) {
         if (self.mECSManager.GetComponentMut(asset_type, asset_id)) |asset| {
             return asset;
@@ -478,6 +481,12 @@ pub fn AnyLoadEnded(self: *AManager) bool {
 /// Whether this asset's load ended in the last pass of the loop, well or not (see LoadEndedComponent)
 pub fn LoadEnded(self: *AManager, asset_id: AssetHandle.Type) bool {
     return self.mECSManager.IsActiveEntity(asset_id) and self.mECSManager.HasComponent(LoadEndedComponent, asset_id);
+}
+
+/// LoadEnded for the held default of `asset_type`: what an object with no asset of that type set is using
+pub fn DefaultLoadEnded(self: *AManager, comptime asset_type: type) bool {
+    const held = self.HeldDefault(asset_type).* orelse return false;
+    return self.LoadEnded(held.mID);
 }
 
 /// Whether the asset couldn't be loaded as an `asset_type`, and its file hasn't changed since

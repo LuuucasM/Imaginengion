@@ -14,6 +14,7 @@ pub const EventT = union(enum) {
     MakeTmplEvent: MakeTmplEvent,
     OpenTmplEvent: OpenTmplEvent,
     OpenUVEditorEvent: OpenUVEditorEvent,
+    OpenThemeEvent: OpenThemeEvent,
 };
 
 pub const DefaultEvent = struct {};
@@ -40,4 +41,10 @@ pub const OpenTmplEvent = struct {
 /// panels of their own
 pub const OpenUVEditorEvent = struct {
     mEntity: Entity,
+};
+
+/// Opens a theme file in the theme editor window (see ThemeEditorPanel). Carries a reference of its own on the handle, which
+/// the window takes over or releases
+pub const OpenThemeEvent = struct {
+    mTheme: AssetHandle,
 };

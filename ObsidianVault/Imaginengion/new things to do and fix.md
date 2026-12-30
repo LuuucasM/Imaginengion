@@ -1,7 +1,12 @@
-- have scripts be compiled in parallel in threads
-	- this might have to be something like instead of specific to scripts, just getting assets is done asynchronously which kind of sounds like the beginning of asset streaming / async loads which is could be a lot of work
-	- This point came up because when i drag scenes and stuff with scripts into the editor and it has to compile the scripts it freezes the entire editor
-- i feel like building UI still feels a bit awkward. 
-	- for text and for quads you have to decide the size, AND its placement and its percentage on the screen so even if you set the percent to 10% you still have to pump up the font size or quad size. 
-	- I have never used the LayoutComponent, only LayoutItemComponent and ive never used UIElementComponent either
-		- This may be because these simple 2d games to have complex menus, not a visual story or anything like that
+- project settings panel is confusing
+	- there is too much text, so much infact that it goes out of bounds of the panel even if i try to extend the panel
+	- Can make resource limits more clear by putting CPU, video, etc over top of the fields that you edit for that 
+- Icons for the content browser are too similar to each other, all the scripts and events share the same color and all the entity, scene ,etc share the same colors and only differ by the symbol.
+	- i dont mind the symbols but it would be even better if we could differentiate by color more 
+- make scripts return result more explicit for different kinds of things that can occur instead of just "failure", "error", but more explicit like "CantGetComponent" or something idk like that
+- have ai make new default textures and stuff and maybe consolidate
+	- having everything start on some checkerboard texture and then changing it to white texture every time is annoying lol but having something to visually notify like hey this is errornous or a failure or something is useful
+- make it so you cant add new files in the content browser if you are in the engine assets folder
+- is it possible to pause on reciving sdl input events like if there are none then we wait until we do?
+	- I noticed that even when idle the editor is always taking 20%~ of the cpu when other programs usually dont but maybe completely pausing on no events would be bad but theres another way to decrease computer resource usage
+	- i mean its not a big deal but was just curious how other programs can hit 0%
