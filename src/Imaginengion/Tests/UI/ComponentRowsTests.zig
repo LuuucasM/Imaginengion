@@ -24,7 +24,6 @@ const ColliderComponent = EntityComponents.ColliderComponent;
 const ViewComponent = EntityComponents.ViewComponent;
 const LayoutComponent = EntityComponents.LayoutComponent;
 const AudioComponent = EntityComponents.AudioComponent;
-const UIElementComponent = EntityComponents.UIElementComponent;
 
 
 const TestWorld = struct {
@@ -126,15 +125,7 @@ test "every component the Components panel lists builds its rows, for all four o
     const engine_context = world.mEngineContext;
     const game_scene = try engine_context.mGameWorld.NewScene(engine_context, .GameLayer, Scene.DefaultConfig);
 
-    //a UI element is made by the UI manager when its component is added, not at a default
-    const entity_list = comptime blk: {
-        var list: []const type = &.{};
-        for (EntityComponents.ComponentPanelList) |component_type| {
-            if (component_type != UIElementComponent) list = list ++ &[_]type{component_type};
-        }
-        break :blk list;
-    };
-    try RenderAll(world, try game_scene.CreateEntity(engine_context, Entity.DefaultConfig), entity_list);
+    try RenderAll(world, try game_scene.CreateEntity(engine_context, Entity.DefaultConfig), &EntityComponents.ComponentPanelList);
     try RenderAll(world, game_scene, &@import("../../ECSComponents/SComponents.zig").ComponentsPanelList);
     try RenderAll(world, try engine_context.mGameWorld.CreatePlayer(engine_context, Player.DefaultConfig), &@import("../../ECSComponents/PComponents.zig").ComponentsPanelList);
     try RenderAll(world, try engine_context.mGameWorld.CreateGameContext(engine_context, GameContext.DefaultConfig), &@import("../../ECSComponents/GCComponents.zig").ComponentsPanelList);

@@ -37,7 +37,7 @@ pub const ComponentsList = [_]type{
 };
 
 /// What an element is saved with, inside its entity's UIElementComponent, and copied with when the entity is. Also what
-/// the UI Element panel lists and offers to add.
+/// the Components panel shows among an entity's own components, and offers to add.
 /// ElementOwnerComponent and ScrollStateComponent are left out: which entity owns it is set again whenever one takes
 /// it, and how far it is scrolled is how it is being used right now
 pub const SerializeList = [_]type{

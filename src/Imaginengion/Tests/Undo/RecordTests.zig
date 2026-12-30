@@ -130,13 +130,34 @@ fn EditEach(engine_context: *EngineContext, object: anytype, comptime types: []c
     return count;
 }
 
+test "a UI component added or deleted from the Components panel is one step, its UI element with it" {
+    const fixture = try TestUndo.Init();
+    defer fixture.Deinit();
+    const engine_context = fixture.mEngineContext;
+    const entity = try fixture.NewEntity("Button");
+    const List = @import("../../EditorPanels/ComponentList.zig").ComponentList(Entity, &.{UIComponents.SelectionGroupComponent});
+    const list = List{ .mObject = entity };
+
+    try list.Run(engine_context, .{ .Add = 0 });
+    try std.testing.expect(UIManager.HasUIComponent(entity, UIComponents.SelectionGroupComponent));
+    try std.testing.expect(try fixture.Undo());
+    try std.testing.expect(!entity.HasComponent(EntityComponents.UIElementComponent));
+    try std.testing.expect(try fixture.Redo());
+    try std.testing.expect(UIManager.HasUIComponent(entity, UIComponents.SelectionGroupComponent));
+
+    try list.Run(engine_context, .{ .Delete = 0 });
+    try std.testing.expect(!entity.HasComponent(EntityComponents.UIElementComponent));
+    try std.testing.expect(try fixture.Undo());
+    try std.testing.expect(UIManager.HasUIComponent(entity, UIComponents.SelectionGroupComponent));
+}
+
 test "every component the panels show can be changed in a step, on every kind of object" {
     const fixture = try TestUndo.Init();
     defer fixture.Deinit();
     const engine_context = fixture.mEngineContext;
     const world = fixture.World();
     const entity = try fixture.NewEntity("Everything");
-    try std.testing.expect(try EditEach(engine_context, entity, &EntityComponents.ComponentPanelList) > 15);
+    try std.testing.expect(try EditEach(engine_context, entity, &(EntityComponents.ComponentPanelList ++ [_]type{EntityComponents.UIElementComponent})) > 15);
     const element = UIManager.ElementOf(entity).?;
     try std.testing.expect(try EditEach(engine_context, element, &UIComponents.SerializeList) > 5);
     const player = try world.CreatePlayer(engine_context, Player.DefaultConfig);

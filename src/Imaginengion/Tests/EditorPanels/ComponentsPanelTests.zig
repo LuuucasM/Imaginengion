@@ -1,8 +1,8 @@
 //! The Components panel in the editor's own UI (EditorPanels/ComponentsPanel.zig): the lines saying what is selected
 //! and why there is nothing to list, a header per component for each kind of object, built again when the selection
-//! or its components change, Add and Delete through the menus, a long Add menu scrolling, and the rows it adds that need the object: a rigid
-//! body's type, a scene's layer, an audio component's Preview and Stop, Edit Template only with a template, and a UI
-//! element's components with Edit UI Element. No window or renderer needed. Run with `zig build test-engine`.
+//! or its components change, Add and Delete through the menus, a long Add menu in groups, and the rows it adds that need the object: a rigid
+//! body's type, a scene's layer, an audio component's Preview and Stop, and Edit Template only with a template. The
+//! UI components it shows are UIComponentsPanelTests'. No window or renderer needed. Run with `zig build test-engine`.
 const std = @import("std");
 
 const EngineContext = @import("../../Core/EngineContext.zig");
@@ -13,6 +13,7 @@ const Player = @import("../../ECSObjects/Player.zig");
 const UIManager = @import("../../UI/UIManager.zig");
 const WidgetActions = @import("../../UI/WidgetActions.zig");
 const ComponentsPanel = @import("../../EditorPanels/ComponentsPanel.zig");
+const ComponentList = @import("../../EditorPanels/ComponentList.zig");
 const SelectedObject = @import("../../Programs/EditorProgram.zig").SelectedObject;
 
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
@@ -21,9 +22,7 @@ const LayoutComponent = EntityComponents.LayoutComponent;
 const RigidBodyComponent = EntityComponents.RigidBodyComponent;
 const DynamicBodyTag = EntityComponents.DynamicBodyTag;
 const AudioComponent = EntityComponents.AudioComponent;
-const UIElementComponent = EntityComponents.UIElementComponent;
 const TmplRefComponent = EntityComponents.TmplRefComponent;
-const UIComponents = @import("../../ECSComponents/UIComponents.zig");
 
 const TestPanel = struct {
     mEngineContext: *EngineContext,
@@ -209,25 +208,42 @@ test "Add and Delete through the menus, built again when the components change" 
     try std.testing.expect(delete_collider != null);
 }
 
-test "a long Add menu is a few rows tall and scrolls, a short one fits what is in it" {
+test "a long Add menu has a submenu for each group, a short one lists what is in it" {
+    @setEvalBranchQuota(20_000);
     const test_panel = try TestPanel.Init();
     defer test_panel.Deinit();
     const engine_context = test_panel.mEngineContext;
     const panel = &test_panel.mPanel;
 
-    //an entity can be given far more components than fit
+    //an entity can be given far more components than a menu should list
     const entity = try test_panel.mGameScene.CreateEntity(engine_context, Entity.DefaultConfig);
     try test_panel.Update(.{ .entity = entity });
-    const long_menu = panel.mEntityList.mAddMenu.?;
-    try std.testing.expect(UIManager.GetUIComponent(long_menu, UIComponents.ScrollComponent) != null);
-    try std.testing.expect(long_menu.HasComponent(EntityComponents.MaskComponent));
-    try std.testing.expect(long_menu.GetComponent(LayoutComponent).?.mHeight == .Fixed);
+    var groups: usize = 0;
+    var rows = panel.mEntityList.mAddMenu.?.GetIterator(.Child);
+    while (rows.next()) |row| : (groups += 1) {
+        const group: ComponentList.Group = @enumFromInt(groups);
+        try std.testing.expectEqualStrings(@tagName(group), TextOf(UIManager.LabelOf(row).?));
+        //each with its own components, few enough to list
+        const submenu = WidgetActions.PopupOf(row).?;
+        var items: usize = 0;
+        for (panel.mEntityList.mItems.items) |entry| {
+            if (!entry.Item.GetParent().?.Eq(submenu)) continue;
+            items += 1;
+            inline for (ComponentsPanel.ENTITY_COMPONENTS, 0..) |component_type, i| {
+                if (entry.Action.Add == i) try std.testing.expectEqual(group, comptime ComponentList.Group.Of(component_type));
+            }
+        }
+        try std.testing.expect(items > 0 and items <= ComponentList.ADD_MENU_ROWS);
+        try std.testing.expect(submenu.GetComponent(LayoutComponent).?.mHeight == .Fit);
+    }
+    try std.testing.expectEqual(std.enums.values(ComponentList.Group).len, groups);
 
     //a scene only a few
     try test_panel.Update(.{ .scene_layer = test_panel.mGameScene });
     const short_menu = panel.mSceneList.mAddMenu.?;
-    try std.testing.expect(UIManager.GetUIComponent(short_menu, UIComponents.ScrollComponent) == null);
-    try std.testing.expect(short_menu.GetComponent(LayoutComponent).?.mHeight == .Fit);
+    for (panel.mSceneList.mItems.items) |entry| {
+        if (entry.Action == .Add) try std.testing.expect(entry.Item.GetParent().?.Eq(short_menu));
+    }
 }
 
 /// Whether the entity list's header for `component_type` is open, null if the entity hasn't it
@@ -339,49 +355,3 @@ test "a rigid body's type is picked under it, a scene shows its layer, and audio
     }
     try std.testing.expect(found_layer);
 }
-
-test "a UI element's components are listed under it, with Edit UI Element" {
-    const test_panel = try TestPanel.Init();
-    defer test_panel.Deinit();
-    const engine_context = test_panel.mEngineContext;
-    const panel = &test_panel.mPanel;
-    const entity = try test_panel.mGameScene.CreateEntity(engine_context, Entity.DefaultConfig);
-    _ = try entity.AddComponent(engine_context, UIElementComponent{});
-    _ = try UIManager.ElementOf(entity).?.AddComponent(engine_context, UIComponents.ScrollComponent{});
-    try test_panel.Update(.{ .entity = entity });
-
-    try std.testing.expectEqual(ComponentsPanel.Action.EditUIElement, panel.ActionOf(test_panel.ButtonFor(.EditUIElement).?).?);
-    var found = false;
-    var parts = test_panel.Root().GetIterator(.Child);
-    while (parts.next()) |part| {
-        var rows = part.GetIterator(.Child);
-        while (rows.next()) |row| {
-            if (row.GetComponent(TextComponent)) |text| {
-                if (std.mem.eql(u8, text.mText.items, "ScrollComponent")) found = true;
-            }
-        }
-    }
-    try std.testing.expect(found);
-}
-
-test "building again takes away the popups the old rows opened, a dropdown's list and a field's Clear menu" {
-    const test_panel = try TestPanel.Init();
-    defer test_panel.Deinit();
-    const engine_context = test_panel.mEngineContext;
-    const panel = &test_panel.mPanel;
-    const body = try test_panel.mGameScene.CreateEntity(engine_context, Entity.DefaultConfig);
-    _ = try body.AddComponent(engine_context, RigidBodyComponent{});
-    try test_panel.Update(.{ .entity = body });
-    //they live at the top of the scene, outside the rows
-    const list = WidgetActions.PopupOf(panel.mBodyType.?).?;
-    try std.testing.expect(list.IsActive());
-
-    const other = try test_panel.mGameScene.CreateEntity(engine_context, Entity.DefaultConfig);
-    try test_panel.Update(.{ .entity = other });
-    //deleted at the end of the frame, with the rows
-    var callback_list: std.DoublyLinkedList = .{};
-    try engine_context.mEditorWorld.ProcessEvents(@import("../../Events/EManagerData.zig"), .EndOfFrame, engine_context, &callback_list);
-    try engine_context.mEditorWorld.ProcessEvents(@import("../../Events/ECSEventData.zig"), .EndOfFrame, engine_context, &callback_list);
-    try std.testing.expect(!list.IsActive());
-}
-

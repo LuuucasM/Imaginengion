@@ -188,7 +188,8 @@ pub const SerializeList = [_]type{
 
 ///This is an array of components that should be displayed
 /// from the Components Panel. Also this is used for the
-/// popup menu for adding components as well
+/// popup menu for adding components as well.
+/// Not UIElementComponent: the panel shows what is on the element in its place, and adds and takes it off with that
 pub const ComponentPanelList = [_]type{
     AISlotComponent,
     AttribComponent,
@@ -217,7 +218,6 @@ pub const ComponentPanelList = [_]type{
     TmplRefComponent,
     LayoutComponent,
     MaskComponent,
-    UIElementComponent,
     DisabledTag,
     LightComponent,
 };

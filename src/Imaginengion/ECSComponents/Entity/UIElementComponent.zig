@@ -14,7 +14,8 @@ pub const InTimeline = false;
 pub const Name: []const u8 = "UIElementComponent";
 
 /// Gives the entity a UI element: the UI-only side of it, kept in its world's UIManager (see UIElement.zig), which holds
-/// what the entity does as UI, such as being typed into or opening as a popup. Edited in the UI Element panel. The
+/// what the entity does as UI, such as being typed into or opening as a popup. Edited in the Components
+/// panel, which shows the element's components among the entity's own and gives it this with the first of them. The
 /// element is made for it when the component is added, and every copy of the entity (duplicate, template, a copied
 /// world) gets an element of its own. Saved with the element's components inside it
 mElement: UIElement = .uninit,

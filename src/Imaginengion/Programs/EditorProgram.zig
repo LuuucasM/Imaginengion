@@ -118,7 +118,6 @@ const SaveNotice = @import("../EditorPanels/SaveNotice.zig");
 const AddMenu = @import("../EditorPanels/AddMenu.zig");
 const HierarchyParts = @import("../EditorPanels/HierarchyPanel.zig");
 const PickingDebugPanel = @import("../EditorPanels/PickingDebugPanel.zig");
-const UIElementPanel = @import("../EditorPanels/UIElementPanel.zig");
 const UVEditorPanel = @import("../EditorPanels/UVEditorPanel.zig");
 const ThemeEditorPanel = @import("../EditorPanels/ThemeEditorPanel.zig");
 const UIManager = @import("../UI/UIManager.zig");
@@ -256,8 +255,6 @@ mWorkingScene: ?Scene = null,
 mGameExport: GameExport = .{},
 /// The Picking Debug window, in the editor UI
 mPickingDebugPanel: PickingDebugPanel = .{},
-/// The UI Element window, in the editor UI
-mUIElementPanel: UIElementPanel = .{},
 /// The Edit UVs window, in the editor UI, opened from a textured SurfaceComponent
 mUVEditorPanel: UVEditorPanel = .{},
 /// The theme editor window, in the editor UI, opened by double clicking a theme in the Content Browser
@@ -415,7 +412,6 @@ pub fn Init(self: *EditorProgram, engine_context: *EngineContext, _: std.process
     self.mCollisionLayersPanel = try CollisionLayersPanel.Build(engine_context, self.mEditorUIScene);
     self.mLightChannelsPanel = try LightChannelsPanel.Build(engine_context, self.mEditorUIScene);
     self.mProjectSettingsPanel = try ProjectSettingsPanel.Build(engine_context, self.mEditorUIScene);
-    self.mUIElementPanel = try UIElementPanel.Build(engine_context, self.mEditorUIScene);
     self.mUVEditorPanel = try UVEditorPanel.Build(engine_context, self.mEditorUIScene);
     self.mThemeEditorPanel = try ThemeEditorPanel.Build(engine_context, self.mEditorUIScene);
     self.mPickingDebugPanel = try PickingDebugPanel.Build(engine_context, self.mEditorUIScene);
@@ -473,7 +469,6 @@ pub fn Deinit(self: *EditorProgram, engine_context: *EngineContext) void {
     self.mMenuBar.Deinit(engine_context.ProgramKeep());
     self.mGameExport.Deinit(engine_context.ProgramKeep());
     self.mAudioBusesPanel.Deinit(engine_context.ProgramKeep());
-    self.mUIElementPanel.Deinit(engine_context.ProgramKeep());
     self.mThemeEditorPanel.Deinit(engine_context);
     self.mScriptsPanel.Deinit(engine_context.ProgramKeep());
     self.mComponentsPanel.Deinit(engine_context.ProgramKeep());
@@ -989,12 +984,8 @@ pub fn OnPointerEvent(editor_program: *anyopaque, engine_context: *EngineContext
             if (self.mAddMenu.ActionOf(entity)) |item| try self.RunAddItem(engine_context, item);
             if (self.mAudioBusesPanel.ActionOf(entity)) |action| try AudioBusesPanel.Run(engine_context, action);
             if (self.mProjectSettingsPanel.ActionOf(entity)) |action| try ProjectSettingsPanel.Run(engine_context, action);
-            if (self.mUIElementPanel.ActionOf(entity)) |action| try self.mUIElementPanel.Run(engine_context, action);
             if (self.mScriptsPanel.ActionOf(entity)) |script| try ScriptsPanel.Run(engine_context, script);
-            if (self.mComponentsPanel.ActionOf(entity)) |action| switch (action) {
-                .EditUIElement => try self.mUIElementPanel.Open(engine_context),
-                else => try self.mComponentsPanel.Run(engine_context, action),
-            };
+            if (self.mComponentsPanel.ActionOf(entity)) |action| try self.mComponentsPanel.Run(engine_context, action);
             if (self.mContentBrowserPanel.ActionOf(entity, click.mClicks)) |action| switch (action) {
                 .NewGameScene => try self.RunMenuAction(engine_context, .NewGameScene),
                 .NewOverlayScene => try self.RunMenuAction(engine_context, .NewOverlayScene),
@@ -1810,7 +1801,6 @@ fn UpdateMenuBar(self: *EditorProgram, engine_context: *EngineContext) !void {
     shown.set(.Scripts, self.mScriptsPanel.IsOpen());
     shown.set(.Profiler, self.mProfilerPanel.IsOpen());
     shown.set(.PickingDebug, self.mPickingDebugPanel.IsOpen());
-    shown.set(.UIElement, self.mUIElementPanel.IsOpen());
     shown.set(.Viewport, self.mShowViewport);
 
     //only the players the preview can actually draw
@@ -2041,7 +2031,6 @@ fn RunMenuAction(self: *EditorProgram, engine_context: *EngineContext, action: E
             .Scripts => try self.mScriptsPanel.Toggle(engine_context),
             .Profiler => try self.mProfilerPanel.Toggle(engine_context),
             .PickingDebug => try self.mPickingDebugPanel.Toggle(engine_context),
-            .UIElement => try self.mUIElementPanel.Toggle(engine_context),
             .Viewport => self.mShowViewport = !self.mShowViewport,
         },
         .PickTheme => try self.PickTheme(engine_context),
@@ -2105,7 +2094,6 @@ fn UpdateShell(self: *EditorProgram, engine_context: *EngineContext) !void {
     try self.mCollisionLayersPanel.Update(engine_context);
     try self.mLightChannelsPanel.Update(engine_context);
     try self.mProjectSettingsPanel.Update(engine_context);
-    try self.mUIElementPanel.Update(engine_context, self.mSelectedObj);
     try self.mUVEditorPanel.Update(engine_context);
     try self.mThemeEditorPanel.Update(engine_context, &self.mSaveNotice);
     try self.mScriptsPanel.Update(engine_context, self.mSelectedObj);

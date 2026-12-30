@@ -231,8 +231,7 @@ pub fn Name(self: TmplEditPanel) []const u8 {
 }
 
 /// A left click on `entity`, `target` being what is deepest under the pointer: a tree row or menu item, or something in
-/// the components pane. EditUIElement there does nothing: the UI Element panel shows the editor's selection, not the
-/// window's
+/// the components pane
 pub fn OnLeftClick(self: *TmplEditPanel, engine_context: *EngineContext, entity: Entity, target: Entity) !void {
     const world = &engine_context.mTmplEditWorld;
     switch (self.mTrees) {
@@ -242,9 +241,7 @@ pub fn OnLeftClick(self: *TmplEditPanel, engine_context: *EngineContext, entity:
         },
         inline else => |*tree| if (tree.ActionOf(entity, target)) |action| try tree.Run(engine_context, action, world, &self.mSelected),
     }
-    if (self.mComponents.ActionOf(entity)) |action| {
-        if (action != .EditUIElement) try self.mComponents.Run(engine_context, action);
-    }
+    if (self.mComponents.ActionOf(entity)) |action| try self.mComponents.Run(engine_context, action);
     if (self.mScripts.ActionOf(entity)) |script| try ScriptsPanel.Run(engine_context, script);
 }
 

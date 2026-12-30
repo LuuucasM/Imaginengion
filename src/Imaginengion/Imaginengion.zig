@@ -97,7 +97,7 @@ test {
     _ = @import("Tests/EditorPanels/AddMenuTests.zig");
     _ = @import("Tests/EditorPanels/AudioBusesPanelTests.zig");
     _ = @import("Tests/EditorPanels/ProjectSettingsPanelTests.zig");
-    _ = @import("Tests/EditorPanels/UIElementPanelTests.zig");
+    _ = @import("Tests/EditorPanels/UIComponentsPanelTests.zig");
     _ = @import("Tests/UI/RectPickerTests.zig");
     _ = @import("Tests/EditorPanels/UVEditorPanelTests.zig");
     _ = @import("Tests/EditorPanels/ThemeEditorPanelTests.zig");

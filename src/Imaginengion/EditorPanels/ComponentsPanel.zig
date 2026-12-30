@@ -1,9 +1,8 @@
 //! The Components panel, in the editor's own UI, in the shell's Components tab: the selected object's name, then its
 //! components (ComponentList: a folding header each with its UIRender's rows, right click a header to delete it or the
 //! panel to add one). Under some components it adds rows that need the object rather than only the component (After):
-//! a rigid body's type, a scene's layer, an audio component's Preview and Stop, a template reference's Edit Template,
-//! a surface's Edit UVs and a UI element's components with Edit UI Element. A line says
-//! why when there is nothing to list. Every frame the selection and which components it has are checked against what
+//! a rigid body's type, a scene's layer, an audio component's Preview and Stop, a template reference's Edit Template and
+//! a surface's Edit UVs. A line says why when there is nothing to list. Every frame the selection and which components it has are checked against what
 //! was built, and it is built again when they differ
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
@@ -34,7 +33,6 @@ const ActionComponent = EntityComponents.ActionComponent;
 const ControlComponent = @import("../ECSComponents/PComponents.zig").ControlComponent;
 const PlayerNameComponent = @import("../ECSComponents/PComponents.zig").NameComponent;
 const ControlInput = @import("../Inputs/ControlInput.zig");
-const UIElementComponent = EntityComponents.UIElementComponent;
 const TmplRefComponent = EntityComponents.TmplRefComponent;
 const SceneComponent = @import("../ECSComponents/SComponents.zig").SceneComponent;
 const UIComponents = @import("../ECSComponents/UIComponents.zig");
@@ -43,7 +41,9 @@ const NameComponent = @import("../ECSComponents/Shared/NameComponent.zig");
 
 const ComponentsPanel = @This();
 
-const EntityList = ComponentList(Entity, &EntityComponents.ComponentPanelList);
+/// An entity's own components, then its UI element's
+pub const ENTITY_COMPONENTS = EntityComponents.ComponentPanelList ++ UIComponents.SerializeList;
+const EntityList = ComponentList(Entity, &ENTITY_COMPONENTS);
 const SceneList = ComponentList(Scene, &@import("../ECSComponents/SComponents.zig").ComponentsPanelList);
 const PlayerList = ComponentList(Player, &@import("../ECSComponents/PComponents.zig").ComponentsPanelList);
 const GameContextList = ComponentList(GameContext, &@import("../ECSComponents/GCComponents.zig").ComponentsPanelList);
@@ -60,8 +60,6 @@ pub const Action = union(enum) {
     EditTemplate,
     /// the UV editor window opened on the selected entity's surface
     EditUVs,
-    /// the UI Element panel shown
-    EditUIElement,
 };
 
 const ButtonAction = struct {
@@ -190,8 +188,7 @@ pub fn ActionOf(self: *const ComponentsPanel, entity: Entity) ?Action {
     };
 }
 
-/// Does what a click asked for, other than EditUIElement, which is the editor's (it shows the UI Element panel). The
-/// components are built again the next frame if they changed
+/// Does what a click asked for. The components are built again the next frame if they changed
 pub fn Run(self: *const ComponentsPanel, engine_context: *EngineContext, action: Action) !void {
     const built = self.mBuiltFor orelse return;
     switch (action) {
@@ -223,7 +220,6 @@ pub fn Run(self: *const ComponentsPanel, engine_context: *EngineContext, action:
         .EditUVs => if (built == .entity) {
             try engine_context.mEditorEventManager.Insert(engine_context.Keep(), .EndOfFrame, .{ .OpenUVEditorEvent = .{ .mEntity = built.entity } });
         },
-        .EditUIElement => {},
     }
 }
 
@@ -300,20 +296,6 @@ pub fn After(self: *ComponentsPanel, comptime component_type: type, ui: *Inspect
             const buttons = try ui.Buttons(&.{"Edit Template"});
             try self.mButtons.append(keep_allocator, .{ .Button = buttons[0], .Action = .EditTemplate });
         }
-    }
-    if (comptime component_type == UIElementComponent and Object == Entity) {
-        var count: usize = 0;
-        if (UIManager.ElementOf(object)) |element| {
-            inline for (UIComponents.SerializeList) |ui_component| {
-                if (element.HasComponent(ui_component)) {
-                    try ui.Note(ui_component.Name);
-                    count += 1;
-                }
-            }
-        }
-        if (count == 0) try ui.Note("No UI components yet");
-        const buttons = try ui.Buttons(&.{"Edit UI Element"});
-        try self.mButtons.append(keep_allocator, .{ .Button = buttons[0], .Action = .EditUIElement });
     }
 }
 

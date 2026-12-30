@@ -25,7 +25,6 @@ pub const Panel = enum {
     Scripts,
     Profiler,
     PickingDebug,
-    UIElement,
     Viewport,
 
     fn Title(self: Panel) []const u8 {
@@ -37,7 +36,6 @@ pub const Panel = enum {
             .Scripts => "Scripts",
             .Profiler => "Profiler",
             .PickingDebug => "Picking Debug",
-            .UIElement => "UI Element",
             .Viewport => "Viewport",
         };
     }

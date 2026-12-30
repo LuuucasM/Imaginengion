@@ -2,7 +2,9 @@
 //! component the object has, in the list's order, with the rows its UIRender asks for under it (a component without a
 //! UIRender has an empty header, so it can still be seen and deleted). Right clicking a header offers to delete that
 //! component, and right clicking the panel (the menu target the panel hands in) offers to add one the object doesn't
-//! have, which scrolls past ADD_MENU_ROWS. The menus' clicks come in through the editor's pointer events (ActionOf), and Run does what was picked.
+//! have, in a submenu for each group of them (Group) when there are more than ADD_MENU_ROWS. An entity's UI components
+//! (UIComponents.zig) are shown among its own, though they are kept on its UI element, which the entity gets with the first
+//! of them and loses with the last (IsUI). The menus' clicks come in through the editor's pointer events (ActionOf), and Run does what was picked.
 //! Built once for an object: the panel builds it again when the object or which components it has change, or when a
 //! field asks for it (BindingSystem.TakeRebuild with Root). Every header starts folded for an object just picked, and
 //! one that was opened stays open while the list is built again for the same object, so adding a component (which
@@ -12,11 +14,14 @@ const Tracy = @import("../Core/Tracy.zig");
 const EngineContext = @import("../Core/EngineContext.zig");
 const Entity = @import("../ECSObjects/Entity.zig");
 const UIElement = @import("../ECSObjects/UIElement.zig");
+const UIManager = @import("../UI/UIManager.zig");
 const Widgets = @import("../UI/Widgets.zig");
 const Inspector = @import("../UI/Inspector.zig");
 const Histories = @import("../Undo/Histories.zig");
 
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
+const SceneComponents = @import("../ECSComponents/SComponents.zig");
+const PlayerComponents = @import("../ECSComponents/PComponents.zig");
 const LayoutComponent = EntityComponents.LayoutComponent;
 const ShapeGeometry = @import("../Renderer/ShapeGeometry.zig");
 const MaskComponent = EntityComponents.MaskComponent;
@@ -24,10 +29,79 @@ const ShapeComponent = EntityComponents.ShapeComponent;
 const SurfaceComponent = EntityComponents.SurfaceComponent;
 const AttribComponent = EntityComponents.AttribComponent;
 const GameLayerTag = EntityComponents.GameLayerTag;
+const UIElementComponent = EntityComponents.UIElementComponent;
 const UIComponents = @import("../ECSComponents/UIComponents.zig");
 
-/// How many components the Add menu shows at once: past that it scrolls
+/// How many components the Add menu lists as they are: with more to add they go in a submenu for each group. A group with
+/// more than this scrolls
 pub const ADD_MENU_ROWS: usize = 10;
+
+/// What a component is for: which of the Add menu's submenus it is in, in this order
+pub const Group = enum {
+    Core,
+    Visual,
+    Physics,
+    Gameplay,
+    UI,
+
+    fn Members(comptime self: Group) []const type {
+        return switch (self) {
+            .Core => &.{
+                EntityComponents.NameComponent,
+                EntityComponents.UUIDComponent,
+                EntityComponents.TransformComponent,
+                EntityComponents.ViewComponent,
+                EntityComponents.AudioComponent,
+                EntityComponents.ScreenComponent,
+                EntityComponents.MainObjectComponent,
+                EntityComponents.TmplRefComponent,
+                SceneComponents.SceneComponent,
+                SceneComponents.SpawnPossComponent,
+                PlayerComponents.PossessComponent,
+                PlayerComponents.OverlayComponent,
+                PlayerComponents.SpeakerComponent,
+            },
+            .Visual => &.{
+                ShapeComponent,
+                SurfaceComponent,
+                EntityComponents.TextComponent,
+                EntityComponents.SpriteAnimComponent,
+                EntityComponents.LightComponent,
+                MaskComponent,
+                EntityComponents.MergeComponent,
+                EntityComponents.CombineOpComponent,
+                EntityComponents.AreaVisComponent,
+                EntityComponents.ShouldRenderTag,
+            },
+            .Physics => &.{
+                EntityComponents.ColliderComponent,
+                EntityComponents.RigidBodyComponent,
+                EntityComponents.ConstantForceComponent,
+                SceneComponents.PhysicsComponent,
+            },
+            .Gameplay => &.{
+                AttribComponent,
+                EntityComponents.EnumComponent,
+                EntityComponents.DataComponent,
+                EntityComponents.TimerComponent,
+                EntityComponents.ActionComponent,
+                EntityComponents.AISlotComponent,
+                PlayerComponents.ControlComponent,
+            },
+            .UI => &([_]type{ LayoutComponent, EntityComponents.DisabledTag } ++ UIComponents.SerializeList),
+        };
+    }
+
+    /// The group `component_type` is in. Every component a panel shows has to be in one
+    pub fn Of(comptime component_type: type) Group {
+        for (std.enums.values(Group)) |group| {
+            for (group.Members()) |member| {
+                if (member == component_type) return group;
+            }
+        }
+        @compileError(@typeName(component_type) ++ " is in no group of the Add menu: put it in one of Group.Members");
+    }
+};
 
 /// The list for objects of type ObjectType, showing the components in `components`
 pub fn ComponentList(comptime ObjectType: type, comptime components: []const type) type {
@@ -67,9 +141,10 @@ pub fn ComponentList(comptime ObjectType: type, comptime components: []const typ
         }
 
         pub fn PresentOf(object: ObjectType) Present {
+            @setEvalBranchQuota(20_000);
             var present: Present = .empty;
             inline for (components, 0..) |component_type, i| {
-                if (object.HasComponent(component_type)) present.set(i);
+                if (Has(object, component_type)) present.set(i);
             }
             return present;
         }
@@ -78,6 +153,8 @@ pub fn ComponentList(comptime ObjectType: type, comptime components: []const typ
         /// opens the menu to add a component. `extras` adds rows of its own under each component's, for what needs the
         /// object and not only the component (see Inspector.RenderComponent), or is null
         pub fn Build(self: *Self, engine_context: *EngineContext, parent: Entity, menu_target: Entity, object: ObjectType, extras: anytype) !void {
+            //the loops over the components, each looked for among the UI ones
+            @setEvalBranchQuota(20_000);
             const zone = Tracy.ZoneInit("ComponentList::Build", @src());
             defer zone.Deinit();
             const same_object = self.mRoot != null and self.mObject.mID == object.mID and self.mObject.mManager == object.mManager;
@@ -89,11 +166,11 @@ pub fn ComponentList(comptime ObjectType: type, comptime components: []const typ
             const root = try Widgets.Column(engine_context, .{ .Entity = parent });
             self.mRoot = root;
             inline for (components, 0..) |component_type, i| {
-                if (object.HasComponent(component_type)) {
+                if (Has(object, component_type)) {
                     const section = try Widgets.CollapsingHeader(engine_context, .{ .Entity = root }, component_type.Name, self.mOpen.isSet(i));
                     self.mSections[i] = section.Content;
                     if (comptime @hasDecl(component_type, "UIRender") or @TypeOf(extras) != @TypeOf(null)) {
-                        try Inspector.RenderComponent(engine_context, section.Content.?, root, object, component_type, extras);
+                        try Inspector.RenderComponent(engine_context, section.Content.?, root, HolderOf(object, component_type).?, component_type, extras);
                     }
                     if (comptime IsRemovable(component_type)) {
                         const menu = try Widgets.ContextMenu(engine_context, section.Header);
@@ -105,21 +182,34 @@ pub fn ComponentList(comptime ObjectType: type, comptime components: []const typ
 
             //what can be added: only made when there is something, so a right click with nothing to add opens nothing
             var addable: usize = 0;
+            var in_group = std.EnumArray(Group, usize).initFill(0);
             inline for (components) |component_type| {
                 if (comptime IsAddable(component_type)) {
-                    if (!object.HasComponent(component_type)) addable += 1;
+                    if (!Has(object, component_type)) {
+                        addable += 1;
+                        in_group.getPtr(comptime Group.Of(component_type)).* += 1;
+                    }
                 }
             }
             if (addable == 0) return;
             const add_menu = try Widgets.ContextMenu(engine_context, menu_target);
             self.mAddMenu = add_menu;
-            inline for (components, 0..) |component_type, i| {
-                if (comptime IsAddable(component_type)) {
-                    if (!object.HasComponent(component_type)) try self.AddItem(engine_context, add_menu, component_type.Name, .{ .Add = i });
+            var menus = std.EnumArray(Group, Entity).initFill(add_menu);
+            if (addable > ADD_MENU_ROWS) {
+                for (std.enums.values(Group)) |group| {
+                    if (in_group.get(group) > 0) menus.set(group, try Widgets.Submenu(engine_context, add_menu, @tagName(group)));
                 }
             }
-            //a long list scrolls rather than running off the screen
-            if (addable > ADD_MENU_ROWS) try Widgets.ScrollingMenu(engine_context, add_menu, ADD_MENU_ROWS);
+            inline for (components, 0..) |component_type, i| {
+                if (comptime IsAddable(component_type)) {
+                    const menu = menus.get(comptime Group.Of(component_type));
+                    if (!Has(object, component_type)) try self.AddItem(engine_context, menu, component_type.Name, .{ .Add = i });
+                }
+            }
+            //a long group scrolls rather than running off the screen
+            for (std.enums.values(Group)) |group| {
+                if (in_group.get(group) > ADD_MENU_ROWS) try Widgets.ScrollingMenu(engine_context, menus.get(group), ADD_MENU_ROWS);
+            }
         }
 
         /// Takes the list and its menus away: hidden now, deleted at the end of the frame. The headers' menus and the
@@ -156,6 +246,7 @@ pub fn ComponentList(comptime ObjectType: type, comptime components: []const typ
 
         /// Does what a menu item asked for, to the object the list was built for, as one undo step ("Add Transform")
         pub fn Run(self: *const Self, engine_context: *EngineContext, action: Action) !void {
+            @setEvalBranchQuota(20_000);
             inline for (components, 0..) |component_type, i| {
                 switch (action) {
                     .Add => |index| if (index == i) {
@@ -174,11 +265,18 @@ pub fn ComponentList(comptime ObjectType: type, comptime components: []const typ
         fn Change(comptime component_type: type) type {
             return struct {
                 fn Add(engine_context: *EngineContext, object: ObjectType) !void {
-                    try AddFromPanel(component_type, engine_context, object);
+                    if (comptime !IsUI(ObjectType, component_type)) return try AddFromPanel(component_type, engine_context, object);
+                    if (UIManager.ElementOf(object) == null) _ = try object.AddComponent(engine_context, UIElementComponent{});
+                    try AddFromPanel(component_type, engine_context, UIManager.ElementOf(object).?);
                 }
 
                 fn Remove(engine_context: *EngineContext, object: ObjectType) !void {
-                    try object.RemoveComponent(engine_context, component_type);
+                    const holder = HolderOf(object, component_type) orelse return;
+                    if (comptime IsUI(ObjectType, component_type)) {
+                        //the element goes with the last of them, and what is on it with the element
+                        if (IsOnlyUI(holder, component_type)) return try object.RemoveComponent(engine_context, UIElementComponent);
+                    }
+                    try holder.RemoveComponent(engine_context, component_type);
                 }
             };
         }
@@ -188,6 +286,34 @@ pub fn ComponentList(comptime ObjectType: type, comptime components: []const typ
             try self.mItems.append(engine_context.ProgramKeep(), .{ .Item = item, .Action = action });
         }
     };
+}
+
+/// Whether `component_type` is one of an entity's that is kept on its UI element rather than on itself
+fn IsUI(comptime ObjectType: type, comptime component_type: type) bool {
+    if (ObjectType != Entity) return false;
+    for (UIComponents.SerializeList) |ui_component| {
+        if (ui_component == component_type) return true;
+    }
+    return false;
+}
+
+/// What has the object's components of type `component_type`: its UI element for a UI component, null if it has none, and
+/// otherwise the object itself
+fn HolderOf(object: anytype, comptime component_type: type) if (IsUI(@TypeOf(object), component_type)) ?UIElement else ?@TypeOf(object) {
+    return if (comptime IsUI(@TypeOf(object), component_type)) UIManager.ElementOf(object) else object;
+}
+
+fn Has(object: anytype, comptime component_type: type) bool {
+    const holder = HolderOf(object, component_type) orelse return false;
+    return holder.HasComponent(component_type);
+}
+
+/// Whether an element has none of the UI components a panel shows but `component_type`
+fn IsOnlyUI(element: UIElement, comptime component_type: type) bool {
+    inline for (UIComponents.SerializeList) |ui_component| {
+        if (ui_component != component_type and element.HasComponent(ui_component)) return false;
+    }
+    return true;
 }
 
 /// A component the object can't work without declares `Removable = false`, and is offered no delete
