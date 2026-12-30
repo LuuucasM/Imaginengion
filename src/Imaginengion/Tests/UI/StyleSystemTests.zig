@@ -376,7 +376,7 @@ test "the engine's default theme reads, with every style the editor's look needs
     const contents = try std.Io.Dir.cwd().readFileAlloc(engine_context.Io(), @import("../../UI/UITheme.zig").DEFAULT_THEME_PATH, engine_context.Scratch(), .unlimited);
     var theme: ThemeAsset = .{};
     try theme.FromJson(engine_context, engine_context.Keep(), contents);
-    for ([_][]const u8{ "Window", "Header", "Button", "Field", "Tab", "Title", "Popup", "Text", "Caret", "Scrollbar", "AxisX", "AxisY", "AxisZ", "AxisW", "Checkbox", "Separator", "Swatch", "TextDim", "Shortcut", "MenuBar", "MenuCheck", "Arrow", "Grip" }) |name| {
+    for ([_][]const u8{ "Window", "Header", "Button", "Field", "Tab", "Title", "Popup", "Text", "Caret", "Scrollbar", "AxisX", "AxisY", "AxisZ", "AxisW", "Checkbox", "Separator", "Swatch", "TextDim", "Shortcut", "MenuBar", "MenuCheck", "Arrow", "Grip", "DropLine" }) |name| {
         if (theme.GetStyle(name) == null) {
             std.debug.print("the default theme has no style '{s}'\n", .{name});
             return error.TestMissingStyle;

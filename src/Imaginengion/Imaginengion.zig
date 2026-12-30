@@ -6,6 +6,7 @@ test {
     _ = @import("Tests/Core/JobGroupTests.zig");
     _ = @import("Tests/Core/JobQueueTests.zig");
     _ = @import("Tests/ECSObjects/DeleteTests.zig");
+    _ = @import("Tests/ECSManagers/SceneStackTests.zig");
     _ = @import("Tests/Serializer/SerializerTests.zig");
     _ = @import("Tests/ECSComponents/Asset/ObjectAssetTests.zig");
     _ = @import("Tests/ECSComponents/Asset/PendingDeleteTests.zig");
@@ -106,6 +107,7 @@ test {
     _ = @import("Tests/EditorPanels/ContentBrowserPanelTests.zig");
     _ = @import("Tests/EditorPanels/ComponentsPanelTests.zig");
     _ = @import("Tests/EditorPanels/HierarchyPanelTests.zig");
+    _ = @import("Tests/EditorPanels/SceneStackPanelTests.zig");
     _ = @import("Tests/EditorPanels/ReferenceFieldsTests.zig");
     _ = @import("Tests/EditorPanels/TmplPiecesTests.zig");
     _ = @import("Tests/EditorPanels/TmplWindowsTests.zig");

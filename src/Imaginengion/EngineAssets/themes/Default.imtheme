@@ -168,6 +168,9 @@
       },
       "BorderWidth": 2
     },
+    "DropLine": {
+      "Background": { "Normal": [0.949, 0.784, 0.357, 1.0] }
+    },
     "RectOutline": {
       "Background": { "Normal": [0.0, 0.0, 0.0, 0.0] },
       "Border": { "Normal": [0.949, 0.784, 0.357, 1.0], "Selected": [0.400, 0.900, 1.000, 1.0] },

@@ -12,6 +12,7 @@ const Player = @import("../../ECSObjects/Player.zig");
 const GameContext = @import("../../ECSObjects/GameContext.zig");
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const UIComponents = @import("../../ECSComponents/UIComponents.zig");
+const StackPosComponent = @import("../../ECSComponents/SComponents.zig").StackPosComponent;
 const UIManager = @import("../../UI/UIManager.zig");
 const WorldManager = @import("../../Core/WorldManager.zig");
 
@@ -228,6 +229,34 @@ test "deleting an entity, or something under it, marks its scene, and deleting a
     //one just made isn't in any file yet
     const made = try Histories.Record(engine_context, world, "New Scene", WorldManager.NewScene, .{ world, engine_context, .GameLayer, Scene.DefaultConfig });
     try std.testing.expect(Histories.IsModified(engine_context, made) and !Histories.IsModified(engine_context, other));
+}
+
+test "moving a scene in the stack marks those whose priority changed, and undo puts the order back" {
+    const fixture = try TestWorld.Init();
+    defer fixture.Deinit();
+    const engine_context = fixture.mEngineContext;
+    const world = &engine_context.mGameWorld;
+    var scenes: [3]Scene = undefined;
+    for (&scenes) |*scene| {
+        scene.* = try world.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
+        Histories.MarkSaved(engine_context, scene.*);
+    }
+    const top = scenes[2].GetComponent(StackPosComponent).?.mPosition;
+    const before = try engine_context.Scratch().dupe(Scene.Type, (try world.GetSceneStackIDs(engine_context.Scratch())).items);
+
+    //the others' places change, their priorities don't
+    try Histories.Record(engine_context, scenes[0], "Move Scene", WorldManager.MoveScene, .{ world, engine_context.Scratch(), scenes[0], top });
+    try std.testing.expect(Histories.IsModified(engine_context, scenes[0]));
+    try std.testing.expect(!Histories.IsModified(engine_context, scenes[1]) and !Histories.IsModified(engine_context, scenes[2]));
+
+    //no priority is free between the two: the one above goes up too
+    try Histories.Record(engine_context, scenes[1], "Move Scene", WorldManager.MoveScene, .{ world, engine_context.Scratch(), scenes[1], top - 1 });
+    try std.testing.expect(Histories.IsModified(engine_context, scenes[1]) and !Histories.IsModified(engine_context, scenes[2]));
+    try std.testing.expectEqual(2, scenes[0].GetComponent(StackPosComponent).?.mPriority);
+
+    for (0..2) |_| _ = try Histories.Undo(engine_context, fixture.mHistories.Main(engine_context));
+    try std.testing.expectEqualSlices(Scene.Type, before, (try world.GetSceneStackIDs(engine_context.Scratch())).items);
+    for (scenes) |scene| try std.testing.expectEqual(0, scene.GetComponent(StackPosComponent).?.mPriority);
 }
 
 fn SetWheelStep(element: @import("../../ECSObjects/UIElement.zig"), step: f32) void {

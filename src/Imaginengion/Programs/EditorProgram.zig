@@ -124,6 +124,7 @@ const UIManager = @import("../UI/UIManager.zig");
 const PopupComponent = @import("../ECSComponents/UIComponents.zig").PopupComponent;
 const UIECSEvent = UIManager.ECSManagerT.ECSEventManager.EventType;
 const HierarchyPanel = @import("../EditorPanels/HierarchyPanel.zig").HierarchyPanel;
+const SceneStackPanel = @import("../EditorPanels/SceneStackPanel.zig");
 
 const WorldManager = @import("../Core/WorldManager.zig");
 const WorldBVH = @import("../Core/WorldBVH.zig");
@@ -274,6 +275,8 @@ mShowPlayPreview: bool = true,
 
 /// The hierarchy tabs, in the editor UI
 mScenePanel: HierarchyPanel(Scene) = .{},
+/// The drawer at the bottom of the Scenes tab
+mSceneStackPanel: SceneStackPanel = .{},
 mEntityPanel: HierarchyPanel(Entity) = .{},
 mPlayerPanel: HierarchyPanel(Player) = .{},
 mGameContextPanel: HierarchyPanel(GameContext) = .{},
@@ -420,6 +423,7 @@ pub fn Init(self: *EditorProgram, engine_context: *EngineContext, _: std.process
     self.mScriptsPanel = try ScriptsPanel.Build(engine_context, self.mShell.mScriptsPage);
     self.mComponentsPanel = try ComponentsPanel.Build(engine_context, self.mShell.mComponentsPage);
     self.mScenePanel = try HierarchyPanel(Scene).Build(engine_context, self.mShell.mScenesPage);
+    self.mSceneStackPanel = try SceneStackPanel.Build(engine_context, self.mShell.mScenesPage, self.mScenePanel.mArea);
     self.mEntityPanel = try HierarchyPanel(Entity).Build(engine_context, self.mShell.mEntitiesPage);
     self.mPlayerPanel = try HierarchyPanel(Player).Build(engine_context, self.mShell.mPlayersPage);
     self.mGameContextPanel = try HierarchyPanel(GameContext).Build(engine_context, self.mShell.mGameContextsPage);
@@ -473,6 +477,7 @@ pub fn Deinit(self: *EditorProgram, engine_context: *EngineContext) void {
     self.mScriptsPanel.Deinit(engine_context.ProgramKeep());
     self.mComponentsPanel.Deinit(engine_context.ProgramKeep());
     self.mScenePanel.Deinit(engine_context.ProgramKeep());
+    self.mSceneStackPanel.Deinit(engine_context.ProgramKeep());
     self.mEntityPanel.Deinit(engine_context.ProgramKeep());
     self.mPlayerPanel.Deinit(engine_context.ProgramKeep());
     self.mGameContextPanel.Deinit(engine_context.ProgramKeep());
@@ -991,6 +996,7 @@ pub fn OnPointerEvent(editor_program: *anyopaque, engine_context: *EngineContext
                 .NewOverlayScene => try self.RunMenuAction(engine_context, .NewOverlayScene),
                 else => try self.mContentBrowserPanel.Run(engine_context, action),
             };
+            if (self.mSceneStackPanel.SceneOf(entity)) |scene| self.mSelectedObj = .{ .scene_layer = scene };
             if (self.mScenePanel.ActionOf(entity, click.mTarget)) |action| try self.mScenePanel.Run(engine_context, action, self.mActiveWorld, &self.mSelectedObj);
             if (self.mEntityPanel.ActionOf(entity, click.mTarget)) |action| try self.mEntityPanel.Run(engine_context, action, self.mActiveWorld, &self.mSelectedObj);
             if (self.mPlayerPanel.ActionOf(entity, click.mTarget)) |action| try self.mPlayerPanel.Run(engine_context, action, self.mActiveWorld, &self.mSelectedObj);
@@ -1015,6 +1021,7 @@ pub fn OnPointerEvent(editor_program: *anyopaque, engine_context: *EngineContext
         .PointerDropped => |dropped| {
             try self.mScriptsPanel.OnDrop(engine_context, entity, dropped, self.mSelectedObj);
             try self.mProjectSettingsPanel.OnDrop(engine_context, entity, dropped);
+            try self.mSceneStackPanel.OnDrop(engine_context, entity, dropped, self.mActiveWorld);
             try self.mScenePanel.OnDrop(engine_context, entity, dropped, self.mActiveWorld, self.mSelectedObj);
             try self.mEntityPanel.OnDrop(engine_context, entity, dropped, self.mActiveWorld, self.mSelectedObj);
             try self.mPlayerPanel.OnDrop(engine_context, entity, dropped, self.mActiveWorld, self.mSelectedObj);
@@ -2105,6 +2112,7 @@ fn UpdateShell(self: *EditorProgram, engine_context: *EngineContext) !void {
         _ = try self.mComponentsPanel.FocusName(engine_context);
     }
     //the world being edited: the game's, or its copy while playing
+    try self.mSceneStackPanel.Update(engine_context, self.mActiveWorld, self.mSelectedObj);
     try self.mScenePanel.Update(engine_context, self.mActiveWorld, self.mSelectedObj);
     try self.mEntityPanel.Update(engine_context, self.mActiveWorld, self.mSelectedObj);
     try self.mPlayerPanel.Update(engine_context, self.mActiveWorld, self.mSelectedObj);

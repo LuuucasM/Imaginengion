@@ -1,6 +1,7 @@
 //! Which files an entry of a world's Timeline changed, for saying which have changes not saved yet (HistoryBuffer): the
 //! scene of an entity, and for a player or game context the one at the top of its hierarchy, by UUID. Only what a save writes
-//! counts: a component the files have (each object type's SerializeList), a script's variables, and where an object sits. An
+//! counts: a component the files have (each object type's SerializeList), and of one with SameSaved only the part that is
+//! saved, a script's variables, and where an object sits. An
 //! object that moved from one file to another changed both, so each is looked for as it was before the entry and as it is
 //! after. For the newest entry, right after it is ended: after it is then how the world is now.
 const std = @import("std");
@@ -28,12 +29,12 @@ pub fn Of(scratch_allocator: std.mem.Allocator, world: *WorldManager, index: usi
         var reader = Reader(side){ .mWorld = world, .mIndex = index };
         inline for (.{ ENTITIES, GAME_CONTEXTS, PLAYERS, SCENES }) |ecs| {
             for (world.mTimeline.mTracks[ecs].RowsOf(index)) |row| {
-                if (!IsSaved(ecs, row)) continue;
+                if (!IsSaved(world, ecs, row)) continue;
                 if (reader.FileOf(ecs, row)) |file| try files.put(scratch_allocator, file, {});
             }
         }
         for (world.mTimeline.mTracks[ELEMENTS].RowsOf(index)) |row| {
-            if (!IsSaved(ELEMENTS, row)) continue;
+            if (!IsSaved(world, ELEMENTS, row)) continue;
             const owner = (reader.GetIn(ELEMENTS, UIComponents.ElementOwnerComponent, row) orelse continue).mOwner;
             if (owner.mID == NULL_ID) continue;
             if (reader.FileOfID(ENTITIES, owner.mID)) |file| try files.put(scratch_allocator, file, {});
@@ -58,15 +59,24 @@ fn SaveListOf(comptime ecs: usize) []const type {
 }
 
 // whether what the row's object had changed is any of what a save writes
-fn IsSaved(comptime ecs: usize, row: anytype) bool {
+fn IsSaved(world: *WorldManager, comptime ecs: usize, row: anytype) bool {
     if (row.mBefore != row.mAfter) return true;
     const ECS = ECSOf(ecs);
     inline for (comptime SaveListOf(ecs)) |component_type| {
-        if (row.mTouched.isSet(ECS.ComponentInd(component_type))) return true;
+        if (row.mTouched.isSet(ECS.ComponentInd(component_type)) and !IsSavedTheSame(world, ecs, component_type, row)) return true;
     }
     if (ecs == ELEMENTS) return false;
     return row.mTouched.isSet(ECS.ComponentInd(ScriptComponent)) or
         row.mTouched.isSet(ECS.ComponentInd(ECS.ParentComponent)) or row.mTouched.isSet(ECS.ComponentInd(ECS.ChildComponent));
+}
+
+// whether the entry changed the component only in what isn't saved. Not known, so false, for one with no SameSaved
+fn IsSavedTheSame(world: *WorldManager, comptime ecs: usize, comptime component_type: type, row: anytype) bool {
+    if (comptime !@hasDecl(component_type, "SameSaved")) return false;
+    var before = Reader(.Before){ .mWorld = world, .mIndex = 0 };
+    var after = Reader(.After){ .mWorld = world, .mIndex = 0 };
+    const was = before.GetIn(ecs, component_type, row) orelse return false;
+    return was.SameSaved(after.GetIn(ecs, component_type, row) orelse return false);
 }
 
 const Side = enum { Before, After };

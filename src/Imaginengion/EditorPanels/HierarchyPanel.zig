@@ -263,10 +263,14 @@ pub fn HierarchyPanel(comptime T: type) type {
             self.mAreaItems.deinit(keep_allocator);
         }
 
-        /// Whether its page is shown: a hierarchy tab's page is folded away while another tab is picked
+        /// Whether it is shown: a hierarchy tab's page is folded away while another tab is picked, and the scenes' tree is
+        /// while the scene stack is open (SceneStackPanel)
         pub fn IsOpen(self: Self) bool {
-            const item = self.mPage.GetComponent(LayoutComponent) orelse return true;
-            return !item.mCollapsed;
+            for ([_]Entity{ self.mPage, self.mArea }) |part| {
+                const item = part.GetComponent(LayoutComponent) orelse continue;
+                if (item.mCollapsed) return false;
+            }
+            return true;
         }
 
         /// Once a frame, before layout, while its page is shown: `world`'s tree built again if its shape changed, each row named after its
@@ -316,10 +320,8 @@ pub fn HierarchyPanel(comptime T: type) type {
         // a row's name, with " *" after it for an object saved in a file of its own with changes not saved yet: a
         // scene, or a player or game context at the top
         fn LabelOf(self: *const Self, engine_context: *EngineContext, row: Row) []const u8 {
-            const name = NameOf(row.Object);
-            if (T == Entity or self.mMode != .World or row.Depth != 0) return name;
-            if (!Histories.IsModified(engine_context, row.Object)) return name;
-            return std.fmt.allocPrint(engine_context.ProgramScratch(), "{s} *", .{name}) catch name;
+            if (T == Entity or self.mMode != .World or row.Depth != 0) return NameOf(row.Object);
+            return MarkedName(engine_context, row.Object);
         }
 
         /// What a left click on `entity` does, `target` being what is deepest under the pointer: a row selects its
@@ -746,8 +748,7 @@ pub fn HierarchyPanel(comptime T: type) type {
         }
 
         fn NameOf(object: T) []const u8 {
-            const name = (object.GetComponent(NameComponent) orelse return "Unnamed").mName.items;
-            return name[0 .. std.mem.indexOfScalar(u8, name, 0) orelse name.len];
+            return ObjectName(object);
         }
 
         fn ToSelected(object: T) SelectedObject {
@@ -806,9 +807,27 @@ fn NewPartChild(engine_context: *EngineContext, object: anytype, component: anyt
     return child;
 }
 
-/// A scene's color in the hierarchy panels: a hue picked from its UUID, so it stays the same each time the project is
+/// An object's name as the panels show it
+pub fn ObjectName(object: anytype) []const u8 {
+    const name = (object.GetComponent(NameComponent) orelse return "Unnamed").mName.items;
+    return name[0 .. std.mem.indexOfScalar(u8, name, 0) orelse name.len];
+}
+
+/// A scene's name with " *" after it if it has changes not saved yet. Only for one at the top, as in the tree: a child is in
+/// its parent's file
+pub fn SceneRowName(engine_context: *EngineContext, scene: Scene) []const u8 {
+    return if (scene.GetParent() == null) MarkedName(engine_context, scene) else ObjectName(scene);
+}
+
+fn MarkedName(engine_context: *EngineContext, object: anytype) []const u8 {
+    const name = ObjectName(object);
+    if (!Histories.IsModified(engine_context, object)) return name;
+    return std.fmt.allocPrint(engine_context.ProgramScratch(), "{s} *", .{name}) catch name;
+}
+
+/// A scene's color in the hierarchy panels and the scene stack: a hue picked from its UUID, so it stays the same each time the project is
 /// opened, at a brightness that shows on any theme. Its id if it has no UUID
-fn SceneColor(scene: Scene) MathTypes.Vec4(f32) {
+pub fn SceneColor(scene: Scene) MathTypes.Vec4(f32) {
     const key: u64 = if (scene.GetComponent(SceneUUIDComponent)) |uuid| uuid.ID else scene.mID;
     const hash = std.hash.Wyhash.hash(0, std.mem.asBytes(&key));
     //hue in sixths of the color wheel, 0 to 6

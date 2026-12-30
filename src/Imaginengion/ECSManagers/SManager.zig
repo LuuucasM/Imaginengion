@@ -222,6 +222,8 @@ pub fn OnManagerEvents(_: *SManager, _: *EngineContext, event: EventData.EventT)
     return .Continue;
 }
 
+/// Moves the scene to `move_to_pos` in the stack, or as near as its layer goes, and gives it a priority that keeps it
+/// there when it is saved and loaded (KeepPlace)
 pub fn MoveScene(self: *SManager, scratch_allocator: std.mem.Allocator, scene_layer: Scene, move_to_pos: usize) !void {
     const layer = scene_layer.GetLayer();
     const stack_pos_component = scene_layer.GetComponentMut(SceneStackPos).?;
@@ -261,7 +263,39 @@ pub fn MoveScene(self: *SManager, scratch_allocator: std.mem.Allocator, scene_la
     }
 
     stack_pos_component.mPosition = new_pos;
+    try self.KeepPlace(scratch_allocator, new_pos);
     self.StackChanged();
+}
+
+/// Gives the scene just moved to `position` a priority between those of the scenes next to it in its layer. With none free
+/// there the ones above go up, only as many as have to
+fn KeepPlace(self: *SManager, scratch_allocator: std.mem.Allocator, position: usize) !void {
+    const stack = (try self.GetSceneStackIDs(scratch_allocator)).items;
+    const is_game = position < self.mGameLayerInsertIndex;
+    const bottom = if (is_game) 0 else self.mGameLayerInsertIndex;
+    const end = if (is_game) self.mGameLayerInsertIndex else self.mNumofLayers;
+
+    const own = self.PriorityAt(stack, position);
+    const below: ?i32 = if (position > bottom) self.PriorityAt(stack, position - 1) else null;
+    const above: ?i32 = if (position + 1 < end) self.PriorityAt(stack, position + 1) else null;
+    if ((below == null or below.? < own) and (above == null or own < above.?)) return;
+
+    var last = if (below) |under| under +| 1 else above.? -| 1;
+    self.SetPriorityAt(stack, position, last);
+    for (position + 1..end) |over| {
+        if (self.PriorityAt(stack, over) > last) break;
+        last +|= 1;
+        self.SetPriorityAt(stack, over, last);
+    }
+}
+
+// of the scene at `position`, in `stack` as GetSceneStackIDs has it, the top first
+fn PriorityAt(self: *SManager, stack: []const Scene.Type, position: usize) i32 {
+    return self.mECSManager.GetComponent(SceneStackPos, stack[stack.len - 1 - position]).?.mPriority;
+}
+
+fn SetPriorityAt(self: *SManager, stack: []const Scene.Type, position: usize, priority: i32) void {
+    self.mECSManager.GetComponentMut(SceneStackPos, stack[stack.len - 1 - position]).?.mPriority = priority;
 }
 
 /// Scenes ordered for display: highest stack position first, so the topmost layer
@@ -299,24 +333,35 @@ fn KeepStackForDiscard(self: *SManager) !void {
     try transaction.OnDiscard(SavedStack{ .mManager = self, .mGameLayerInsertIndex = self.mGameLayerInsertIndex, .mNumofLayers = self.mNumofLayers }, SavedStack.PutBack);
 }
 
-/// Gives the scene its stack position from its layer
+/// Puts the scene in the stack: in its layer, on top of the scenes there with its priority or a lower one. Its priority is
+/// the one it was saved with if it has its StackPosComponent already, from a file or what it is a copy of, otherwise 0
 pub fn InsertScene(self: *SManager, engine_context: *EngineContext, scene_layer: Scene) !void {
     try self.KeepStackForDiscard();
-    if (scene_layer.GetLayer() == .GameLayer) {
-        //shift the overlays up before adding, otherwise the new scene is in the group too
-        //and shifts itself past the slot it was just given
-        const stack_pos_group = try self.mECSManager.GetGroup(engine_context.Scratch(), .{ .Component = SceneStackPos });
-        for (stack_pos_group.items) |scene_id| {
-            const stack_pos = self.mECSManager.GetComponentMut(SceneStackPos, scene_id).?;
-            if (stack_pos.mPosition >= self.mGameLayerInsertIndex) {
-                stack_pos.mPosition += 1;
-            }
-        }
-        _ = try scene_layer.AddComponent(engine_context, SceneStackPos{ .mPosition = self.mGameLayerInsertIndex });
-        self.mGameLayerInsertIndex += 1;
-    } else {
-        _ = try scene_layer.AddComponent(engine_context, SceneStackPos{ .mPosition = self.mNumofLayers });
+    const is_game = scene_layer.GetLayer() == .GameLayer;
+    const bottom = if (is_game) 0 else self.mGameLayerInsertIndex;
+    const end = if (is_game) self.mGameLayerInsertIndex else self.mNumofLayers;
+    const priority = if (scene_layer.GetComponent(SceneStackPos)) |saved| saved.mPriority else 0;
+
+    //the scene itself can be among them, with no place of its own yet
+    const others = (try self.mECSManager.GetGroup(engine_context.Scratch(), .{ .Component = SceneStackPos })).items;
+    var position = bottom;
+    for (others) |scene_id| {
+        if (scene_id == scene_layer.mID) continue;
+        const other = self.mECSManager.GetComponent(SceneStackPos, scene_id).?;
+        if (other.mPosition >= bottom and other.mPosition < end and other.mPriority <= priority) position += 1;
     }
+    for (others) |scene_id| {
+        if (scene_id == scene_layer.mID) continue;
+        if (self.mECSManager.GetComponent(SceneStackPos, scene_id).?.mPosition < position) continue;
+        self.mECSManager.GetComponentMut(SceneStackPos, scene_id).?.mPosition += 1;
+    }
+
+    if (scene_layer.GetComponentMut(SceneStackPos)) |own| {
+        own.mPosition = position;
+    } else {
+        _ = try scene_layer.AddComponent(engine_context, SceneStackPos{ .mPosition = position });
+    }
+    if (is_game) self.mGameLayerInsertIndex += 1;
     self.mNumofLayers += 1;
     self.StackChanged();
 }

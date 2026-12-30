@@ -355,13 +355,17 @@ pub const Snapshot = struct {
 
     /// The scene stack adds up
     fn ExpectPlaces(_: Snapshot, arena: std.mem.Allocator, world: *WorldManager) !void {
-        //the scenes' places in the stack are 0 up to how many there are, game scenes first
+        //the scenes' places in the stack are 0 up to how many there are, game scenes first, by priority in each layer
         const stack = try world.mSManager.GetSceneStackIDs(arena);
         try std.testing.expectEqual(stack.items.len, world.mSManager.mNumofLayers);
         for (stack.items, 0..) |id, i| {
             const place = stack.items.len - 1 - i;
             try std.testing.expectEqual(place, world.GetScene(id).GetComponent(StackPosComponent).?.mPosition);
             try std.testing.expectEqual(place < world.mSManager.mGameLayerInsertIndex, world.GetScene(id).GetLayer() == .GameLayer);
+            if (i == 0) continue;
+            const over = world.GetScene(stack.items[i - 1]);
+            if (over.GetLayer() != world.GetScene(id).GetLayer()) continue;
+            try std.testing.expect(over.GetComponent(StackPosComponent).?.mPriority >= world.GetScene(id).GetComponent(StackPosComponent).?.mPriority);
         }
     }
 };

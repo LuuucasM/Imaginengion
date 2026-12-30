@@ -87,6 +87,8 @@ pub const SerializeList = [_]type{
     SceneComponent,
     SpawnPossComponent,
     TmplRefComponent,
+    //its priority, which has to be there by the time the layer tag below puts the scene in the stack
+    StackPosComponent,
     //a scene's layer is saved as its tag, and reading it back is what slots the scene into the stack
     GameLayerTag,
     OverlayLayerTag,
