@@ -31,6 +31,7 @@ const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 const EntityTagComponent = @import("../ECS/Components.zig").EntityTagComponent;
 const SelectedObject = @import("../Programs/EditorProgram.zig").SelectedObject;
 const Histories = @import("../Undo/Histories.zig");
+const RowRename = @import("RowRename.zig");
 const Serializer = @import("../Serializer/Serializer.zig");
 const AssetHandle = @import("../ECSObjects/AssetHandle.zig");
 const PointerDroppedEvent = @import("../Events/PointerEventData.zig").PointerDroppedEvent;
@@ -145,8 +146,9 @@ pub fn HierarchyPanel(comptime T: type) type {
         const Row = struct {
             Header: Entity,
             Label: Entity,
-            /// what folds away under a node, null for a leaf
+            /// what folds away under a node, null for a leaf, and the arrow that says whether it is
             Content: ?Entity,
+            Arrow: Entity,
             Object: T,
             /// 0 for a top row
             Depth: u32,
@@ -549,6 +551,25 @@ pub fn HierarchyPanel(comptime T: type) type {
             };
         }
 
+        /// The row of `object`, every folded node it is under opened, to be renamed in. Null for an object with no row here
+        pub fn OpenRow(self: *const Self, engine_context: *EngineContext, object: T) !?RowRename.Row {
+            const rows = self.mRows.items;
+            const index = for (rows, 0..) |row, i| {
+                if (row.Object.Eq(object)) break i;
+            } else return null;
+            //what it is under: going up the rows, each one less deep than any before it
+            var depth = rows[index].Depth;
+            var above = index;
+            while (depth > 0) {
+                above -= 1;
+                if (rows[above].Depth >= depth) continue;
+                depth = rows[above].Depth;
+                const content = rows[above].Content.?;
+                if (content.GetComponent(LayoutComponent).?.mCollapsed) try WidgetActions.Fold(engine_context, content, rows[above].Arrow);
+            }
+            return .{ .Header = rows[index].Header, .Label = rows[index].Label };
+        }
+
         /// The object of the row whose header is `header`, null for none of this panel's
         fn RowObjectOf(self: *const Self, header: Entity) ?T {
             for (self.mRows.items) |row| {
@@ -686,7 +707,7 @@ pub fn HierarchyPanel(comptime T: type) type {
                 });
                 try Widgets.ShareContextMenu(engine_context, node.Header, self.mRowMenu);
                 const stripe: ?Stripe = if (stripe_scene) |scene| .{ .Bar = node.Stripe.?, .Scene = scene } else null;
-                try self.mRows.append(keep_allocator, .{ .Header = node.Header, .Label = UIManager.LabelOf(node.Header).?, .Content = node.Content, .Object = object, .Depth = @intCast(depth), .Stripe = stripe });
+                try self.mRows.append(keep_allocator, .{ .Header = node.Header, .Label = UIManager.LabelOf(node.Header).?, .Content = node.Content, .Arrow = node.Arrow, .Object = object, .Depth = @intCast(depth), .Stripe = stripe });
                 if (node.Content) |content| try parents.append(engine_context.ProgramScratch(), content);
             }
             try self.mArea.MarkLayoutDirty(engine_context);

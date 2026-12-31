@@ -37,7 +37,7 @@ pub const Command = enum {
     Delete,
     Duplicate,
     Deselect,
-    /// the keyboard into the selected object's Name field, in the Components panel
+    /// the selected object's name typed in its hierarchy row (EditorPanels/RowRename.zig)
     Rename,
     /// what can be made for the selected object, in a menu where the mouse is (EditorPanels/AddMenu.zig)
     AddMenu,

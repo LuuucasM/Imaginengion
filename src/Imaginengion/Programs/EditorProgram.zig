@@ -110,6 +110,7 @@ const LightChannelsPanel = @import("../EditorPanels/LayerNamesPanel.zig").LightC
 const ProjectSettingsPanel = @import("../EditorPanels/ProjectSettingsPanel.zig");
 const ComponentsPanel = @import("../EditorPanels/ComponentsPanel.zig");
 const ContentBrowserPanel = @import("../EditorPanels/ContentBrowserPanel.zig");
+const RowRename = @import("../EditorPanels/RowRename.zig");
 const TmplWindows = @import("../EditorPanels/TmplWindows.zig");
 const ScriptsPanel = @import("../EditorPanels/ScriptsPanel.zig");
 const ProfilerPanel = @import("../EditorPanels/ProfilerPanel.zig");
@@ -313,8 +314,9 @@ mPointerOverGame: bool = false,
 mGameHasKeys: bool = false,
 /// Whether the game had the mouse locked as of the last pass: a new lock gives it the keyboard (UpdateMouseLock)
 mGameLocksMouse: bool = false,
-/// F2 was pressed: the Components panel's Name field gets the keyboard once the panel is built for the selection
+/// F2 was pressed: the selected object's row gets the name field once its panel is up to date
 mRenameWanted: bool = false,
+mRowRename: RowRename = .{},
 mRunPlayer: ?Player = null,
 
 //editor UI stuff: the editor's own UI, an overlay only the editor UI player sees, drawn to the whole window
@@ -1048,6 +1050,8 @@ pub fn OnUIEvent(editor_program: *anyopaque, engine_context: *EngineContext, eve
     self.mPickingDebugPanel.OnUIEvent(entity_event);
     //a rigid body's type picked
     try self.mComponentsPanel.OnUIEvent(engine_context, entity_event);
+    //an object renamed in its row
+    try self.mRowRename.OnUIEvent(engine_context, entity_event);
     //a collision layer renamed
     try self.mCollisionLayersPanel.OnUIEvent(engine_context, entity_event);
     try self.mLightChannelsPanel.OnUIEvent(engine_context, entity_event);
@@ -1573,13 +1577,32 @@ fn RunShortcut(self: *EditorProgram, engine_context: *EngineContext, command: Ed
         .AddMenu => try self.mAddMenu.Open(engine_context, self.mSelectedObj, self.mWorkingScene),
         .FrameSelected => self.FrameView(engine_context, false),
         .FrameAll => self.FrameView(engine_context, true),
-        //the Components panel shown in its tab, and its Name field given the keyboard once it is built for the selection
-        .Rename => if (self.mSelectedObj != null) {
-            if (!self.mComponentsPanel.IsOpen()) try self.mComponentsPanel.Toggle(engine_context);
-            try EditorShell.ShowPage(engine_context, self.mShell.mComponentsPage);
+        //its hierarchy's tab shown, and its row given the name field once the panel is up to date
+        .Rename => if (self.mSelectedObj) |object| {
+            if (!object.IsActive()) return;
+            try EditorShell.ShowPage(engine_context, switch (object) {
+                .entity => self.mShell.mEntitiesPage,
+                .scene_layer => self.mShell.mScenesPage,
+                .player => self.mShell.mPlayersPage,
+                .gamecontext => self.mShell.mGameContextsPage,
+            });
+            //one that isn't in the scene stack only has a row in the tree
+            if (object == .scene_layer and !object.scene_layer.IsInStack()) try self.mSceneStackPanel.Close(engine_context);
             self.mRenameWanted = true;
         },
     }
+}
+
+/// Starts renaming the selected object in its row, a scene's in the scene stack while that is open
+fn StartRename(self: *EditorProgram, engine_context: *EngineContext) !void {
+    const object = self.mSelectedObj orelse return;
+    const row = switch (object) {
+        .entity => |entity| try self.mEntityPanel.OpenRow(engine_context, entity),
+        .scene_layer => |scene| self.mSceneStackPanel.RowOf(scene) orelse try self.mScenePanel.OpenRow(engine_context, scene),
+        .player => |player| try self.mPlayerPanel.OpenRow(engine_context, player),
+        .gamecontext => |game_context| try self.mGameContextPanel.OpenRow(engine_context, game_context),
+    };
+    if (row) |found| try self.mRowRename.Start(engine_context, object, found);
 }
 
 /// Makes what an Add menu item asks for, for the selected object (or in the scene last worked in, with nothing
@@ -2126,16 +2149,17 @@ fn UpdateShell(self: *EditorProgram, engine_context: *EngineContext) !void {
     try self.mThemeEditorPanel.Update(engine_context, &self.mSaveNotice);
     try self.mScriptsPanel.Update(engine_context, self.mSelectedObj);
     try self.mComponentsPanel.Update(engine_context, self.mSelectedObj);
-    if (self.mRenameWanted) {
-        self.mRenameWanted = false;
-        _ = try self.mComponentsPanel.FocusName(engine_context);
-    }
     //the world being edited: the game's, or its copy while playing
     try self.mSceneStackPanel.Update(engine_context, self.mActiveWorld, self.mSelectedObj);
     try self.mScenePanel.Update(engine_context, self.mActiveWorld, self.mSelectedObj);
     try self.mEntityPanel.Update(engine_context, self.mActiveWorld, self.mSelectedObj);
     try self.mPlayerPanel.Update(engine_context, self.mActiveWorld, self.mSelectedObj);
     try self.mGameContextPanel.Update(engine_context, self.mActiveWorld, self.mSelectedObj);
+    try self.mRowRename.Update(engine_context);
+    if (self.mRenameWanted) {
+        self.mRenameWanted = false;
+        try self.StartRename(engine_context);
+    }
     try self.mTmplWindows.Update(engine_context, &self.mSaveNotice);
     try self.mContentBrowserPanel.Update(engine_context);
     //before this frame's views are drawn, so it reads last frame's view rects the way input picking will

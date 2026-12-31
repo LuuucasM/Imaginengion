@@ -151,6 +151,8 @@ pub const Fold = struct {
     Header: Entity,
     /// where what it folds goes. Null for a leaf tree node, which folds nothing
     Content: ?Entity,
+    /// the header's arrow, to fold it from code with WidgetActions.Fold. uninit for a leaf
+    Arrow: Entity = .uninit,
     /// a tree node's colored stripe, null if it wasn't given one (TreeNodeOptions.Stripe)
     Stripe: ?Entity = null,
 };
@@ -565,7 +567,7 @@ pub fn TreeNode(engine_context: *EngineContext, parent: Parent, text: []const u8
 
     const content = try FoldContent(engine_context, .{ .Entity = node }, options.Open, INDENT);
     try AddStockScriptWith(engine_context, parts.Arrow, .FoldArrow, .{ .mContent = content });
-    return .{ .Node = node, .Header = header, .Content = content, .Stripe = parts.Stripe };
+    return .{ .Node = node, .Header = header, .Content = content, .Arrow = parts.Arrow, .Stripe = parts.Stripe };
 }
 
 /// A header row (an arrow and a label) that clicking anywhere folds the content under it away and out again (the stock
@@ -575,7 +577,7 @@ pub fn CollapsingHeader(engine_context: *EngineContext, parent: Parent, text: []
     const parts = try FoldHeader(engine_context, parent, text, open, null);
     const content = try FoldContent(engine_context, parent, open, 0);
     try AddStockScriptWith(engine_context, parts.Header, .Fold, .{ .mContent = content, .mArrow = parts.Arrow });
-    return .{ .Node = parts.Header, .Header = parts.Header, .Content = content };
+    return .{ .Node = parts.Header, .Header = parts.Header, .Content = content, .Arrow = parts.Arrow };
 }
 
 /// A row of menus along the top of a window. Put its menus in with Menu. Style "MenuBar"

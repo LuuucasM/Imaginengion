@@ -149,6 +149,27 @@ pub fn ScrollBy(engine_context: *EngineContext, region: Entity, delta: Vec2(f32)
     try region.MarkLayoutDirty(engine_context);
 }
 
+/// Scrolls the nearest region `entity` is in that scrolls up and down just enough to have it in view, going by where the
+/// last layout put it. Nothing for one already in view, or in no such region
+pub fn Reveal(engine_context: *EngineContext, entity: Entity) !void {
+    const region = blk: {
+        var above = entity.GetParent();
+        while (above) |parent| : (above = parent.GetParent()) {
+            const scroll = UIManager.GetUIComponent(parent, ScrollComponent) orelse continue;
+            if (scroll.mScroll.Along(.Y)) break :blk parent;
+        }
+        return;
+    };
+    const room = (RegionSize(region) orelse return).y / 2;
+    const half = (RegionSize(entity) orelse return).y / 2;
+    const place = (entity.GetComponent(TransformComponent) orelse return).GetWorldPosition();
+    const center = (region.GetComponent(TransformComponent) orelse return).GetWorldPosition();
+    //up from the middle of the region
+    const height = (PointerSystem.LocalVector(region, place.SubVec(center)) orelse return).y;
+    const down = if (height + half > room) room - (height + half) else if (height - half < -room) -room - (height - half) else return;
+    try ScrollBy(engine_context, region, .{ .x = 0, .y = down });
+}
+
 /// Shows one of a region's thumbs where it goes along a region `size` big, or hides it when nothing runs past that way
 fn PlaceThumb(engine_context: *EngineContext, state: ScrollStateComponent, thumb_slot: ?Entity, axis: Layout.Axis, size: Vec2(f32)) !void {
     const thumb = thumb_slot orelse return;

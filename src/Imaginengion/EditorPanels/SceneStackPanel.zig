@@ -22,6 +22,7 @@ const WidgetActions = @import("../UI/WidgetActions.zig");
 const PointerSystem = @import("../Pointer/PointerSystem.zig");
 const PointerDroppedEvent = @import("../Events/PointerEventData.zig").PointerDroppedEvent;
 const Histories = @import("../Undo/Histories.zig");
+const RowRename = @import("RowRename.zig");
 const Vec3 = @import("../Math/MathTypes.zig").Vec3;
 const HierarchyPanel = @import("HierarchyPanel.zig");
 const SelectedObject = @import("../Programs/EditorProgram.zig").SelectedObject;
@@ -56,8 +57,9 @@ const Row = struct {
 mPage: Entity = .uninit,
 /// The scenes' tree, hidden while it is open
 mTreeArea: Entity = .uninit,
-/// The bar, and what clicking it folds
+/// The bar, its arrow, and what clicking it folds
 mBar: Entity = .uninit,
+mArrow: Entity = .uninit,
 mContent: Entity = .uninit,
 mArea: Entity = .uninit,
 /// The rows with their headings, null while none are built
@@ -90,11 +92,30 @@ pub fn Build(engine_context: *EngineContext, page: Entity, tree_area: Entity) !S
     //the whole list, not each row: a row lands between two others, wherever over them it is let go
     _ = try area.AddComponent(engine_context, DropTargetComponent.Objects(.scene_layer));
     try AddNote(engine_context, area, "The top scene gets events first");
-    return .{ .mPage = page, .mTreeArea = tree_area, .mBar = drawer.Header, .mContent = content, .mArea = area };
+    return .{ .mPage = page, .mTreeArea = tree_area, .mBar = drawer.Header, .mArrow = drawer.Arrow, .mContent = content, .mArea = area };
 }
 
 pub fn Deinit(self: *SceneStackPanel, keep_allocator: std.mem.Allocator) void {
     self.mRows.deinit(keep_allocator);
+}
+
+/// Whether the stack is shown rather than the tree
+pub fn IsOpen(self: *const SceneStackPanel) bool {
+    return !self.mContent.GetComponent(LayoutComponent).?.mCollapsed;
+}
+
+/// Closes it if it is open, as clicking the bar does: the tree is back after the next Update
+pub fn Close(self: *const SceneStackPanel, engine_context: *EngineContext) !void {
+    if (self.IsOpen()) try WidgetActions.Fold(engine_context, self.mContent, self.mArrow);
+}
+
+/// The row of `scene` while it is open, to be renamed in. Null for one with no row here
+pub fn RowOf(self: *const SceneStackPanel, scene: Scene) ?RowRename.Row {
+    if (!self.IsOpen()) return null;
+    for (self.mRows.items) |row| {
+        if (row.Scene.Eq(scene)) return .{ .Header = row.Header, .Label = UIManager.LabelOf(row.Header).? };
+    }
+    return null;
 }
 
 /// Once a frame, before the scenes' tree is updated and before layout: the tree hidden while this is open, and then, with
@@ -102,7 +123,7 @@ pub fn Deinit(self: *SceneStackPanel, keep_allocator: std.mem.Allocator) void {
 pub fn Update(self: *SceneStackPanel, engine_context: *EngineContext, world: *WorldManager, selected: ?SelectedObject) !void {
     const zone = Tracy.ZoneInit("SceneStackPanel::Update", @src());
     defer zone.Deinit();
-    const is_open = !self.mContent.GetComponent(LayoutComponent).?.mCollapsed;
+    const is_open = self.IsOpen();
     const tree_item = self.mTreeArea.GetComponentMut(LayoutComponent).?;
     if (tree_item.mCollapsed != is_open) {
         tree_item.mCollapsed = is_open;
