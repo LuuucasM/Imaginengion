@@ -9,8 +9,6 @@ const PossessComponent = PlayerComponents.PossessComponent;
 const OverlayComponent = PlayerComponents.OverlayComponent;
 const Scene = @import("Scene.zig");
 const PlayerNameComponent = PlayerComponents.NameComponent;
-const UUIDComponent = PlayerComponents.UUIDComponent;
-const PlayerSpeaker = PlayerComponents.SpeakerComponent;
 const TextureFormat = @import("../ECSComponents/AComponents.zig").Texture2D.TextureFormat;
 const ScreenComponent = PlayerComponents.ScreenComponent;
 const WorldManager = @import("../Core/WorldManager.zig");
@@ -238,30 +236,6 @@ pub fn AddScript(self: Player, engine_context: *EngineContext, new_script_handle
 }
 
 pub const AddComponentScript = Core.AddComponentScript;
-
-//TODO: Move to PManager
-//pub fn CreatePlayerConfig(self: *Player, engine_context: *EngineContext, config: NewPlayerConfig) !void {
-//    if (config.bAddUUIDComponent) {
-//        const io_source = std.Random.IoSource{ .io = engine_context.Io() };
-//        const new_random = io_source.interface();
-//        const new_uuid_component = try self.AddComponent(engine_context, UUIDComponent{ .ID = new_random.int(u64) });
-//        try self.mWorldManager.AddUUID(engine_context.Keep(), new_uuid_component.ID, self.mEntityID);
-//    }
-//    if (config.bAddNameComponent) {
-//        var new_name_component: PlayerNameComponent = .empty;
-//        _ = try new_name_component.mName.print(engine_context.Keep(), "New Entity", .{});
-//        _ = try self.AddComponent(engine_context, new_name_component);
-//    }
-//    if (config.bAddPossessComponent) {
-//        _ = try self.AddComponent(engine_context, PossessComponent{});
-//    }
-//    if (config.bAddSpeakerComponent) {
-//        _ = try self.AddComponent(engine_context, PlayerSpeaker{});
-//    }
-//    if (config.bAddScreenComponent) {
-//        _ = try self.AddRenderTarget(engine_context);
-//    }
-//}
 
 pub const CreateChild = Core.CreateChild;
 

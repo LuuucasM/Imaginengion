@@ -8,8 +8,6 @@ const GameContextParentComponent = @import("../ECS/Components.zig").ParentCompon
 const GameContextChildComponent = @import("../ECS/Components.zig").ChildComponent(Type);
 const ChildType = @import("../ECS/ECSManager.zig").ChildType;
 const GameContextComponents = @import("../ECSComponents/GCComponents.zig");
-const UUIDComponent = GameContextComponents.UUIDComponent;
-const NameComponent = GameContextComponents.NameComponent;
 const ScriptComponent = GameContextComponents.ScriptComponent;
 const PathType = @import("../ECSManagers/AManager.zig").PathType;
 const ScriptAsset = @import("../ECSComponents/AComponents.zig").ScriptAsset;
@@ -118,18 +116,3 @@ pub fn AddScript(self: GameContext, engine_context: *EngineContext, new_script_h
 }
 
 pub const AddComponentScript = Core.AddComponentScript;
-
-//TODO: move to GCManager
-//pub fn CreateGameContextConfig(self: *GameContext, engine_context: *EngineContext, config: NewGameContextConfig) !void {
-//    if (config.bAddUUIDComponent) {
-//        const io_source = std.Random.IoSource{ .io = engine_context.Io() };
-//        const new_random = io_source.interface();
-//        const new_uuid_component = try self.AddComponent(engine_context, UUIDComponent{ .ID = new_random.int(u64) });
-//        try self.mWorldManager.AddUUID(engine_context.Keep(), new_uuid_component.ID, self.mEntityID);
-//    }
-//    if (config.bAddNameComponent) {
-//        var new_name_component: NameComponent = .empty;
-//        _ = try new_name_component.mName.print(engine_context.Keep(), "New Entity", .{});
-//        _ = try self.AddComponent(engine_context, new_name_component);
-//    }
-//}

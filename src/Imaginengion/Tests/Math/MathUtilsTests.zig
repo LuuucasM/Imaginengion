@@ -32,3 +32,28 @@ test "WorldMoveToLocal drops the part along an axis the parent is scaled flat on
     const local = MathUtils.WorldMoveToLocal(.{ .x = 1, .y = 2, .z = 3 }, IDENTITY, .{ .x = 1, .y = 0, .z = 2 });
     try ExpectVec3(.{ .x = 1, .y = 0, .z = 1.5 }, local);
 }
+
+test "degrees to radians and back" {
+    try std.testing.expectApproxEqAbs(@as(f32, std.math.pi), MathUtils.DegreesToRadians(@as(f32, 180)), eps);
+    try std.testing.expectApproxEqAbs(@as(f32, -90), MathUtils.RadiansToDegrees(@as(f32, -std.math.pi / 2.0)), eps);
+    try std.testing.expectApproxEqAbs(@as(f32, 33), MathUtils.RadiansToDegrees(MathUtils.DegreesToRadians(@as(f32, 33))), eps);
+}
+
+test "Sign is 1 or -1, and 1 for 0" {
+    try std.testing.expectEqual(@as(f32, 1), MathUtils.Sign(@as(f32, 0.5)));
+    try std.testing.expectEqual(@as(f32, -1), MathUtils.Sign(@as(f32, -7)));
+    try std.testing.expectEqual(@as(f32, 1), MathUtils.Sign(@as(f32, 0)));
+    try std.testing.expectEqual(@as(i32, -1), MathUtils.Sign(@as(i32, -3)));
+}
+
+test "PerspectiveRHNO puts the corners of the view at 1 and -1, near at depth -1 and far at 1" {
+    //a quarter turn of view, so what is seen is as far to the top as it is away, and twice that to the side
+    const m = MathUtils.PerspectiveRHNO(@as(f32, std.math.pi / 2.0), @as(f32, 2), @as(f32, 1), @as(f32, 100));
+
+    //the top right corner of the near side, with y flipped
+    const near = m.MulVec4(.{ .x = 2, .y = 1, .z = -1, .w = 1 });
+    try ExpectVec3(.{ .x = 1, .y = -1, .z = -1 }, near.ToVec3().DivScalar(near.w));
+    //the bottom left corner of the far side
+    const far = m.MulVec4(.{ .x = -200, .y = -100, .z = -100, .w = 1 });
+    try ExpectVec3(.{ .x = -1, .y = 1, .z = 1 }, far.ToVec3().DivScalar(far.w));
+}

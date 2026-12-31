@@ -210,7 +210,7 @@ pub fn SparseSet(comptime entity_t: type, comptime index_t: type, comptime value
             const index_mask: entity_t = std.math.maxInt(index_t);
             return @intCast(entity_id & index_mask);
         }
-        //fn GetGenFrom
+
         pub fn GetGenFrom(entity_id: entity_t) generation_t {
             return @intCast(entity_id >> index_bits);
         }

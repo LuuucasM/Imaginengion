@@ -1062,3 +1062,223 @@ test "quat euler out of range yaw comes back as an equivalent rotation" {
         try std.testing.expectApproxEqAbs(@as(f32, 1.0), @abs(q.Dot(rebuilt)), eps);
     }
 }
+
+//one entry of every type below: each field, as an array, within a small distance of what is expected
+fn ExpectNear(expected: anytype, actual: @TypeOf(expected)) !void {
+    for (expected.ToArray(), actual.ToArray()) |want, got| try std.testing.expectApproxEqAbs(want, got, 0.0001);
+}
+
+//a turn about no axis in particular, so a swapped sign or axis shows
+fn SomeTurn() Quat(f32) {
+    return Quat(f32).FromAxisAngle((Vec3(f32){ .x = 0.3, .y = 1, .z = -0.5 }).Dir(), 1.1);
+}
+
+test "Vec2 goes to and from arrays, vectors and one number for both axes" {
+    const V = Vec2(f32);
+    const v = V{ .x = 1, .y = 2 };
+    try std.testing.expectEqual([2]f32{ 1, 2 }, v.ToArray());
+    try std.testing.expectEqual(v, V.FromArray(v.ToArray()));
+    try std.testing.expectEqual(v, V.FromVector(v.ToVector()));
+    try std.testing.expectEqual(V{ .x = 3, .y = 3 }, V.FromScalar(3));
+}
+
+test "Vec2 subtracts, multiplies and divides axis by axis" {
+    const V = Vec2(f32);
+    const a = V{ .x = 6, .y = -8 };
+    const b = V{ .x = 2, .y = 4 };
+    try std.testing.expectEqual(V{ .x = 4, .y = -12 }, a.SubVec(b));
+    try std.testing.expectEqual(V{ .x = 12, .y = -32 }, a.MulVec(b));
+    try std.testing.expectEqual(V{ .x = 3, .y = -2 }, a.DivVec(b));
+    try std.testing.expectEqual(V{ .x = 3, .y = -4 }, a.DivScalar(2));
+}
+
+test "Vec3 goes to and from arrays, vectors and one number for every axis" {
+    const V = Vec3(f32);
+    const v = V{ .x = 1, .y = 2, .z = 3 };
+    try std.testing.expectEqual([3]f32{ 1, 2, 3 }, v.ToArray());
+    try std.testing.expectEqual(v, V.FromArray(v.ToArray()));
+    try std.testing.expectEqual(v, V.FromVector(v.ToVector()));
+    try std.testing.expectEqual(V{ .x = 4, .y = 4, .z = 4 }, V.FromScalar(4));
+}
+
+test "Vec3 adds, subtracts, multiplies and divides axis by axis" {
+    const V = Vec3(f32);
+    const a = V{ .x = 6, .y = -8, .z = 1 };
+    const b = V{ .x = 2, .y = 4, .z = -3 };
+    try std.testing.expectEqual(V{ .x = 8, .y = -4, .z = -2 }, a.AddVec(b));
+    try std.testing.expectEqual(V{ .x = 4, .y = -12, .z = 4 }, a.SubVec(b));
+    try std.testing.expectEqual(V{ .x = 12, .y = -32, .z = -3 }, a.MulVec(b));
+    try std.testing.expectEqual(V{ .x = 7, .y = -7, .z = 2 }, a.AddScalar(1));
+    try std.testing.expectEqual(V{ .x = 3, .y = -4, .z = 0.5 }, a.DivScalar(2));
+
+    var changed = a;
+    changed.AddEqVec(b);
+    try std.testing.expectEqual(a.AddVec(b), changed);
+    changed.SubEqVec(b);
+    try std.testing.expectEqual(a, changed);
+}
+
+test "Vec3 Neg, Abs and Exp work on each axis" {
+    const V = Vec3(f32);
+    const v = V{ .x = 1, .y = -2, .z = 0 };
+    try std.testing.expectEqual(V{ .x = -1, .y = 2, .z = 0 }, v.Neg());
+    try std.testing.expectEqual(v, v.Neg().Neg());
+    try std.testing.expectEqual(V{ .x = 1, .y = 2, .z = 0 }, v.Abs());
+    try ExpectNear(V{ .x = 2.718282, .y = 0.135335, .z = 1 }, v.Exp());
+}
+
+test "Vec3 ClampScalar raises what is under the limit and leaves what is over it" {
+    const V = Vec3(f32);
+    const v = V{ .x = -5, .y = 2, .z = 100 };
+    try std.testing.expectEqual(V{ .x = 0, .y = 2, .z = 100 }, v.ClampScalar(0));
+    try std.testing.expectEqual(V{ .x = 3, .y = 3, .z = 100 }, v.ClampScalar(3));
+    try std.testing.expectEqual(v, v.ClampScalar(-5));
+}
+
+test "Vec3 InvQuatRotate undoes QuatRotate" {
+    const v = Vec3(f32){ .x = 1, .y = -2, .z = 3 };
+    const turned = v.QuatRotate(SomeTurn());
+    try std.testing.expect(turned.Distance(v) > 0.5);
+    try std.testing.expectApproxEqAbs(v.Len(), turned.Len(), 0.0001);
+    try ExpectNear(v, turned.InvQuatRotate(SomeTurn()));
+}
+
+test "Vec3 DegreesToQuat and RadiansToQuat give the same turn" {
+    const degrees = Vec3(f32){ .x = 30, .y = 60, .z = 45 };
+    try ExpectNear(degrees.MulScalar(std.math.pi / 180.0).RadiansToQuat(), degrees.DegreesToQuat());
+    //a quarter turn about x takes up to where back is
+    try ExpectNear(Vec3(f32).Back, Vec3(f32).Up.QuatRotate((Vec3(f32){ .x = 90, .y = 0, .z = 0 }).DegreesToQuat()));
+}
+
+test "Vec4 multiplies and divides axis by axis, and drops w for a Vec3" {
+    const V = Vec4(f32);
+    const a = V{ .x = 6, .y = -8, .z = 1, .w = 10 };
+    const b = V{ .x = 2, .y = 4, .z = -3, .w = 0.5 };
+    try std.testing.expectEqual(V{ .x = 12, .y = -32, .z = -3, .w = 5 }, a.MulVec(b));
+    try std.testing.expectEqual(V{ .x = 3, .y = -4, .z = 0.5, .w = 5 }, a.DivScalar(2));
+    try std.testing.expectEqual(V{ .x = 7, .y = 7, .z = 7, .w = 7 }, V.FromScalar(7));
+    try std.testing.expectEqual(Vec3(f32){ .x = 6, .y = -8, .z = 1 }, a.ToVec3());
+}
+
+test "Normalize makes a vector one long in place, the same as Dir" {
+    inline for (.{
+        Vec2(f32){ .x = 3, .y = -4 },
+        Vec3(f32){ .x = 3, .y = -4, .z = 12 },
+        Vec4(f32){ .x = 1, .y = -2, .z = 3, .w = -4 },
+    }) |start| {
+        var v = start;
+        v.Normalize();
+        try std.testing.expectApproxEqAbs(@as(f32, 1), v.Len(), 0.0001);
+        try ExpectNear(start.Dir(), v);
+        //still pointing the same way
+        try ExpectNear(start, v.MulScalar(start.Len()));
+    }
+}
+
+test "a vector with no length has no direction, and nothing projects onto it: zero, never NaN" {
+    inline for (.{ Vec2(f32), Vec3(f32), Vec4(f32) }) |V| {
+        const zero = V.FromScalar(0);
+        const v = V.FromScalar(2);
+        var normalized = zero;
+        normalized.Normalize();
+        try std.testing.expectEqual(zero, normalized);
+        try std.testing.expectEqual(zero, zero.Dir());
+        try std.testing.expectEqual(zero, v.ProjectOn(zero));
+        try std.testing.expectEqual(v, v.RejectFrom(zero));
+    }
+}
+
+test "mat4 Inverse undoes a turn, a scale and a move together" {
+    const axes = SomeTurn().ToMat3().cols;
+    const x = axes[0].MulScalar(2);
+    const y = axes[1].MulScalar(0.5);
+    const z = axes[2].MulScalar(3);
+    const m = Mat4(f32){ .cols = .{
+        .{ .x = x.x, .y = x.y, .z = x.z, .w = 0 },
+        .{ .x = y.x, .y = y.y, .z = y.z, .w = 0 },
+        .{ .x = z.x, .y = z.y, .z = z.z, .w = 0 },
+        .{ .x = 5, .y = -6, .z = 7, .w = 1 },
+    } };
+    const point = Vec4(f32){ .x = 1, .y = 2, .z = 3, .w = 1 };
+    try ExpectNear(point, m.Inverse().MulVec4(m.MulVec4(point)));
+    try ExpectNear(point, m.MulVec4(m.Inverse().MulVec4(point)));
+}
+
+test "quat Len, and Normalize and Normalized agree" {
+    const Q = Quat(f32);
+    const q = Q{ .w = 1, .x = -2, .y = 4, .z = 2 };
+    try std.testing.expectApproxEqAbs(@as(f32, 5), q.Len(), 0.0001);
+    var normalized = q;
+    normalized.Normalize();
+    try ExpectNear(Q{ .w = 0.2, .x = -0.4, .y = 0.8, .z = 0.4 }, normalized);
+    try ExpectNear(normalized, q.Normalized());
+}
+
+test "a quat with no length normalizes to no turn" {
+    const Q = Quat(f32);
+    const no_turn = Q{ .w = 1, .x = 0, .y = 0, .z = 0 };
+    var zero = Q{ .w = 0, .x = 0, .y = 0, .z = 0 };
+    try std.testing.expectEqual(no_turn, zero.Normalized());
+    zero.Normalize();
+    try std.testing.expectEqual(no_turn, zero);
+}
+
+test "quat's directions, Axes, ToMat3 and Normal all agree with QuatRotate" {
+    const V = Vec3(f32);
+    const q = SomeTurn();
+    const right = V.Right.QuatRotate(q);
+    const up = V.Up.QuatRotate(q);
+    const back = V.Back.QuatRotate(q);
+
+    try ExpectNear(right, q.GetRightDir());
+    try ExpectNear(up, q.GetUpDir());
+    try ExpectNear(back.Neg(), q.GetForwardDir());
+
+    for ([3]V{ right, up, back }, q.Axes(), q.ToMat3().cols) |expected, axis, col| {
+        try ExpectNear(expected, axis);
+        try ExpectNear(expected, col);
+    }
+    try ExpectNear(right, q.Normal(.x));
+    try ExpectNear(up, q.Normal(.y));
+    try ExpectNear(back, q.Normal(.z));
+}
+
+test "quat GetPitch, GetYaw and GetRoll are the x, y and z angles it was made from" {
+    const q = Quat(f32).FromRadians(.{ .x = 0.4, .y = -0.7, .z = 1.2 });
+    try std.testing.expectApproxEqAbs(@as(f32, 0.4), q.GetPitch(), 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, -0.7), q.GetYaw(), 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.2), q.GetRoll(), 0.0001);
+}
+
+test "quat MulQuat turns by the second one first" {
+    const v = Vec3(f32){ .x = 1, .y = -2, .z = 3 };
+    const a = SomeTurn();
+    const b = Quat(f32).FromDegrees(.{ .x = 20, .y = 30, .z = 40 });
+    try ExpectNear(v.QuatRotate(b).QuatRotate(a), v.QuatRotate(a.MulQuat(b)));
+    //and one times its conjugate is no turn
+    try ExpectNear(Quat(f32){ .w = 1, .x = 0, .y = 0, .z = 0 }, a.MulQuat(a.Conjugate()));
+}
+
+test "quat Slerp starts at one end, stops at the other, and goes the short way round" {
+    const Q = Quat(f32);
+    const a = Q.FromDegrees(.{ .x = 0, .y = 0, .z = 10 });
+    const b = Q.FromDegrees(.{ .x = 0, .y = 0, .z = 70 });
+    try ExpectNear(a, a.Slerp(b, 0));
+    try ExpectNear(b, a.Slerp(b, 1));
+
+    //-b is the same turn as b, but going to it as it is would take the long way
+    const minus_b = Q{ .w = -b.w, .x = -b.x, .y = -b.y, .z = -b.z };
+    try ExpectNear(Q.FromDegrees(.{ .x = 0, .y = 0, .z = 40 }), a.Slerp(b, 0.5));
+    try ExpectNear(Q.FromDegrees(.{ .x = 0, .y = 0, .z = 40 }), a.Slerp(minus_b, 0.5));
+}
+
+test "quat Slerp between two turns that are all but the same stays between them and one long" {
+    const Q = Quat(f32);
+    const a = Q.FromDegrees(.{ .x = 0, .y = 0, .z = 10 });
+    const b = Q.FromDegrees(.{ .x = 0, .y = 0, .z = 11 });
+    const middle = a.Slerp(b, 0.5);
+    try ExpectNear(Q.FromDegrees(.{ .x = 0, .y = 0, .z = 10.5 }), middle);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), middle.Len(), 0.0001);
+    //the very same one twice, where the angle between them is 0
+    try ExpectNear(a, a.Slerp(a, 0.5));
+}

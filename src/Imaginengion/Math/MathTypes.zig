@@ -1,15 +1,11 @@
 const std = @import("std");
-const builtin = @import("builtin");
 const math = std.math;
 
 pub const Axis = enum { x, y, z };
-const is_spirv = builtin.target.cpu.arch == .spirv32 or builtin.target.cpu.arch == .spirv64;
 
 pub fn Ray(comptime number_type: type) type {
     _ValidateNumberType(number_type);
     return extern struct {
-        const Self = @This();
-
         Origin: Vec3(number_type),
         Direction: Vec3(number_type),
     };
@@ -115,24 +111,16 @@ pub fn Vec2(comptime number_type: type) type {
             return self.MulVec(FromScalar(scalar));
         }
 
-        //NOTE: no tests for this
         pub fn MulVec(self: Self, other: Self) Self {
             return FromVector(self.ToVector() * other.ToVector());
         }
 
-        //NOTE: no tests for this
         pub fn DivVec(self: Self, other: Self) Self {
             return FromVector(self.ToVector() / other.ToVector());
         }
 
         pub fn DivScalar(self: Self, scalar: number_type) Self {
             return self.DivVec(.FromScalar(scalar));
-        }
-
-        pub fn format(self: Self, comptime fmt: []const u8, options: std.fmt.FormatOptions, writer: anytype) !void {
-            _ = fmt;
-            _ = options;
-            try writer.print("{s} - x: {}, y: {},\n", .{ @typeName(Self), self.x, self.y });
         }
     };
 }
@@ -186,22 +174,19 @@ pub fn Vec3(comptime number_type: type) type {
             };
         }
 
-        //TODO: no test
         pub fn Neg(self: Self) Self {
             return FromVector(-self.ToVector());
         }
 
-        //TODO: no test
         pub fn Exp(self: Self) Self {
             return FromVector(@exp(self.ToVector()));
         }
 
-        //TODO: no test
         pub fn Abs(self: Self) Self {
             return FromVector(@abs(self.ToVector()));
         }
 
-        //TODO: no test
+        /// Each axis raised to at least `scalar`: a lower limit only, nothing is cut off at the top
         pub fn ClampScalar(self: Self, scalar: number_type) Self {
             return FromVector(@max(self.ToVector(), @as(VectorT, @splat(scalar))));
         }
@@ -306,11 +291,6 @@ pub fn Vec3(comptime number_type: type) type {
             return self.MulVec(Self.FromScalar(scalar));
         }
 
-        pub fn format(self: Self, comptime fmt: []const u8, options: std.fmt.FormatOptions, writer: anytype) !void {
-            _ = fmt;
-            _ = options;
-            try writer.print("{s} - x: {}, y: {}, z: {}\n", .{ @typeName(Self), self.x, self.y, self.z });
-        }
         pub fn QuatRotate(self: Self, quat: Quat(number_type)) Self {
             const quat_vect = Self{ .x = quat.x, .y = quat.y, .z = quat.z };
 
@@ -444,12 +424,6 @@ pub fn Vec4(comptime number_type: type) type {
         pub fn DivScalar(self: Self, scalar: number_type) Self {
             return FromVector(self.ToVector() / @as(VectorT, @splat(scalar)));
         }
-
-        pub fn format(self: Self, comptime fmt: []const u8, options: std.fmt.FormatOptions, writer: anytype) !void {
-            _ = fmt;
-            _ = options;
-            try writer.print("{s} - x: {}, y: {}, z: {}, w: {}\n", .{ @typeName(Self), self.x, self.y, self.z, self.w });
-        }
     };
 }
 
@@ -460,13 +434,6 @@ pub fn Mat3(comptime number_type: type) type {
         pub const Vec3T = Vec3(number_type);
 
         cols: [3]Vec3T,
-
-        pub fn format(self: Self, comptime fmt: []const u8, options: std.fmt.FormatOptions, writer: anytype) !void {
-            for (0..3) |i| {
-                try writer.print("{s}{d}: \n", .{ @typeName(Self), i });
-                self.data[i].format(fmt, options, writer);
-            }
-        }
     };
 }
 
@@ -477,13 +444,6 @@ pub fn Mat4(comptime number_type: type) type {
         pub const Vec4T = Vec4(number_type);
 
         cols: [4]Vec4T,
-
-        pub fn format(self: Self, comptime fmt: []const u8, options: std.fmt.FormatOptions, writer: anytype) !void {
-            for (0..4) |i| {
-                try writer.print("{s}{d}: \n", .{ @typeName(Self), i });
-                self.cols[i].format(fmt, options, writer);
-            }
-        }
 
         pub fn MulVec4(self: Self, vect: Vec4(number_type)) Vec4(number_type) {
             const mov0: Vec4T.VectorT = @splat(vect.x);
@@ -696,35 +656,6 @@ pub fn Quat(comptime number_type: type) type {
             };
         }
 
-        pub fn ToMat4(self: Self) Mat4(number_type) {
-            const one: @Vector(3, number_type) = @splat(1);
-            const two3: @Vector(3, number_type) = @splat(2.0);
-            const two2: @Vector(2, number_type) = @splat(2.0);
-
-            const xx = self.x * self.x;
-            const yy = self.y * self.y;
-            const zz = self.z * self.z;
-            const xy = self.x * self.y;
-            const xz = self.x * self.z;
-            const xw = self.x * self.w;
-            const yz = self.y * self.z;
-            const yw = self.y * self.w;
-            const zw = self.z * self.w;
-
-            const diag: [3]number_type = one - (two3 * @Vector(3, number_type){ yy + zz, xx + zz, xx + yy });
-
-            const r1: [2]number_type = two2 * @Vector(2, number_type){ xy + zw, xz - yw };
-            const r2: [2]number_type = two2 * @Vector(2, number_type){ xy - zw, yz + xw };
-            const r3: [2]number_type = two2 * @Vector(2, number_type){ xz + yw, yz - xw };
-
-            return Mat4(number_type){ .cols = [4]Vec4(number_type){
-                Vec4(number_type){ .x = diag[0], .y = r2[0], .z = r3[0], .w = 0 },
-                Vec4(number_type){ .x = r1[0], .y = diag[1], .z = r3[1], .w = 0 },
-                Vec4(number_type){ .x = r1[1], .y = r2[1], .z = diag[2], .w = 0 },
-                Vec4(number_type){ .x = 0, .y = 0, .z = 0, .w = 1 },
-            } };
-        }
-
         /// Where the x, y and z unit axes end up turned by this rotation: what QuatRotate gives for each of them, for
         /// about a third of the work. For a box, its own axes in world space
         pub fn Axes(self: Self) [3]Vec3T {
@@ -774,11 +705,6 @@ pub fn Quat(comptime number_type: type) type {
             };
         }
 
-        pub fn format(self: Self, comptime fmt: []const u8, options: std.fmt.FormatOptions, writer: anytype) !void {
-            _ = fmt;
-            _ = options;
-            try writer.print("{s} - w: {}, x: {}, y: {}, z: {}\n", .{ @typeName(Self), self.w, self.x, self.y, self.z });
-        }
         //ToRadians/ToDegrees are the exact inverse of FromRadians/FromDegrees: those build
         //Qx(pitch) * Qy(yaw) * Qz(roll), so the extraction below has to decompose in that same
         //order. Do not swap in the textbook "quaternion to euler" formulas, they decompose

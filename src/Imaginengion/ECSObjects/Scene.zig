@@ -6,11 +6,9 @@ const ECSManagerEntities = WorldManager.ECSManagerEntities;
 const GroupQuery = @import("../ECS/ECSManager.zig").GroupQuery;
 const SceneComponents = @import("../ECSComponents/SComponents.zig");
 const EntityComponents = @import("../ECSComponents/EComponents.zig");
-const SceneUUIDComponent = SceneComponents.UUIDComponent;
 const SceneScriptComponent = SceneComponents.ScriptComponent;
 const SceneComponent = SceneComponents.SceneComponent;
 const StackPosComponent = SceneComponents.StackPosComponent;
-const SceneNameComponent = SceneComponents.NameComponent;
 const TagComponents = @import("../ECSComponents/Shared/TagComponents.zig");
 pub const LayerType = TagComponents.LayerType;
 const GameLayerTag = TagComponents.GameLayerTag;
@@ -131,23 +129,6 @@ pub const GetIterator = Core.GetIterator;
 pub fn GetSceneComponent(self: Scene) SceneComponent {
     return self.mManager.mSManager.GetSceneComponent(self.mID);
 }
-
-//TODO: move to SManager
-//pub fn CreateSceneConfig(self: *Scene, engine_context: *EngineContext, config: NewSceneConfig) !void {
-//    if (config.bAddSceneUUID) {
-//        const io_source = std.Random.IoSource{ .io = engine_context.Io() };
-//        const new_random = io_source.interface();
-//        const uuid_component = SceneUUIDComponent{ .ID = new_random.int(u64) };
-//        _ = try self.AddComponent(engine_context, uuid_component);
-//        try self.mManager.AddUUID(engine_context.Keep(), uuid_component.ID, self.mID);
-//    }
-//    if (config.bAddSceneName) {
-//        var scene_name_component: SceneNameComponent = .empty;
-//        _ = try scene_name_component.mName.print(engine_context.Keep(), "New Scene", .{});
-//
-//        _ = try self.AddComponent(engine_context, scene_name_component);
-//    }
-//}
 
 /// Adds a script child running the script `new_script_handle`, with its own variables and the tags for its hooks
 /// (see Core.AddScript)

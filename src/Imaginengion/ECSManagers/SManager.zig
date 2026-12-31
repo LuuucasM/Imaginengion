@@ -24,7 +24,6 @@ const SceneComponent = SceneComponents.SceneComponent;
 const UUIDComponent = SceneComponents.UUIDComponent;
 const NameComponent = SceneComponents.NameComponent;
 const SceneStackPos = SceneComponents.StackPosComponent;
-//const SceneTransformComponent = SceneComponents.TransformComponent;
 const SceneScriptComponent = SceneComponents.ScriptComponent;
 const GameLayerTag = SceneComponents.GameLayerTag;
 const OverlayLayerTag = SceneComponents.OverlayLayerTag;
