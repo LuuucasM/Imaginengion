@@ -32,8 +32,10 @@ const NumberFieldSystem = @import("NumberFieldSystem.zig");
 pub const SetValue = NumberFieldSystem.SetValue;
 
 /// Checked or unchecked: adds `SelectedTag` to the entity, or takes it off, and shows `mark` (a check mark,
-/// Widgets.AddCheckMark) only while it is checked. uninit for no mark. ValueChanged goes to it and its parents
+/// Widgets.AddCheckMark) only while it is checked. uninit for no mark. ValueChanged goes to it and its parents. Nothing
+/// for a greyed out one (SetDisabled), which its label can still be clicked beside
 pub fn Toggle(engine_context: *EngineContext, entity: Entity, mark: Entity) !void {
+    if (entity.HasComponent(EntityComponents.DisabledTag)) return;
     const checked = !entity.HasComponent(SelectedTag);
     //taken off at once, so it is drawn unchecked this frame
     try entity.SetTag(engine_context, SelectedTag, checked);

@@ -378,15 +378,20 @@ pub fn ImageButton(engine_context: *EngineContext, parent: Parent, texture: Asse
     return button;
 }
 
-/// A box and a label in a row. Clicking the box checks or unchecks it (the stock Toggle script): checked is SelectedTag
-/// on the box, the row's first child, which the theme's "Checkbox" Selected color shows. Each click sends the box and
-/// everything it is inside a ValueChanged
+/// A box and a label in a row. Clicking either checks or unchecks the box (the stock Toggle script, on the row): checked is
+/// SelectedTag on the box, the row's first child, which the theme's "Checkbox" Selected color shows. Each click sends the
+/// box and everything it is inside a ValueChanged
 pub fn Checkbox(engine_context: *EngineContext, parent: Parent, text: []const u8) !Entity {
     const row = try Row(engine_context, parent);
     const box = try Box(engine_context, .{ .Entity = row }, .{ .Quad = .{}, .Layout = FixedSize(CHECKBOX_SIZE, CHECKBOX_SIZE), .Style = "Checkbox" });
-    try AddStockScript(engine_context, box, .Toggle);
+    try AddStockScriptWith(engine_context, row, .Toggle, .{ .mBox = box });
     _ = try Label(engine_context, .{ .Entity = row }, text);
     return row;
+}
+
+/// Has clicking `label`, a name beside `checkbox` rather than in it, check and uncheck it too
+pub fn AddCheckboxLabel(engine_context: *EngineContext, checkbox: Entity, label: Entity) !void {
+    try AddStockScriptWith(engine_context, label, .Toggle, .{ .mBox = CheckboxBox(checkbox) });
 }
 
 /// A checkbox's box (Checkbox): its first child, which is checked and unchecked
@@ -823,7 +828,7 @@ pub fn AddCheckMark(engine_context: *EngineContext, checkbox: Entity) !Entity {
     var mark_layout = FixedSize(size, size);
     mark_layout.mCollapsed = !box.HasComponent(EntityComponents.SelectedTag);
     const mark = try Box(engine_context, .{ .Entity = box }, .{ .Quad = .{}, .Layout = mark_layout, .Style = "CheckMark" });
-    if (StockScriptOf(box, .Toggle)) |toggle| try ScriptValues.Set(toggle, "mMark", mark);
+    if (StockScriptOf(checkbox, .Toggle)) |toggle| try ScriptValues.Set(toggle, "mMark", mark);
     return mark;
 }
 

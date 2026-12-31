@@ -413,6 +413,7 @@ pub const Builder = struct {
     pub fn Bool(self: *Builder, field: *bool, label: []const u8, options: FieldOptions) !void {
         const row = try self.Row(label);
         const checkbox = try Widgets.Checkbox(self.mEngineContext, .{ .Entity = row }, "");
+        try Widgets.AddCheckboxLabel(self.mEngineContext, checkbox, UIManager.LabelOf(row).?);
         try self.Bind(Widgets.CheckboxBox(checkbox), field, AccessFor(bool), .{ .OnChange = options.OnChange, .Rebuilds = options.Rebuilds });
     }
 

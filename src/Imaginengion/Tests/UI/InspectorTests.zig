@@ -15,6 +15,7 @@ const Scene = @import("../../ECSObjects/Scene.zig");
 const UIManager = @import("../../UI/UIManager.zig");
 const Inspector = @import("../../UI/Inspector.zig");
 const WidgetActions = @import("../../UI/WidgetActions.zig");
+const EventScripts = @import("../../Scripts/ScriptsProcessor.zig").EventScripts;
 const MathTypes = @import("../../Math/MathTypes.zig");
 const Vec4 = MathTypes.Vec4;
 
@@ -157,6 +158,13 @@ test "numbers, vectors, bools and colors show their fields and write edits back,
     try WidgetActions.Toggle(engine_context, box, .uninit);
     try world.ProcessUIEvents();
     try std.testing.expect(!world.mObject.GetComponent(SurfaceComponent).?.mShouldRender);
+    //and its name, which is the row's label rather than the checkbox's own, checks it too
+    const bool_label = UIManager.LabelOf(world.Widget(2).GetParent().?).?;
+    try std.testing.expectEqualStrings("Should Render?", bool_label.GetComponent(TextComponent).?.mText.items);
+    var scripts: EventScripts = .{};
+    try scripts.OnPointerEvent(engine_context, .{ .mEntity = bool_label, .mEvent = .{ .PointerClicked = .{ .mButton = .BUTTON_LEFT, .mClicks = 1, .mPosition = .{ .x = 0, .y = 0, .z = 0 }, .mTarget = bool_label } } });
+    try world.ProcessUIEvents();
+    try std.testing.expect(world.mObject.GetComponent(SurfaceComponent).?.mShouldRender);
 
     //a color is a color field
     const color = world.Widget(3);

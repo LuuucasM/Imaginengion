@@ -12,6 +12,7 @@ const UIManager = @import("../../UI/UIManager.zig");
 const WidgetActions = @import("../../UI/WidgetActions.zig");
 const Widgets = @import("../../UI/Widgets.zig");
 const Layout = @import("../../UI/Layout.zig");
+const EventScripts = @import("../../Scripts/ScriptsProcessor.zig").EventScripts;
 
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
 const SelectedTag = EntityComponents.SelectedTag;
@@ -55,6 +56,21 @@ const TestWorld = struct {
         _ = engine_context._Internal.KeepHeap.deinit();
         std.heap.page_allocator.destroy(engine_context);
         std.heap.page_allocator.destroy(self);
+    }
+
+    /// A left click on `target`, handed to the scripts of it and everything it is inside, as the editor hands it out
+    fn Click(self: *TestWorld, target: Entity) !void {
+        const engine_context = self.mEngineContext;
+        const world = &engine_context.mEditorWorld;
+        const queued = world.mPointerEventManager.mEventsArray.getPtr(.Pointer);
+        queued.clearRetainingCapacity();
+        try world.mPointerSystem.Update(engine_context, .{ .Target = target });
+        try world.mPointerSystem.OnPressed(engine_context, .BUTTON_LEFT);
+        try world.mPointerSystem.OnReleased(engine_context, .BUTTON_LEFT);
+        try world.mPointerSystem.OnClicked(engine_context, .BUTTON_LEFT, 1);
+        var scripts: EventScripts = .{};
+        for (queued.items) |event| try scripts.OnPointerEvent(engine_context, event);
+        queued.clearRetainingCapacity();
     }
 
     fn Child(self: *TestWorld) !Entity {
@@ -216,6 +232,49 @@ test "the builders make each widget out of quads, text, layout and styles" {
     const top = try Widgets.Label(engine_context, .{ .Scene = world.mScene }, "Title");
     try std.testing.expect(!top.HasComponent(@import("../../ECS/Components.zig").ChildComponent(Entity.Type)));
     try std.testing.expectEqual(@as(f32, 0), top.GetComponent(TransformComponent).?.GetTranslation().z);
+}
+
+test "clicking a checkbox's box or its label checks and unchecks the box once, and so does a label beside it" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const checkbox = try Widgets.Checkbox(engine_context, .{ .Entity = world.mList }, "Fullscreen");
+    const box = Widgets.CheckboxBox(checkbox);
+    const label = UIManager.LabelOf(checkbox).?;
+    const mark = try Widgets.AddCheckMark(engine_context, checkbox);
+    const name = try Widgets.Label(engine_context, .{ .Entity = world.mList }, "Name");
+    try Widgets.AddCheckboxLabel(engine_context, checkbox, name);
+    _ = try world.TakeValueChanged();
+
+    var checked = false;
+    for ([_]Entity{ label, label, box, mark, name, name }) |clicked| {
+        try world.Click(clicked);
+        checked = !checked;
+        try std.testing.expectEqual(checked, box.HasComponent(SelectedTag));
+        //the box says so, as when it is the one clicked
+        const told = try world.TakeValueChanged();
+        try std.testing.expectEqual(@as(usize, 3), told.len);
+        try std.testing.expect(told[0].Eq(box));
+    }
+
+    //greyed out: neither does anything
+    try WidgetActions.SetDisabled(engine_context, box, true);
+    try world.Click(label);
+    try world.Click(box);
+    try std.testing.expect(!box.HasComponent(SelectedTag));
+}
+
+test "clicking a checkbox's label shows and hides its check mark" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const checkbox = try Widgets.Checkbox(engine_context, .{ .Entity = world.mList }, "Fullscreen");
+    const mark = try Widgets.AddCheckMark(engine_context, checkbox);
+    try std.testing.expect(mark.GetComponent(LayoutComponent).?.mCollapsed);
+    for ([_]bool{ false, true }) |hidden| {
+        try world.Click(UIManager.LabelOf(checkbox).?);
+        try std.testing.expectEqual(hidden, mark.GetComponent(LayoutComponent).?.mCollapsed);
+    }
 }
 
 fn TextOf(entity: Entity) []const u8 {
