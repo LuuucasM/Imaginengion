@@ -16,4 +16,5 @@
 	- again for hook functions theres too much explanation maybe a one liner and additional documentation outside the engine LATER
 	- then a section for events, then a section for events again with just a small one liner i think
 	- and make the sections clear 
-- 
+- add the 9 slice resizing thing i think its called? so when we scale out textures they dont look super deformed
+- When using f2 to rename something theres no visual indicator that you are modifying the name, like no popup window or something you just gotta pray your typing the correct thing

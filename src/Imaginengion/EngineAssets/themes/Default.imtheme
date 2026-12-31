@@ -1,88 +1,88 @@
 {
   "Styles": {
     "Window": {
-      "Background": { "Normal": [0.110, 0.110, 0.118, 1.0] }
+      "Background": { "Normal": [0.106, 0.078, 0.137, 1.0] }
     },
     "Header": {
       "Background": {
         "Normal": [0.0, 0.0, 0.0, 0.0],
-        "Hovered": [0.184, 0.184, 0.196, 1.0],
-        "Pressed": [0.157, 0.157, 0.169, 1.0],
-        "Selected": [0.255, 0.322, 0.416, 1.0]
+        "Hovered": [0.165, 0.125, 0.212, 1.0],
+        "Pressed": [0.137, 0.102, 0.176, 1.0],
+        "Selected": [0.341, 0.188, 0.290, 1.0]
       }
     },
     "Button": {
       "Background": {
-        "Normal": [0.184, 0.314, 0.267, 1.0],
-        "Hovered": [0.235, 0.396, 0.337, 1.0],
-        "Pressed": [0.153, 0.263, 0.224, 1.0],
-        "Disabled": [0.149, 0.149, 0.157, 1.0]
+        "Normal": [0.141, 0.322, 0.278, 1.0],
+        "Hovered": [0.184, 0.408, 0.353, 1.0],
+        "Pressed": [0.114, 0.259, 0.224, 1.0],
+        "Disabled": [0.133, 0.102, 0.165, 1.0]
       },
-      "Text": { "Normal": [0.878, 0.878, 0.890, 1.0] }
+      "Text": { "Normal": [0.867, 0.827, 0.886, 1.0] }
     },
     "Field": {
       "Background": {
-        "Normal": [0.169, 0.169, 0.180, 1.0],
-        "Hovered": [0.204, 0.204, 0.216, 1.0],
-        "Pressed": [0.224, 0.224, 0.239, 1.0],
-        "Focused": [0.224, 0.224, 0.239, 1.0]
+        "Normal": [0.157, 0.114, 0.200, 1.0],
+        "Hovered": [0.196, 0.145, 0.247, 1.0],
+        "Pressed": [0.227, 0.169, 0.286, 1.0],
+        "Focused": [0.227, 0.169, 0.286, 1.0]
       },
-      "Text": { "Normal": [0.878, 0.878, 0.890, 1.0] }
+      "Text": { "Normal": [0.867, 0.827, 0.886, 1.0] }
     },
     "Tab": {
       "Background": {
-        "Normal": [0.129, 0.129, 0.137, 1.0],
-        "Hovered": [0.239, 0.239, 0.255, 1.0],
-        "Selected": [0.290, 0.239, 0.369, 1.0]
+        "Normal": [0.125, 0.090, 0.165, 1.0],
+        "Hovered": [0.227, 0.161, 0.286, 1.0],
+        "Selected": [0.302, 0.192, 0.376, 1.0]
       },
-      "Text": { "Normal": [0.878, 0.878, 0.890, 1.0] }
+      "Text": { "Normal": [0.867, 0.827, 0.886, 1.0] }
     },
     "Title": {
       "Background": {
-        "Normal": [0.227, 0.196, 0.282, 1.0],
-        "Focused": [0.376, 0.298, 0.490, 1.0]
+        "Normal": [0.165, 0.110, 0.212, 1.0],
+        "Focused": [0.290, 0.184, 0.369, 1.0]
       },
-      "Text": { "Normal": [0.878, 0.878, 0.890, 1.0] }
+      "Text": { "Normal": [0.867, 0.827, 0.886, 1.0] }
     },
     "Popup": {
-      "Background": { "Normal": [0.129, 0.129, 0.137, 1.0] },
-      "Border": { "Normal": [0.306, 0.306, 0.322, 0.60] },
+      "Background": { "Normal": [0.125, 0.090, 0.165, 1.0] },
+      "Border": { "Normal": [0.290, 0.227, 0.345, 0.60] },
       "BorderWidth": 1
     },
     "Text": {
-      "Text": { "Normal": [0.878, 0.878, 0.890, 1.0], "Disabled": [0.404, 0.404, 0.420, 1.0] },
+      "Text": { "Normal": [0.867, 0.827, 0.886, 1.0], "Disabled": [0.369, 0.318, 0.408, 1.0] },
       "Font": { "Path": "src/Imaginengion/EngineAssets/fonts/default/static/ChironGoRoundTC-Regular.ttf", "PathType": "Eng" }
     },
     "TextDim": {
-      "Text": { "Normal": [0.584, 0.584, 0.604, 1.0] },
+      "Text": { "Normal": [0.580, 0.518, 0.624, 1.0] },
       "Font": { "Path": "src/Imaginengion/EngineAssets/fonts/default/static/ChironGoRoundTC-Regular.ttf", "PathType": "Eng" }
     },
     "Shortcut": {
-      "Text": { "Normal": [0.788, 0.659, 0.376, 1.0], "Disabled": [0.404, 0.404, 0.420, 1.0] },
+      "Text": { "Normal": [0.812, 0.635, 0.333, 1.0], "Disabled": [0.369, 0.318, 0.408, 1.0] },
       "Font": { "Path": "src/Imaginengion/EngineAssets/fonts/default/static/ChironGoRoundTC-Regular.ttf", "PathType": "Eng" }
     },
     "MenuBar": {
-      "Background": { "Normal": [0.145, 0.145, 0.153, 1.0] }
+      "Background": { "Normal": [0.165, 0.110, 0.212, 1.0] }
     },
     "TabBar": {
-      "Background": { "Normal": [0.078, 0.078, 0.086, 1.0] }
+      "Background": { "Normal": [0.075, 0.051, 0.098, 1.0] }
     },
     "Divider": {
       "Background": {
-        "Normal": [0.145, 0.145, 0.153, 1.0],
-        "Hovered": [0.255, 0.322, 0.416, 1.0],
-        "Pressed": [0.333, 0.427, 0.557, 1.0]
+        "Normal": [0.165, 0.110, 0.212, 1.0],
+        "Hovered": [0.420, 0.263, 0.510, 1.0],
+        "Pressed": [0.541, 0.353, 0.651, 1.0]
       }
     },
     "Grip": {
       "Background": {
-        "Normal": [0.306, 0.306, 0.322, 1.0],
-        "Hovered": [0.255, 0.322, 0.416, 1.0],
-        "Pressed": [0.333, 0.427, 0.557, 1.0]
+        "Normal": [0.290, 0.227, 0.345, 1.0],
+        "Hovered": [0.420, 0.263, 0.510, 1.0],
+        "Pressed": [0.541, 0.353, 0.651, 1.0]
       }
     },
     "CheckMark": {
-      "Background": { "Normal": [0.584, 0.682, 0.808, 1.0] },
+      "Background": { "Normal": [0.710, 0.573, 0.788, 1.0] },
       "CornerRadius": 2
     },
     "MenuCheck": {
@@ -95,29 +95,29 @@
     "Arrow": {
       "Background": {
         "Normal": [0.0, 0.0, 0.0, 0.0],
-        "Hovered": [0.255, 0.255, 0.271, 1.0]
+        "Hovered": [0.227, 0.161, 0.286, 1.0]
       },
       "CornerRadius": 3
     },
     "Checkbox": {
       "Background": {
-        "Normal": [0.169, 0.169, 0.180, 1.0],
-        "Hovered": [0.204, 0.204, 0.216, 1.0],
-        "Selected": [0.584, 0.682, 0.808, 1.0]
+        "Normal": [0.157, 0.114, 0.200, 1.0],
+        "Hovered": [0.196, 0.145, 0.247, 1.0],
+        "Selected": [0.710, 0.573, 0.788, 1.0]
       },
       "CornerRadius": 3
     },
     "Separator": {
-      "Background": { "Normal": [0.306, 0.306, 0.322, 0.60] }
+      "Background": { "Normal": [0.290, 0.227, 0.345, 0.60] }
     },
     "Caret": {
       "Background": { "Normal": [0.949, 0.784, 0.357, 1.0] }
     },
     "Scrollbar": {
       "Background": {
-        "Normal": [0.235, 0.235, 0.251, 1.0],
-        "Hovered": [0.294, 0.294, 0.310, 1.0],
-        "Pressed": [0.353, 0.353, 0.373, 1.0]
+        "Normal": [0.227, 0.173, 0.278, 1.0],
+        "Hovered": [0.294, 0.227, 0.357, 1.0],
+        "Pressed": [0.365, 0.286, 0.443, 1.0]
       }
     },
     "AxisX": {
@@ -126,7 +126,7 @@
         "Hovered": [0.788, 0.376, 0.353, 1.0],
         "Pressed": [0.604, 0.247, 0.208, 1.0]
       },
-      "Text": { "Normal": [0.878, 0.878, 0.890, 1.0] },
+      "Text": { "Normal": [0.867, 0.827, 0.886, 1.0] },
       "Font": { "Path": "src/Imaginengion/EngineAssets/fonts/default/static/ChironGoRoundTC-Bold.ttf", "PathType": "Eng" }
     },
     "AxisY": {
@@ -135,7 +135,7 @@
         "Hovered": [0.384, 0.647, 0.365, 1.0],
         "Pressed": [0.263, 0.478, 0.251, 1.0]
       },
-      "Text": { "Normal": [0.878, 0.878, 0.890, 1.0] },
+      "Text": { "Normal": [0.867, 0.827, 0.886, 1.0] },
       "Font": { "Path": "src/Imaginengion/EngineAssets/fonts/default/static/ChironGoRoundTC-Bold.ttf", "PathType": "Eng" }
     },
     "AxisZ": {
@@ -144,26 +144,26 @@
         "Hovered": [0.333, 0.573, 0.855, 1.0],
         "Pressed": [0.196, 0.420, 0.686, 1.0]
       },
-      "Text": { "Normal": [0.878, 0.878, 0.890, 1.0] },
+      "Text": { "Normal": [0.867, 0.827, 0.886, 1.0] },
       "Font": { "Path": "src/Imaginengion/EngineAssets/fonts/default/static/ChironGoRoundTC-Bold.ttf", "PathType": "Eng" }
     },
     "AxisW": {
       "Background": {
-        "Normal": [0.380, 0.380, 0.400, 1.0],
-        "Hovered": [0.463, 0.463, 0.486, 1.0],
-        "Pressed": [0.412, 0.412, 0.435, 1.0]
+        "Normal": [0.310, 0.259, 0.349, 1.0],
+        "Hovered": [0.373, 0.314, 0.412, 1.0],
+        "Pressed": [0.337, 0.282, 0.376, 1.0]
       },
-      "Text": { "Normal": [0.878, 0.878, 0.890, 1.0] },
+      "Text": { "Normal": [0.867, 0.827, 0.886, 1.0] },
       "Font": { "Path": "src/Imaginengion/EngineAssets/fonts/default/static/ChironGoRoundTC-Bold.ttf", "PathType": "Eng" }
     },
     "Swatch": {
-      "Border": { "Normal": [0.306, 0.306, 0.322, 0.60] },
+      "Border": { "Normal": [0.290, 0.227, 0.345, 0.60] },
       "BorderWidth": 1,
       "CornerRadius": 3
     },
     "DropTarget": {
       "Border": {
-        "Normal": [0.333, 0.427, 0.557, 1.0],
+        "Normal": [0.541, 0.353, 0.651, 1.0],
         "Hovered": [0.949, 0.784, 0.357, 1.0]
       },
       "BorderWidth": 2
