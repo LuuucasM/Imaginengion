@@ -8,7 +8,8 @@
 //! templates, New Enum: an enum file with the enum named after the file, New Theme: a theme file with no
 //! styles yet, and Import Aseprite Sheet: a .flip file made
 //! from a .json Aseprite exported (Animation/AsepriteImport.zig), each named and put where the save dialog says (the
-//! folder being shown to start with). Every REFRESH_SECONDS, and straight away after going to another folder or
+//! folder being shown to start with). In the engine's assets the items that make a file are greyed out: they are the
+//! engine's, not the project's. Every REFRESH_SECONDS, and straight away after going to another folder or
 //! making a file, the folder is listed and checked against the tiles, so files added or removed on disk show up
 const std = @import("std");
 const Tracy = @import("../Core/Tracy.zig");
@@ -263,7 +264,7 @@ pub fn SetRoot(self: *ContentBrowserPanel, engine_context: *EngineContext, root:
     try self.mPath.appendSlice(keep_allocator, root);
     self.mEngineRoot.clearRetainingCapacity();
     try self.mEngineRoot.print(keep_allocator, "{s}/{s}", .{ engine_context.mAssetManager.mCWDPath.items, ENGINE_ASSETS_PATH });
-    self.mInEngine = false;
+    try self.SetInEngine(engine_context, false);
     self.mSinceListed = REFRESH_SECONDS;
 }
 
@@ -282,11 +283,21 @@ fn Top(self: ContentBrowserPanel) []const u8 {
     return if (self.mInEngine) self.mEngineRoot.items else self.mRoot.items;
 }
 
+/// Whether the folder being shown is in the engine's assets, where the pane's menu's items that make a file are greyed
+/// out. New Scene's aren't: a new scene is only in the world until it is saved
+fn SetInEngine(self: *ContentBrowserPanel, engine_context: *EngineContext, in_engine: bool) !void {
+    self.mInEngine = in_engine;
+    for (self.mNewScripts) |item| try WidgetActions.SetDisabled(engine_context, item, in_engine);
+    for ([_]Entity{ self.mNewFolder, self.mNewEnum, self.mNewTheme, self.mImportAseprite }) |item| {
+        try WidgetActions.SetDisabled(engine_context, item, in_engine);
+    }
+}
+
 /// Back to the top of the project
-fn GoToRoot(self: *ContentBrowserPanel, keep_allocator: std.mem.Allocator) !void {
-    self.mInEngine = false;
+fn GoToRoot(self: *ContentBrowserPanel, engine_context: *EngineContext) !void {
+    try self.SetInEngine(engine_context, false);
     self.mPath.clearRetainingCapacity();
-    try self.mPath.appendSlice(keep_allocator, self.mRoot.items);
+    try self.mPath.appendSlice(engine_context.ProgramKeep(), self.mRoot.items);
     self.mSinceListed = REFRESH_SECONDS;
 }
 
@@ -313,7 +324,7 @@ pub fn Update(self: *ContentBrowserPanel, engine_context: *EngineContext) !void 
     const listing = ListFolder(engine_context, self.mPath.items) catch |err| {
         //gone from disk, or can't be read: back to the top of the project
         std.log.warn("The content browser can't show {s} ({s})", .{ self.mPath.items, @errorName(err) });
-        return try self.GoToRoot(engine_context.ProgramKeep());
+        return try self.GoToRoot(engine_context);
     };
     try WidgetActions.ShowLine(engine_context, self.mMessage, "");
 
@@ -378,7 +389,7 @@ pub fn Run(self: *ContentBrowserPanel, engine_context: *EngineContext, action: A
             const top = self.Top();
             if (self.mPath.items.len <= top.len) {
                 //out of the engine's assets, back to the project they were entered from
-                if (self.mInEngine) try self.GoToRoot(engine_context.ProgramKeep());
+                if (self.mInEngine) try self.GoToRoot(engine_context);
                 return;
             }
             const last_slash = std.mem.lastIndexOfAny(u8, self.mPath.items, "/\\") orelse return;
@@ -389,7 +400,7 @@ pub fn Run(self: *ContentBrowserPanel, engine_context: *EngineContext, action: A
             try self.mPath.print(engine_context.ProgramKeep(), "/{s}", .{name});
         },
         .EnterEngineAssets => {
-            self.mInEngine = true;
+            try self.SetInEngine(engine_context, true);
             self.mPath.clearRetainingCapacity();
             try self.mPath.appendSlice(engine_context.ProgramKeep(), self.mEngineRoot.items);
         },

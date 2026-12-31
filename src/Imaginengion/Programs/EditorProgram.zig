@@ -1382,7 +1382,7 @@ fn MakeTmpl(self: *EditorProgram, engine_context: *EngineContext, object: anytyp
     const scratch = engine_context.ProgramScratch();
     const extension = std.mem.span(Serializer.FileExtension(T));
     const abs_path = try std.fmt.allocPrint(scratch, "{s}/{s}{s}", .{ self.mContentBrowserPanel.CurrentPath(), object.GetName(), extension });
-    //the content browser shows folders inside the project or the engine's assets
+    //the project's: in the engine's assets it is refused before it gets here (OnEditorEvent)
     const path_type = self.mContentBrowserPanel.CurrentPathType();
     const rel_path = engine_context.mAssetManager.GetRelPath(abs_path, path_type);
 
@@ -1434,6 +1434,11 @@ pub fn OnEditorEvent(editor_program: *anyopaque, engine_context: *EngineContext,
         .SelectObjectEvent => |e| self.mSelectedObj = e.mObject,
         .MakeTmplEvent => |e| switch (e.mObject) {
             inline else => |object| {
+                //it would go in the folder the content browser shows, and the engine's assets aren't the project's to add to
+                if (self.mContentBrowserPanel.CurrentPathType() == .Eng) {
+                    try self.mSaveNotice.Show(engine_context, "Can't make a template in the engine's assets: go to a project folder first", .{});
+                    return .Continue;
+                }
                 //a copy of its name: making the template deletes the object, and its name with it
                 const name = try engine_context.ProgramScratch().dupe(u8, object.GetName());
                 const saved = self.MakeTmpl(engine_context, object);

@@ -1,7 +1,7 @@
 //! The Content Browser in the editor's own UI (EditorPanels/ContentBrowserPanel.zig), on a temporary folder: a tile per
 //! folder and shown file, folders first and each by name, other files left out, long names shortened, going into a
 //! folder and back up by double clicking, a new file showing up once the folder is listed again, files' tiles carrying their path when dragged, going
-//! into the engine's assets from the top of the project and back out, New Scene Layer, New Script, New Enum and New Theme from the pane's menu, the enum file New Enum writes, and a theme opening in the theme editor. Also the Scripts panel taking a drop: which object a script type goes on, and a
+//! into the engine's assets from the top of the project and back out, no making files while in them, New Scene Layer, New Script, New Enum and New Theme from the pane's menu, the enum file New Enum writes, and a theme opening in the theme editor. Also the Scripts panel taking a drop: which object a script type goes on, and a
 //! file that isn't a script ignored (adding a real script compiles it, so that part isn't run here). No window or
 //! renderer needed. Run with `zig build test-engine`.
 const std = @import("std");
@@ -19,6 +19,7 @@ const TextComponent = EntityComponents.TextComponent;
 const LayoutComponent = EntityComponents.LayoutComponent;
 const DragSourceComponent = EntityComponents.DragSourceComponent;
 const FileRefComponent = EntityComponents.FileRefComponent;
+const DisabledTag = EntityComponents.DisabledTag;
 const EngineFiles = @import("../../GameBuild/EngineFiles.zig");
 
 const TestBrowser = struct {
@@ -91,6 +92,17 @@ const TestBrowser = struct {
 
     fn Tile(self: *TestBrowser, index: usize) Entity {
         return self.mPanel.mTiles.items[index].Entity;
+    }
+
+    /// Whether the pane's menu's items that make a file are all greyed out, or none are. New Scene's never are
+    fn ExpectCanMakeFiles(self: *TestBrowser, can: bool) !void {
+        const panel = self.mPanel;
+        for (panel.mNewScripts ++ [_]Entity{ panel.mNewFolder, panel.mNewEnum, panel.mNewTheme, panel.mImportAseprite }) |item| {
+            try std.testing.expectEqual(!can, item.HasComponent(DisabledTag));
+        }
+        for ([_]Entity{ panel.mNewGameScene, panel.mNewOverlayScene }) |item| {
+            try std.testing.expect(!item.HasComponent(DisabledTag));
+        }
     }
 };
 
@@ -341,10 +353,12 @@ test "EngineAssets goes into the engine's assets, whose files are engine files, 
     try browser.Open();
     try browser.Update();
     const root_len = browser.mPanel.CurrentPath().len;
+    try browser.ExpectCanMakeFiles(true);
 
     try browser.mPanel.Run(engine_context, browser.mPanel.ActionOf(browser.Tile(0), 2).?);
     try browser.Update();
     try std.testing.expect(std.mem.endsWith(u8, browser.mPanel.CurrentPath(), "src/Imaginengion/EngineAssets"));
+    try browser.ExpectCanMakeFiles(false);
     try std.testing.expectEqual(.Eng, browser.mPanel.CurrentPathType());
     var names: [8][]const u8 = undefined;
     try std.testing.expectEqual(@as(usize, 2), browser.Names(&names));
@@ -357,6 +371,7 @@ test "EngineAssets goes into the engine's assets, whose files are engine files, 
     const white = browser.Tile(1).GetComponent(FileRefComponent).?;
     try std.testing.expectEqualStrings("src/Imaginengion/EngineAssets/textures/White.png", white.mRelPath.items);
     try std.testing.expectEqual(.Eng, white.mPathType);
+    try browser.ExpectCanMakeFiles(false);
 
     //Back up to its top, then out to the top of the project
     try browser.mPanel.Run(engine_context, .Up);
@@ -370,6 +385,13 @@ test "EngineAssets goes into the engine's assets, whose files are engine files, 
         _ = browser.Names(&names);
         break :blk names[0];
     }));
+    try browser.ExpectCanMakeFiles(true);
+
+    //a project opened while in the engine's assets starts at its own top
+    try browser.mPanel.Run(engine_context, .EnterEngineAssets);
+    try browser.ExpectCanMakeFiles(false);
+    try browser.Open();
+    try browser.ExpectCanMakeFiles(true);
 }
 
 test "the Scripts panel takes each kind of script onto its kind of object, and nothing else" {
