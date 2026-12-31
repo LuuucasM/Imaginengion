@@ -133,7 +133,7 @@ pub fn Show(self: *UVEditorPanel, engine_context: *EngineContext, texture: Asset
     const copy = try engine_context.Scratch().create(SurfaceComponent);
     copy.* = entity.GetComponent(SurfaceComponent).?.*;
     var ui = Inspector.ForComponent(engine_context, body, body, entity, SurfaceComponent);
-    ui.mBase = @intFromPtr(copy);
+    ui.MeasureFrom(copy);
     try ui.Vec2Field(&copy.mTexOptions.mTextureUV0, "UV Min", .{ .Speed = 0.01 });
     try ui.Vec2Field(&copy.mTexOptions.mTextureUV1, "UV Max", .{ .Speed = 0.01 });
 
@@ -142,6 +142,9 @@ pub fn Show(self: *UVEditorPanel, engine_context: *EngineContext, texture: Asset
     try UIManager.Style(engine_context, note, "TextDim");
     const corner = try PixelRow(engine_context, body, "Corner", &.{ "X", "Y" }, .{ .mSpeed = 1, .mDecimals = 2 });
     const size_row = try PixelRow(engine_context, body, "Size", &.{ "W", "H" }, .{ .mSpeed = 1, .mMin = 0, .mDecimals = 2 });
+
+    //clicking W or H takes the whole texture that way
+    Widgets.SetResets(size_row, &.{ size.x, size.y });
 
     self.mShown = .{
         .Entity = entity,

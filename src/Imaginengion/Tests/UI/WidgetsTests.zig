@@ -264,6 +264,39 @@ test "clicking a checkbox's box or its label checks and unchecks the box once, a
     try std.testing.expect(!box.HasComponent(SelectedTag));
 }
 
+test "clicking an axis box puts its number back to what it resets to, within its limits, and only its own" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    const row = try Widgets.NumberRow(engine_context, .{ .Entity = world.mList }, &.{ 5, 6, 7 }, .{ .mMin = 2 });
+    Widgets.SetResets(row, &.{ 3, 1, 7 });
+    const fields = try FieldsOf(row);
+    defer std.testing.allocator.free(fields);
+    var boxes: [3]Entity = undefined;
+    var count: usize = 0;
+    var parts = row.GetIterator(.Child);
+    while (parts.next()) |part| {
+        if (part.HasComponent(AttribComponent)) continue;
+        boxes[count] = part;
+        count += 1;
+    }
+    _ = try world.TakeValueChanged();
+
+    //on the letter as well as the box around it
+    try world.Click(UIManager.LabelOf(boxes[0]).?);
+    for (fields, [_]f32{ 3, 6, 7 }) |field, value| try std.testing.expectEqual(value, field.GetComponent(AttribComponent).?.mData.float32);
+    const told = try world.TakeValueChanged();
+    try std.testing.expect(told[0].Eq(fields[0]));
+    try std.testing.expect(told[1].Eq(row));
+
+    //1 is under the lowest it goes, and 7 is what it is already
+    try world.Click(boxes[1]);
+    try std.testing.expectEqual(@as(f32, 2), fields[1].GetComponent(AttribComponent).?.mData.float32);
+    _ = try world.TakeValueChanged();
+    try world.Click(boxes[2]);
+    try std.testing.expectEqual(@as(usize, 0), (try world.TakeValueChanged()).len);
+}
+
 test "clicking a checkbox's label shows and hides its check mark" {
     const world = try TestWorld.Init();
     defer world.Deinit();

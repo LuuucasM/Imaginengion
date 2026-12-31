@@ -27,6 +27,7 @@ const TransformComponent = EntityComponents.TransformComponent;
 const LayoutComponent = EntityComponents.LayoutComponent;
 const AttribComponent = EntityComponents.AttribComponent;
 const RectPickerComponent = @import("../../ECSComponents/UIComponents.zig").RectPickerComponent;
+const NumberFieldComponent = @import("../../ECSComponents/UIComponents.zig").NumberFieldComponent;
 
 const WHITE = "src/Imaginengion/EngineAssets/textures/White.png";
 /// The size the tests say the texture is, and the size it is drawn at in the window: 64 x 32 fit into 480 x 400
@@ -257,6 +258,10 @@ test "the texture is shown with an outline on the part shown, and a left drag on
     try ExpectVec2(.{ .x = 48.0 / 64.0, .y = 24.0 / 32.0 }, surface.mTexOptions.mTextureUV1);
     try panel.Update(engine_context);
     try ExpectPixels(.{ 16, 8, 32, 16 }, &panel);
+    //clicking W or H would take the whole texture that way, and X or Y its edge
+    for ([_]Entity{ panel.mShown.?.Corner, panel.mShown.?.Size }, [_][2]f32{ .{ 0, 0 }, .{ 64, 32 } }) |row, resets| {
+        for (RowFields(row), resets) |field, reset| try std.testing.expectEqual(reset, UIManager.GetUIComponent(field, NumberFieldComponent).?.mReset);
+    }
     //a UV typed in needn't land on a whole pixel, and the rows show it as it is
     surface.mTexOptions.mTextureUV0.x = 0.5 / 64.0;
     try panel.Update(engine_context);

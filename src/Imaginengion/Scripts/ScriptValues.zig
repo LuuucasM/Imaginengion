@@ -642,6 +642,7 @@ pub fn BuildFieldsFor(comptime Holder: type, engine_context: *EngineContext, par
         .mRoot = root,
         .mObject = Inspector.ObjectRef.Of(script),
         .mBase = @intFromPtr(copy.ptr),
+        .mDefaults = if (info.mDefaults) |defaults| .{ .Base = @intFromPtr(copy.ptr), .At = @ptrCast(defaults) } else null,
         .mResolve = ResolveFor(Holder, @TypeOf(script)),
         .mKeepOf = Inspector.KeepOfFor(@TypeOf(script), Holder),
         .mAfterEdit = AfterEditFor(Holder, @TypeOf(script)),

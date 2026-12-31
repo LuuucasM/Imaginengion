@@ -197,6 +197,9 @@ pub const Builder = struct {
     mObject: ObjectRef,
     /// the component as it was when this was built, which field offsets are measured from
     mBase: usize,
+    /// What the fields start at in a new component (or script, or union case), which clicking an X, Y, Z or W puts them
+    /// back to. Null when that isn't known: they go back to 0
+    mDefaults: ?Defaults = null,
     mResolve: *const fn (ObjectRef) ?*anyopaque,
     /// the Keep of the component's array (KeepOfFor), for what an edit gives a field to own
     mKeepOf: *const fn (ObjectRef) std.mem.Allocator,
@@ -205,6 +208,24 @@ pub const Builder = struct {
     mStepName: []const u8 = "Edit",
     /// Which of the object's numbers layout sets, which are shown with SetBy instead of a field to edit
     mOwned: LayoutSystem.Owned = .{},
+
+    /// `At` has the starting values of what is at the address `Base`, laid out the same
+    pub const Defaults = struct {
+        Base: usize,
+        At: [*]const u8,
+    };
+
+    /// Has field offsets measured from `copy`, a copy of the component the builder is for: see RenderComponent
+    pub fn MeasureFrom(self: *Builder, copy: *const anyopaque) void {
+        self.mBase = @intFromPtr(copy);
+        if (self.mDefaults) |*defaults| defaults.Base = self.mBase;
+    }
+
+    fn DefaultOf(self: *const Builder, field: *const f32) f32 {
+        const defaults = self.mDefaults orelse return 0;
+        const value: *const f32 = @ptrCast(@alignCast(defaults.At + (@intFromPtr(field) - defaults.Base)));
+        return value.*;
+    }
 
     pub fn Float(self: *Builder, field: *f32, label: []const u8, options: NumberOptions) !void {
         try self.Number(f32, field, label, options);
@@ -280,10 +301,15 @@ pub const Builder = struct {
         const dropdown = try Widgets.Dropdown(self.mEngineContext, .{ .Entity = row }, &choices, chosen);
         try self.Bind(dropdown, field, UnionCaseAccess(U), .{ .OnChange = options.OnChange, .Rebuilds = true });
 
+        //the case's own starting values: the component's may be of another case
+        const outer_defaults = self.mDefaults;
+        defer self.mDefaults = outer_defaults;
         switch (field.*) {
             inline else => |*payload, tag| {
                 const P = @TypeOf(payload.*);
                 const case_name = @tagName(tag);
+                const start = CaseStart(U, tag);
+                self.mDefaults = .{ .Base = @intFromPtr(payload), .At = @ptrCast(&@field(start, case_name)) };
                 switch (P) {
                     void => {},
                     f32 => try self.Float(payload, case_name, MergeOnChange(options.Number, options.OnChange)),
@@ -518,6 +544,12 @@ pub const Builder = struct {
     fn Vector(self: *Builder, comptime count: usize, field: *[count]f32, label: []const u8, options: NumberOptions) !void {
         const row = try self.Row(label);
         const number_row = try Widgets.NumberRow(self.mEngineContext, .{ .Entity = row }, field, options.Settings());
+        var resets: [count]f32 = undefined;
+        for (&resets, field) |*reset, *number| {
+            const kept = self.DefaultOf(number);
+            reset.* = if (options.Convert) |convert| @floatCast(convert.ToShown(kept)) else kept;
+        }
+        Widgets.SetResets(number_row, &resets);
         //a binding for each number, to its own float of the vector
         var index: usize = 0;
         var children = number_row.GetIterator(.Child);
@@ -589,7 +621,7 @@ pub fn RenderComponent(engine_context: *EngineContext, parent: Entity, root: Ent
     const copy = try engine_context.Scratch().create(component_type);
     copy.* = component.*;
     var builder = ForComponent(engine_context, parent, root, object, component_type);
-    builder.mBase = @intFromPtr(copy);
+    builder.MeasureFrom(copy);
     if (comptime @hasDecl(component_type, "UIRender")) try copy.UIRender(&builder);
     if (comptime @TypeOf(extras) != @TypeOf(null)) try extras.After(component_type, &builder, copy, object);
 }
@@ -605,12 +637,30 @@ pub fn ForComponent(engine_context: *EngineContext, parent: Entity, root: Entity
         .mRoot = root,
         .mObject = ObjectRef.Of(object),
         .mBase = @intFromPtr(component),
+        .mDefaults = if (comptime DefaultsOf(component_type)) |defaults| .{ .Base = @intFromPtr(component), .At = defaults } else null,
         .mResolve = ResolveFor(@TypeOf(object), component_type),
         .mKeepOf = KeepOfFor(@TypeOf(object), component_type),
         .mAfterEdit = AfterEditFor(@TypeOf(object), component_type),
         .mStepName = StepNameOf(component_type),
         .mOwned = if (comptime @TypeOf(object) == Entity) LayoutSystem.OwnedOf(object) else .{},
     };
+}
+
+/// A new component of `component_type`: its `default` if it has one, else its fields' defaults. Null when not every field
+/// has one
+fn DefaultsOf(comptime component_type: type) ?[*]const u8 {
+    const info = @typeInfo(component_type);
+    if (info != .@"struct") return null;
+    const has_default = @hasDecl(component_type, "default");
+    if (!has_default) {
+        for (info.@"struct".field_attrs) |attrs| {
+            if (attrs.default_value_ptr == null) return null;
+        }
+    }
+    const holder = struct {
+        const value: component_type = if (has_default) component_type.default else .{};
+    };
+    return @ptrCast(&holder.value);
 }
 
 /// What an edit of a field of `component_type` is called in the undo history: "Edit" and the type's name without
@@ -810,11 +860,8 @@ fn UnionCaseAccess(comptime U: type) *const Access {
             const value: *U = @ptrCast(@alignCast(field));
             if (written.Choice == CaseIndex(std.meta.activeTag(value.*))) return;
             const names = comptime @typeInfo(U).@"union".field_names;
-            const types = comptime @typeInfo(U).@"union".field_types;
-            inline for (names, types, 0..) |name, P, i| {
-                if (written.Choice == i) {
-                    value.* = if (comptime @hasDecl(U, "DefaultFor")) U.DefaultFor(@field(Tag, name)) else @unionInit(U, name, PayloadDefault(P));
-                }
+            inline for (names, 0..) |name, i| {
+                if (written.Choice == i) value.* = CaseStart(U, @field(Tag, name));
             }
         }
 
@@ -825,6 +872,12 @@ fn UnionCaseAccess(comptime U: type) *const Access {
             unreachable;
         }
     }.access;
+}
+
+/// What a union starts at when its case `tag` is picked: its DefaultFor(tag) if it has one
+fn CaseStart(comptime U: type, comptime tag: std.meta.Tag(U)) U {
+    if (@hasDecl(U, "DefaultFor")) return U.DefaultFor(tag);
+    return @unionInit(U, @tagName(tag), PayloadDefault(@FieldType(U, @tagName(tag))));
 }
 
 /// What a union case starts at when it is picked, without a DefaultFor: the type's `default` if it has one, else its

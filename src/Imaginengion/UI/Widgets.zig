@@ -69,6 +69,7 @@ pub const StockScript = enum {
     WindowTitle,
     WindowResize,
     CloseWindow,
+    ResetNumber,
 
     pub fn Path(self: StockScript) []const u8 {
         return switch (self) {
@@ -461,7 +462,8 @@ pub fn TextField(engine_context: *EngineContext, parent: Parent, text: []const u
 
 /// 2 to 4 float number fields side by side, each after a box naming its axis (X, Y, Z, W, styles "AxisX" to "AxisW"):
 /// a Vec2, Vec3 or Vec4. Its fields are its children with an AttribComponent, in order; a change to one sends the row
-/// a ValueChanged whose mTarget is that field
+/// a ValueChanged whose mTarget is that field. Clicking an axis box resets its number (the stock ResetNumber script), to
+/// `settings`' mReset or each its own (SetResets)
 pub fn NumberRow(engine_context: *EngineContext, parent: Parent, values: []const f32, settings: NumberFieldComponent) !Entity {
     return try NumberRowNamed(engine_context, parent, values, &.{ "X", "Y", "Z", "W" }, settings);
 }
@@ -484,9 +486,21 @@ pub fn NumberRowNamed(engine_context: *EngineContext, parent: Parent, values: []
         //the axis style has the bold font and the text color as well
         try UIManager.Style(engine_context, letter, styles[i]);
 
-        _ = try NumberField(engine_context, .{ .Entity = row }, .{ .float32 = value }, settings);
+        const field = try NumberField(engine_context, .{ .Entity = row }, .{ .float32 = value }, settings);
+        try AddStockScriptWith(engine_context, axis, .ResetNumber, .{ .mField = field });
     }
     return row;
+}
+
+/// What clicking each axis box of a NumberRow resets its number to, one for each of its numbers
+pub fn SetResets(number_row: Entity, resets: []const f32) void {
+    var index: usize = 0;
+    var parts = number_row.GetIterator(.Child);
+    while (parts.next()) |part| {
+        const settings = UIManager.GetUIComponentMut(part, NumberFieldComponent) orelse continue;
+        settings.mReset = resets[index];
+        index += 1;
+    }
 }
 
 /// A button showing the current choice that opens a list of `choices` below it: picking one (the stock Choose script)

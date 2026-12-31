@@ -330,6 +330,8 @@ pub const ScriptInfo = extern struct {
     mFields: [*]const FieldDesc,
     mFieldCount: u32,
     mDataSize: u32,
+    /// the variables as a new script starts with them, mDataSize of them
+    mDefaults: ?*const anyopaque = null,
     /// makes instance `id`, a copy of `copy_from` (another instance's variables) or the script's defaults when null, in
     /// `keep_allocator`: the Keep of the script child it is for, its world's. False if there was no memory for it
     mNewInstance: *const fn (engine_context: *EngineContext, keep_allocator: *const std.mem.Allocator, id: u32, copy_from: ?*const anyopaque) callconv(.c) bool,

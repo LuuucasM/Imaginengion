@@ -187,9 +187,9 @@ test "a limit is ticked on with the number usable, its decimals a byte, and its 
     _ = try element.AddComponent(engine_context, UIComponents.NumberFieldComponent{});
     try test_panel.Update(entity);
 
-    //Speed, Min, Max, Decimals. Min is its label, the checkbox, and the number, greyed out with no limit
+    //Speed, Min, Max, Decimals, Resets To. Min is its label, the checkbox, and the number, greyed out with no limit
     var rows: [8]Entity = undefined;
-    try std.testing.expectEqual(@as(usize, 4), test_panel.Rows(UIComponents.NumberFieldComponent, &rows));
+    try std.testing.expectEqual(@as(usize, 5), test_panel.Rows(UIComponents.NumberFieldComponent, &rows));
     try std.testing.expect(Part(rows[1], 2).HasComponent(DisabledTag));
 
     const box = Part(Part(rows[1], 1), 0);
@@ -200,7 +200,7 @@ test "a limit is ticked on with the number usable, its decimals a byte, and its 
 
     //built again for it: the number is usable now, and its edits are the limit
     try test_panel.Update(entity);
-    try std.testing.expectEqual(@as(usize, 4), test_panel.Rows(UIComponents.NumberFieldComponent, &rows));
+    try std.testing.expectEqual(@as(usize, 5), test_panel.Rows(UIComponents.NumberFieldComponent, &rows));
     const min = Part(rows[1], 2);
     try std.testing.expect(!min.HasComponent(DisabledTag));
     min.GetComponentMut(AttribComponent).?.mData.SetFromFloat(-5);

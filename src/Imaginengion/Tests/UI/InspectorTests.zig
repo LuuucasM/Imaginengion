@@ -30,6 +30,7 @@ const TransformComponent = EntityComponents.TransformComponent;
 const TransformDirtyTag = EntityComponents.TransformDirtyTag;
 const AttribComponent = EntityComponents.AttribComponent;
 const SelectedTag = EntityComponents.SelectedTag;
+const NumberFieldComponent = @import("../../ECSComponents/UIComponents.zig").NumberFieldComponent;
 
 
 const TestWorld = struct {
@@ -174,6 +175,63 @@ test "numbers, vectors, bools and colors show their fields and write edits back,
     world.mObject.GetComponentMut(SurfaceComponent).?.mBorderColor = .{ .x = 0, .y = 0, .z = 0, .w = 1 };
     try world.ShowFields();
     try std.testing.expectEqual(@as(f32, 0), WidgetActions.ColorOf(color).x);
+}
+
+/// What the numbers of a vector's row reset to
+fn ResetsOf(number_row: Entity, out: []f32) []f32 {
+    var count: usize = 0;
+    var parts = number_row.GetIterator(.Child);
+    while (parts.next()) |part| {
+        const settings = UIManager.GetUIComponent(part, NumberFieldComponent) orelse continue;
+        out[count] = settings.mReset;
+        count += 1;
+    }
+    return out[0..count];
+}
+
+test "a vector's numbers reset to what a new component starts with, and a union case's to what the case does" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    var resets: [4]f32 = undefined;
+
+    //each from a copy, as RenderComponent builds them: the widgets are in the same ECS, so making them can move the component
+    world.mObject.GetComponentMut(TransformComponent).?._Scale = .{ .x = 4, .y = 5, .z = 6 };
+    var transform_copy = world.mObject.GetComponent(TransformComponent).?.*;
+    const transform = &transform_copy;
+    var transform_ui = world.Builder(TransformComponent);
+    transform_ui.MeasureFrom(transform);
+    try transform_ui.Vec3Field(&transform._Scale, "Scale", .{});
+    try transform_ui.Vec3Field(&transform._Translation, "Translation", .{});
+    //shown converted, so reset converted
+    try transform_ui.Vec3Field(&transform._Scale, "Double Scale", .{ .Convert = .{ .ToShown = Double, .FromShown = Half } });
+    try std.testing.expectEqualSlices(f32, &.{ 1, 1, 1 }, ResetsOf(world.Widget(0), &resets));
+    try std.testing.expectEqualSlices(f32, &.{ 0, 0, 0 }, ResetsOf(world.Widget(1), &resets));
+    try std.testing.expectEqualSlices(f32, &.{ 2, 2, 2 }, ResetsOf(world.Widget(2), &resets));
+
+    //clicked: written into the component
+    const scale_box = FirstChild(world.Widget(0));
+    var scripts: EventScripts = .{};
+    try scripts.OnPointerEvent(engine_context, .{ .mEntity = scale_box, .mEvent = .{ .PointerClicked = .{ .mButton = .BUTTON_LEFT, .mClicks = 1, .mPosition = .{ .x = 0, .y = 0, .z = 0 }, .mTarget = scale_box } } });
+    try world.ProcessUIEvents();
+    const scale = world.mObject.GetComponent(TransformComponent).?._Scale;
+    try std.testing.expectEqual(@as(f32, 1), scale.x);
+    try std.testing.expectEqual(@as(f32, 5), scale.y);
+
+    //a union's case: Shape, then the quad's Size
+    var shape = (try world.mObject.AddComponent(engine_context, ShapeComponent.MakeQuad(.{ .Size = .{ .x = 30, .y = 40 } }))).*;
+    var shape_ui = world.Builder(ShapeComponent);
+    shape_ui.MeasureFrom(&shape);
+    try shape_ui.Union(&shape.mKind, "Shape", .{});
+    try std.testing.expectEqualSlices(f32, &.{ 1, 1 }, ResetsOf(world.Widget(4), &resets));
+    //a case the component doesn't start as
+    var item = (try world.mObject.AddComponent(engine_context, LayoutComponent{ .mPlacement = .{ .Anchored = .{ .Offset = .{ .x = 8, .y = 9 } } } })).*;
+    const before = world.RowCount();
+    var layout_ui = world.Builder(LayoutComponent);
+    layout_ui.MeasureFrom(&item);
+    try layout_ui.Union(&item.mPlacement, "Placement", .{});
+    //Placement, Pin To, then Anchor, Pivot and Offset
+    for (2..5) |row| try std.testing.expectEqualSlices(f32, &.{ 0, 0 }, ResetsOf(world.Widget(before + row), &resets));
 }
 
 test "an enum is a dropdown, text a text field, and a struct with no UIRender shows nothing" {

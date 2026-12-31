@@ -21,6 +21,8 @@ mMin: ?f32 = null,
 mMax: ?f32 = null,
 /// How many decimal places a float is shown with. Whole number values show none
 mDecimals: u8 = 3,
+/// What clicking its name puts it back to (WidgetActions.ResetNumber), in a row of numbers named X, Y, Z
+mReset: f32 = 0,
 
 pub fn Deinit(_: *NumberFieldComponent, _: *EngineContext, _: std.mem.Allocator) void {}
 
@@ -37,6 +39,7 @@ pub fn UIRender(self: *NumberFieldComponent, ui: *Inspector.Builder) !void {
     try ui.OptionalFloat(&self.mMin, "Min", .{});
     try ui.OptionalFloat(&self.mMax, "Max", .{});
     try ui.UInt8(&self.mDecimals, "Decimals", .{ .Speed = 0.1, .Min = 0, .Max = 9, .Decimals = 0 });
+    try ui.Float(&self.mReset, "Resets To", .{});
 }
 
 const Json = JsonUtils.JsonFields(NumberFieldComponent, .{
@@ -44,6 +47,7 @@ const Json = JsonUtils.JsonFields(NumberFieldComponent, .{
     .Min = "mMin",
     .Max = "mMax",
     .Decimals = "mDecimals",
+    .Reset = "mReset",
 });
 pub const jsonStringify = Json.jsonStringify;
 pub const jsonParse = Json.jsonParse;

@@ -49,6 +49,7 @@ pub fn Exports(comptime Script: type, comptime script_name: []const u8, comptime
 
     return struct {
         const instances = Instances(Script, .Script);
+        const defaults: Script = .{};
 
         pub const info: ScriptInfo = .{
             .mOwner = owner_kind,
@@ -56,6 +57,7 @@ pub fn Exports(comptime Script: type, comptime script_name: []const u8, comptime
             .mFields = &fields,
             .mFieldCount = fields.len,
             .mDataSize = @sizeOf(Script),
+            .mDefaults = @ptrCast(&defaults),
             .mNewInstance = &instances.NewInstance,
             .mFreeInstance = &instances.FreeInstance,
             .mGetInstance = &instances.GetInstance,
@@ -260,6 +262,7 @@ pub fn DataExports(comptime File: type, comptime data_name: []const u8, comptime
 
     return struct {
         const instances = Instances(Data, .Data);
+        const defaults: Data = .{};
         const no_handlers = [0]ScriptABI.EventHandler{};
         const no_links = [0]ScriptABI.LinkDesc{};
         const no_code_timer_fns = [0]ScriptABI.CodeTimerFn{};
@@ -270,6 +273,7 @@ pub fn DataExports(comptime File: type, comptime data_name: []const u8, comptime
             .mFields = &fields,
             .mFieldCount = fields.len,
             .mDataSize = @sizeOf(Data),
+            .mDefaults = @ptrCast(&defaults),
             .mNewInstance = &instances.NewInstance,
             .mFreeInstance = &instances.FreeInstance,
             .mGetInstance = &instances.GetInstance,

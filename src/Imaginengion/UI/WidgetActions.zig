@@ -48,6 +48,14 @@ pub fn Toggle(engine_context: *EngineContext, entity: Entity, mark: Entity) !voi
     try UIManager.Of(entity).SendToChain(engine_context, entity, .ValueChanged);
 }
 
+/// Puts a number field back to the value it resets to (NumberFieldComponent.mReset), within its limits. ValueChanged goes
+/// to it and its parents if that changed it. Nothing for a greyed out one
+pub fn ResetNumber(engine_context: *EngineContext, field: Entity) !void {
+    if (!field.IsActive() or field.HasComponent(EntityComponents.DisabledTag)) return;
+    const settings = UIManager.GetUIComponent(field, UIComponents.NumberFieldComponent) orelse return;
+    try SetValue(engine_context, field, settings.mReset);
+}
+
 /// The one picked out of its group, like a row of a list or a tree: `SelectedTag` on the entity, and off every other
 /// entity in the tree of the nearest selection group it is inside (SelectionGroupComponent), or off its siblings if it
 /// is in none. ValueChanged goes to it and its parents, unless it was already the selected one

@@ -25,6 +25,8 @@ const TextSerializer = @import("../../Serializer/TextSerializer.zig");
 const CollisionInfo = @import("../../Physics/Collisions.zig").CollisionInfo;
 const Vec3 = @import("../../Math/MathTypes.zig").Vec3;
 const CollisionMask = @import("../../Physics/CollisionMask.zig");
+const UIManager = @import("../../UI/UIManager.zig");
+const NumberFieldComponent = @import("../../ECSComponents/UIComponents.zig").NumberFieldComponent;
 
 /// A script that chases something, with one variable of most kinds
 const Chaser = struct {
@@ -151,6 +153,34 @@ test "a script gets its own variables and a tag for each of its hooks, or none f
     defer scene_handle.ReleaseAsset();
     _, const wrong = try worlds.EntityWithScript(scene_handle);
     try std.testing.expect(wrong.HasComponent(UntypedScriptTag));
+}
+
+test "a script's vector resets to what the script starts it with" {
+    const worlds = try TestWorlds.Init();
+    defer worlds.Deinit();
+    const engine_context = worlds.mEngineContext;
+    try engine_context.mEditorWorld.Init(engine_context);
+    defer engine_context.mEditorWorld.Deinit(engine_context);
+    var handle = try worlds.ScriptAssetFor(&ChaserExports.info);
+    defer handle.ReleaseAsset();
+    _, const script = try worlds.EntityWithScript(handle);
+    ChaserOf(script).mOffset = .{ .x = 7, .y = 8, .z = 9 };
+
+    const ui_scene = try engine_context.mEditorWorld.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
+    const panel = try ui_scene.CreateEntity(engine_context, Entity.DefaultConfig);
+    try ScriptValues.BuildFields(engine_context, panel, panel, script);
+    //mTarget, mSpeed, mMode, then mOffset: its label and its numbers
+    var rows = panel.GetIterator(.Child);
+    for (0..3) |_| _ = rows.next().?;
+    var row_parts = rows.next().?.GetIterator(.Child);
+    _ = row_parts.next().?;
+    var parts = row_parts.next().?.GetIterator(.Child);
+    var resets: [3]f32 = undefined;
+    for (&resets) |*reset| {
+        _ = parts.next().?; //its axis box
+        reset.* = UIManager.GetUIComponent(parts.next().?, NumberFieldComponent).?.mReset;
+    }
+    try std.testing.expectEqualSlices(f32, &.{ 0, 1, 0 }, &resets);
 }
 
 test "engine code sets a script's variable by name, and a name or kind it hasn't is an error" {
