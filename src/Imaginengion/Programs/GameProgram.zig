@@ -351,7 +351,7 @@ pub fn OnEvent(_: *GameProgram, engine_context: *EngineContext, event: anytype) 
         switch (event.*) {
             //a scene loaded while the game runs, e.g. by a script, starts the way the entry scene did (StartGame)
             .SceneLoaded => |e| if (e.mWorld == &engine_context.mGameWorld) {
-                _ = try ScriptsProcessor.RunOwnScripts(Scene, OnSceneStartScript, engine_context, e.mScene, .{});
+                _ = try ScriptsProcessor.RunSceneStarts(engine_context, e.mScene);
             },
             else => {},
         }

@@ -38,6 +38,7 @@ const GameEventScript = @import("../ECSComponents/Shared/ScriptTags.zig").GameEv
 const TimerLinkScript = @import("../ECSComponents/Shared/ScriptTags.zig").TimerLinkScript;
 const ActionLinkScript = @import("../ECSComponents/Shared/ScriptTags.zig").ActionLinkScript;
 const OnSpawnScript = EComponents.OnSpawnScript;
+const OnSceneStartScript = SComponents.OnSceneStartScript;
 const OnAlwaysTickScript = EComponents.OnAlwaysTickScript;
 const SpawnedScript = EComponents.SpawnedScript;
 const PortRef = @import("../Inputs/ActionInput.zig").PortRef;
@@ -535,8 +536,35 @@ pub const EventScripts = struct {
     }
 };
 
+/// Runs the start scripts of a scene that has just loaded and of every scene under it, which came with it, in the order a
+/// game starting runs them all in (RunScript): top of the scene stack first, until one hands back .Handled
+pub fn RunSceneStarts(engine_context: *EngineContext, scene: Scene) !ScriptResult {
+    if (comptime !ScriptAsset.HookIsUsed(Scene, OnSceneStartScript.Hook)) return .Continue;
+    return engine_context.mSystems.RunSystem(SceneStartsLoop, engine_context, .{scene});
+}
+
+const SceneStartsLoop = struct {
+    pub const Name = "ScriptsProcessor::RunSceneStarts";
+
+    pub fn Run(engine_context: *EngineContext, scene: Scene) !ScriptResult {
+        const world_manager = scene.GetWorld();
+        const manager = world_manager.GetManager(Scene);
+        const script_ids = try manager.GetGroup(world_manager.Scratch(), GroupQuery{ .Component = OnSceneStartScript });
+        SortByOwnerStackPos(Scene, world_manager, script_ids.items);
+
+        for (script_ids.items) |script_id| {
+            if (!manager.mECSManager.IsActiveEntity(script_id)) continue;
+            const owner = world_manager.GetScene(OwnerOf(Scene, world_manager, script_id));
+            if (!owner.IsInside(scene)) continue;
+            const script_component = manager.GetComponent(ScriptComponent, script_id) orelse continue;
+            if (RunHook(Scene, OnSceneStartScript, engine_context, script_id, script_component, &owner, .{}) == .Handled) return .Handled;
+        }
+        return .Continue;
+    }
+};
+
 /// Runs `owner`'s own scripts of one type, in order, until one hands back .Handled. Unlike RunScript only the one
-/// object's, e.g. the start scripts of a scene that has just loaded
+/// object's
 pub fn RunOwnScripts(comptime ObjectType: type, comptime script_type: type, engine_context: *EngineContext, owner: ObjectType, args: anytype) !ScriptResult {
     _ValidateScriptType(ObjectType, script_type);
     if (comptime !ScriptAsset.HookIsUsed(ObjectType, script_type.Hook)) return .Continue;

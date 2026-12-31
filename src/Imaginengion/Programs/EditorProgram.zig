@@ -868,7 +868,7 @@ pub fn OnEvent(self: *EditorProgram, engine_context: *EngineContext, event: anyt
         switch (event.*) {
             //only the game being played starts its scenes: the edited world loads them to be worked on
             .SceneLoaded => |e| if (self.mEditorState == .Play and e.mWorld == &engine_context.mSimulateWorld) {
-                _ = try ScriptsProcessor.RunOwnScripts(Scene, OnSceneStartScript, engine_context, e.mScene, .{});
+                _ = try ScriptsProcessor.RunSceneStarts(engine_context, e.mScene);
             },
             else => {},
         }

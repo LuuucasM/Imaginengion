@@ -25,7 +25,7 @@ pub const QuitGameEvent = struct {
 
 /// mScene has just been put in mWorld, from a file or a template (WorldManager.Load, WorldManager.Spawn), with
 /// everything in it. Dispatched synchronously (EventManager.Dispatch), never queued, so whoever loaded it gets it back
-/// already set up. The program runs the scene's OnSceneStart scripts on it when mWorld is the one being played
+/// already set up. The program runs the OnSceneStart scripts of it and the scenes under it when mWorld is the one being played
 pub const SceneLoadedEvent = struct {
     mWorld: *WorldManager,
     mScene: Scene,

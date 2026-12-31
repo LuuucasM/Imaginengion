@@ -178,6 +178,7 @@ pub const Eq = Core.Eq;
 pub const MoveBefore = Core.MoveBefore;
 pub const SetParent = Core.SetParent;
 pub const GetParent = Core.GetParent;
+pub const IsInside = Core.IsInside;
 pub const GetMainObject = Core.GetMainObject;
 pub const PushAction = Core.PushAction;
 //===================END for the scenes==============================================

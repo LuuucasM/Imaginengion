@@ -77,6 +77,7 @@ test {
     _ = @import("Tests/Scripts/TimerLinkTests.zig");
     _ = @import("Tests/Scripts/CodeTimerScriptTests.zig");
     _ = @import("Tests/Scripts/OnSpawnTests.zig");
+    _ = @import("Tests/Scripts/OnSceneStartTests.zig");
     _ = @import("Tests/Scripts/ActionLinkTests.zig");
     _ = @import("Tests/Scripts/FileVariableTests.zig");
     _ = @import("Tests/Scripts/AssetVariableTests.zig");
