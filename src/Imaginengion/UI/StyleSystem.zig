@@ -88,12 +88,12 @@ pub fn ClearWarnings(self: *StyleSystem, keep_allocator: std.mem.Allocator) void
 }
 
 /// Once a frame, before layout (a font changing changes sizes): every styled element marked dirty has
-/// its entity take its style out of its theme file, or out of `theme` (the editor's) if it names none, and is no longer
-/// marked. `restyle_all` for every styled element instead, for a theme that is new or was just read again
+/// its entity take its style out of its theme file, or out of `theme` (the editor's) with `over` laid over it if it names
+/// none, and is no longer marked. `restyle_all` for every styled element instead, for a theme that is new or was just read again
 pub const Update = struct {
     pub const Name = "StyleUpdate";
 
-    pub fn Run(engine_context: *EngineContext, self: *StyleSystem, theme: *const ThemeAsset, plain_texture: AssetHandle, restyle_all: bool) !void {
+    pub fn Run(engine_context: *EngineContext, self: *StyleSystem, theme: *const ThemeAsset, over: ?*const ThemeAsset, plain_texture: AssetHandle, restyle_all: bool) !void {
         const ui_manager = self.UI();
         var elements = if (restyle_all)
             try ui_manager.Elements(engine_context.Scratch(), StyleComponent)
@@ -111,18 +111,27 @@ pub const Update = struct {
             const name = style_component.mStyle.items;
             //none picked yet
             if (name.len == 0) continue;
-            const style_theme = try self.ThemeOf(engine_context, style_component.*) orelse theme;
-            const style = style_theme.GetStyle(name) orelse {
+            const own_theme = try self.ThemeOf(engine_context, style_component.*);
+            const style_theme = own_theme orelse theme;
+            const style_over = if (own_theme == null) over else null;
+            const style = LookUp(style_theme, style_over, name) orelse {
                 try self.WarnMissing(ui_manager.Keep(), name);
                 continue;
             };
-            try Apply(engine_context, entity, style.*, plain_texture);
-            ApplyDropBorder(entity, style.*, style_theme);
+            try Apply(engine_context, entity, style, plain_texture);
+            ApplyDropBorder(entity, style, LookUp(style_theme, style_over, DROP_TARGET_STYLE));
             //by the end of this pass, so next frame it is no longer styled
             if (style_component.mOnce) try element.RemoveComponent(engine_context, StyleComponent);
         }
     }
 };
+
+/// The style called `name` out of `theme`, with the one out of `over` laid over it. Null if neither has one
+fn LookUp(theme: *const ThemeAsset, over: ?*const ThemeAsset, name: []const u8) ?ThemeAsset.Style {
+    const under = theme.GetStyle(name);
+    const top = (if (over) |over_theme| over_theme.GetStyle(name) else null) orelse return if (under) |style| style.* else null;
+    return if (under) |style| top.Over(style.*) else top.*;
+}
 
 /// The UI this is part of
 fn UI(self: *StyleSystem) *UIManager {
@@ -205,10 +214,11 @@ pub fn Apply(engine_context: *EngineContext, entity: Entity, style: ThemeAsset.S
     }
 }
 
-/// A drop target's border while what is carried can be dropped on it, and its own style's again once it can't
-fn ApplyDropBorder(entity: Entity, style: ThemeAsset.Style, theme: *const ThemeAsset) void {
+/// A drop target's border while what is carried can be dropped on it, `target_style`'s, and its own style's again once it
+/// can't
+fn ApplyDropBorder(entity: Entity, style: ThemeAsset.Style, target_style: ?ThemeAsset.Style) void {
     if (!entity.HasComponent(DropTargetComponent)) return;
-    const drop_style = theme.GetStyle(DROP_TARGET_STYLE) orelse return;
+    const drop_style = target_style orelse return;
     const surface = entity.GetComponentMut(SurfaceComponent) orelse return;
     const unit = ThemeUnit(entity);
     if (!entity.HasComponent(DropReadyTag)) {

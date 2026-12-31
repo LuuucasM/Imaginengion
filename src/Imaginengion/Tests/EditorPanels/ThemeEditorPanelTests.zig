@@ -119,7 +119,7 @@ const TestEditor = struct {
         const no_theme: ThemeAsset = .{};
         const style_system = &engine_context.mGameWorld.mUIManager.mStyleSystem;
         const restyle_all = style_system.ThemesReread(engine_context);
-        try engine_context.mSystems.RunSystem(StyleSystem.Update, engine_context, .{ style_system, &no_theme, AssetHandle.uninit, restyle_all });
+        try engine_context.mSystems.RunSystem(StyleSystem.Update, engine_context, .{ style_system, &no_theme, null, AssetHandle.uninit, restyle_all });
         try engine_context.mAssetManager.ClearFileChanged(engine_context);
         try engine_context.mAssetManager.ProcessDestroyedAssets(engine_context);
     }

@@ -10,6 +10,7 @@ const Scene = @import("../../ECSObjects/Scene.zig");
 const ThemeAsset = @import("../../ECSComponents/Asset/ThemeAsset.zig");
 const StyleSystem = @import("../../UI/StyleSystem.zig");
 const UIManager = @import("../../UI/UIManager.zig");
+const WorldManager = @import("../../Core/WorldManager.zig");
 const Vec4 = @import("../../Math/MathTypes.zig").Vec4;
 
 const EntityComponents = @import("../../ECSComponents/EComponents.zig");
@@ -84,12 +85,12 @@ const TestWorld = struct {
 
     fn Update(self: *TestWorld) !void {
         //no plain texture to fill with: there are no assets here
-        try self.mEngineContext.mSystems.RunSystem(StyleSystem.Update, self.mEngineContext, .{ &self.mEngineContext.mEditorWorld.mUIManager.mStyleSystem, &self.mTheme, AssetHandle.uninit, false });
+        try self.mEngineContext.mSystems.RunSystem(StyleSystem.Update, self.mEngineContext, .{ &self.mEngineContext.mEditorWorld.mUIManager.mStyleSystem, &self.mTheme, null, AssetHandle.uninit, false });
     }
 
     /// The style pass for a theme that is new or was just read again
     fn UpdateAll(self: *TestWorld) !void {
-        try self.mEngineContext.mSystems.RunSystem(StyleSystem.Update, self.mEngineContext, .{ &self.mEngineContext.mEditorWorld.mUIManager.mStyleSystem, &self.mTheme, AssetHandle.uninit, true });
+        try self.mEngineContext.mSystems.RunSystem(StyleSystem.Update, self.mEngineContext, .{ &self.mEngineContext.mEditorWorld.mUIManager.mStyleSystem, &self.mTheme, null, AssetHandle.uninit, true });
     }
 };
 
@@ -360,6 +361,113 @@ test "a part added to a styled entity later is styled too" {
     try ExpectColor(.{ 0.1, 0.2, 0.3, 1 }, entity.GetComponent(SurfaceComponent).?.mTexOptions.mColor);
 }
 
+test "a theme laid over another changes only what it has, down to a state's color, and is gone again without it" {
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    var over: ThemeAsset = .{};
+    defer over.Deinit(engine_context, engine_context.Keep());
+    try over.FromJson(engine_context, engine_context.Keep(),
+        \\{ "Styles": { "Button": { "Background": { "Normal": [1, 0, 0, 1] } }, "OnlyOver": { "BorderWidth": 7 } } }
+    );
+    const style_system = &engine_context.mEditorWorld.mUIManager.mStyleSystem;
+
+    const button = try world.Styled("Button", .Shape);
+    const hovered = try world.Styled("Button", .Shape);
+    _ = try hovered.AddComponent(engine_context, HoveredTag{});
+    const plain = try world.Styled("Plain", .Shape);
+    const only_over = try world.Styled("OnlyOver", .Shape);
+    try engine_context.mSystems.RunSystem(StyleSystem.Update, engine_context, .{ style_system, &world.mTheme, &over, AssetHandle.uninit, true });
+    const surface = button.GetComponent(SurfaceComponent).?;
+    try ExpectColor(.{ 1, 0, 0, 1 }, surface.mTexOptions.mColor);
+    try ExpectColor(.{ 1, 1, 1, 0.5 }, surface.mBorderColor);
+    try std.testing.expectEqual(@as(f32, 2), surface.mBorderWidth);
+    try ExpectColor(.{ 0.4, 0.5, 0.6, 1 }, hovered.GetComponent(SurfaceComponent).?.mTexOptions.mColor);
+    try ExpectColor(.{ 0.5, 0.5, 0.5, 1 }, plain.GetComponent(SurfaceComponent).?.mTexOptions.mColor);
+    try std.testing.expectEqual(@as(f32, 7), only_over.GetComponent(SurfaceComponent).?.mBorderWidth);
+
+    try world.UpdateAll();
+    try ExpectColor(.{ 0.1, 0.2, 0.3, 1 }, button.GetComponent(SurfaceComponent).?.mTexOptions.mColor);
+}
+
+test "the engine's play theme reads, and has only styles the default theme has" {
+    var tmp_arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer tmp_arena.deinit();
+    const Styles = struct { Styles: std.json.ArrayHashMap(std.json.Value) };
+    const arena = tmp_arena.allocator();
+    const default_theme = try std.json.parseFromSliceLeaky(Styles, arena, @embedFile("../../EngineAssets/themes/Default.imtheme"), .{});
+    const world = try TestWorld.Init();
+    defer world.Deinit();
+    const engine_context = world.mEngineContext;
+    var play: ThemeAsset = .{};
+    defer play.Deinit(engine_context, engine_context.Keep());
+    try play.FromJson(engine_context, engine_context.Keep(), @embedFile("../../EngineAssets/themes/Play.imtheme"));
+    try std.testing.expect(play.mStyles.count() > 0);
+    for (play.mStyles.keys()) |name| try std.testing.expect(default_theme.Styles.map.contains(name));
+}
+
+test "only the editor's own UI takes the theme laid over the current one" {
+    const engine_context = try std.heap.page_allocator.create(EngineContext);
+    defer std.heap.page_allocator.destroy(engine_context);
+    engine_context.* = .{};
+    const keep_allocator = engine_context.Keep();
+    engine_context._Internal.ThreadPool = std.Io.Threaded.init(engine_context._Internal.KeepHeap.allocator(), .{
+        .concurrent_limit = .nothing,
+        .async_limit = .nothing,
+    });
+    const asset_manager = &engine_context.mAssetManager;
+    //no Setup: its default assets need the GPU
+    try asset_manager.Init(engine_context);
+    try engine_context.mEditorWorld.Init(engine_context);
+    try engine_context.mGameWorld.Init(engine_context);
+    defer {
+        engine_context.mUITheme.Deinit();
+        engine_context.mGameWorld.Deinit(engine_context);
+        engine_context.mEditorWorld.Deinit(engine_context);
+        asset_manager.mECSManager.Deinit(engine_context);
+        asset_manager.mUUIDToWorldID.deinit(keep_allocator);
+        asset_manager.mEventManager.Deinit(keep_allocator);
+        asset_manager.mCWDPath.deinit(keep_allocator);
+        _ = engine_context._Internal.KeepHeap.deinit();
+    }
+    var tmp_dir = std.testing.tmpDir(.{});
+    defer tmp_dir.cleanup();
+    const files = [_]struct { []const u8, []const u8 }{
+        .{ "Under.imtheme", "{ \"Styles\": { \"Bar\": { \"Background\": { \"Normal\": [0, 0, 1, 1] } } } }" },
+        .{ "Over.imtheme", "{ \"Styles\": { \"Bar\": { \"Background\": { \"Normal\": [1, 0, 0, 1] } } } }" },
+    };
+    var themes: [2]AssetHandle = undefined;
+    for (files, &themes) |file, *theme| {
+        try tmp_dir.dir.writeFile(engine_context.Io(), .{ .sub_path = file[0], .data = file[1] });
+        const rel_path = try std.fmt.allocPrint(engine_context.Scratch(), ".zig-cache/tmp/{s}/{s}", .{ tmp_dir.sub_path, file[0] });
+        theme.* = try asset_manager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = rel_path, .path_type = .Eng } });
+    }
+    engine_context.mUITheme.Set(themes[0]);
+
+    const worlds = [_]*WorldManager{ &engine_context.mEditorWorld, &engine_context.mGameWorld };
+    var bars: [2]Entity = undefined;
+    for (worlds, &bars) |world, *bar| {
+        const scene = try world.NewScene(engine_context, .OverlayLayer, Scene.DefaultConfig);
+        bar.* = try scene.CreateEntity(engine_context, Entity.DefaultConfig);
+        _ = try bar.AddComponent(engine_context, ShapeComponent{});
+        _ = try bar.AddComponent(engine_context, SurfaceComponent{});
+        try UIManager.Style(engine_context, bar.*, "Bar");
+    }
+    const blue = [4]f32{ 0, 0, 1, 1 };
+    const red = [4]f32{ 1, 0, 0, 1 };
+    try UIManager.UpdateBeforeLayout(engine_context, &worlds);
+    for (bars) |bar| try ExpectColor(blue, bar.GetComponent(SurfaceComponent).?.mTexOptions.mColor);
+
+    engine_context.mUITheme.SetOver(themes[1]);
+    try UIManager.UpdateBeforeLayout(engine_context, &worlds);
+    try ExpectColor(red, bars[0].GetComponent(SurfaceComponent).?.mTexOptions.mColor);
+    try ExpectColor(blue, bars[1].GetComponent(SurfaceComponent).?.mTexOptions.mColor);
+
+    engine_context.mUITheme.SetOver(.uninit);
+    try UIManager.UpdateBeforeLayout(engine_context, &worlds);
+    try ExpectColor(blue, bars[0].GetComponent(SurfaceComponent).?.mTexOptions.mColor);
+}
+
 test "the engine's default theme reads, with every style the editor's look needs" {
     const engine_context = try std.heap.page_allocator.create(EngineContext);
     defer std.heap.page_allocator.destroy(engine_context);
@@ -437,7 +545,7 @@ test "a style names a theme file of its own, and is taken out of it instead of t
     try UIManager.Style(engine_context, entity, "Button");
     UIManager.GetUIComponentMut(entity, StyleComponent).?.mTheme = try engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = rel_path, .path_type = .Eng } });
 
-    try engine_context.mSystems.RunSystem(StyleSystem.Update, engine_context, .{ &engine_context.mEditorWorld.mUIManager.mStyleSystem, &editor_theme, AssetHandle.uninit, false });
+    try engine_context.mSystems.RunSystem(StyleSystem.Update, engine_context, .{ &engine_context.mEditorWorld.mUIManager.mStyleSystem, &editor_theme, null, AssetHandle.uninit, false });
     try ExpectColor(.{ 1, 0, 0, 1 }, entity.GetComponent(SurfaceComponent).?.mTexOptions.mColor);
     //read in, and so watched for its file changing
     try std.testing.expect(!engine_context.mEditorWorld.mUIManager.mStyleSystem.ThemesReread(engine_context));

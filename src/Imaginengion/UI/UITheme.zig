@@ -21,11 +21,15 @@ pub const empty: UITheme = .{};
 /// The current theme. uninit until something asks for it, and then the engine's default if no other has been picked
 /// (Editor > UI Theme..., for the session)
 mTheme: AssetHandle = .uninit,
+/// A theme laid over the current one for the editor's own UI, never a game's: a style it has takes the place of the
+/// current theme's, and what it leaves out stays. uninit for none (the editor has one while a game plays)
+mOver: AssetHandle = .uninit,
 /// The white texture styled shapes fill with (PLAIN_TEXTURE_PATH), loaded the first time it is needed
 mPlainTexture: AssetHandle = .uninit,
 
 pub fn Deinit(self: *UITheme) void {
     self.mTheme.ReleaseAsset();
+    self.mOver.ReleaseAsset();
     self.mPlainTexture.ReleaseAsset();
     self.* = .empty;
 }
@@ -35,6 +39,12 @@ pub fn Deinit(self: *UITheme) void {
 pub fn Set(self: *UITheme, theme: AssetHandle) void {
     self.mTheme.ReleaseAsset();
     self.mTheme = theme;
+}
+
+/// Lays `theme` over the current theme, taking over the reference the handle holds. uninit takes away the one there is
+pub fn SetOver(self: *UITheme, theme: AssetHandle) void {
+    self.mOver.ReleaseAsset();
+    self.mOver = theme;
 }
 
 /// Reads the current theme (and so its fonts, see ThemeAsset) and the plain texture now, for a program to call while it
@@ -67,6 +77,17 @@ pub fn Current(self: *UITheme, engine_context: *EngineContext) ?*ThemeAsset {
         };
     }
     return self.mTheme.GetAsset(engine_context, ThemeAsset, .Now) catch null;
+}
+
+/// Whether the theme laid over the current one is read in, as IsLoaded
+pub fn IsOverLoaded(self: *const UITheme, engine_context: *EngineContext) bool {
+    return self.mOver.IsIDValid() and engine_context.mAssetManager.IsLoaded(ThemeAsset, self.mOver.mID);
+}
+
+/// The theme laid over the current one, read in if it isn't. Null if there is none, or it can't be read
+pub fn CurrentOver(self: *UITheme, engine_context: *EngineContext) ?*ThemeAsset {
+    if (!self.mOver.IsIDValid()) return null;
+    return self.mOver.GetAsset(engine_context, ThemeAsset, .Now) catch null;
 }
 
 /// The white texture styled shapes fill with, loaded the first time. uninit if it can't be found, and then they are left

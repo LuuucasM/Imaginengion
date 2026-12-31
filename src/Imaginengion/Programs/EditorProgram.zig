@@ -1701,6 +1701,7 @@ pub fn OnChangeEditorStateEvent(self: *EditorProgram, engine_context: *EngineCon
 
     if (self.mEditorState == .Play) {
         self.mEditorState = .Stop;
+        engine_context.mUITheme.SetOver(.uninit);
         self.mActiveWorld = &engine_context.mGameWorld;
         self.mActiveWorldType = .Game;
         //what was done to the game that no tick has taken is about the world that's about to go
@@ -1722,6 +1723,18 @@ pub fn OnChangeEditorStateEvent(self: *EditorProgram, engine_context: *EngineCon
         }
         try self.StartPlay(engine_context);
     }
+}
+
+/// How the editor's own UI looks while a game plays, so it can't be taken for the scenes being worked on: only the styles
+/// that differ, laid over the editor's theme whichever that is (UITheme.mOver)
+pub const PLAY_THEME_PATH = @import("../GameBuild/EngineFiles.zig").ASSETS_PATH ++ "/themes/Play.imtheme";
+
+/// Puts the play theme over the editor's own. Without it the game still plays
+fn ShowPlayTheme(engine_context: *EngineContext) void {
+    const theme = engine_context.mAssetManager.GetAssetHandle(engine_context, .{ .File = .{ .rel_path = PLAY_THEME_PATH, .path_type = .Eng } }) catch |err| {
+        return std.log.err("The play mode theme could not be found: {s}", .{@errorName(err)});
+    };
+    engine_context.mUITheme.SetOver(theme);
 }
 
 /// Starts playing the project's world, once everything it uses is loaded: a game started before would have things missing,
@@ -1746,6 +1759,7 @@ fn StartPlay(self: *EditorProgram, engine_context: *EngineContext) !void {
     self.mActiveWorld = &engine_context.mSimulateWorld;
     self.mActiveWorldType = .Simulate;
     self.mEditorState = .Play;
+    ShowPlayTheme(engine_context);
     //the game starting, the same as in a built game (GameProgram): its game contexts' start scripts set up its rules, then
     //its scenes' start scripts set it up
     _ = try ScriptsProcessor.RunScript(GameContext, OnGameStartScript, .Simulate, engine_context, .{});

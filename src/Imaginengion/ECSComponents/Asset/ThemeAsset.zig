@@ -42,6 +42,23 @@ pub const Style = struct {
     /// the text's font. uninit leaves it as it is
     Font: AssetHandle = .uninit,
     FontSize: ?f32 = null,
+
+    /// This style laid over `under`: what this one leaves out, down to a single state's color, is the other's. Holds no
+    /// font of its own
+    pub fn Over(self: Style, under: Style) Style {
+        var style = self;
+        const states = @typeInfo(StateColors).@"struct".field_names;
+        inline for (.{ "Background", "Border", "Text" }) |part| {
+            inline for (states) |state| {
+                if (@field(@field(style, part), state) == null) @field(@field(style, part), state) = @field(@field(under, part), state);
+            }
+        }
+        if (!style.Font.IsIDValid()) style.Font = under.Font;
+        inline for (.{ "BorderWidth", "CornerRadius", "FontSize" }) |size| {
+            if (@field(style, size) == null) @field(style, size) = @field(under, size);
+        }
+        return style;
+    }
 };
 
 /// A theme file (.imtheme, JSON): a set of named styles that UI elements pick from by name. One theme is current at a

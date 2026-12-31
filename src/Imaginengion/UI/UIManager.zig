@@ -90,6 +90,8 @@ mBindingSystem: BindingSystem = .empty,
 /// The theme every styled element last took its style from, null before the first. Another one, or this one read
 /// again after its file changed, restyles everything
 mStyledTheme: ?AssetHandle.Type = null,
+/// And the one that was laid over it (UITheme.mOver), NullObject for none
+mStyledOver: AssetHandle.Type = AssetHandle.NullObject,
 
 /// Part of its world's Init, which makes its ECS known to the systems and transactions layers. `keep_allocator` is the
 /// world's Keep
@@ -342,19 +344,26 @@ pub fn UpdateBeforeLayout(engine_context: *EngineContext, worlds: []const *World
     const ui_theme = &engine_context.mUITheme;
     //not loaded before Current: read for the first time, or again after its file changed
     const was_loaded = ui_theme.IsLoaded(engine_context);
+    const was_over_loaded = ui_theme.IsOverLoaded(engine_context);
     for (worlds) |world| {
         const self = &world.mUIManager;
         if (!was_loaded or self.mStyleSystem.ThemesReread(engine_context)) self.mStyledTheme = null;
     }
+    //read in before the current theme is asked for: reading one can move the others
+    _ = ui_theme.CurrentOver(engine_context);
     const theme = ui_theme.Current(engine_context) orelse return;
+    const over_theme = ui_theme.CurrentOver(engine_context);
     const plain_texture = ui_theme.PlainTexture(engine_context);
     for (worlds) |world| {
         const self = &world.mUIManager;
-        const restyle_all = self.mStyledTheme != ui_theme.mTheme.mID;
+        const over = if (world == &engine_context.mEditorWorld) over_theme else null;
+        const over_id = if (over != null) ui_theme.mOver.mID else AssetHandle.NullObject;
+        const restyle_all = self.mStyledTheme != ui_theme.mTheme.mID or self.mStyledOver != over_id or (over != null and !was_over_loaded);
         //another theme may have the styles the last one missed
         if (restyle_all) self.mStyleSystem.ClearWarnings(self.Keep());
         self.mStyledTheme = ui_theme.mTheme.mID;
-        try systems.RunSystem(StyleSystem.Update, engine_context, .{ &self.mStyleSystem, theme, plain_texture, restyle_all });
+        self.mStyledOver = over_id;
+        try systems.RunSystem(StyleSystem.Update, engine_context, .{ &self.mStyleSystem, theme, over, plain_texture, restyle_all });
     }
 }
 
@@ -619,12 +628,13 @@ pub fn MarkElementStyleDirty(self: *UIManager, engine_context: *EngineContext, e
 /// Asks for every entity that takes its style from the theme file `theme_id` to take it again: what is in the theme was
 /// changed while it is loaded (the theme window)
 pub fn MarkThemeDirty(self: *UIManager, engine_context: *EngineContext, theme_id: AssetHandle.Type) !void {
+    const ui_theme = &engine_context.mUITheme;
     const styled = try self.GetGroup(engine_context.Scratch(), .{ .Component = StyleComponent });
     for (styled.items) |element_id| {
         const element = UIElement{ .mID = element_id, .mManager = self };
         const theme = element.GetComponent(StyleComponent).?.mTheme;
-        const uses = if (theme.IsIDValid()) theme.mID else engine_context.mUITheme.mTheme.mID;
-        if (uses == theme_id) try self.MarkElementStyleDirty(engine_context, element);
+        const uses = if (theme.IsIDValid()) theme.mID == theme_id else ui_theme.mTheme.mID == theme_id or ui_theme.mOver.mID == theme_id;
+        if (uses) try self.MarkElementStyleDirty(engine_context, element);
     }
 }
 
